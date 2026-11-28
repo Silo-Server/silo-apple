@@ -109,7 +109,7 @@ extension EpisodeCardCaption {
         locale: Locale = AppLanguage.formattingLocale
     ) -> String {
         if let name = EpisodeLabel.datedSeriesName(
-            title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber,
+            title: episode.combinedTitle, season: episode.seasonNumber, episode: episode.episodeNumber,
             labels: episodeLabels, airDate: episode.airDate, locale: locale
         ) {
             return name

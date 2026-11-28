@@ -89,6 +89,15 @@ final class EpisodeRangeTests: XCTestCase {
             EpisodeCardCaption.railTitle(for: try episode(""), locale: Locale(identifier: "en")),
             "S01E04 · Aliens of London (1)"
         )
+        // A date-labeled series leads with the title alone, still the whole range's.
+        XCTAssertEqual(
+            EpisodeCardCaption.railTitle(for: row, episodeLabels: "air_date", locale: Locale(identifier: "en")),
+            "Aliens of London / World War Three"
+        )
+        XCTAssertEqual(
+            EpisodeCardCaption.railTitle(for: try episode(""), episodeLabels: "air_date", locale: Locale(identifier: "en")),
+            "Aliens of London (1)"
+        )
     }
 
     // MARK: - Tabs

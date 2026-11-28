@@ -862,10 +862,11 @@ private struct WatchPartyEpisodePicker: View {
         #endif
     }
 
-    /// The episode the viewer came from, else their own next episode in this
-    /// season, as on the series page.
+    /// The episode the viewer came from (the row whose video plays it, when it
+    /// is folded into one), else their own next episode in this season, as on
+    /// the series page.
     private var resumeEpisode: EpisodeListItem? {
-        episodes.first { $0.contentId == initialEpisodeId } ?? episodes.preferredResumeEpisode()
+        initialEpisodeId.flatMap { episodes.row(for: $0) } ?? episodes.preferredResumeEpisode()
     }
 
     #if os(tvOS)
