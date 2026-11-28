@@ -960,8 +960,6 @@ struct TVItemDetailView: View {
         TrackSelectionPersistence.saveSubtitle(prefKey: prefKey, request: request)
     }
 
-    /// A route to an episode a multi-episode video plays (E16 of E15–E16)
-    /// lands on that video's card: the season list has none of its own.
     /// Which episodes each loaded row folds in, anchor first.
     private var seriesEpisodeFoldKey: [[String]] {
         viewModel.seriesEpisodeWindow.episodes.map { row in
@@ -969,6 +967,8 @@ struct TVItemDetailView: View {
         }
     }
 
+    /// A route to an episode a multi-episode video plays (E16 of E15–E16)
+    /// lands on that video's card: the season list has none of its own.
     private func selectFoldedEpisodeAnchor() {
         let episodes = viewModel.seriesEpisodeWindow.episodes
         guard let id = activeSeriesEpisodeContentId,
