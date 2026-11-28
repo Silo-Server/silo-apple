@@ -538,9 +538,12 @@ struct TVSeriesDetailView: View {
         guard displayedEpisode != nil else { return detail.overview }
         // A multi-episode video with tabs names the chosen tab's episode;
         // without tabs it shows its first episode's title, as a single
-        // episode does, playback detail's title first.
+        // episode does, playback detail's title first. That detail describes
+        // the first episode, so an untitled later tab reads "Episode 5".
         let partTitle = heroSelectedPart.map { $0.title ?? "" }
+        let laterPart = heroSelectedPart.flatMap { $0.contentId == displayedEpisode?.contentId ? nil : $0 }
         let episodeTitle = partTitle.flatMap { $0.isEmpty ? nil : $0 }
+            ?? laterPart.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }
             ?? matchingPlaybackDetail?.title
             ?? displayedEpisode?.title
             ?? displayedEpisode.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }

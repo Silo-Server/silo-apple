@@ -22,6 +22,9 @@ final class EpisodeRangeTests: XCTestCase {
             EpisodeLabel.code(season: 1, episode: 4, end: row.episodeNumberEnd, style: .spoken, locale: en),
             "Season 1, Episodes 4 to 5"
         )
+        // Watch Party's episode line and lobby name the whole range too.
+        XCTAssertEqual(EpisodeLabel.code(season: 1, episode: 4, end: row.episodeNumberEnd, style: .watchPartyLine, locale: en), "S1·E4–E5")
+        XCTAssertEqual(EpisodeLabel.code(season: 1, episode: 4, end: row.episodeNumberEnd, style: .watchParty, locale: en), "S1·E4–E5")
         XCTAssertEqual(row.parts.map(\.contentId), ["e4", "e5"])
         XCTAssertTrue(row.folds("e5"))
         XCTAssertFalse(row.folds("e4"))

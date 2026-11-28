@@ -70,10 +70,14 @@ private struct WatchPartyMediaChoice: Hashable {
         contentId = episode.contentId
         type = "episode"
         title = series.title
+        // A multi-episode row keeps its first episode's title beside the
+        // range code ("S1·E4–E5 · Title").
         subtitle = Self.sentEpisodeLine(season: episode.seasonNumber, episode: episode.episodeNumber,
-                                        labels: series.episodeLabels, airDate: episode.airDate, title: episode.title)
+                                        end: episode.episodeNumberEnd, labels: series.episodeLabels,
+                                        airDate: episode.airDate, title: episode.title)
         shownSubtitle = Self.episodeLine(season: episode.seasonNumber, episode: episode.episodeNumber,
-                                         labels: series.episodeLabels, airDate: episode.airDate, title: episode.title)
+                                         end: episode.episodeNumberEnd, labels: series.episodeLabels,
+                                         airDate: episode.airDate, title: episode.title)
         posterURL = series.posterUrl
         posterIsEpisodeStill = false
         posterThumbhash = series.posterThumbhash
@@ -85,7 +89,7 @@ private struct WatchPartyMediaChoice: Hashable {
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { facts = [runtime] }
         lobbyTitle = episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
         lobbySubtitle = Self.lobbyLine(series: series.title, season: episode.seasonNumber, episode: episode.episodeNumber,
-                                       labels: series.episodeLabels, airDate: episode.airDate)
+                                       end: episode.episodeNumberEnd, labels: series.episodeLabels, airDate: episode.airDate)
         runtimeMinutes = episode.runtime
     }
 
@@ -160,23 +164,26 @@ private struct WatchPartyMediaChoice: Hashable {
 
     /// "S1 · E2 · Title" on this page, or "Nov 20, 2026 · Title" for a
     /// date-labeled series (sports).
-    private static func episodeLine(season: Int, episode: Int, labels: String?, airDate: String?, title: String?) -> String {
-        EpisodeLabel.text(season: season, episode: episode, style: .watchPartyLine, labels: labels, airDate: airDate)
+    private static func episodeLine(season: Int, episode: Int, end: Int? = nil, labels: String?, airDate: String?,
+                                    title: String?) -> String {
+        EpisodeLabel.text(season: season, episode: episode, end: end, style: .watchPartyLine, labels: labels, airDate: airDate)
             + (title.map { " · \(AppLanguage.isolated($0))" } ?? "")
     }
 
     /// `episodeLine` as the party is sent it: in English (D44).
-    private static func sentEpisodeLine(season: Int, episode: Int, labels: String?, airDate: String?, title: String?) -> String {
+    private static func sentEpisodeLine(season: Int, episode: Int, end: Int? = nil, labels: String?, airDate: String?,
+                                        title: String?) -> String {
         AppLanguage.inEnglish {
-            EpisodeLabel.text(season: season, episode: episode, style: .caption, labels: labels, airDate: airDate)
+            EpisodeLabel.text(season: season, episode: episode, end: end, style: .caption, labels: labels, airDate: airDate)
         } + (title.map { " · \($0)" } ?? "")
     }
 
     /// "Series · S1:E2" under the episode's title in the lobby, or
     /// "Series · Nov 20, 2026" for a date-labeled series.
-    private static func lobbyLine(series: String, season: Int, episode: Int, labels: String?, airDate: String?) -> String {
+    private static func lobbyLine(series: String, season: Int, episode: Int, end: Int? = nil, labels: String?,
+                                  airDate: String?) -> String {
         "\(AppLanguage.isolated(series)) · "
-            + EpisodeLabel.text(season: season, episode: episode, style: .watchParty, labels: labels, airDate: airDate)
+            + EpisodeLabel.text(season: season, episode: episode, end: end, style: .watchParty, labels: labels, airDate: airDate)
     }
 }
 
