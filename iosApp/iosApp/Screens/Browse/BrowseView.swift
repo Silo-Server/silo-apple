@@ -765,17 +765,6 @@ struct LibraryRecommendedView: View {
             }
             Task { await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope) }
         }
-        #if !os(tvOS)
-        .onReceive(NotificationCenter.default.publisher(for: .libraryCustomizeRequested)) { note in
-            guard let requestedId = note.object as? Int, requestedId == libraryId else { return }
-            if libraryEditor == nil {
-                libraryEditor = HomeSectionsEditorModel(scope: .library(libraryId))
-            }
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                isCustomizing = true
-            }
-        }
-        #endif
     }
 
     private var content: some View {

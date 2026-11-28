@@ -2,8 +2,6 @@ import SwiftUI
 
 extension Notification.Name {
     static let homeSectionsShouldRefresh = Notification.Name("homeSectionsShouldRefresh")
-    static let homeCustomizeRequested = Notification.Name("homeCustomizeRequested")
-    static let libraryCustomizeRequested = Notification.Name("libraryCustomizeRequested")
 }
 
 /// Main home screen. iOS/macOS render resume-first section rows on a flat
@@ -206,12 +204,6 @@ struct HomeView: View {
                         router.switchProfile()
                     },
                     onSignOut: { router.signOutAndReset() },
-                    customizePageTitle: isCustomizingHome ? nil : AppLanguage.string(.homeCustomizeTitleHome, locale: locale),
-                    onCustomizePage: isCustomizingHome ? nil : {
-                        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                            isCustomizingHome = true
-                        }
-                    },
                     chromeScrollState: chromeScrollState
                 )
             }
@@ -254,14 +246,6 @@ struct HomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .homeSectionsShouldRefresh)) { _ in
             scheduleWatchStateRefresh()
         }
-        #if !os(tvOS)
-        .onReceive(NotificationCenter.default.publisher(for: .homeCustomizeRequested)) { _ in
-            guard !isCustomizingHome else { return }
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
-                isCustomizingHome = true
-            }
-        }
-        #endif
         .onReceive(NotificationCenter.default.publisher(for: .titleMarkedNotInterested)) { note in
             guard let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String else { return }
             viewModel.removeNotInterested(contentId: contentId)
