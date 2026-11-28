@@ -109,6 +109,9 @@ enum APIv2CatalogRead {
         let airDate: String?
         let contentId: String
         let episodeNumber: Int64
+        /// The last episode this row's video plays (a multi-episode file);
+        /// absent for a single episode.
+        let episodeNumberEnd: Int64?
         let files: [EpisodeFile]?
         let imdbId: String?
         let machineTranslatedFields: [String]?
@@ -116,12 +119,22 @@ enum APIv2CatalogRead {
         let pendingTranslationLanguage: String?
         let runtime: Int64
         let seasonNumber: Int64
+        /// The later episodes the row's video also plays, in order. The
+        /// season list leaves them out as rows of their own.
+        let spannedEpisodes: [SpannedEpisode]?
         let stillThumbhash: String?
         @ArtworkURL var stillUrl: String?
         let title: String
         let tmdbId: String?
         let tvdbId: String?
         let userData: WatchRollup?
+    }
+
+    struct SpannedEpisode: Decodable {
+        let contentId: String
+        let episodeNumber: Int64
+        let overview: String?
+        let title: String
     }
 
     struct Person: Decodable {

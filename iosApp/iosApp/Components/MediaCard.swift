@@ -35,9 +35,35 @@ func mediaCardAccessibilityLabel(
     return components.joined(separator: ", ")
 }
 
+/// What a screen reader reads for an episode card in a season rail: a
+/// multi-episode video reads its range, combined title and episode count
+/// ("Season 1, Episodes 4 to 5, Aliens of London / World War Three, 2 episodes, …").
+func episodeRailAccessibilityLabel(
+    for episode: EpisodeListItem,
+    isCurrent: Bool,
+    isPlayed: Bool,
+    episodeLabels: String? = nil,
+    locale: Locale = AppLanguage.formattingLocale
+) -> String {
+    episodeRailAccessibilityLabel(
+        seasonNumber: episode.seasonNumber,
+        episodeNumber: episode.episodeNumber,
+        episodeNumberEnd: episode.episodeNumberEnd,
+        title: episode.combinedTitle,
+        metadata: [episode.rangeCountText(locale: locale), EpisodeCardCaption.railMetadata(for: episode)]
+            .compactMap { $0 }.joined(separator: ", "),
+        isCurrent: isCurrent,
+        isPlayed: isPlayed,
+        episodeLabels: episodeLabels,
+        airDate: episode.airDate,
+        locale: locale
+    )
+}
+
 func episodeRailAccessibilityLabel(
     seasonNumber: Int,
     episodeNumber: Int,
+    episodeNumberEnd: Int? = nil,
     title: String?,
     metadata: String?,
     isCurrent: Bool,
@@ -54,7 +80,9 @@ func episodeRailAccessibilityLabel(
         // A date-labeled series (sports): the code means nothing.
         components.append(name)
     } else {
-        components.append(EpisodeLabel.code(season: seasonNumber, episode: episodeNumber, style: .spoken, locale: locale))
+        components.append(EpisodeLabel.code(
+            season: seasonNumber, episode: episodeNumber, end: episodeNumberEnd, style: .spoken, locale: locale
+        ))
         if let title, !title.isEmpty {
             components.append(title)
         }

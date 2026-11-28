@@ -1096,13 +1096,22 @@ private struct WatchPartyEpisodePicker: View {
         }
         return AppLanguage.string(.watchPartyEpisodesNumbered(
             LocaleFormat.integer(episode.episodeNumber),
-            episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
+            episode.combinedTitle ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
         ))
     }
 
-    /// The runtime, after the air date for a date-labeled series.
+    /// The runtime, after the air date for a date-labeled series. A
+    /// multi-episode video leads with its range code and episode count
+    /// ("S1·E4–E5 · 2 episodes").
     private func phoneRowMetadata(_ episode: EpisodeListItem) -> String? {
         var parts: [String] = []
+        if let count = episode.rangeCountText() {
+            parts.append(EpisodeLabel.code(
+                season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                style: .dotted
+            ))
+            parts.append(count)
+        }
         if let date = EpisodeLabel.airDate(labels: series.episodeLabels, airDate: episode.airDate) {
             parts.append(date)
         }

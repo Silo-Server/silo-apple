@@ -470,6 +470,9 @@ struct TVItemDetailView: View {
                 canRate: viewModel.canRate,
                 onSetRating: { score in Task { await viewModel.setRating(score) } }
             )
+            .onChange(of: viewModel.seriesEpisodeWindow.episodes.map(\.contentId), initial: true) { _, _ in
+                selectFoldedEpisodeAnchor()
+            }
             .task(id: activeSeriesEpisodeContentId) {
                 guard let id = activeSeriesEpisodeContentId else { return }
                 do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
@@ -949,6 +952,16 @@ struct TVItemDetailView: View {
               let request = TrackSelectionPersistence.subtitleRequest(version: version, ffIndex: requested)
         else { return }
         TrackSelectionPersistence.saveSubtitle(prefKey: prefKey, request: request)
+    }
+
+    /// A route to an episode a multi-episode video plays (E16 of E15–E16)
+    /// lands on that video's card: the season list has none of its own.
+    private func selectFoldedEpisodeAnchor() {
+        let episodes = viewModel.seriesEpisodeWindow.episodes
+        guard let id = activeSeriesEpisodeContentId,
+              let anchor = episodes.row(for: id), anchor.contentId != id else { return }
+        activeSeriesEpisodeContentId = anchor.contentId
+        seriesEpisodeSelectionRequest &+= 1
     }
 
     private func seriesNextUpEpisode(for detail: ItemDetail) -> EpisodeListItem? {

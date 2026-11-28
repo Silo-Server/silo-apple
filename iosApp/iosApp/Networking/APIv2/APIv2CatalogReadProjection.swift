@@ -163,6 +163,17 @@ extension EpisodeListItem {
         self.stillUrl = value.stillUrl
         self.machineTranslatedFields = value.machineTranslatedFields
         self.pendingTranslationLanguage = value.pendingTranslationLanguage
+        self.episodeNumberEnd = try value.episodeNumberEnd.map { try catalogLegacyInt($0) }
+        self.spannedEpisodes = try value.spannedEpisodes.map { parts in
+            try parts.map {
+                SpannedEpisode(
+                    contentId: $0.contentId,
+                    episodeNumber: try catalogLegacyInt($0.episodeNumber),
+                    title: $0.title,
+                    overview: $0.overview
+                )
+            }
+        }
     }
 }
 

@@ -31,11 +31,15 @@ struct PhoneEpisodeRail: View {
     private let stillCornerRadius: CGFloat = 8
 
     var body: some View {
+        // A lazy row measures only the cards it has built, so every card
+        // keeps room for a multi-episode video's tabs when one has them.
+        let reservesPartTabs = episodes.contains { $0.showsPartTabs }
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: cardSpacing) {
                 ForEach(episodes) { episode in
                     PhoneEpisodeCard(
                         episode: episode,
+                        reservesPartTabs: reservesPartTabs,
                         isCurrent: currentContentId == episode.contentId,
                         episodeLabels: episodeLabels,
                         cardWidth: cardWidth,
@@ -148,6 +152,8 @@ enum PhoneEpisodeRailLayout {
 private struct PhoneEpisodeCard: View {
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
+    /// Another card in the row shows episode tabs; keep the same height.
+    let reservesPartTabs: Bool
     let isCurrent: Bool
     let episodeLabels: String?
     let cardWidth: CGFloat
@@ -164,17 +170,15 @@ private struct PhoneEpisodeCard: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var actionFeedback = MediaActionFeedback()
+    /// The episode tab chosen on a multi-episode video's card; nil is its
+    /// first episode.
+    @State private var selectedPartId: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             thumbnailControls
 
-            Button(action: onSelect) {
-                caption
-            }
-            .buttonStyle(.plain)
-            // The thumbnail exposes the same action and full episode description.
-            .accessibilityHidden(true)
+            caption
         }
         .frame(width: cardWidth, alignment: .leading)
         .mediaActionFeedback(actionFeedback)
@@ -230,6 +234,81 @@ private struct PhoneEpisodeCard: View {
 
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
+            Button(action: onSelect) {
+                captionHeader
+            }
+            .buttonStyle(.plain)
+            // The thumbnail exposes the same action and the episode's name.
+            .accessibilityHidden(true)
+
+            if let parts = episode.tabbedParts, let selectedPart = episode.tabbedPart(selectedId: selectedPartId) {
+                PhoneEpisodePartTabs(
+                    parts: parts,
+                    selectedId: selectedPart.contentId,
+                    onSelect: { selectedPartId = $0 }
+                )
+                .padding(.vertical, 2)
+                partDescription(selectedPart)
+            } else {
+                Button(action: onSelect) {
+                    overviewText(episode.overview)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+                if reservesPartTabs, !dynamicTypeSize.isAccessibilitySize {
+                    partTabsPlaceholder
+                }
+            }
+        }
+        .frame(width: cardWidth, alignment: .leading)
+    }
+
+    /// The tabs and title line a tabbed card adds, invisible, plus the Now
+    /// Viewing tag the selected tabbed card may carry, so no card in the row
+    /// is taller than the ones the row was measured from.
+    private var partTabsPlaceholder: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !isCurrent {
+                nowViewingTag
+            }
+            PhoneEpisodePartTabs(
+                parts: [EpisodePart(contentId: "", episodeNumber: 0, title: nil, overview: nil)],
+                selectedId: "",
+                onSelect: { _ in }
+            )
+            .padding(.vertical, 2)
+            Text(verbatim: " ")
+                .font(.caption.weight(.semibold))
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+
+    /// The chosen episode's title on its own line, then its description, in
+    /// the card's usual description clamp.
+    private func partDescription(_ part: EpisodePart) -> some View {
+        Button(action: onSelect) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let title = part.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                    Text(title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(titleColor)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                        .multilineTextAlignment(.leading)
+                }
+                overviewText(part.overview)
+            }
+            // Keep the full clamp: the row is sized by the cards built first.
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(width: cardWidth, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var captionHeader: some View {
+        VStack(alignment: .leading, spacing: 4) {
             if isCurrent {
                 nowViewingTag
             }
@@ -240,34 +319,23 @@ private struct PhoneEpisodeCard: View {
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 .multilineTextAlignment(.leading)
 
-            if let metadataLine = EpisodeCardCaption.railMetadata(for: episode) {
+            let rangeCount = episode.rangeCountText(locale: locale)
+            let metadataLine = EpisodeCardCaption.railMetadata(for: episode)
+            if rangeCount != nil || metadataLine != nil || showsMachineTranslationMarker {
                 HStack(spacing: 6) {
-                    Text(metadataLine)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                        .multilineTextAlignment(.leading)
+                    if let rangeCount {
+                        EpisodeRangeTag(text: rangeCount)
+                    }
+                    if let metadataLine {
+                        Text(metadataLine)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .multilineTextAlignment(.leading)
+                    }
                     if showsMachineTranslationMarker {
                         MachineTranslatedLabel(compact: true)
                     }
-                }
-            } else if showsMachineTranslationMarker {
-                MachineTranslatedLabel(compact: true)
-            }
-
-            // A hidden description is left out; the title and metadata
-            // stay so the card still identifies the episode.
-            if !spoilers.hidesOverview(for: watchState),
-               let overview = episode.overview, !overview.isEmpty {
-                let description = Text(overview)
-                    .font(.caption)
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .lineSpacing(2)
-                    .multilineTextAlignment(.leading)
-                if dynamicTypeSize.isAccessibilitySize {
-                    description
-                } else {
-                    description.lineLimit(3, reservesSpace: true)
                 }
             }
         }
@@ -275,9 +343,31 @@ private struct PhoneEpisodeCard: View {
         .contentShape(Rectangle())
     }
 
+    /// A hidden description is left out; the title and metadata stay so the
+    /// card still identifies the episode.
+    @ViewBuilder
+    private func overviewText(_ overview: String?) -> some View {
+        if !spoilers.hidesOverview(for: watchState), let overview, !overview.isEmpty {
+            let description = Text(overview)
+                .font(.caption)
+                .foregroundStyle(Color.siloSecondaryText)
+                .lineSpacing(2)
+                .multilineTextAlignment(.leading)
+                .frame(width: cardWidth, alignment: .leading)
+            if dynamicTypeSize.isAccessibilitySize {
+                description
+            } else {
+                description.lineLimit(3, reservesSpace: true)
+            }
+        }
+    }
+
     /// The description shown under the title was machine-translated by AI.
+    /// The marker describes the row's own (first episode's) description, so
+    /// a later episode's tab drops it.
     private var showsMachineTranslationMarker: Bool {
         !spoilers.hidesOverview(for: watchState)
+            && (episode.tabbedPart(selectedId: selectedPartId)?.contentId ?? episode.contentId) == episode.contentId
             && episode.overview?.isEmpty == false
             && MachineTranslation.isOverviewMarked(episode.machineTranslatedFields)
     }
@@ -304,6 +394,13 @@ private struct PhoneEpisodeCard: View {
             labels: episodeLabels, airDate: episode.airDate, locale: locale
         ) {
             return Text(.detailPlayEpisodeCode(name))
+        }
+        if episode.isMultiEpisode {
+            // "Play Season 1, Episodes 4 to 5", as the card reads its code.
+            return Text(.detailPlayEpisodeCode(EpisodeLabel.code(
+                season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                style: .spoken, locale: locale
+            )))
         }
         return Text(.detailPlaySeasonEpisode(LocaleFormat.integer(episode.seasonNumber), LocaleFormat.integer(episode.episodeNumber)))
     }
@@ -380,6 +477,50 @@ private struct PhoneEpisodeCard: View {
 
     private var progressFraction: Double? {
         PhoneEpisodeFormatting.progressFraction(for: episode)
+    }
+}
+
+/// One tab per episode a multi-episode video plays ("E4", "E5"), styled
+/// like the season chips. Choosing one swaps the title and description
+/// under it in place.
+struct PhoneEpisodePartTabs: View {
+    let parts: [EpisodePart]
+    let selectedId: String
+    let onSelect: (String) -> Void
+
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(parts) { part in
+                let isSelected = part.contentId == selectedId
+                Button {
+                    onSelect(part.contentId)
+                } label: {
+                    Text(part.tabCode)
+                        .font(.caption.weight(isSelected ? .semibold : .medium))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 26)
+                        .foregroundStyle(isSelected ? Color.black : Color.white)
+                        .background {
+                            if isSelected {
+                                Capsule().fill(Color.white)
+                            } else {
+                                Capsule()
+                                    .fill(Color.white.opacity(0.06))
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                            }
+                        }
+                        // A comfortable touch target around the compact tab.
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(part.tabSpoken(locale: locale))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, -6)
     }
 }
 #endif

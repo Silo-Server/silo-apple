@@ -36,9 +36,10 @@ enum DetailPlayLabel {
         shown: FileVersion? = nil,
         in versions: [FileVersion] = []
     ) -> String {
+        // "Play S1·E4–E5" for a video that holds several episodes.
         let code = EpisodeLabel.text(
-            season: episode.seasonNumber, episode: episode.episodeNumber, style: .dotted,
-            labels: episodeLabels, airDate: episode.airDate
+            season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+            style: .dotted, labels: episodeLabels, airDate: episode.airDate
         )
         return AppLanguage.string(resumePosition(episode.userData, shown: shown, in: versions) == nil
             ? .detailPlayEpisodeCode(code)

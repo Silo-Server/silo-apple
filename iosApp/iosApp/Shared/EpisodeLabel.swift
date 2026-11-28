@@ -76,28 +76,45 @@ enum EpisodeLabel {
     }
 
     /// The episode's label: its air date when the series is labeled by date
-    /// and the episode is dated, else its code in `style`.
+    /// and the episode is dated, else its code in `style` (a range when
+    /// `end` is given; see `code`).
     static func text(
         season: Int,
         episode: Int,
+        end: Int? = nil,
         style: Style = .paddedTag,
         labels: String?,
         airDate: String?,
         locale: Locale = AppLanguage.formattingLocale
     ) -> String {
         Self.airDate(labels: labels, airDate: airDate, locale: locale)
-            ?? code(season: season, episode: episode, style: style, locale: locale)
+            ?? code(season: season, episode: episode, end: end, style: style, locale: locale)
     }
 
     /// The season and episode code in `style`, whatever the series' labels.
-    static func code(season: Int, episode: Int, style: Style = .paddedTag, locale: Locale = AppLanguage.formattingLocale) -> String {
+    ///
+    /// `end` is the last episode a multi-episode video plays (E04-E05 gives
+    /// 5; see `EpisodeRange`). The styles that name a range read
+    /// "S01E04–E05" (`paddedTag`), "S1·E4–E5" (`dotted`, and `caption`, which
+    /// has no spaced range form) and "Season 1,
+    /// Episodes 4 to 5" (`spoken`); the others, and an `end` no later than
+    /// `episode`, name the first episode alone.
+    static func code(
+        season: Int,
+        episode: Int,
+        end: Int? = nil,
+        style: Style = .paddedTag,
+        locale: Locale = AppLanguage.formattingLocale
+    ) -> String {
+        if let end, end > episode,
+           let range = rangeCode(season: season, episode: episode, end: end, style: style, locale: locale) {
+            return range
+        }
         let s = LocaleFormat.codeNumber(season)
         let e = LocaleFormat.codeNumber(episode)
         let resource: LocalizedStringResource
         switch style {
-        case .paddedTag:
-            // Two digits at least, in ASCII digits like every code (D78).
-            resource = .catalogEpisodeTag(String(format: "%02d", season), String(format: "%02d", episode))
+        case .paddedTag: resource = .catalogEpisodeTag(padded(season), padded(episode))
         case .tag: resource = .catalogEpisodeTag(s, e)
         case .caption: resource = .catalogEpisodeCaption(s, e)
         case .dotted: resource = .detailEpisodeCode(s, e)
@@ -110,6 +127,35 @@ enum EpisodeLabel {
                 .joined(separator: ", ")
         }
         return AppLanguage.string(resource, locale: locale)
+    }
+
+    /// The range code in `style`, or nil when `style` has no range form.
+    private static func rangeCode(season: Int, episode: Int, end: Int, style: Style, locale: Locale) -> String? {
+        let resource: LocalizedStringResource
+        switch style {
+        case .paddedTag:
+            resource = .catalogEpisodeRangeTag(padded(season), padded(episode), padded(end))
+        case .dotted, .caption:
+            // The catalog has no spaced "S1 · E4–E5" form; the caption style
+            // borrows the dotted range code.
+            resource = .detailEpisodeRangeCode(
+                LocaleFormat.codeNumber(season), LocaleFormat.codeNumber(episode), LocaleFormat.codeNumber(end)
+            )
+        case .spoken:
+            resource = .detailEpisodeRangeSpoken(
+                LocaleFormat.integer(season, locale: locale),
+                LocaleFormat.integer(episode, locale: locale),
+                LocaleFormat.integer(end, locale: locale)
+            )
+        case .tag, .colon, .watchParty, .watchPartyLine, .spaced:
+            return nil
+        }
+        return AppLanguage.string(resource, locale: locale)
+    }
+
+    /// Two digits at least, in ASCII digits like every code (D78).
+    private static func padded(_ number: Int) -> String {
+        String(format: "%02d", number)
     }
 
     /// "Season 1", or "Specials" for season 0.

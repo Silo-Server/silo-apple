@@ -114,8 +114,11 @@ extension EpisodeCardCaption {
         ) {
             return name
         }
-        let title = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let code = EpisodeLabel.code(season: episode.seasonNumber, episode: episode.episodeNumber, locale: locale)
+        // A multi-episode video reads "S01E04–E05 · Aliens of London / World War Three".
+        let title = episode.combinedTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = EpisodeLabel.code(
+            season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd, locale: locale
+        )
         guard let title, !title.isEmpty else { return code }
         return titled(code: code, title: title, locale: locale)
     }

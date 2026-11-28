@@ -12,6 +12,9 @@ import SwiftUI
 struct TVHeroSynopsis: View {
     let overview: String
     var status: DescriptionTranslationStatus? = nil
+    /// Lines of text, counting the status line. The Series hero gives one
+    /// up to a multi-episode video's episode tabs.
+    var maxLines = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -19,7 +22,7 @@ struct TVHeroSynopsis: View {
                 .font(.system(size: 26, weight: .regular))
                 .foregroundColor(.white.opacity(0.92))
                 .lineSpacing(4)
-                .lineLimit(status == nil ? 3 : 2)
+                .lineLimit(max(1, status == nil ? maxLines : maxLines - 1))
                 .fixedSize(horizontal: false, vertical: true)
                 .opacity(status == .translating ? 0.5 : 1)
             if let status {

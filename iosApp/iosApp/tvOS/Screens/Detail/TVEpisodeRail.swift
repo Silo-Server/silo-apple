@@ -607,14 +607,10 @@ struct TVEpisodeCard: View {
 
     private var accessibilityDescription: String {
         episodeRailAccessibilityLabel(
-            seasonNumber: episode.seasonNumber,
-            episodeNumber: episode.episodeNumber,
-            title: episode.title,
-            metadata: EpisodeCardCaption.railMetadata(for: episode),
+            for: episode,
             isCurrent: isCurrent,
             isPlayed: isPlayed,
             episodeLabels: episodeLabels,
-            airDate: episode.airDate,
             locale: locale
         )
     }
@@ -729,10 +725,25 @@ private struct EpisodeCardLabel: View {
                         : TVEpisodeCardCaptionMetrics.titleHeight
                 )
                 .tvCardTitleFocus(isFocused: isHighlighted)
-                if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
+                let metadataFont = Font.system(size: usesAnchoredStyle ? 17 : 18, weight: .medium)
+                if let rangeCount = episode.rangeCountText(locale: locale) {
+                    // A multi-episode video: "2 episodes" leads the line.
+                    HStack(spacing: 10) {
+                        EpisodeRangeTag(text: rangeCount, font: metadataFont, color: nil)
+                        if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
+                            Text(metadata)
+                                .font(metadataFont)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .frame(width: cardWidth, height: TVEpisodeCardCaptionMetrics.metadataHeight, alignment: .topLeading)
+                    .clipped()
+                    .tvCardSubtitleFocus(isFocused: isHighlighted)
+                } else if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
                     captionLine(
                         metadata,
-                        font: .system(size: usesAnchoredStyle ? 17 : 18, weight: .medium),
+                        font: metadataFont,
                         height: TVEpisodeCardCaptionMetrics.metadataHeight
                     )
                     .tvCardSubtitleFocus(isFocused: isHighlighted)

@@ -391,10 +391,11 @@ struct SeriesDownloadSheet: View {
         case .episode:
             guard let episode else { return text(.downloadsSeriesSheetThisEpisode) }
             let code = EpisodeLabel.text(
-                season: episode.seasonNumber, episode: episode.episodeNumber, style: .caption,
-                labels: episodeLabels, airDate: episode.airDate, locale: locale
+                season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                style: .caption, labels: episodeLabels, airDate: episode.airDate, locale: locale
             )
-            if let title = episode.title { return EpisodeCardCaption.titled(code: code, title: title, locale: locale) }
+            // A multi-episode video names every episode it plays.
+            if let title = episode.combinedTitle { return EpisodeCardCaption.titled(code: code, title: title, locale: locale) }
             // An untitled game named by its air date shows the date alone,
             // not its synthetic "Episode 296".
             if EpisodeLabel.isNamedByDate(labels: episodeLabels, airDate: episode.airDate) { return code }
