@@ -470,9 +470,10 @@ struct TVItemDetailView: View {
                 canRate: viewModel.canRate,
                 onSetRating: { score in Task { await viewModel.setRating(score) } }
             )
-            // Rows, not IDs: a refresh can add spanned episodes to a row
-            // without changing any ID.
-            .onChange(of: viewModel.seriesEpisodeWindow.episodes, initial: true) { _, _ in
+            // Each row's ID and its spanned episodes' IDs: a refresh can add
+            // spanned episodes to a row without changing the row's ID, while
+            // a watch-state refresh changes neither.
+            .onChange(of: seriesEpisodeFoldKey, initial: true) { _, _ in
                 selectFoldedEpisodeAnchor()
             }
             .onChange(of: activeSeriesEpisodeContentId) { _, _ in
@@ -961,6 +962,13 @@ struct TVItemDetailView: View {
 
     /// A route to an episode a multi-episode video plays (E16 of E15–E16)
     /// lands on that video's card: the season list has none of its own.
+    /// Which episodes each loaded row folds in, anchor first.
+    private var seriesEpisodeFoldKey: [[String]] {
+        viewModel.seriesEpisodeWindow.episodes.map { row in
+            [row.contentId] + (row.spannedEpisodes ?? []).map(\.contentId)
+        }
+    }
+
     private func selectFoldedEpisodeAnchor() {
         let episodes = viewModel.seriesEpisodeWindow.episodes
         guard let id = activeSeriesEpisodeContentId,

@@ -1667,7 +1667,6 @@ struct TVHeroEpisodePartTabs: View {
     let onSelect: (String) -> Void
 
     @Environment(\.locale) private var locale
-    @Namespace private var partFocusNamespace
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1684,10 +1683,9 @@ struct TVHeroEpisodePartTabs: View {
                 .accessibilityLabel(part.tabSpoken(locale: locale))
             }
         }
-        // Focus returns to the selected tab, not the nearest one: focus
-        // selects, so landing elsewhere would switch the episode shown.
-        .focusScope(partFocusNamespace)
         .focusSection()
+        // Focus entering the row lands on the selected tab, not the nearest
+        // one: focus selects, so landing elsewhere would switch the episode.
         .defaultFocus(focusedId, selectedId, priority: .userInitiated)
         .onChange(of: focusedId.wrappedValue) { _, id in
             guard let id, parts.contains(where: { $0.contentId == id }) else { return }

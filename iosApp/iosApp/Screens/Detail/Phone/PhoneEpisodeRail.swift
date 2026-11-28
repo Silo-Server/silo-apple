@@ -390,7 +390,7 @@ private struct PhoneEpisodeCard: View {
     /// date-labeled series (its date when untitled).
     private var playButtonAccessibilityLabel: Text {
         if let name = EpisodeLabel.datedSeriesName(
-            title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber, style: .spoken,
+            title: episode.combinedTitle, season: episode.seasonNumber, episode: episode.episodeNumber, style: .spoken,
             labels: episodeLabels, airDate: episode.airDate, locale: locale
         ) {
             return Text(.detailPlayEpisodeCode(name))
@@ -494,7 +494,9 @@ struct PhoneEpisodePartTabs: View {
         // Scrolls so a long range stays reachable inside the fixed-width
         // episode card instead of spilling into the next one.
         ScrollView(.horizontal, showsIndicators: false) {
-            tabs
+            // Its own drag rail on the Mac: a drag here otherwise stops at
+            // this scroll view and moves neither it nor the episode rail.
+            tabs.mouseDragScrolling()
         }
         .scrollBounceBehavior(.basedOnSize)
         .padding(.vertical, -6)
