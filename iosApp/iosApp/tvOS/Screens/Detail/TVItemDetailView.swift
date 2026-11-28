@@ -470,7 +470,12 @@ struct TVItemDetailView: View {
                 canRate: viewModel.canRate,
                 onSetRating: { score in Task { await viewModel.setRating(score) } }
             )
-            .onChange(of: viewModel.seriesEpisodeWindow.episodes.map(\.contentId), initial: true) { _, _ in
+            // Rows, not IDs: a refresh can add spanned episodes to a row
+            // without changing any ID.
+            .onChange(of: viewModel.seriesEpisodeWindow.episodes, initial: true) { _, _ in
+                selectFoldedEpisodeAnchor()
+            }
+            .onChange(of: activeSeriesEpisodeContentId) { _, _ in
                 selectFoldedEpisodeAnchor()
             }
             .task(id: activeSeriesEpisodeContentId) {

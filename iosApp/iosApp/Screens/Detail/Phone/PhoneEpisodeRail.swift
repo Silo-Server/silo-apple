@@ -491,6 +491,16 @@ struct PhoneEpisodePartTabs: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
+        // Scrolls so a long range stays reachable inside the fixed-width
+        // episode card instead of spilling into the next one.
+        ScrollView(.horizontal, showsIndicators: false) {
+            tabs
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .padding(.vertical, -6)
+    }
+
+    private var tabs: some View {
         HStack(spacing: 6) {
             ForEach(parts) { part in
                 let isSelected = part.contentId == selectedId
@@ -520,7 +530,6 @@ struct PhoneEpisodePartTabs: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(.vertical, -6)
     }
 }
 #endif
