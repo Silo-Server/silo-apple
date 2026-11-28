@@ -1090,14 +1090,14 @@ private struct WatchPartyEpisodePicker: View {
     /// or the air date when untitled, since its numbers are synthetic.
     private func phoneRowTitle(_ episode: EpisodeListItem) -> String {
         if let name = EpisodeLabel.datedSeriesName(
-            title: episode.combinedTitle, season: episode.seasonNumber, episode: episode.episodeNumber,
+            title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber,
             labels: series.episodeLabels, airDate: episode.airDate
         ) {
             return name
         }
         return AppLanguage.string(.watchPartyEpisodesNumbered(
             LocaleFormat.integer(episode.episodeNumber),
-            episode.combinedTitle ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
+            episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
         ))
     }
 

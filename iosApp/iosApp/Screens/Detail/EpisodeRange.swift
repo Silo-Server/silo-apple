@@ -15,38 +15,6 @@ struct EpisodePart: Hashable, Identifiable {
 /// its first episode, and leaves the later episodes out of the season list;
 /// `spannedEpisodes` names them. Matches the web and Android clients.
 enum EpisodeRange {
-    /// A trailing part number: "Name (2)", "Name, Part 2", "Name: Part 2",
-    /// "Name - Part 2". Metadata providers title the halves of a two-parter
-    /// this way.
-    private static let partSuffix = try! NSRegularExpression( // swiftlint:disable:this force_try
-        pattern: #"^(.*?)(?:\s*\(\d+\)|[\s,:–-]+Part\s+\d+)\s*$"#,
-        options: [.caseInsensitive]
-    )
-
-    /// The title a multi-episode row shows. Parts named "Name (1)",
-    /// "Name (2)" (or "Name, Part 1") show their shared name once; numbered
-    /// parts with other names drop their numbers and are joined with " / ",
-    /// as are parts without numbers. Untitled parts are left out.
-    static func combinedTitle(_ titles: [String?]) -> String {
-        let titles = titles
-            .map { $0?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-            .filter { !$0.isEmpty }
-        guard titles.count > 1 else { return titles.first ?? "" }
-        let bases = titles.map(base(of:))
-        if bases.contains(where: { $0.isEmpty }) {
-            return titles.joined(separator: " / ")
-        }
-        return bases.allSatisfy { $0 == bases[0] } ? bases[0] : bases.joined(separator: " / ")
-    }
-
-    /// The title without its part marker, or "" when it has none.
-    private static func base(of title: String) -> String {
-        let range = NSRange(title.startIndex..., in: title)
-        guard let match = partSuffix.firstMatch(in: title, range: range),
-              let group = Range(match.range(at: 1), in: title) else { return "" }
-        return title[group].trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Whether the parts' descriptions differ (trimmed), so the page offers a
     /// tab per episode. When they all share one description, or none has
     /// one, the page shows the first episode's description alone.
@@ -72,13 +40,6 @@ extension EpisodeListItem {
                     contentId: $0.contentId, episodeNumber: $0.episodeNumber, title: $0.title, overview: $0.overview
                 )
             }
-    }
-
-    /// The combined title of every episode the row plays; the row's own
-    /// title for a single episode.
-    var combinedTitle: String? {
-        let combined = EpisodeRange.combinedTitle(parts.map(\.title))
-        return combined.isEmpty ? title : combined
     }
 
     /// Whether the row's page offers a tab per episode.

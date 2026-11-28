@@ -536,11 +536,10 @@ struct TVSeriesDetailView: View {
 
     private var heroOverview: String? {
         guard displayedEpisode != nil else { return detail.overview }
-        // A multi-episode video names the chosen tab's episode, or every
-        // episode it plays when it has no tabs.
-        // A single episode keeps the playback detail's title first.
+        // A multi-episode video with tabs names the chosen tab's episode;
+        // without tabs it shows its first episode's title, as a single
+        // episode does, playback detail's title first.
         let partTitle = heroSelectedPart.map { $0.title ?? "" }
-            ?? (displayedEpisode?.isMultiEpisode == true ? displayedEpisode?.combinedTitle : nil)
         let episodeTitle = partTitle.flatMap { $0.isEmpty ? nil : $0 }
             ?? matchingPlaybackDetail?.title
             ?? displayedEpisode?.title
@@ -1667,29 +1666,47 @@ struct TVHeroEpisodePartTabs: View {
     let onSelect: (String) -> Void
 
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 12) {
-            ForEach(parts) { part in
-                TVSeriesModeTab(
-                    title: AppLanguage.string(part.tabCode, locale: locale),
-                    isSelected: part.contentId == selectedId,
-                    rendersFocusedAppearance: focusedId.wrappedValue == part.contentId,
-                    fontSize: 20,
-                    height: 38,
-                    action: { onSelect(part.contentId) }
-                )
-                .focused(focusedId, equals: part.contentId)
-                .accessibilityLabel(part.tabSpoken(locale: locale))
+        // A video can hold up to 11 episodes, more tabs than the hero's
+        // column fits, so the row scrolls like the season tabs do.
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(parts) { part in
+                        TVSeriesModeTab(
+                            title: AppLanguage.string(part.tabCode, locale: locale),
+                            isSelected: part.contentId == selectedId,
+                            rendersFocusedAppearance: focusedId.wrappedValue == part.contentId,
+                            fontSize: 20,
+                            height: 38,
+                            action: { onSelect(part.contentId) }
+                        )
+                        .id(part.contentId)
+                        .focused(focusedId, equals: part.contentId)
+                        .accessibilityLabel(part.tabSpoken(locale: locale))
+                    }
+                }
             }
-        }
-        .focusSection()
-        // Focus entering the row lands on the selected tab, not the nearest
-        // one: focus selects, so landing elsewhere would switch the episode.
-        .defaultFocus(focusedId, selectedId, priority: .userInitiated)
-        .onChange(of: focusedId.wrappedValue) { _, id in
-            guard let id, parts.contains(where: { $0.contentId == id }) else { return }
-            onSelect(id)
+            // The focused tab's lift draws past the row, as on the season tabs.
+            .scrollClipDisabled()
+            .focusSection()
+            // Focus entering the row lands on the selected tab, not the nearest
+            // one: focus selects, so landing elsewhere would switch the episode.
+            .defaultFocus(focusedId, selectedId, priority: .userInitiated)
+            .onAppear {
+                proxy.scrollTo(selectedId, anchor: .center)
+            }
+            .onChange(of: selectedId) { _, id in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: SiloTheme.fastDuration)) {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
+            .onChange(of: focusedId.wrappedValue) { _, id in
+                guard let id, parts.contains(where: { $0.contentId == id }) else { return }
+                onSelect(id)
+            }
         }
     }
 }

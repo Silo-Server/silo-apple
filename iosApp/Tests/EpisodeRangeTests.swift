@@ -2,38 +2,9 @@ import XCTest
 @testable import Silo
 
 final class EpisodeRangeTests: XCTestCase {
-    // MARK: - Combined title
-
-    func testNumberedPartsOfOneNameShowTheNameOnce() {
-        XCTAssertEqual(
-            EpisodeRange.combinedTitle(["Of Course He's Dead (1)", "Of Course He's Dead (2)"]),
-            "Of Course He's Dead"
-        )
-        XCTAssertEqual(EpisodeRange.combinedTitle(["The Finale, Part 1", "The Finale, Part 2"]), "The Finale")
-        XCTAssertEqual(EpisodeRange.combinedTitle(["The Finale: part 1", "The Finale - Part 2"]), "The Finale")
-    }
-
-    func testNumberedPartsWithOtherNamesDropTheirNumbers() {
-        XCTAssertEqual(
-            EpisodeRange.combinedTitle(["Aliens of London (1)", "World War Three (2)"]),
-            "Aliens of London / World War Three"
-        )
-    }
-
-    func testAPartWithoutANumberKeepsEveryTitleWhole() {
-        XCTAssertEqual(EpisodeRange.combinedTitle(["Pilot (1)", "Tabula Rasa"]), "Pilot (1) / Tabula Rasa")
-        XCTAssertEqual(EpisodeRange.combinedTitle(["(1)", "(2)"]), "(1) / (2)")
-    }
-
-    func testUntitledPartsAreLeftOut() {
-        XCTAssertEqual(EpisodeRange.combinedTitle(["Pilot", ""]), "Pilot")
-        XCTAssertEqual(EpisodeRange.combinedTitle([" Pilot ", nil, "  "]), "Pilot")
-        XCTAssertEqual(EpisodeRange.combinedTitle([nil, ""]), "")
-    }
-
     // MARK: - Rows
 
-    func testAMultiEpisodeRowReadsItsRangeAndCombinedTitle() throws {
+    func testAMultiEpisodeRowReadsItsRange() throws {
         let row = try episode(#"""
         "episode_number_end": 5,
         "spanned_episodes": [
@@ -42,7 +13,6 @@ final class EpisodeRangeTests: XCTestCase {
         """#)
         XCTAssertTrue(row.isMultiEpisode)
         XCTAssertEqual(row.rangeCount, 2)
-        XCTAssertEqual(row.combinedTitle, "Aliens of London / World War Three")
         let en = Locale(identifier: "en")
         XCTAssertEqual(EpisodeLabel.code(season: 1, episode: 4, end: row.episodeNumberEnd, style: .dotted, locale: en), "S1·E4–E5")
         XCTAssertEqual(EpisodeLabel.code(season: 1, episode: 4, end: row.episodeNumberEnd, locale: en), "S01E04–E05")
@@ -61,10 +31,9 @@ final class EpisodeRangeTests: XCTestCase {
         XCTAssertNil([row].row(for: "e6"))
     }
 
-    func testASingleEpisodeKeepsItsOwnTitleAndNoRange() throws {
+    func testASingleEpisodeHasNoRange() throws {
         let row = try episode("")
         XCTAssertFalse(row.isMultiEpisode)
-        XCTAssertEqual(row.combinedTitle, "Aliens of London (1)")
         XCTAssertEqual(
             EpisodeLabel.code(season: 1, episode: 4, end: row.episodeNumberEnd, style: .dotted, locale: Locale(identifier: "en")),
             "S1·E4"
@@ -75,7 +44,8 @@ final class EpisodeRangeTests: XCTestCase {
     }
 
     /// A card reads "S01E04–E05" beside its neighbours' "S01E03"; the play
-    /// button keeps "S1·E4–E5".
+    /// button keeps "S1·E4–E5". A multi-episode card shows its first
+    /// episode's title only, as stored.
     func testAMultiEpisodeCardUsesThePaddedRangeTag() throws {
         let row = try episode(#"""
         "episode_number_end": 5,
@@ -83,16 +53,20 @@ final class EpisodeRangeTests: XCTestCase {
         """#)
         XCTAssertEqual(
             EpisodeCardCaption.railTitle(for: row, locale: Locale(identifier: "en")),
-            "S01E04–E05 · Aliens of London / World War Three"
+            "S01E04–E05 · Aliens of London (1)"
         )
         XCTAssertEqual(
             EpisodeCardCaption.railTitle(for: try episode(""), locale: Locale(identifier: "en")),
             "S01E04 · Aliens of London (1)"
         )
-        // A date-labeled series leads with the title alone, still the whole range's.
+        // A date-labeled series leads with the first episode's title alone.
         XCTAssertEqual(
             EpisodeCardCaption.railTitle(for: row, episodeLabels: "air_date", locale: Locale(identifier: "en")),
-            "Aliens of London / World War Three"
+            "Aliens of London (1)"
+        )
+        XCTAssertEqual(
+            episodeRailAccessibilityLabel(for: row, isCurrent: false, isPlayed: false, locale: Locale(identifier: "en")),
+            "Season 1, Episodes 4 to 5, Aliens of London (1), 2 episodes, 45m"
         )
         XCTAssertEqual(
             EpisodeCardCaption.railTitle(for: try episode(""), episodeLabels: "air_date", locale: Locale(identifier: "en")),

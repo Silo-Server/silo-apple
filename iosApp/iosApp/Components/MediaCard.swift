@@ -36,8 +36,8 @@ func mediaCardAccessibilityLabel(
 }
 
 /// What a screen reader reads for an episode card in a season rail: a
-/// multi-episode video reads its range, combined title and episode count
-/// ("Season 1, Episodes 4 to 5, Aliens of London / World War Three, 2 episodes, …").
+/// multi-episode video reads its range, its first episode's title and its
+/// episode count ("Season 1, Episodes 4 to 5, Aliens of London (1), 2 episodes, …").
 func episodeRailAccessibilityLabel(
     for episode: EpisodeListItem,
     isCurrent: Bool,
@@ -49,7 +49,7 @@ func episodeRailAccessibilityLabel(
         seasonNumber: episode.seasonNumber,
         episodeNumber: episode.episodeNumber,
         episodeNumberEnd: episode.episodeNumberEnd,
-        title: episode.combinedTitle,
+        title: episode.title,
         metadata: [episode.rangeCountText(locale: locale), EpisodeCardCaption.railMetadata(for: episode)]
             .compactMap { $0 }.joined(separator: ", "),
         isCurrent: isCurrent,
