@@ -840,6 +840,10 @@ private struct WatchPartyEpisodePicker: View {
     #if os(tvOS)
     @State private var focusedEpisodeId: String?
     @FocusState private var focusedSeasonNumber: Int?
+    /// The page opens on the resume episode, as the series page opens on
+    /// Play. One-shot: cleared once the viewer reaches the season row or
+    /// chooses an episode, never by the rail's own focus claim.
+    @State private var opensOnResumeEpisode = true
     #endif
 
     private var spoilers: EpisodeSpoilerSettings { EpisodeSpoilerPreferences.shared.settings }
@@ -920,6 +924,7 @@ private struct WatchPartyEpisodePicker: View {
                                     isSelected: seasonNumber == season.seasonNumber,
                                     rendersFocusedAppearance: focusedSeasonNumber == season.seasonNumber
                                 ) {
+                                    opensOnResumeEpisode = false
                                     seasonNumber = season.seasonNumber
                                 }
                                 .focused($focusedSeasonNumber, equals: season.seasonNumber)
@@ -931,12 +936,19 @@ private struct WatchPartyEpisodePicker: View {
                     .padding(.horizontal, -8)
                     .focusSection()
                     .defaultFocus($focusedSeasonNumber, seasonNumber, priority: .userInitiated)
+                    // Reaching the season row ends the opening claim for good,
+                    // so moving between pills cannot re-arm it.
+                    .onChange(of: focusedSeasonNumber) { _, number in
+                        if number != nil { opensOnResumeEpisode = false }
+                    }
                     .padding(.bottom, 24)
                 }
                 Group {
-                    if isLoading && episodes.isEmpty && seasons.isEmpty {
+                    if isLoading && episodes.isEmpty && (seasons.isEmpty || opensOnResumeEpisode) {
                         // Nothing else on the page can hold focus until the
                         // seasons arrive; without an owner Menu cannot leave.
+                        // It holds focus through the first episodes too, so
+                        // the rail can take it from here.
                         ProgressView().tint(Color.siloSecondaryText).frame(maxWidth: .infinity)
                             .tvPageFocusOwner(focusRequest: 0, isTopMenuFocused: false,
                                               accessibilityLabel: AppLanguage.string(.watchPartyEpisodesLoading), onMoveUp: nil)
@@ -954,13 +966,19 @@ private struct WatchPartyEpisodePicker: View {
                             episodes: episodes,
                             onSelect: { id in
                                 guard let episode = episodes.first(where: { $0.contentId == id }) else { return }
+                                opensOnResumeEpisode = false
                                 chosen = WatchPartyMediaChoice(series: series, episode: episode)
                             },
+                            // Leaves the claim flag alone: the claim's own write
+                            // lands here, and clearing it would cancel the retries.
                             onFocusedEpisodeChange: { id in if let id { focusedEpisodeId = id } },
                             currentContentId: resumeEpisode?.contentId,
                             episodeLabels: series.episodeLabels,
                             baseCardWidth: 400,
-                            cardSpacing: 36
+                            cardSpacing: 36,
+                            // The season term cancels pending retries in the same
+                            // update that focus reaches a pill.
+                            claimsFocusOnAppear: opensOnResumeEpisode && focusedSeasonNumber == nil
                         )
                         .padding(.horizontal, -WatchPartyMetrics.pageInset)
                     }
