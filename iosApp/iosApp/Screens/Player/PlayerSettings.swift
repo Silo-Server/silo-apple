@@ -31,9 +31,9 @@ enum VideoGravity: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .fit:     return "Fit"
-        case .fill:    return "Fill"
-        case .stretch: return "Stretch"
+        case .fit:     return AppLanguage.string(.playerAspectFit)
+        case .fill:    return AppLanguage.string(.playerAspectFill)
+        case .stretch: return AppLanguage.string(.playerAspectStretch)
         }
     }
 }
@@ -73,10 +73,10 @@ enum BufferAheadMode: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .automatic: return "Automatic"
-        case .standard:  return "Standard (40 seconds)"
-        case .extended:  return "Extended (5 minutes)"
-        case .unlimited: return "Unlimited"
+        case .automatic: return AppLanguage.string(.playerSettingsAutomatic)
+        case .standard:  return AppLanguage.string(.playerSettingsBufferAheadStandard(40))
+        case .extended:  return AppLanguage.string(.playerSettingsBufferAheadExtended(5))
+        case .unlimited: return AppLanguage.string(.playerSettingsBufferAheadUnlimited)
         }
     }
 }
@@ -100,8 +100,8 @@ enum DeinterlacePreference: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .automatic: return "Automatic"
-        case .software:  return "Software"
+        case .automatic: return AppLanguage.string(.playerSettingsAutomatic)
+        case .software:  return AppLanguage.string(.playerSettingsDeinterlaceSoftware)
         }
     }
 }
@@ -121,8 +121,8 @@ enum DeinterlaceFieldRatePreference: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .fullMotion: return "Full Motion"
-        case .film:       return "Film"
+        case .fullMotion: return AppLanguage.string(.playerSettingsDeinterlaceFullMotion)
+        case .film:       return AppLanguage.string(.playerSettingsDeinterlaceFilm)
         }
     }
 }
@@ -298,6 +298,20 @@ final class PlayerSettings {
         )
     }
 
+    /// The pair playback asks for on the current connection, as an id: what
+    /// a detail page's Auto ranks files with, so Play starts the file the
+    /// page shows on mobile data too. Observable through
+    /// ``PlaybackConnection``, so the page follows a change of connection.
+    var connectionPreferredQuality: String {
+        preferredQuality(for: PlaybackConnection.shared.tier)
+    }
+
+    /// The pair playback asks for on a connection tier, as an id.
+    func preferredQuality(for tier: PlaybackNetworkTier) -> String {
+        let axes = playbackQualityAxes(for: tier)
+        return AppleQualityAxes.join(resolution: axes.resolution, bitrateKbps: axes.bitrateKbps)
+    }
+
     /// The shared preset the stored pair corresponds to, or nil when the pair
     /// is a combination no preset covers — set through the API, or written by a
     /// client whose ladder has a rung this table does not. The settings picker
@@ -330,16 +344,20 @@ final class PlayerSettings {
         #endif
     }
 
-    /// The contract default for the cellular pair: the 720p preset.
+    /// The contract default for the cellular pair: Auto, up to 10 Mbps.
     /// `SettingsConformanceTests` pins it to the vendored manifest.
-    static let defaultCellularQuality = AppleQualityAxes(resolution: "720p", bitrateKbps: 2_000)
+    static let defaultCellularQuality = AppleQualityAxes(resolution: "auto", bitrateKbps: 10_000)
+
+    /// Bitrate ceiling applied on top of the cellular pair when Low Data Mode is on.
+    static let lowDataMaxBitrateKbps = 2_000
 
     /// The resolution half of the cellular pair, a member of
     /// `playback.cellular_preferred_quality`.
     ///
     /// Playback uses this pair instead of the main one on mobile data, a
-    /// hotspot, or in Low Data Mode. On a server older than manifest revision
-    /// 20 the pair is kept on this device only, and still applied.
+    /// hotspot, or in Low Data Mode (where ``lowDataMaxBitrateKbps`` caps the
+    /// bitrate further). On a server older than manifest revision 20 the pair
+    /// is kept on this device only, and still applied.
     private(set) var cellularQualityResolution: String {
         didSet {
             guard !isLoadingCache else { return }
@@ -352,7 +370,7 @@ final class PlayerSettings {
         didSet {
             guard !isLoadingCache else { return }
             // Unlike the main cap, an absent value is the contract default
-            // (2000 kbps), so uncapped is stored as 0.
+            // (10000 kbps), so uncapped is stored as 0.
             defaults.set(cellularMaxBitrateKbps ?? 0, forKey: Self.cacheKey(Keys.cellularMaxBitrateKbps))
         }
     }
@@ -372,14 +390,24 @@ final class PlayerSettings {
         SiloQualityPresets.describe(resolution: cellularQualityResolution, bitrateKbps: cellularMaxBitrateKbps)
     }
 
-    /// The pair playback asks for on the current connection: the cellular
-    /// pair on a metered one (see ``PlaybackNetworkPath``), the main pair
-    /// otherwise.
-    func playbackQualityAxes(onMeteredNetwork: Bool) -> AppleQualityAxes {
-        guard onMeteredNetwork, Self.offersCellularQuality else {
+    /// The pair playback asks for on the given connection tier: the main pair
+    /// when unmetered, the cellular pair when metered, and the cellular pair
+    /// capped to ``lowDataMaxBitrateKbps`` in Low Data Mode.
+    func playbackQualityAxes(for tier: PlaybackNetworkTier) -> AppleQualityAxes {
+        guard Self.offersCellularQuality else {
             return AppleQualityAxes(resolution: preferredQualityResolution, bitrateKbps: maxBitrateKbps)
         }
-        return cellularQualityAxes
+        switch tier {
+        case .unmetered:
+            return AppleQualityAxes(resolution: preferredQualityResolution, bitrateKbps: maxBitrateKbps)
+        case .metered:
+            return cellularQualityAxes
+        case .lowData:
+            let base = cellularQualityAxes
+            let capped = base.bitrateKbps.flatMap { $0 > 0 ? min($0, Self.lowDataMaxBitrateKbps) : nil }
+                ?? Self.lowDataMaxBitrateKbps
+            return AppleQualityAxes(resolution: base.resolution, bitrateKbps: capped)
+        }
     }
 
     private(set) var audioLanguage: String {
@@ -666,6 +694,15 @@ final class PlayerSettings {
         }
     }
 
+    /// Episodes that may auto-play in a row before Next Up waits for the
+    /// viewer. Client-local in the settings contract; 0 never waits.
+    private(set) var stillWatchingThreshold: Int {
+        didSet {
+            guard !isLoadingCache else { return }
+            defaults.set(stillWatchingThreshold, forKey: Self.cacheKey(Keys.stillWatchingThreshold))
+        }
+    }
+
     /// Synced keys this device holds its own `profile_device` value for.
     ///
     /// Read from each resolved row's scope, and kept current by the setters
@@ -790,6 +827,9 @@ final class PlayerSettings {
         )
         nextUpPromptSeconds = Self.clampNextUpPromptSeconds(
             Self.cachedInt(defaults, key: Keys.nextUpPromptSeconds, defaultValue: 30)
+        )
+        stillWatchingThreshold = Self.clampStillWatchingThreshold(
+            Self.cachedInt(defaults, key: Keys.stillWatchingThreshold, defaultValue: Self.defaultStillWatchingThreshold)
         )
         deviceOverriddenKeys = Self.cachedOverriddenKeys(defaults)
 
@@ -1083,6 +1123,10 @@ final class PlayerSettings {
         enqueueDeviceValue(.autoPlayNext, value: .bool(enabled))
     }
 
+    func setStillWatchingThreshold(_ threshold: Int) {
+        stillWatchingThreshold = Self.clampStillWatchingThreshold(threshold)
+    }
+
     func setNextUpPromptSeconds(_ seconds: Int) {
         let normalized = Self.clampNextUpPromptSeconds(seconds)
         nextUpPromptSeconds = normalized
@@ -1347,6 +1391,7 @@ final class PlayerSettings {
             deinterlaceFieldRate != .fullMotion,
             // A build without the object-audio components hides this setting.
             AetherObjectAudioPolicy.isAvailable && !trueHDAtmosEnabled,
+            stillWatchingThreshold != Self.defaultStillWatchingThreshold,
         ].filter { $0 }.count
     }
 
@@ -1494,6 +1539,7 @@ final class PlayerSettings {
         deinterlaceMode = .automatic
         deinterlaceFieldRate = .fullMotion
         trueHDAtmosEnabled = true
+        stillWatchingThreshold = Self.defaultStillWatchingThreshold
     }
 
     /// Keep showing this device's own values for keys whose change has not
@@ -1878,6 +1924,9 @@ final class PlayerSettings {
         )
         nextUpPromptSeconds = Self.clampNextUpPromptSeconds(
             Self.cachedInt(defaults, key: Keys.nextUpPromptSeconds, defaultValue: 30)
+        )
+        stillWatchingThreshold = Self.clampStillWatchingThreshold(
+            Self.cachedInt(defaults, key: Keys.stillWatchingThreshold, defaultValue: Self.defaultStillWatchingThreshold)
         )
         hdrEnabled = Self.cachedBool(defaults, key: Keys.hdrEnabled, defaultValue: true)
         dolbyVisionEnabled = Self.cachedBool(defaults, key: Keys.dolbyVisionEnabled, defaultValue: true)
@@ -2463,6 +2512,13 @@ final class PlayerSettings {
         return defaults.integer(forKey: scopedKey)
     }
 
+    static let stillWatchingThresholdRange = 0...20
+    static let defaultStillWatchingThreshold = 3
+
+    private static func clampStillWatchingThreshold(_ threshold: Int) -> Int {
+        min(max(threshold, stillWatchingThresholdRange.lowerBound), stillWatchingThresholdRange.upperBound)
+    }
+
     private static func clampNextUpPromptSeconds(_ seconds: Int) -> Int {
         max(0, min(seconds, 120))
     }
@@ -2516,6 +2572,7 @@ final class PlayerSettings {
         static let autoPlayNextEpisode = "autoPlayNext"
         static let legacyAutoPlayNextEpisode = "player.autoPlayNextEpisode"
         static let nextUpPromptSeconds = "player.nextUpPromptSeconds"
+        static let stillWatchingThreshold = "player.passoutThreshold"
         static let deviceOverriddenKeys = "player.deviceOverriddenKeys"
     }
 }

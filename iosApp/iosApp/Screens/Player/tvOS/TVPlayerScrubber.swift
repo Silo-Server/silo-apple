@@ -12,7 +12,6 @@ import SwiftUI
 struct TVPlayerScrubber: View {
     let viewModel: PlayerViewModel
     @FocusState.Binding var isFocused: Bool
-    let onSelectInteraction: () -> Void
     let onMoveToTransport: () -> Void
     let onExitWhenIdle: () -> Void
 
@@ -167,6 +166,11 @@ struct TVPlayerScrubber: View {
                     holdPausedPendingResume = false
                 }
             }
+            // A hold keeps playback running, so the item can end and the
+            // end-of-playback screen replace the controls mid-hold. The
+            // hold's timer is this view's own: left running, it would keep
+            // moving the preview under every later skip.
+            .onDisappear { stopTimelineAutoSeek() }
             .onMoveCommand(perform: handleMove)
             .onExitCommand {
                 if isTimelineScrubbing || viewModel.isScrubbing {
@@ -175,7 +179,7 @@ struct TVPlayerScrubber: View {
                     onExitWhenIdle()
                 }
             }
-            .accessibilityLabel("Scrubber")
+            .accessibilityLabel(Text(.playerControlsScrubber))
             .accessibilityValue(Text(PlayerTimeFormatter.formatHMS(displayTime)))
     }
 
@@ -192,8 +196,6 @@ struct TVPlayerScrubber: View {
                 Capsule(style: .continuous)
                     .fill(Color.white.opacity(isTimelineScrubbing ? 0.48 : isFocused ? 0.35 : 0.24))
                     .frame(height: trackHeight)
-
-                introRegion(barWidth: width)
 
                 // Played / scrub-preview fill.
                 Capsule(style: .continuous)
@@ -213,6 +215,14 @@ struct TVPlayerScrubber: View {
                         .frame(width: width * bufferedAhead, height: trackHeight)
                         .offset(x: width * progressFraction)
                 }
+
+                PlayerMarkerBands(
+                    timeline: viewModel.markerTimeline,
+                    duration: viewModel.duration,
+                    width: width,
+                    height: trackHeight,
+                    opacity: isTimelineScrubbing || isFocused ? 0.45 : 0.34
+                )
 
                 // Chapter ticks float on top of the fill — white at full
                 // opacity so they read through the played region too.
@@ -234,20 +244,6 @@ struct TVPlayerScrubber: View {
         // filter-release handoff) into a visible 100 ms slide. With it
         // removed, normal playback ticks step forward discretely (at the
         // periodic observer's cadence) and seek commits snap cleanly.
-    }
-
-    @ViewBuilder
-    private func introRegion(barWidth: CGFloat) -> some View {
-        if let introRange = viewModel.introRange, viewModel.duration > 0 {
-            let start = min(max(introRange.start / viewModel.duration, 0), 1)
-            let end = min(max(introRange.end / viewModel.duration, 0), 1)
-            if end > start {
-                Capsule(style: .continuous)
-                    .fill(Color.cyan.opacity(isTimelineScrubbing || isFocused ? 0.45 : 0.34))
-                    .frame(width: barWidth * (end - start), height: trackHeight)
-                    .offset(x: barWidth * start)
-            }
-        }
     }
 
     @ViewBuilder
@@ -291,7 +287,7 @@ struct TVPlayerScrubber: View {
         HStack(spacing: 7) {
             Image(systemName: timelineAutoSeekRate < 0 ? "backward.fill" : "forward.fill")
                 .font(.system(size: 13, weight: .bold))
-            Text("\(abs(timelineAutoSeekRate))x")
+            Text(verbatim: LocaleFormat.localized("\(abs(timelineAutoSeekRate))") + "x")
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .monospacedDigit()
         }
@@ -422,7 +418,6 @@ struct TVPlayerScrubber: View {
     /// Select on an in-flight scrub commits the preview immediately instead
     /// of waiting for the debounce to fire.
     private func commitScrub() {
-        onSelectInteraction()
         if isTimelineScrubbing || viewModel.isScrubbing {
             let resumesPlayback = isTimelineScrubbing && resumePlaybackAfterTimelineSelection
             let shouldSeek = !isTimelineScrubbing || hasTimelineSelectionMoved

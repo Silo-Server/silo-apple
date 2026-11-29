@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Which rows a `TVRequestsPage` shows.
 enum TVRequestsPageMode {
-    /// The top-bar Requests tab: the user's requests, then the discover
-    /// carousels.
+    /// The Requests page the profile menu opens under the top bar: the
+    /// user's requests, then the discover carousels.
     case hub
     /// The user's requests grouped In progress / Needs you / Available.
     case mine
@@ -20,6 +20,7 @@ enum TVRequestsPageMode {
 /// and restores the last card, and the sole directional interception is Up
 /// from the first row to the top bar.
 struct TVRequestsPage: View {
+    @Environment(\.locale) private var locale
     let mode: TVRequestsPageMode
     /// Shell hand-down token: claims the first card on tab entry.
     var focusRequest: Int = 0
@@ -102,7 +103,7 @@ struct TVRequestsPage: View {
                 .tvPageFocusOwner(
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
-                    accessibilityLabel: "Loading requests",
+                    accessibilityLabel: AppLanguage.string(.requestsLoadingSpoken),
                     onMoveUp: onTopMenuFocusRequest
                 )
         } else if let error = loadError {
@@ -133,15 +134,15 @@ struct TVRequestsPage: View {
 
     private var emptyTitle: String {
         switch mode {
-        case .hub: "Nothing here yet"
-        case .mine: "No requests yet"
+        case .hub: AppLanguage.string(.requestsEmpty)
+        case .mine: AppLanguage.string(.requestsMineEmptyTitle)
         }
     }
 
     private var emptySubtitle: String {
         switch mode {
-        case .hub: "Use Search to find a movie or series to request"
-        case .mine: "Movies and series you request will show up here"
+        case .hub: AppLanguage.string(.requestsEmptyBody)
+        case .mine: AppLanguage.string(.requestsMineEmptyBody)
         }
     }
 
@@ -157,14 +158,14 @@ struct TVRequestsPage: View {
             if !hub.myRequests.isEmpty {
                 rows.append(TVRequestRow(
                     id: "mine",
-                    title: "Your requests",
+                    title: AppLanguage.string(.requestsYourRequests),
                     items: hub.myRequests.map { .record($0) }
                 ))
             }
             for (index, carousel) in hub.carousels.enumerated() {
                 rows.append(TVRequestRow(
                     id: "discover:\(carousel.id)",
-                    label: index == 0 ? "Discover" : nil,
+                    label: index == 0 ? AppLanguage.string(.requestsHubDiscover) : nil,
                     title: carousel.title,
                     items: carousel.results.map { .result($0) }
                 ))
@@ -173,8 +174,9 @@ struct TVRequestsPage: View {
         case .mine:
             return mine.buckets.map { entry in
                 TVRequestRow(
-                    id: "bucket:\(entry.bucket.title)",
-                    title: entry.bucket.title,
+                    // The id stays the same in every language.
+                    id: "bucket:\(entry.bucket)",
+                    title: AppLanguage.string(entry.bucket.title),
                     items: entry.requests.map { .record($0) }
                 )
             }
@@ -222,6 +224,16 @@ struct TVRequestsPage: View {
             lastFocusedKey = key
             preview(key)
         }
+        .preference(key: TVPageFocusBelowFirstRowKey.self, value: isFocusBelowFirstRow(rows))
+    }
+
+    /// The last focused card sits on a row below the first, read against the
+    /// current rows. Up that reaches the bar from there is handed back to the
+    /// first row (#1152), as on Home.
+    private func isFocusBelowFirstRow(_ rows: [TVRequestRow]) -> Bool {
+        guard let lastFocusedKey,
+              let index = rows.firstIndex(where: { $0.contains(key: lastFocusedKey) }) else { return false }
+        return index > 0
     }
 
     /// The Skyline row band: native vertical scrolling clipped to the lower
@@ -306,14 +318,14 @@ struct TVRequestsPage: View {
                         Button(role: .destructive) {
                             Task { await mine.cancel(record, refresh: actionRefresh) }
                         } label: {
-                            Label("Cancel Request", systemImage: "xmark.circle")
+                            Label(.requestsActionCancel, systemImage: "xmark.circle")
                         }
                     }
                     if mine.canRemove(record) {
                         Button(role: .destructive) {
                             pendingRemoval = record
                         } label: {
-                            Label("Remove Request", systemImage: "trash")
+                            Label(.requestsRowRemoveRequest, systemImage: "trash")
                         }
                     }
                 }
@@ -398,14 +410,14 @@ struct TVRequestsPage: View {
 
     static func marqueeContent(_ item: TVRequestItem, row: TVRequestRow) -> TVMarqueeContent {
         var meta: [String] = []
-        if let year = item.year, year > 0 { meta.append(String(year)) }
+        if let year = item.year, year > 0 { meta.append(LocaleFormat.integer(year)) }
         meta.append(item.mediaType.displayName)
         let progress: RequestProgress?
         let statusText: String?
         var rating: DisplayRating?
         switch item {
         case .record(let record):
-            meta.append("Requested \(record.createdAt.formatted(.dateTime.month(.abbreviated).day()))")
+            meta.append(AppLanguage.string(.requestsRequestedOn(record.createdAt.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.formattingLocale)))))
             let recordProgress = RequestProgress(record: record)
             progress = recordProgress
             statusText = RequestRowCopy.status(record, progress: recordProgress)
@@ -438,6 +450,7 @@ struct TVRequestsPage: View {
             backdropThumbhash: nil,
             fallbackArtworkUrl: RequestImageURL.build(item.posterPath, size: .poster),
             fallbackArtworkThumbhash: nil,
+            fallbackArtworkAspect: .poster,
             baseOverlayData: nil,
             contentRatingBadge: nil,
             progressUpdatedAt: nil,
@@ -578,7 +591,7 @@ struct TVRequestsLoadingView: View {
                 ProgressView()
                     .controlSize(.regular)
                     .tint(.white)
-                Text("Loading Requests")
+                Text(.requestsLoading)
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(Color.siloOnSurface.opacity(0.72))
             }

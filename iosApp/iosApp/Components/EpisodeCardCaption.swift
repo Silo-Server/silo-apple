@@ -8,6 +8,10 @@ protocol EpisodeCaptionSource {
     var seriesTitle: String? { get }
     var seasonNumber: Int? { get }
     var episodeNumber: Int? { get }
+    /// The series' episode labels ("air_date") and the episode's air date;
+    /// see `EpisodeLabel`.
+    var episodeLabels: String? { get }
+    var airDate: String? { get }
 }
 
 extension SectionItem: EpisodeCaptionSource {}
@@ -19,20 +23,24 @@ extension BrowseItem: EpisodeCaptionSource {}
 /// rendered single-line and tail-truncated so card heights stay uniform
 /// across a row.
 enum EpisodeCardCaption {
-    /// "S01E02" — zero-padded so codes line up across a row.
-    static func code(season: Int, episode: Int) -> String {
-        String(format: "S%02dE%02d", season, episode)
+    /// "S01E02 · Pilot" from an episode code and title.
+    static func titled(code: String, title: String, locale: Locale = AppLanguage.formattingLocale) -> String {
+        AppLanguage.string(.detailEpisodeCardTitle(code, title), locale: locale)
     }
 
     static func isEpisode(_ item: some EpisodeCaptionSource) -> Bool {
         item.type.lowercased() == "episode"
     }
 
-    static func code(for item: some EpisodeCaptionSource) -> String? {
+    /// "S01E02", or the air date ("Nov 20, 2026") for an episode of a
+    /// date-labeled series.
+    static func code(for item: some EpisodeCaptionSource, locale: Locale = AppLanguage.formattingLocale) -> String? {
         guard isEpisode(item),
               let season = item.seasonNumber,
               let episode = item.episodeNumber else { return nil }
-        return code(season: season, episode: episode)
+        return EpisodeLabel.text(
+            season: season, episode: episode, labels: item.episodeLabels, airDate: item.airDate, locale: locale
+        )
     }
 
     /// The episode's own title, or `nil` when it is empty or merely repeats
@@ -59,18 +67,23 @@ enum EpisodeCardCaption {
 
     /// Secondary caption line: "S01E02 · Pilot". Falls back to whichever part
     /// is available; `nil` for non-episodes.
-    static func line(for item: some EpisodeCaptionSource) -> String? {
-        let parts = [code(for: item), episodeTitle(for: item)].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    static func line(for item: some EpisodeCaptionSource, locale: Locale = AppLanguage.formattingLocale) -> String? {
+        let code = code(for: item, locale: locale)
+        let title = episodeTitle(for: item)
+        if let code, let title { return titled(code: code, title: title, locale: locale) }
+        return code ?? title
     }
 
-    /// Spoken form for accessibility: "Season 1, Episode 2, Pilot".
-    static func accessibilityLabel(for item: some EpisodeCaptionSource) -> String? {
+    /// Spoken form for accessibility: "Season 1, Episode 2, Pilot", or
+    /// "Nov 20, 2026, Lakers vs Celtics" for a date-labeled series.
+    static func accessibilityLabel(for item: some EpisodeCaptionSource, locale: Locale = AppLanguage.formattingLocale) -> String? {
         guard isEpisode(item) else { return nil }
         var parts: [String] = []
         if let season = item.seasonNumber, let episode = item.episodeNumber {
-            let seasonLabel = season == 0 ? "Specials" : "Season \(season)"
-            parts.append("\(seasonLabel), Episode \(episode)")
+            parts.append(EpisodeLabel.text(
+                season: season, episode: episode, style: .spoken,
+                labels: item.episodeLabels, airDate: item.airDate, locale: locale
+            ))
         }
         if let title = episodeTitle(for: item) {
             parts.append(title)
@@ -87,11 +100,24 @@ enum EpisodeCardCaption {
 extension EpisodeCardCaption {
     /// "S01E02 · Pilot", so a special (S00) and each episode's place in the
     /// season read at a glance. Just the code when the episode has no title.
-    static func railTitle(for episode: EpisodeListItem) -> String {
-        let code = Self.code(season: episode.seasonNumber, episode: episode.episodeNumber)
-        guard let title = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !title.isEmpty else { return code }
-        return "\(code) · \(title)"
+    /// A date-labeled series (`episodeLabels` "air_date") leads with the
+    /// title alone, since the air date is on the metadata line below; an
+    /// untitled episode shows its date, or its code when undated.
+    static func railTitle(
+        for episode: EpisodeListItem,
+        episodeLabels: String? = nil,
+        locale: Locale = AppLanguage.formattingLocale
+    ) -> String {
+        if let name = EpisodeLabel.datedSeriesName(
+            title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber,
+            labels: episodeLabels, airDate: episode.airDate, locale: locale
+        ) {
+            return name
+        }
+        let title = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let code = EpisodeLabel.code(season: episode.seasonNumber, episode: episode.episodeNumber, locale: locale)
+        guard let title, !title.isEmpty else { return code }
+        return titled(code: code, title: title, locale: locale)
     }
 
     /// "Feb 18, 2026  ·  52m", or nil when neither part is known.

@@ -57,6 +57,12 @@ enum PlaybackProtocolV3 {
     /// `hls_rendition`, and switching among them keeps the stream. /api/v2
     /// only, attempt-sticky, and sent only to a server that advertises it.
     static let hlsSubtitleRenditionsAllFeature = "hls_subtitle_renditions_all_v1"
+    /// The server may end a video session that stays paused too long and
+    /// answer its progress, replan or control ticket with 410
+    /// `playback_session_paused_timeout` instead of the administrator's
+    /// `playback_session_ended`, so the player can say why it left.
+    /// Attempt-sticky; a client without it still gets the administrator answer.
+    static let pausedTimeoutFeature = "paused_timeout_v1"
     static let clientSelectedAudioTrackClaim = "client_selected_audio_track_v1"
     /// Native v2 only. The server accepts `bandwidth_estimate_source` and
     /// `learned_limit` on a start or replan whose `client_features` names it,
@@ -201,7 +207,13 @@ extension AppleDecodeCapabilities {
     /// model. Keeping this adapter beside the model lets shared capability code
     /// compile in extensions that do not carry the playback protocol.
     static func playbackV3VideoDecodeAttestation() -> [PlaybackV3VideoDecodeCapability] {
-        videoDecodeAttestation().map { capability in
+        playbackV3VideoDecode(videoDecodeAttestation())
+    }
+
+    static func playbackV3VideoDecode(
+        _ capabilities: [AppleVideoDecodeCapability]
+    ) -> [PlaybackV3VideoDecodeCapability] {
+        capabilities.map { capability in
             PlaybackV3VideoDecodeCapability(
                 codec: capability.codec,
                 decoderName: capability.decoderName,
@@ -844,7 +856,7 @@ extension PlaybackV3DecisionResponse {
         if outcome == "adaptation_unavailable" {
             return .terminal(terminal ?? PlaybackV3Terminal(
                 reason: "invalid_terminal_response",
-                message: "The server could not produce a playable Apple route.",
+                message: "The server could not produce a playable Apple route.", // i18n-ignore: English data: logged or sent to the server (D44)
                 retryable: false
             ))
         }

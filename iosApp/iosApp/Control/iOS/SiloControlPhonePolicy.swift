@@ -35,27 +35,40 @@ enum SiloControlClosePolicy {
 struct SiloControlPendingReplace: Equatable {
     let request: SiloControlPlaybackRequest
     let nowPlaying: SiloControlNowPlayingSummary?
-    let tvName: String
+    /// Nil when the phone no longer knows which TV it is talking to.
+    let tvName: String?
     /// The TV's own wording, used when it sent no summary.
     let fallbackMessage: String
 
     var message: String {
         guard let nowPlaying else { return fallbackMessage }
-        let who = nowPlaying.profileName ?? "Someone"
         let what = [nowPlaying.subtitle, nowPlaying.title]
             .compactMap { $0?.isEmpty == false ? $0 : nil }
             .joined(separator: " · ")
-        return "\(who) is watching \(what) on \(tvName). Play yours instead?"
+        switch (nowPlaying.profileName, tvName) {
+        case let (who?, tv?): return AppLanguage.string(.castReplaceProfileWatching(who, what, tv))
+        case let (nil, tv?): return AppLanguage.string(.castReplaceSomeoneWatching(what, tv))
+        case let (who?, nil): return AppLanguage.string(.remoteReplaceProfileWatchingTheTv(who, what))
+        case (nil, nil): return AppLanguage.string(.remoteReplaceSomeoneWatchingTheTv(what))
+        }
     }
 }
 
 /// The handoff offer's display-only `title`, in the wording silo-android
 /// sends so every TV shows the same thing: an episode as "Series · S1 · E2",
-/// anything else by its own title.
+/// anything else by its own title. An episode of a date-labeled series
+/// (sports) is "Series · Nov 20, 2026", the date in English like all sent
+/// text (D44).
 enum SiloControlOfferTitle {
-    static func make(type: String, title: String, seriesTitle: String?, seasonNumber: Int?, episodeNumber: Int?) -> String? {
+    static func make(
+        type: String, title: String, seriesTitle: String?, seasonNumber: Int?, episodeNumber: Int?,
+        episodeLabels: String? = nil, airDate: String? = nil
+    ) -> String? {
         func blank(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         if SiloMediaType.isEpisode(type), let series = seriesTitle, !blank(series) {
+            if let date = AppLanguage.inEnglish({ EpisodeLabel.airDate(labels: episodeLabels, airDate: airDate) }) {
+                return [series, date].joined(separator: " · ")
+            }
             return [series, seasonNumber.map { "S\($0)" }, episodeNumber.map { "E\($0)" }]
                 .compactMap { $0 }
                 .joined(separator: " · ")
@@ -65,7 +78,8 @@ enum SiloControlOfferTitle {
 
     static func make(for detail: ItemDetail) -> String? {
         make(type: detail.type, title: detail.title, seriesTitle: detail.seriesTitle,
-             seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber)
+             seasonNumber: detail.seasonNumber, episodeNumber: detail.episodeNumber,
+             episodeLabels: detail.episodeLabels, airDate: detail.airDate)
     }
 }
 

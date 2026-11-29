@@ -26,11 +26,14 @@ struct PreparedPlayback {
         self.protocolV3 = protocolV3
     }
 
+    /// "Series • S01E02 • Title", or "Series • Nov 20, 2026 • Title" when the
+    /// watch detail says the series labels episodes by date.
     var displayTitle: String {
         if watchDetail.type == "episode" {
-            let season = watchDetail.seasonNumber.map { "S\($0)" } ?? nil
-            let episode = watchDetail.episodeNumber.map { "E\($0)" } ?? nil
-            let episodeTag = [season, episode].compactMap { $0 }.joined()
+            let episodeTag = Self.episodeTag(
+                season: watchDetail.seasonNumber, episode: watchDetail.episodeNumber,
+                style: .tag, labels: watchDetail.episodeLabels, airDate: watchDetail.airDate
+            ) ?? ""
 
             if let seriesTitle = watchDetail.seriesTitle, !seriesTitle.isEmpty, !episodeTag.isEmpty {
                 return "\(seriesTitle) • \(episodeTag) • \(watchDetail.title)"
@@ -40,65 +43,90 @@ struct PreparedPlayback {
         return watchDetail.title
     }
 
+    /// "S1 · E2" (or the air date for a date-labeled series), "S1" or "E2".
+    private static func episodeTag(
+        season: Int?, episode: Int?, style: EpisodeLabel.Style, labels: String?, airDate: String?
+    ) -> String? {
+        switch (season, episode) {
+        case let (season?, episode?):
+            return EpisodeLabel.text(season: season, episode: episode, style: style, labels: labels, airDate: airDate)
+        case let (season?, nil):
+            return AppLanguage.string(.calendarSeasonShort(LocaleFormat.codeNumber(season)))
+        case let (nil, episode?):
+            return AppLanguage.string(.calendarEpisodeShort(LocaleFormat.codeNumber(episode)))
+        case (nil, nil):
+            return nil
+        }
+    }
+
     /// Build the hero-strip metadata bundle for the tvOS overlay. Reads
     /// everything off the already-fetched `WatchDetail` + `FileVersion` so
     /// the overlay doesn't need a second API call — we only transform the
-    /// shapes the server already gave us into display strings.
-    func playerMetadata(primaryAudioLayout: String? = nil) -> PlayerMetadata {
+    /// shapes the server already gave us into display strings, including a
+    /// date-labeled episode's air date in place of its numbers.
+    func playerMetadata() -> PlayerMetadata {
         let isEpisode = watchDetail.type == "episode"
-        let episodeTag: String? = {
+        let episodeTag: () -> String? = {
             guard isEpisode else { return nil }
-            let s = watchDetail.seasonNumber.map { "S\($0)" }
-            let e = watchDetail.episodeNumber.map { "E\($0)" }
-            let joined = [s, e].compactMap { $0 }.joined(separator: " · ")
-            return joined.isEmpty ? nil : joined
-        }()
-
-        var badges: [String] = []
-        if let resolution = selectedVersion.resolution, !resolution.isEmpty {
-            badges.append(PlayerMetadata.badgeLabel(forResolution: resolution))
-        }
-        if selectedVersion.hdr == true {
-            badges.append("HDR")
-        }
-        if let codec = selectedVersion.codecVideo?.uppercased(), !codec.isEmpty {
-            badges.append(codec)
-        }
-        if let layout = primaryAudioLayout?.uppercased(), !layout.isEmpty {
-            badges.append(layout)
-        } else if let audioCodec = selectedVersion.codecAudio?.uppercased(), !audioCodec.isEmpty {
-            badges.append(audioCodec)
+            return Self.episodeTag(
+                season: watchDetail.seasonNumber, episode: watchDetail.episodeNumber,
+                style: .caption, labels: watchDetail.episodeLabels, airDate: watchDetail.airDate
+            )
         }
 
         return PlayerMetadata(
             seriesTitle: isEpisode ? watchDetail.seriesTitle : nil,
-            episodeTag: episodeTag,
+            episodeTag: episodeTag(),
+            remoteEpisodeTag: AppLanguage.inEnglish(episodeTag),
             primaryTitle: watchDetail.title,
             year: isEpisode ? nil : watchDetail.year,
             overview: watchDetail.overview,
-            badges: badges
+            badges: PlayerMetadata.streamBadges(version: selectedVersion, audioCodec: nil)
         )
     }
+}
+
+/// Why the server ended a session for good. Either way the player leaves
+/// instead of renewing; the reason picks the notice it shows.
+enum PlaybackServerEndReason: Equatable, Sendable {
+    /// An administrator stopped it: 410 `playback_session_ended`.
+    case administrator
+    /// It stayed paused longer than the server allows: 410
+    /// `playback_session_paused_timeout`, sent only to an attempt that
+    /// advertised `paused_timeout_v1`.
+    case pausedTimeout
 }
 
 enum PlaybackProgressReportResult: Equatable {
     case success
     case missingSession
-    /// The server ended the session for good (an administrator stopped it);
-    /// the player leaves instead of renewing.
-    case sessionEnded
+    /// The server ended the session for good; the player leaves instead of
+    /// renewing.
+    case sessionEnded(PlaybackServerEndReason)
     case transientFailure
 }
 
 struct PlaybackV3TerminalFailure: LocalizedError, Equatable {
     let reason: String
+    /// English: reported to the server, logged and matched (D44).
     let message: String
     /// Whether starting playback again can help. False only when a fresh
     /// session would fail the same way: the server's terminal outcome says
     /// so, or the server or profile cannot play at all until it changes.
     let retryable: Bool
+    /// The text the player shows, in the app's language, for a failure the
+    /// app itself wrote. Nil for the server's own text, which shows as sent.
+    var displayMessage: String? = nil
 
-    var errorDescription: String? { message }
+    var errorDescription: String? { displayMessage ?? message }
+}
+
+extension PlaybackV3TerminalFailure: CustomStringConvertible {
+    /// What logs print (`MediaLogRedactor.sanitize(error)`): the English
+    /// fields only, as before `displayMessage` existed (D44).
+    var description: String {
+        "PlaybackV3TerminalFailure(reason: \(String(reflecting: reason)), message: \(String(reflecting: message)), retryable: \(retryable))"
+    }
 }
 
 /// The server refused a subtitle switch: it has no route for the requested
@@ -113,14 +141,18 @@ struct PlaybackV3SubtitleRefusal: LocalizedError, Equatable {
 
 /// Secondary metadata shown in the tvOS player overlay's hero strip.
 /// Populated from the playback session at load time via
-/// `PreparedPlayback.playerMetadata(primaryAudioLayout:)` — everything here
+/// `PreparedPlayback.playerMetadata()` — everything here
 /// is already fetched as part of `/api/v2/watch/{id}`, so no extra API
-/// calls are needed.
+/// calls are needed. The player then keeps `badges` on the audio track and
+/// the file that are playing.
 struct PlayerMetadata: Equatable {
     /// For episodes: series title, e.g. "Foundation".
     var seriesTitle: String?
     /// For episodes: "S2 · E3" or similar compact tag.
     var episodeTag: String?
+    /// The same tag in English, for the Remote Control state sent to the
+    /// phone (D44: sent text stays English).
+    var remoteEpisodeTag: String? = nil
     /// Episode display title when the container is a series episode.
     /// For movies, this is the only title and is shown as the hero title.
     var primaryTitle: String
@@ -140,6 +172,28 @@ struct PlayerMetadata: Equatable {
         overview: nil,
         badges: []
     )
+
+    /// The pills for `version`: resolution, HDR, video codec, then audio
+    /// codec. `audioCodec` names the audio track that is playing; without it
+    /// the file's own audio codec stands in.
+    static func streamBadges(version: FileVersion, audioCodec: String?) -> [String] {
+        var badges: [String] = []
+        if let resolution = version.resolution, !resolution.isEmpty {
+            badges.append(badgeLabel(forResolution: resolution))
+        }
+        if version.hdr == true {
+            badges.append("HDR")
+        }
+        if let codec = version.codecVideo?.uppercased(), !codec.isEmpty {
+            badges.append(codec)
+        }
+        if let audioCodec = audioCodec?.uppercased(), !audioCodec.isEmpty {
+            badges.append(audioCodec)
+        } else if let audioCodec = version.codecAudio?.uppercased(), !audioCodec.isEmpty {
+            badges.append(audioCodec)
+        }
+        return badges
+    }
 
     /// Map raw resolution strings ("1920x1080", "1080p", "2160p") to the
     /// short marketing label shown in the overlay ("4K" / "FHD" / "HD" / "SD").
@@ -313,7 +367,8 @@ actor PlaybackV3CapabilityGate {
         switch error {
         case APIv2Error.serverUpdateRequired:
             return PlaybackV3TerminalFailure(reason: "server_upgrade_required",
-                message: UpdateRequirement.serverMessage, retryable: false)
+                message: AppLanguage.inEnglish { UpdateRequirement.serverMessage }, retryable: false,
+                displayMessage: UpdateRequirement.serverMessage)
         case APIv2Error.problem(let problem) where problem.status == 409 && problem.identifier == "capability_not_configured":
             return APIv2PlaybackCapabilities.notConfigured
         default:
@@ -446,8 +501,9 @@ actor PlaybackSessionBridge {
     nonisolated static func fixedSourceFailure() -> PlaybackV3TerminalFailure {
         PlaybackV3TerminalFailure(
             reason: "room_source_unavailable",
-            message: "The Watch Party's selected media version is unavailable.",
-            retryable: false
+            message: "The Watch Party's selected media version is unavailable.", // i18n-ignore: English data: logged or sent to the server (D44)
+            retryable: false,
+            displayMessage: AppLanguage.string(.watchPartyPlayerVersionUnavailable)
         )
     }
 
@@ -796,7 +852,7 @@ actor PlaybackSessionBridge {
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .playback,
             tag: "PlaybackSession",
-            message: "playback session adopted",
+            message: "playback session adopted", // i18n-ignore: English data: logged or sent to the server (D44)
             attrs: [
                 "session_id": .string(session.sessionId),
                 "play_method": .string(session.playMethod),
@@ -820,7 +876,7 @@ actor PlaybackSessionBridge {
         allowNearEndResume: Bool = false,
         prefersLastUsedVersion: Bool = false,
         preferredQualityOverride: String? = nil,
-        onMeteredNetwork: Bool = false,
+        networkTier: PlaybackNetworkTier = .unmetered,
         bufferingQualityMode: BufferingQualityMode,
         // A fresh bandwidth probe result, sent with source `probe`.
         probeEstimateKbps: Int? = nil,
@@ -851,12 +907,15 @@ actor PlaybackSessionBridge {
             versions: watchDetail.versions,
             requestedFileId: preferredFileId,
             lastFileId: watchDetail.userData?.lastFileId,
-            lastResolution: watchDetail.userData?.lastResolution,
+            lastFileInProgress: watchDetail.userData?.hasResumePoint ?? false,
+            lastEditionKey: watchDetail.userData?.lastEditionKey,
+            variants: watchDetail.playbackVariants,
             prefersLastUsedVersion: prefersLastUsedVersion,
             pinsRequestedVersion: pinsVersion,
-            startsAtFirstPart: startsAtFirstPart,
+            // Start Over on a later part restarts its presentation.
+            startsAtFirstPart: startsAtFirstPart || startFromBeginning,
             preferredQualityOverride: preferredQualityOverride,
-            settingsQuality: PlayerSettings.shared.playbackQualityAxes(onMeteredNetwork: onMeteredNetwork)
+            settingsQuality: PlayerSettings.shared.playbackQualityAxes(for: networkTier)
         )
         let selectedVersion = start.version
         if let preferredFileId, start.source != .requested {
@@ -866,7 +925,7 @@ actor PlaybackSessionBridge {
         }
         let normalizedResumePosition: Double? = {
             guard let resumePosition, resumePosition.isFinite, resumePosition >= 0 else {
-                return nil
+                return start.ignoresStoredPosition ? 0 : nil
             }
             return resumePosition
         }()
@@ -929,8 +988,9 @@ actor PlaybackSessionBridge {
               !profileId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PlaybackV3TerminalFailure(
                 reason: "profile_required",
-                message: "Select a profile before starting playback.",
-                retryable: false
+                message: "Select a profile before starting playback.", // i18n-ignore: English data: logged or sent to the server (D44)
+                retryable: false,
+                displayMessage: AppLanguage.string(.playerErrorSelectProfile)
             )
         }
         // Protocol v3 is the only playback contract. There is no legacy start
@@ -1267,8 +1327,9 @@ actor PlaybackSessionBridge {
             }
             throw PlaybackV3TerminalFailure(
                 reason: "invalid_playback_plan",
-                message: "The server returned an incompatible protocol V3 playback plan.",
-                retryable: false
+                message: "The server returned an incompatible protocol V3 playback plan.", // i18n-ignore: English data: logged or sent to the server (D44)
+                retryable: false,
+                displayMessage: AppLanguage.string(.playerErrorIncompatiblePlan)
             )
         case .playable(let plan, let resolvedSessionId):
             if fixedSource, plan.effectiveMediaFileId != selectedVersion.fileId {
@@ -1285,8 +1346,9 @@ actor PlaybackSessionBridge {
                 )
                 throw PlaybackV3TerminalFailure(
                     reason: "server_upgrade_required",
-                    message: "This server did not honor authenticated media transport for the playback plan.",
-                    retryable: false
+                    message: "This server did not honor authenticated media transport for the playback plan.", // i18n-ignore: English data: logged or sent to the server (D44)
+                    retryable: false,
+                    displayMessage: AppLanguage.string(.playerErrorUnauthenticatedTransport)
                 )
             }
             do {
@@ -1309,8 +1371,9 @@ actor PlaybackSessionBridge {
                 )
                 throw PlaybackV3TerminalFailure(
                     reason: "effective_file_unavailable",
-                    message: "The server selected a media version that is not present in the item response.",
-                    retryable: false
+                    message: "The server selected a media version that is not present in the item response.", // i18n-ignore: English data: logged or sent to the server (D44)
+                    retryable: false,
+                    displayMessage: AppLanguage.string(.playerErrorVersionNotInItem)
                 )
             }
             let session = ApplePlaybackV3PlanAdapter.playbackSession(
@@ -1577,7 +1640,8 @@ actor PlaybackSessionBridge {
                 active: active,
                 sessionId: currentSessionId,
                 reason: "attempt_limit_reached",
-                message: "Playback recovery exhausted the protocol V3 route ladder."
+                message: "Playback recovery exhausted the protocol V3 route ladder.", // i18n-ignore: English data: logged or sent to the server (D44)
+                displayMessage: AppLanguage.string(.playerErrorRouteLadderExhausted)
             )
         }
 
@@ -1653,7 +1717,7 @@ actor PlaybackSessionBridge {
             .essential,
             category: .playback,
             tag: "PlaybackSession",
-            message: "protocol v3 replan requested",
+            message: "protocol v3 replan requested", // i18n-ignore: English data: logged or sent to the server (D44)
             attrs: [
                 "session_id": .string(currentSessionId),
                 "reason": .string(classification),
@@ -1764,7 +1828,8 @@ actor PlaybackSessionBridge {
                 active: active,
                 sessionId: currentSessionId,
                 reason: "invalid_replan",
-                message: "The server returned an incompatible protocol V3 replacement plan.",
+                message: "The server returned an incompatible protocol V3 replacement plan.", // i18n-ignore: English data: logged or sent to the server (D44)
+                displayMessage: AppLanguage.string(.playerErrorIncompatibleReplacementPlan),
                 retiring: allocatedSessionId.map { (sessionId: $0, reason: "incompatible_replan_response") }
             )
         case .playable(let nextPlan, let nextSessionId):
@@ -1775,6 +1840,7 @@ actor PlaybackSessionBridge {
                     sessionId: currentSessionId,
                     reason: failure.reason,
                     message: failure.message,
+                    displayMessage: failure.displayMessage,
                     retiring: (sessionId: nextSessionId, reason: "room_source_changed")
                 )
             }
@@ -1785,7 +1851,8 @@ actor PlaybackSessionBridge {
                     active: active,
                     sessionId: currentSessionId,
                     reason: "server_upgrade_required",
-                    message: "The server did not preserve authenticated media transport during replanning.",
+                    message: "The server did not preserve authenticated media transport during replanning.", // i18n-ignore: English data: logged or sent to the server (D44)
+                    displayMessage: AppLanguage.string(.playerErrorReplanUnauthenticatedTransport),
                     retiring: (sessionId: nextSessionId, reason: "replan_without_header_authenticated_media")
                 )
             }
@@ -1807,7 +1874,8 @@ actor PlaybackSessionBridge {
                     active: active,
                     sessionId: currentSessionId,
                     reason: "replan_loop_detected",
-                    message: "The server returned a protocol V3 plan that already failed on this output route.",
+                    message: "The server returned a protocol V3 plan that already failed on this output route.", // i18n-ignore: English data: logged or sent to the server (D44)
+                    displayMessage: AppLanguage.string(.playerErrorReplanLoop),
                     retiring: (sessionId: nextSessionId, reason: "replan_loop_detected")
                 )
             }
@@ -1818,7 +1886,8 @@ actor PlaybackSessionBridge {
                     active: active,
                     sessionId: currentSessionId,
                     reason: "effective_file_unavailable",
-                    message: "The replacement plan selected an unavailable media version.",
+                    message: "The replacement plan selected an unavailable media version.", // i18n-ignore: English data: logged or sent to the server (D44)
+                    displayMessage: AppLanguage.string(.playerErrorReplacementVersionUnavailable),
                     retiring: (sessionId: nextSessionId, reason: "replan_effective_file_unavailable")
                 )
             }
@@ -1842,7 +1911,8 @@ actor PlaybackSessionBridge {
                         active: active,
                         sessionId: currentSessionId,
                         reason: "invalid_seek_reanchor_response",
-                        message: "The server changed the route or playback intent during a V3 seek re-anchor."
+                        message: "The server changed the route or playback intent during a V3 seek re-anchor.", // i18n-ignore: English data: logged or sent to the server (D44)
+                        displayMessage: AppLanguage.string(.playerErrorSeekReanchorChanged)
                     )
                 }
             } else {
@@ -1896,6 +1966,7 @@ actor PlaybackSessionBridge {
         sessionId currentSessionId: String,
         reason: String,
         message: String,
+        displayMessage: String? = nil,
         retiring abandoned: (sessionId: String, reason: String)? = nil
     ) async -> PlaybackV3TerminalFailure {
         if let abandoned, abandoned.sessionId != currentSessionId {
@@ -1907,7 +1978,7 @@ actor PlaybackSessionBridge {
             reason: reason,
             message: message
         )
-        return Self.replanDeadEnd(reason: reason, message: message)
+        return Self.replanDeadEnd(reason: reason, message: message, displayMessage: displayMessage)
     }
 
     /// The failure for a replan dead end. An exhausted attempt ladder, a
@@ -1916,11 +1987,14 @@ actor PlaybackSessionBridge {
     /// fresh ladder. A refusal the start path makes too
     /// (`replanRefusalsThatFailAFreshStart`) is not, because a fresh session
     /// would fail the same way.
-    nonisolated static func replanDeadEnd(reason: String, message: String) -> PlaybackV3TerminalFailure {
+    nonisolated static func replanDeadEnd(
+        reason: String, message: String, displayMessage: String? = nil
+    ) -> PlaybackV3TerminalFailure {
         PlaybackV3TerminalFailure(
             reason: reason,
             message: message,
-            retryable: !replanRefusalsThatFailAFreshStart.contains(reason)
+            retryable: !replanRefusalsThatFailAFreshStart.contains(reason),
+            displayMessage: displayMessage
         )
     }
 
@@ -2068,7 +2142,7 @@ actor PlaybackSessionBridge {
             level: .error,
             category: .playback,
             tag: "PlaybackSession",
-            message: "protocol v3 route exhausted",
+            message: "protocol v3 route exhausted", // i18n-ignore: English data: logged or sent to the server (D44)
             attrs: [
                 "session_id": .string(sessionId),
                 "reason": .string(reason),
@@ -2170,11 +2244,11 @@ actor PlaybackSessionBridge {
             logger.warning(
                 "reportProgress failed for session \(sid, privacy: .public) (consecutive=\(self.consecutiveProgressFailures)): \(MediaLogRedactor.sanitize(error), privacy: .public)"
             )
-            if Self.isPlaybackSessionEnded(error) {
+            if let reason = Self.serverEndReason(error) {
                 logger.notice(
-                    "playback session \(sid, privacy: .public) was ended by the server; leaving playback"
+                    "playback session \(sid, privacy: .public) was ended by the server (\(String(describing: reason), privacy: .public)); leaving playback"
                 )
-                return .sessionEnded
+                return .sessionEnded(reason)
             }
             if Self.isPlaybackSessionMissing(error) {
                 emittedOrphanedSessionWarning = true
@@ -2266,7 +2340,7 @@ actor PlaybackSessionBridge {
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .playback,
             tag: "PlaybackSession",
-            message: "playback session stopped",
+            message: "playback session stopped", // i18n-ignore: English data: logged or sent to the server (D44)
             attrs: [
                 "session_id": .string(sid),
                 // The attribute registry has no float type, so playback
@@ -2310,13 +2384,19 @@ actor PlaybackSessionBridge {
 
     // MARK: - Helpers
 
-    /// Whether the server ended the session for good: 410
-    /// `playback_session_ended`, which it answers once an administrator
-    /// stopped a player that could not be told directly. Starting a fresh
-    /// session would undo that stop, so the player leaves instead.
-    static func isPlaybackSessionEnded(_ error: Error) -> Bool {
-        guard case APIv2Error.problem(let problem) = error else { return false }
-        return problem.status == 410 && problem.identifier == "playback_session_ended"
+    /// Why the server ended the session for good, or nil when it did not.
+    /// It answers 410 `playback_session_ended` once an administrator stopped
+    /// a player that could not be told directly, and 410
+    /// `playback_session_paused_timeout` once the session stayed paused past
+    /// the server's limit. Starting a fresh session would undo either stop,
+    /// so the player leaves instead.
+    static func serverEndReason(_ error: Error) -> PlaybackServerEndReason? {
+        guard case APIv2Error.problem(let problem) = error, problem.status == 410 else { return nil }
+        switch problem.identifier {
+        case "playback_session_ended": return .administrator
+        case "playback_session_paused_timeout": return .pausedTimeout
+        default: return nil
+        }
     }
 
     /// Whether a session mutation failed because the session cannot be
@@ -2378,11 +2458,16 @@ actor PlaybackSessionBridge {
         /// The client quality id, nil for Auto.
         let qualityPreference: String?
         let bandwidthCapKbps: Int?
+        /// The stored position belongs to another part of a multi-part
+        /// title, as when Resume would not offer it on the later part last
+        /// played and Auto returns to part 1. A start with no explicit
+        /// position begins at 0 instead of falling back to it.
+        let ignoresStoredPosition: Bool
     }
 
     /// Picks the start version: the requested file, else on a resume the
-    /// last-played one, else the best ranked match, where a resume ranks by
-    /// the resolution it last played.
+    /// last-played one, else the detail page's Auto for the start quality
+    /// (which for a resume whose file is gone stays in the last-played cut).
     ///
     /// The quality never comes from the version. `file_id` already pins the
     /// file and `allow_alternate_versions` governs fallback, so sending the
@@ -2393,7 +2478,9 @@ actor PlaybackSessionBridge {
         versions: [FileVersion],
         requestedFileId: Int?,
         lastFileId: Int?,
-        lastResolution: String?,
+        lastFileInProgress: Bool,
+        lastEditionKey: String? = nil,
+        variants: [PlaybackVariant]? = nil,
         prefersLastUsedVersion: Bool,
         pinsRequestedVersion: Bool = false,
         startsAtFirstPart: Bool,
@@ -2415,17 +2502,22 @@ actor PlaybackSessionBridge {
             version = lastUsed
             source = .lastUsed
         } else {
-            var rankingQuality = quality.preferredQuality
-            if prefersLastUsedVersion,
-               preferredQualityOverride == nil,
-               let lastPlayed = normalizedQualityPreference(lastResolution) {
-                rankingQuality = lastPlayed
-            }
-            version = selectVersion(from: versions, lastFileId: lastFileId, preferredQuality: rankingQuality)
+            // A start without a detail page (a home card, a deep link) picks
+            // the way the page does: the last-played cut, then the best file
+            // of it for the quality, so it never switches cuts.
+            version = DetailVersionSelection.displayVersion(
+                versions: versions,
+                selectedFileId: nil,
+                lastFileId: lastFileId,
+                lastFileInProgress: lastFileInProgress,
+                preferredQualityId: quality.preferredQuality,
+                lastEditionKey: lastEditionKey,
+                variants: variants
+            ) ?? versions[0]
             source = .ranked
         }
-        // A multi-part item that must play through starts at its first part,
-        // whichever part the quality ranking happened to prefer.
+        // A shuffle or a start from the beginning plays a multi-part item
+        // from its first part, though Auto resumes a later part last played.
         if startsAtFirstPart,
            requestedFileId == nil,
            let firstPart = PlayerMultipartPolicy.firstPart(for: version, in: versions) {
@@ -2436,7 +2528,11 @@ actor PlaybackSessionBridge {
             source: source,
             keepsVersion: pinsRequestedVersion && source == .requested,
             qualityPreference: quality.preferredQuality,
-            bandwidthCapKbps: quality.bandwidthCapKbps
+            bandwidthCapKbps: quality.bandwidthCapKbps,
+            ignoresStoredPosition: !DetailVersionSelection.positionCarries(
+                from: versions.first { $0.fileId == lastFileId },
+                to: version
+            )
         )
     }
 
@@ -2452,73 +2548,6 @@ actor PlaybackSessionBridge {
 
     private func protocolV3TrackId(fileId: Int, kind: String, index: Int) -> String {
         "file:\(fileId):\(kind):\(index)"
-    }
-
-    /// Pick the best version for the user's preferred quality. The server does
-    /// the compatibility filtering from the reported capability snapshot and
-    /// may answer with a different `effective_media_file_id`; this ranking step
-    /// only decides which version the request asks for.
-    static func selectVersion(
-        from versions: [FileVersion],
-        lastFileId: Int?,
-        preferredQuality: String?
-    ) -> FileVersion {
-        let ranked = versions.sorted {
-            score(for: $0, preferredQuality: preferredQuality) >
-                score(for: $1, preferredQuality: preferredQuality)
-        }
-
-        if let preferredQuality,
-           let matchingQuality = ranked.first(where: {
-               qualityMatches($0.resolution, preferredQuality: preferredQuality)
-           }) {
-            return matchingQuality
-        }
-
-        if let lastFileId,
-           let lastUsed = versions.first(where: { $0.fileId == lastFileId }) {
-            return lastUsed
-        }
-
-        return ranked.first ?? versions[0]
-    }
-
-    private static func score(for version: FileVersion, preferredQuality: String?) -> Int {
-        var score = resolutionRank(version.resolution) * 10
-
-        if let preferredQuality {
-            if qualityMatches(version.resolution, preferredQuality: preferredQuality) {
-                score += 100
-            } else if resolutionRank(version.resolution) > resolutionRank(preferredQuality) {
-                score -= 50
-            }
-        }
-
-        return score
-    }
-
-    private static func qualityMatches(_ resolution: String?, preferredQuality: String) -> Bool {
-        let versionRank = resolutionRank(resolution)
-        let requestedRank = resolutionRank(preferredQuality)
-        return versionRank > 0 && versionRank <= requestedRank
-    }
-
-    private static func resolutionRank(_ value: String?) -> Int {
-        guard let value = value?.lowercased() else { return 0 }
-
-        if value.contains("2160") || value.contains("4k") {
-            return 4
-        }
-        if value.contains("1080") {
-            return 3
-        }
-        if value.contains("720") {
-            return 2
-        }
-        if value.contains("480") {
-            return 1
-        }
-        return 0
     }
 
 }

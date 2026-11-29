@@ -178,6 +178,10 @@ final class AuthService: @unchecked Sendable {
     /// its name completed with a domain (an overlay provider's bare name), is
     /// committed as that HTTPS origin: the redirect answers reads only, so
     /// saving the typed URL would fail sign-in.
+    ///
+    /// Cancelling the calling task stops the probes and throws with nothing
+    /// saved. Once setup status has answered it is too late: the check goes
+    /// on to save the server and make it active, as if nobody had cancelled.
     func checkServer(url: String) async throws -> APIv2SetupStatus {
         var normalized = ServerRegistry.normalize(url: url)
         if normalized.lowercased().hasPrefix("http://"),
@@ -209,20 +213,29 @@ final class AuthService: @unchecked Sendable {
             lastUsedAt: Date(),
             verifiedServerId: verifiedServerId
         )
-        // A saved entry for the same origin keeps its own id.
-        guard let saved = serverRegistry.addOrUpdate(entry) else {
-            throw ServerRegistryError.persistenceFailed
-        }
-        if serverRegistry.activeServerId != saved.id {
-            guard await serverRegistry.switchTo(serverId: saved.id) else {
+        // The candidate has answered, so a cancellation from here on is too
+        // late: saving it and making it active run in a task of their own and
+        // finish as they would for a check nobody cancelled. A switch that
+        // stopped partway would leave the server saved but not active.
+        let saved = try await Task {
+            // A saved entry for the same origin keeps its own id.
+            guard let saved = serverRegistry.addOrUpdate(entry) else {
                 throw ServerRegistryError.persistenceFailed
             }
-        }
+            if serverRegistry.activeServerId != saved.id {
+                guard await serverRegistry.switchTo(serverId: saved.id) else {
+                    throw ServerRegistryError.persistenceFailed
+                }
+            }
+            return saved
+        }.value
         // Now that the candidate is the active server, establish the v2
         // contract verdict the pilot gate reads. Recorded after the switch so
         // a candidate that is not committed never touches the active verdict.
+        // A cancelled caller cuts this read short and still hears that the
+        // server is active; the app reads the verdict again when it reacts
+        // to the new active server (`refreshActiveServerName`).
         await recordContractVerdict(serverId: saved.id, serverURL: saved.url)
-        try Task.checkCancellation()
 
         return status
     }
@@ -426,14 +439,19 @@ final class AuthService: @unchecked Sendable {
     // MARK: - Profiles
 
     /// The active account's profiles. Each fresh list is also cached on the
-    /// account, so the profile picker can draw it offline.
+    /// account with its profile limit, so the profile picker can draw it
+    /// offline and the profile menu knows whether another profile fits.
     func getProfiles() async throws -> [UserProfile] {
         let expectedAccount = await tokenStore.refreshAccountIdentity()
-        let profiles = try await SiloAPI.shared.listProfiles()
-        if let expectedAccount {
-            await tokenStore.updateCachedProfiles(profiles.map(AccountProfile.init), expected: expectedAccount)
+        let list = try await SiloAPI.shared.householdProfileList()
+        if let expectedAccount,
+           await tokenStore.updateCachedProfiles(
+               list.profiles.map(AccountProfile.init), maxProfiles: list.maxProfiles, expected: expectedAccount
+           ) {
+            // The profile menu draws its profile row from the saved account.
+            await AccountDirectory.shared.reload()
         }
-        return profiles
+        return list.profiles
     }
 
     // MARK: - Temporary password
@@ -498,15 +516,20 @@ final class AuthService: @unchecked Sendable {
             rememberSelection: rememberSelection,
             expectedAccount: expectedAccount
         )
-        // Re-probe capabilities for the newly-selected profile. Fire and
-        // forget so profile navigation is never held behind an optional
-        // feature probe. Artwork-bearing API methods await the coalesced image
-        // probe at their own request boundary before dispatching.
+        refreshProfileCapabilities()
+    }
+
+    /// Re-probe capabilities for the newly-opened profile. Fire and forget so
+    /// profile navigation is never held behind an optional feature probe.
+    /// Artwork-bearing API methods await the coalesced image probe at their
+    /// own request boundary before dispatching.
+    private func refreshProfileCapabilities() {
         Task { @MainActor in
             await AICapabilities.shared.refresh()
             await ImageSizeCapability.shared.refresh()
             await RequestsFeatureStore.shared.refresh()
             await ShuffleFeatureStore.shared.refresh()
+            await RatingSourcesStore.shared.refresh()
             await CurrentProfileStore.shared.refresh(force: true)
             // Unlike the two above, this one gates *enablement* of an entry
             // point that stays visible either way, and it defaults to
@@ -515,9 +538,58 @@ final class AuthService: @unchecked Sendable {
         }
     }
 
+    /// Checks the open profile's PIN and replaces its stored proof with the
+    /// one the server returns for it, for an action that PIN gates while the
+    /// profile stays open (Add Profile in the profile menu). The same server
+    /// check `selectProfile` makes, without its reset of profile-scoped
+    /// state: the identity is unchanged, only its proof, which goes stale
+    /// when the PIN is set or changed on another device after the profile
+    /// was opened. Nothing remembered changes.
+    ///
+    /// The profile can be closed or replaced while the server checks the PIN
+    /// (Every Time on a return from the background). The token store commits
+    /// the proof only if that profile is still the open one, so a late
+    /// answer never puts it back.
+    ///
+    /// - Parameter verify: the server's check of the PIN, returning the
+    ///   profile's new proof. Tests replace it.
+    func renewOpenProfileProof(
+        profileId: String,
+        pin: String,
+        verify: @Sendable (_ profileId: String, _ pin: String) async throws -> String? = {
+            try await SiloAPI.shared.verifyProfileSelection(profileId: $0, pin: $1)
+        }
+    ) async throws {
+        guard let expectedAccount = await tokenStore.refreshAccountIdentity() else {
+            throw ProfileTransitionError.noActiveAccount
+        }
+        guard !(await tokenStore.hasTemporaryScope()) else {
+            throw ProfileTransitionError.temporaryIdentityActive
+        }
+        // No PIN is sent for a profile that isn't open. Whether it still is
+        // when the answer arrives is the token store's check.
+        guard await tokenStore.getProfileId() == profileId else {
+            throw ProfileTransitionError.identityChanged
+        }
+        let answer: String?
+        do {
+            answer = try await verify(profileId, pin)
+        } catch HTTPError.authorityChanged, HTTPError.requestIdentityChanged {
+            // The request's owner fence saw the profile change first.
+            throw ProfileTransitionError.identityChanged
+        }
+        guard let proof = answer else {
+            throw ProfileTransitionError.missingPINProof
+        }
+        guard await tokenStore.renewProfileProof(proof, forProfile: profileId, expectedAccount: expectedAccount) else {
+            throw ProfileTransitionError.identityChanged
+        }
+    }
+
     /// Resolve the active server's launch policy. Returns `true` only when a
     /// complete remembered identity was restored; callers otherwise present
-    /// Who's Watching while retaining the account session.
+    /// Who's Watching, or Change Account at a cold launch that requires a
+    /// choice while several accounts are saved, retaining the account session.
     func resolveActiveProfileForSession() async -> Bool {
         guard let transitionLease = await HTTPClient.shared.beginIdentityTransition() else {
             return false
@@ -610,13 +682,58 @@ final class AuthService: @unchecked Sendable {
     /// Persist an explicit switch request before clearing request identity so
     /// killing the app on the picker cannot make Automatic silently restore
     /// the previous profile.
-    func beginExplicitProfileSelection() async -> Bool {
+    /// `expectedProfileID` refuses the switch if another profile opened
+    /// meanwhile.
+    func beginExplicitProfileSelection(expectedProfileID: String? = nil) async -> Bool {
         await PlayerSettings.shared.flushPendingDeviceSettings()
         return await deactivateProfile(
             preserveRememberedProfile: true,
-            markSelectionRequired: true
+            markSelectionRequired: true,
+            expectedProfileID: expectedProfileID
         )
     }
+
+    #if os(tvOS)
+    /// The open profile and its proof, captured in one actor turn, for
+    /// reopening it if the person backs out of the picker. Nil while a
+    /// temporary remote-playback identity owns requests: the switch ends it
+    /// first, and the profile to reopen is the persistent one underneath.
+    func openProfileForSwitch() async -> ClosedProfile? {
+        guard let open = await TokenStore.shared.captureOrdinaryRequestAuth(),
+              case .persistentServer = open.credentialOwner,
+              let profileID = open.profileId else { return nil }
+        return ClosedProfile(account: open.account, profileID: profileID, profileToken: open.profileToken)
+    }
+
+    /// Reopens the profile an explicit switch closed, with the proof it had,
+    /// when the person leaves the picker without choosing (Apple TV Back).
+    /// Commits as a selection does, so the next cold launch follows the
+    /// launch setting again instead of the switch's pending picker.
+    func reopenProfile(_ closed: ClosedProfile) async throws {
+        guard !(await TokenStore.shared.hasTemporaryScope()) else {
+            throw ProfileTransitionError.temporaryIdentityActive
+        }
+        // The switch kept the remembered record, which says whether this
+        // profile needed its PIN when it was chosen.
+        let remembered = launchPreferences.rememberedProfile(forAccount: closed.account.localAccountId)
+        let requiresPIN: Bool
+        if let remembered, remembered.profileID == closed.profileID {
+            requiresPIN = remembered.requiredPINAtSelection
+        } else {
+            requiresPIN = closed.profileToken != nil
+        }
+        try await activateProfile(
+            profileID: closed.profileID,
+            profileToken: closed.profileToken,
+            requiresPIN: requiresPIN,
+            rememberSelection: true,
+            expectedAccount: closed.account,
+            // A profile chosen meanwhile wins over a late Back.
+            requiringNoOpenProfile: true
+        )
+        refreshProfileCapabilities()
+    }
+    #endif
 
     /// Clear active profile identity while retaining the account session.
     /// This path owns the HTTP transition barrier for launch, explicit switch,
@@ -678,7 +795,8 @@ final class AuthService: @unchecked Sendable {
         profileToken: String?,
         requiresPIN: Bool,
         rememberSelection: Bool,
-        expectedAccount: RefreshAccountIdentity
+        expectedAccount: RefreshAccountIdentity,
+        requiringNoOpenProfile: Bool = false
     ) async throws {
         guard serverRegistry.activeServerId != nil else {
             throw ProfileTransitionError.noActiveServer
@@ -698,7 +816,8 @@ final class AuthService: @unchecked Sendable {
               await TokenStore.shared.activateProfile(
                 profileID: profileID,
                 profileToken: profileToken,
-                expectedAccount: expectedAccount
+                expectedAccount: expectedAccount,
+                requiringNoOpenProfile: requiringNoOpenProfile
               ) else {
             await HTTPClient.shared.endIdentityTransition(transitionLease)
             #if os(iOS) || os(tvOS)
@@ -866,6 +985,7 @@ final class AuthService: @unchecked Sendable {
         WatchPartySession.shared.leave(forgetRecent: forgetWatchPartyRecent)
         RequestsFeatureStore.shared.reset()
         ShuffleFeatureStore.shared.reset()
+        RatingSourcesStore.shared.reset()
         // Theme music and its capability belong to the outgoing profile.
         ThemeMusicCenter.shared.reset()
         ThemeMusicPreferences.shared.reset()
@@ -1066,4 +1186,11 @@ final class AuthService: @unchecked Sendable {
         ResponseCache.shared.clearMemory()
         resetIdentityScopedStores(forgetWatchPartyRecent: true, preservingTrailerReturn: false)
     }
+}
+
+/// A profile Switch Profile closed: its account and the proof it held.
+struct ClosedProfile {
+    let account: RefreshAccountIdentity
+    let profileID: String
+    let profileToken: String?
 }

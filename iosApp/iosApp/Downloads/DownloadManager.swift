@@ -20,17 +20,17 @@ enum DownloadError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "Downloads aren't available for this profile."
-        case .fileURLUnavailable: return "Could not resolve the download URL."
-        case .emptyRegistrationResponse: return "The server didn't create a download."
-        case .registrationAlreadyInFlight: return "This download is already being prepared."
-        case .scopeChangedDuringRegistration: return "The active profile changed before the download could start."
-        case .registryChanged: return "This download changed on the server. Try again."
-        case .registrationUncertain: return "Silo couldn't confirm the download started. It will appear in Downloads if the server created it."
-        case .monitoringScopeChanged: return "The active profile changed before monitoring could be saved."
-        case .monitorChanged: return "Monitoring for this series changed on the server. Try again."
-        case .monitorRemoved: return "This series is no longer monitored."
-        case .monitoringUncertain: return "Silo couldn't confirm the monitoring change. Check this series again once you're back online."
+        case .unavailable: return AppLanguage.string(.downloadsErrorUnavailable)
+        case .fileURLUnavailable: return AppLanguage.string(.downloadsErrorFileUrlUnavailable)
+        case .emptyRegistrationResponse: return AppLanguage.string(.downloadsErrorNotCreated)
+        case .registrationAlreadyInFlight: return AppLanguage.string(.downloadsErrorAlreadyPreparing)
+        case .scopeChangedDuringRegistration: return AppLanguage.string(.downloadsErrorProfileChangedDownload)
+        case .registryChanged: return AppLanguage.string(.downloadsErrorChangedOnServer)
+        case .registrationUncertain: return AppLanguage.string(.downloadsErrorRegistrationUncertain)
+        case .monitoringScopeChanged: return AppLanguage.string(.downloadsErrorProfileChangedMonitoring)
+        case .monitorChanged: return AppLanguage.string(.downloadsErrorMonitorChanged)
+        case .monitorRemoved: return AppLanguage.string(.downloadsErrorMonitorRemoved)
+        case .monitoringUncertain: return AppLanguage.string(.downloadsErrorMonitoringUncertain)
         }
     }
 }
@@ -62,8 +62,11 @@ final class DownloadManager {
     private(set) var file: DownloadStoreFile = .empty {
         didSet {
             rebuildDownloadedIndex()
-            let enabled = file.capability?.isUsable == true
+            let access = file.capability?.access
+            let enabled = access == .usable
             if enabled != downloadsEnabled { downloadsEnabled = enabled }
+            let restricted = access == .restricted
+            if restricted != downloadsRestricted { downloadsRestricted = restricted }
             syncLiveActivity()
         }
     }
@@ -261,15 +264,19 @@ final class DownloadManager {
         if online { processQueue() }
     }
 
-    /// Sends queued track-preference picks whenever the server can be
-    /// reached again.
+    /// Sends queued track-preference picks and offline progress whenever the
+    /// server can be reached again, so listening done offline reaches other
+    /// devices without waiting for the app to come back to the foreground.
     private func observeServerReachability() {
         let reachable = withObservationTracking {
             ConnectionMonitor.shared.isServerReachable
         } onChange: {
             Task { @MainActor in self.observeServerReachability() }
         }
-        if reachable { flushTrackPrefs() }
+        if reachable {
+            flushTrackPrefs()
+            Task { await self.flushOfflineProgress() }
+        }
     }
 
     // MARK: - Observable surface
@@ -280,6 +287,10 @@ final class DownloadManager {
     /// whole `file` blob — reassigned on every transfer progress tick — as
     /// their observed state.
     private(set) var downloadsEnabled: Bool = false
+    /// Stored mirror of `capability?.access == .restricted`, kept the same
+    /// way: the server offers downloads and this account's policy denies
+    /// them, so title pages show Download as unavailable.
+    private(set) var downloadsRestricted: Bool = false
     /// Leaf ids currently waiting for POST /downloads to return. This belongs
     /// to the manager (rather than one button) so a detail rebuild cannot make
     /// the preparing indicator disappear during registration. Each pending id
@@ -555,7 +566,12 @@ final class DownloadManager {
 
     /// Standalone downloaded movies (no parent series).
     var movieRecords: [DownloadRecord] {
-        onDeviceRecords.filter { $0.seriesId == nil }
+        onDeviceRecords.filter { $0.seriesId == nil && !$0.isAudiobook }
+    }
+
+    /// Downloaded audiobooks.
+    var audiobookRecords: [DownloadRecord] {
+        onDeviceRecords.filter(\.isAudiobook)
     }
 
     /// Downloaded episodes grouped by series, then season.
@@ -571,7 +587,7 @@ final class DownloadManager {
     /// One entry of `seriesGroups`, built without grouping every series.
     func seriesGroup(forSeriesId seriesId: String) -> DownloadSeriesGroup? {
         let episodes = Self.newestFirst(
-            file.records.values.filter { $0.isOnDevice && $0.seriesId == seriesId }
+            file.records.values.filter { $0.isOnDevice && $0.seriesId == seriesId && !$0.isAudiobook }
         )
         guard !episodes.isEmpty else { return nil }
         let monitor = subscription(forSeriesId: seriesId)
@@ -596,37 +612,41 @@ final class DownloadManager {
         }
     }
 
-    /// Storage split for the hero bar: series vs movies (summed from record
-    /// sizes), in-flight transfer bytes (from active records' progress —
+    /// Storage split for the hero bar: series, movies and audiobooks (summed
+    /// from record sizes), in-flight transfer bytes (from active records' progress —
     /// invisible to the on-disk walk while the media sits in the session's
     /// staging area), plus an "other" remainder (artwork/manifests/
     /// subtitles) derived from the true on-disk total.
     var storageBreakdown: DownloadStorageBreakdown {
         var series: Int64 = 0
         var movies: Int64 = 0
+        var audiobooks: Int64 = 0
         var inProgress: Int64 = 0
         for record in file.records.values {
             if record.isOnDevice {
-                if record.seriesId == nil { movies += record.fileSize }
+                if record.isAudiobook { audiobooks += record.fileSize }
+                else if record.seriesId == nil { movies += record.fileSize }
                 else { series += record.fileSize }
             } else if record.localStatus.isActive {
                 inProgress += record.bytesDownloaded
             }
         }
-        let other = max(0, totalBytesUsed - series - movies)
+        let other = max(0, totalBytesUsed - series - movies - audiobooks)
         return DownloadStorageBreakdown(
             series: series,
             movies: movies,
+            audiobooks: audiobooks,
             inProgress: inProgress,
             other: other
         )
     }
 
     /// The unified, sorted list the Manager renders: one entry per series
-    /// group and one per standalone movie.
+    /// group, standalone movie and audiobook.
     func downloadListItems(sortedBy option: DownloadSortOption) -> [DownloadListItem] {
         var items = seriesGroups.map(DownloadListItem.series)
         items += movieRecords.map(DownloadListItem.movie)
+        items += audiobookRecords.map(DownloadListItem.audiobook)
         return DownloadGroupBuilder.sorted(items, by: option)
     }
 
@@ -1193,6 +1213,7 @@ final class DownloadManager {
         rateSamples.removeAll()
         transferRates.removeAll()
         totalBytesUsed = 0
+        appliedProgressItemIds.removeAll()
     }
 
     private func cancelActiveTasks() {
@@ -1251,11 +1272,20 @@ final class DownloadManager {
         )
     }
 
+    /// `seasonNumber` and `episodeNumber` let the row show its season and
+    /// episode in the app language before the manifest arrives;
+    /// `displaySubtitle` is stored as is. `episodeLabels` and `airDate` name
+    /// the episode of a date-labeled series by its air date; the offline
+    /// manifest carries neither, so only the request can store them.
     func downloadEpisode(
         seriesId: String,
         episodeId: String,
         displayTitle: String?,
         displaySubtitle: String?,
+        seasonNumber: Int? = nil,
+        episodeNumber: Int? = nil,
+        episodeLabels: String? = nil,
+        airDate: String? = nil,
         posterThumbhash: String?,
         fileId: Int? = nil,
         quality: String? = nil
@@ -1269,8 +1299,60 @@ final class DownloadManager {
             seriesId: seriesId,
             displayTitle: displayTitle,
             displaySubtitle: displaySubtitle,
+            displayNumbers: (seasonNumber, episodeNumber),
+            displayEpisodeDate: (episodeLabels, airDate),
             posterThumbhash: posterThumbhash
         )
+    }
+
+    /// Downloads a single-file audiobook. The server keeps one download per
+    /// book on a device, so a book split into several files can't be saved
+    /// whole and the detail page doesn't offer it. Audio files are always
+    /// served as they are: the quality presets are video bitrate classes.
+    /// `author` is the row's subtitle; `resumePosition` and `bookDuration`
+    /// are the server's, seeding the offline resume point.
+    func downloadAudiobook(
+        contentId: String,
+        fileId: Int,
+        displayTitle: String?,
+        author: String?,
+        posterThumbhash: String?,
+        resumePosition: Double?,
+        bookDuration: Double?
+    ) async throws {
+        try await requestDownload(
+            contentId: contentId,
+            fileId: fileId,
+            quality: DownloadFormat.original.rawValue,
+            type: "audiobook",
+            displayTitle: displayTitle,
+            displaySubtitle: author,
+            posterThumbhash: posterThumbhash
+        )
+        seedLocalProgress(mediaItemId: contentId, position: resumePosition, duration: bookDuration)
+        // A create that ended in a conflict or without an answer adopts the
+        // registry's row, which knows nothing of the book; label it here so
+        // it lists and plays as one before its manifest arrives.
+        guard var record = record(forContentId: contentId), record.type == nil else { return }
+        record.type = "audiobook"
+        record.title = record.title ?? displayTitle
+        record.subtitle = record.subtitle ?? author
+        record.posterThumbhash = record.posterThumbhash ?? posterThumbhash
+        file.records[record.id] = record
+        persist()
+    }
+
+    /// Labels a downloaded book with its author, the row subtitle, from a
+    /// detail already in hand. A row imported from the registry (another
+    /// scope's download, or a create that adopted the registry's row) knows
+    /// only what the manifest says, which has no author.
+    func noteAudiobookAuthor(contentId: String, author: String?) {
+        guard let author, !author.isEmpty,
+              var record = record(forContentId: contentId), record.isAudiobook,
+              record.subtitle != author else { return }
+        record.subtitle = author
+        file.records[record.id] = record
+        persist()
     }
 
     /// `fileId` is the version each episode should match, on a server that
@@ -1295,6 +1377,8 @@ final class DownloadManager {
         seriesId: String? = nil,
         displayTitle: String? = nil,
         displaySubtitle: String? = nil,
+        displayNumbers: (season: Int?, episode: Int?) = (nil, nil),
+        displayEpisodeDate: (labels: String?, airDate: String?) = (nil, nil),
         posterThumbhash: String? = nil
     ) async throws {
         guard downloadsEnabled else { throw DownloadError.unavailable }
@@ -1357,6 +1441,8 @@ final class DownloadManager {
                     created.items,
                     displayTitle: displayTitle,
                     displaySubtitle: displaySubtitle,
+                    displayNumbers: displayNumbers,
+                    displayEpisodeDate: displayEpisodeDate,
                     type: type,
                     seriesId: seriesId,
                     posterThumbhash: posterThumbhash
@@ -1366,7 +1452,10 @@ final class DownloadManager {
             // A scope change or an all-skipped batch: nothing to reconcile.
             throw error
         } catch {
-            try await settleFailedCreate(error, leafId: isBatch ? nil : registrationContentId, owner: owner)
+            try await settleFailedCreate(
+                error, leafId: isBatch ? nil : registrationContentId,
+                displayEpisodeDate: isBatch ? (nil, nil) : displayEpisodeDate, owner: owner
+            )
         }
     }
 
@@ -1418,6 +1507,8 @@ final class DownloadManager {
         _ entries: [APIv2DownloadEntry],
         displayTitle: String?,
         displaySubtitle: String?,
+        displayNumbers: (season: Int?, episode: Int?) = (nil, nil),
+        displayEpisodeDate: (labels: String?, airDate: String?) = (nil, nil),
         type: String?,
         seriesId: String?,
         posterThumbhash: String?
@@ -1436,6 +1527,8 @@ final class DownloadManager {
                 into: &records,
                 displayTitle: entries.count == 1 ? displayTitle : nil,
                 displaySubtitle: entries.count == 1 ? displaySubtitle : nil,
+                displayNumbers: entries.count == 1 ? displayNumbers : (nil, nil),
+                displayEpisodeDate: entries.count == 1 ? displayEpisodeDate : (nil, nil),
                 type: type,
                 seriesId: seriesId,
                 posterThumbhash: entries.count == 1 ? posterThumbhash : nil
@@ -1452,7 +1545,12 @@ final class DownloadManager {
     /// never sent again on its own: a conflict or an uncertain outcome reads
     /// the registry instead, and when that read shows a live entry for the
     /// item, the download goes ahead from it.
-    private func settleFailedCreate(_ error: Error, leafId: String?, owner: ScopeOwner) async throws {
+    private func settleFailedCreate(
+        _ error: Error,
+        leafId: String?,
+        displayEpisodeDate: (labels: String?, airDate: String?) = (nil, nil),
+        owner: ScopeOwner
+    ) async throws {
         let failure = APIv2Client.downloadRegistryFailure(error)
         Self.logger.warning("download create failed (\(String(describing: failure), privacy: .public)): \(String(describing: error), privacy: .public)")
         guard isCurrent(owner) else { throw DownloadError.scopeChangedDuringRegistration }
@@ -1468,8 +1566,19 @@ final class DownloadManager {
             sendPendingServerDeletes()
             await serverDeleteTask?.value
             guard isCurrent(owner) else { throw DownloadError.scopeChangedDuringRegistration }
-            if let leafId, let record = record(forContentId: leafId),
+            if let leafId, var record = record(forContentId: leafId),
                record.localStatus != .failed, record.localStatus != .revoked {
+                // The reconciled row has no air date, and the manifest
+                // carries none, so keep the request's. Each field fills only
+                // a gap, as on the success path.
+                let labels = record.episodeLabels ?? displayEpisodeDate.labels
+                let airDate = record.airDate ?? displayEpisodeDate.airDate
+                if labels != record.episodeLabels || airDate != record.airDate {
+                    record.episodeLabels = labels
+                    record.airDate = airDate
+                    file.records[record.id] = record
+                    persist()
+                }
                 return
             }
             throw failure == .conflict ? DownloadError.registryChanged : DownloadError.registrationUncertain
@@ -1563,7 +1672,7 @@ final class DownloadManager {
     /// unreadable, or was never produced.
     func resumeDownload(id: String) {
         guard var record = file.records[id], record.localStatus == .paused else { return }
-        beginContinuedProcessing(title: record.title)
+        beginContinuedProcessing(title: record.shownTitle())
         // The pause's resume-data capture is still in flight — flag the
         // intent and let `finishPause` re-queue with the data instead of
         // discarding the partial transfer.
@@ -1618,7 +1727,7 @@ final class DownloadManager {
 
     func retryDownload(id: String) {
         guard var record = file.records[id], record.localStatus == .failed else { return }
-        beginContinuedProcessing(title: record.title)
+        beginContinuedProcessing(title: record.shownTitle())
         record.localStatus = .queued
         record.retryCount = 0
         record.lastError = nil
@@ -1846,13 +1955,19 @@ final class DownloadManager {
         record.title = record.title ?? manifest.title
         record.type = record.type ?? manifest.type
         record.posterThumbhash = record.posterThumbhash ?? manifest.posterThumbhash
-        record.seriesPosterThumbhash = record.seriesPosterThumbhash ?? manifest.seriesPosterThumbhash
-        if let seriesId = manifest.seriesId { record.seriesId = seriesId }
-        record.seriesTitle = record.seriesTitle ?? manifest.seriesTitle
-        record.seasonNumber = record.seasonNumber ?? manifest.seasonNumber
-        record.episodeNumber = record.episodeNumber ?? manifest.episodeNumber
+        // A book in a series carries a series id too, but only episodes
+        // group under a series. The manifest decides, since it names the
+        // type before the record has one.
+        if !SiloMediaType.isAudiobook(manifest.type) {
+            record.seriesPosterThumbhash = record.seriesPosterThumbhash ?? manifest.seriesPosterThumbhash
+            if let seriesId = manifest.seriesId { record.seriesId = seriesId }
+            record.seriesTitle = record.seriesTitle ?? manifest.seriesTitle
+            record.seasonNumber = record.seasonNumber ?? manifest.seasonNumber
+            record.episodeNumber = record.episodeNumber ?? manifest.episodeNumber
+        }
         if record.subtitle == nil {
             if manifest.type == "episode" {
+                // Stored English (D44); rows show `displaySubtitle(locale:)`.
                 let season = manifest.seasonNumber.map { "S\($0)" }
                 let episode = manifest.episodeNumber.map { "E\($0)" }
                 record.subtitle = [season, episode].compactMap { $0 }.joined(separator: " · ")
@@ -1872,7 +1987,9 @@ final class DownloadManager {
         record.targetBitrateKbps = manifest.targetBitrateKbps
         record.revision = manifest.revision ?? record.revision
         record.container = manifest.container
-        record.seriesPosterThumbhash = manifest.seriesPosterThumbhash ?? record.seriesPosterThumbhash
+        if !SiloMediaType.isAudiobook(manifest.type) {
+            record.seriesPosterThumbhash = manifest.seriesPosterThumbhash ?? record.seriesPosterThumbhash
+        }
         record.stableIdentity = manifest.stableIdentity
         if record.fileSize <= 0, let size = manifest.fileSize { record.fileSize = size }
         record.expectedBytes = manifest.integrity?.expectedBytes
@@ -2150,7 +2267,8 @@ final class DownloadManager {
             return false
         } else {
             record.localStatus = .failed
-            record.lastError = error.localizedDescription
+            // Stored, so English (D44); failureReason shows it in the app's language.
+            record.lastError = AppLanguage.inEnglish { error.localizedDescription }
         }
         file.records[recordId] = record
         persist()
@@ -2230,7 +2348,7 @@ final class DownloadManager {
     func currentWaitingReason() -> String? {
         if let wait = networkWait() { return wait.label }
         if activeRecords.contains(where: { $0.localStatus == .preparing || $0.localStatus == .registering }) {
-            return "Preparing on server"
+            return AppLanguage.string(.downloadsProgressPreparingOnServer)
         }
         return nil
     }
@@ -2248,7 +2366,7 @@ final class DownloadManager {
     /// only from the user's tap.
     func showProgressOnLockScreen() {
         let headline = DownloadLiveActivityController.headline(of: activeRecords)
-        DownloadContinuedProcessing.shared.begin(title: headline?.title ?? "Downloads")
+        DownloadContinuedProcessing.shared.begin(title: headline?.title ?? AppLanguage.string(.downloadsProgressTitle))
         syncLiveActivity()
     }
     #endif
@@ -2274,9 +2392,9 @@ final class DownloadManager {
 
         var label: String {
             switch self {
-            case .connection: return "Waiting for a connection"
-            case .wifi: return "Waiting for Wi-Fi"
-            case .storageLimit: return "Series storage limit reached"
+            case .connection: return AppLanguage.string(.downloadsWaitConnection)
+            case .wifi: return AppLanguage.string(.downloadsWaitWifi)
+            case .storageLimit: return AppLanguage.string(.downloadsWaitStorageLimit)
             }
         }
     }
@@ -2304,7 +2422,7 @@ final class DownloadManager {
     /// just started (iOS 26 and later). Call only from the user's action.
     private func beginContinuedProcessing(title: String?) {
         #if os(iOS)
-        DownloadContinuedProcessing.shared.begin(title: title ?? "Downloads")
+        DownloadContinuedProcessing.shared.begin(title: title ?? AppLanguage.string(.downloadsProgressTitle))
         #endif
     }
 
@@ -3794,7 +3912,7 @@ final class DownloadManager {
         if canMonitorSeries, let owner = await captureScopeOwner() {
             registered = await syncSubscriptions(owner: owner)
         }
-        await flushProgressQueue()
+        await flushOfflineProgress()
         await flushTrackPrefs()?.value
         let watchStateOwner = await refreshWatchState()
         await reconcileWithServer(triggerPipeline: true)
@@ -3859,28 +3977,169 @@ final class DownloadManager {
 
     // MARK: - Offline progress
 
+    /// The download scope a playback started in. Progress it records lands
+    /// only in that scope's store, never in a profile switched to meanwhile.
+    struct ProgressOwner: Sendable {
+        fileprivate let scope: ScopeKey
+    }
+
+    func progressOwner() -> ProgressOwner? {
+        loadedScope.map(ProgressOwner.init)
+    }
+
+    /// The loaded scope's owner when it belongs to `profileId`, the profile
+    /// a playback started under, and nil for any other profile's store.
+    func progressOwner(forProfile profileId: String?) -> ProgressOwner? {
+        guard let scope = loadedScope, let profileId, scope.profileId == profileId else { return nil }
+        return ProgressOwner(scope: scope)
+    }
+
+    func isCurrent(_ owner: ProgressOwner) -> Bool {
+        owner.scope == loadedScope
+    }
+
     /// Record a watch-progress event from offline playback: update the
     /// local resume point and queue it for the next reconnect flush.
-    func recordOfflineProgress(mediaItemId: String, position: Double, duration: Double, completed: Bool) {
-        guard !mediaItemId.isEmpty, position.isFinite, position >= 0 else { return }
-        let now = Date()
-        var entry = file.localProgress[mediaItemId]
-            ?? LocalProgressEntry(position: 0, duration: duration, completed: false, updatedAt: now)
-        entry.position = position
-        if duration.isFinite, duration > 0 { entry.duration = duration }
-        entry.completed = entry.completed || completed
-        entry.updatedAt = now
-        file.localProgress[mediaItemId] = entry
+    /// With an `owner`, nothing is recorded once its scope is gone.
+    /// `sampledAt` is when the position was read; the queued event carries
+    /// it. `latchesCompleted` keeps an item finished once it was; a book
+    /// played again after finishing passes false. `queuedPosition` is the
+    /// position the server receives, when it differs from the local one.
+    func recordOfflineProgress(mediaItemId: String, position: Double, duration: Double, completed: Bool,
+                               owner: ProgressOwner? = nil, sampledAt: Date = Date(),
+                               latchesCompleted: Bool = true, queuedPosition: Double? = nil) {
+        guard owner.map(isCurrent) ?? true,
+              let now = updateLocalProgress(mediaItemId: mediaItemId, position: position, duration: duration,
+                                            completed: completed, at: sampledAt, latchesCompleted: latchesCompleted)
+        else { return }
 
         var queue = file.progressQueue
         OfflineProgressQueue.record(
             &queue,
             mediaItemId: mediaItemId,
-            position: position,
+            position: queuedPosition ?? position,
             duration: duration,
             at: now
         )
         file.progressQueue = queue
+        persist()
+    }
+
+    /// Updates the local resume point without queuing an upload, for
+    /// playback whose progress reached the server directly. That position
+    /// supersedes the item's queued ones that aren't on their way, so they
+    /// are dropped rather than sent after it.
+    func recordLocalProgress(mediaItemId: String, position: Double, duration: Double, completed: Bool,
+                             owner: ProgressOwner? = nil, sampledAt: Date = Date(),
+                             latchesCompleted: Bool = true) {
+        guard owner.map(isCurrent) ?? true,
+              updateLocalProgress(mediaItemId: mediaItemId, position: position, duration: duration,
+                                  completed: completed, at: sampledAt, latchesCompleted: latchesCompleted) != nil
+        else { return }
+        let inFlight = progressUploadsInFlight
+        file.progressQueue.removeAll { $0.mediaItemId == mediaItemId && !inFlight.contains($0.id) }
+        persist()
+    }
+
+    /// Writes the local resume point in memory and returns its time, or nil
+    /// for a position that can't be stored. `seededAt` marks a seed from the
+    /// server's resume point; every other write clears it.
+    private func updateLocalProgress(mediaItemId: String, position: Double, duration: Double,
+                                     completed: Bool, at time: Date, latchesCompleted: Bool,
+                                     seededAt: Date? = nil) -> Date? {
+        guard !mediaItemId.isEmpty, position.isFinite, position >= 0 else { return nil }
+        var entry = file.localProgress[mediaItemId]
+            ?? LocalProgressEntry(position: 0, duration: duration, completed: false, updatedAt: time)
+        entry.position = position
+        if duration.isFinite, duration > 0 { entry.duration = duration }
+        entry.completed = latchesCompleted ? (entry.completed || completed) : completed
+        entry.updatedAt = time
+        entry.seededAt = seededAt
+        file.localProgress[mediaItemId] = entry
+        return time
+    }
+
+    /// Whether offline progress for the item is waiting to be sent or on its
+    /// way. The server's resume point is older than the local one until it
+    /// lands. A held entry (sent, never answered) doesn't count: it may have
+    /// arrived, and progress made elsewhere since then would be newer.
+    func hasUnsentProgress(forMediaItemId mediaItemId: String) -> Bool {
+        let inFlight = progressUploadsInFlight
+        return file.progressQueue.contains {
+            $0.mediaItemId == mediaItemId && ($0.state == .pending || inFlight.contains($0.id))
+        }
+    }
+
+    /// The flush every caller in one scope shares, so two never claim the
+    /// same queue at once. It runs on its own task: a caller that is
+    /// cancelled (a newer play replacing the start that asked for it)
+    /// doesn't cut its upload off mid-request, which would leave the entries
+    /// held. A flush belongs to the scope it started in; after a profile or
+    /// server switch, a caller starts its own instead of joining it.
+    private var progressFlush: (id: UUID, scope: ScopeKey, task: Task<Void, Never>)?
+
+    /// Uploads queued offline progress, joining a flush already running in
+    /// the current scope.
+    func flushOfflineProgress() async {
+        guard downloadsEnabled, let scope = loadedScope else { return }
+        if let running = progressFlush, running.scope == scope {
+            await running.task.value
+            return
+        }
+        // The task clears its own handle, and only while it is still the
+        // current one, so a caller arriving after it ends starts a new flush.
+        let id = UUID()
+        let flush = Task {
+            await self.flushProgressQueue()
+            if self.progressFlush?.id == id { self.progressFlush = nil }
+        }
+        progressFlush = (id, scope, flush)
+        await flush.value
+    }
+
+    /// Items whose queued progress the server answered as applied, in the
+    /// active scope. `syncUnsentProgress` clears an item before it sends.
+    private(set) var appliedProgressItemIds: Set<String> = []
+
+    /// Sends the item's queued offline progress and waits until that flush
+    /// ends or `limit` passes, whichever is first. Returns whether the server
+    /// applied it: false for a send that was refused, rejected, deferred,
+    /// unanswered, or still running at the deadline. The flush keeps going
+    /// past the deadline on its own task; `appliedProgressItemIds` shows
+    /// whether it lands later.
+    func syncUnsentProgress(forMediaItemId mediaItemId: String, waitingAtMost limit: Duration) async -> Bool {
+        guard let scope = loadedScope else { return false }
+        appliedProgressItemIds.remove(mediaItemId)
+        final class Finished { var value = false }
+        let finished = Finished()
+        Task {
+            await self.flushOfflineProgress()
+            finished.value = true
+        }
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        while !finished.value, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        // An answer from another profile or server says nothing about this
+        // one, and a newer position queued after the applied one is still
+        // unsent.
+        return loadedScope == scope && appliedProgressItemIds.contains(mediaItemId)
+            && !hasUnsentProgress(forMediaItemId: mediaItemId)
+    }
+
+    /// Seeds a downloaded book's local resume point from the server's, so a
+    /// book downloaded and then opened offline before the next progress read
+    /// starts where the listener left off. Leaves an existing entry alone.
+    /// The seed carries no server time (the detail has none): the next
+    /// progress read that starts after it replaces it with the server's row,
+    /// and a read already in flight leaves it alone (`seededAt`). No device
+    /// time is compared with a server time.
+    private func seedLocalProgress(mediaItemId: String, position: Double?, duration: Double?) {
+        guard file.localProgress[mediaItemId] == nil, let position, position > 0,
+              updateLocalProgress(mediaItemId: mediaItemId, position: position, duration: duration ?? 0,
+                                  completed: false, at: .distantPast, latchesCompleted: false,
+                                  seededAt: Date()) != nil
+        else { return }
         persist()
     }
 
@@ -3947,6 +4206,9 @@ final class DownloadManager {
             OfflineProgressQueue.resolve(&queue, batch: batch, outcome: outcome)
             file.progressQueue = queue
             persist()
+            if case .answered(let results) = outcome {
+                appliedProgressItemIds.formUnion(results.filter(\.succeeded).map(\.mediaItemId))
+            }
             if let failure = outcome.failureSummary {
                 Self.logger.warning("offline progress upload: \(failure, privacy: .public)")
             }
@@ -4284,11 +4546,18 @@ final class DownloadManager {
         queuedItemIds: Set<String>,
         keptItemIds: Set<String>
     ) -> [String: LocalProgressEntry] {
+        // A seed written after the read started is newer than anything the
+        // read can say about that item.
+        func seededDuringRead(_ entry: LocalProgressEntry) -> Bool {
+            entry.seededAt.map { $0 >= readStartedAt } ?? false
+        }
         var merged = local.filter { id, entry in
-            keptItemIds.contains(id) && (queuedItemIds.contains(id) || entry.updatedAt >= readStartedAt)
+            keptItemIds.contains(id)
+                && (queuedItemIds.contains(id) || entry.updatedAt >= readStartedAt || seededDuringRead(entry))
         }
         for item in read where keptItemIds.contains(item.mediaItemId) {
-            if let existing = local[item.mediaItemId], existing.updatedAt > item.updatedAt {
+            if let existing = local[item.mediaItemId],
+               existing.updatedAt > item.updatedAt || seededDuringRead(existing) {
                 merged[item.mediaItemId] = existing
                 continue
             }
@@ -4310,12 +4579,16 @@ final class DownloadManager {
         into records: inout [String: DownloadRecord],
         displayTitle: String?,
         displaySubtitle: String?,
+        displayNumbers: (season: Int?, episode: Int?),
+        displayEpisodeDate: (labels: String?, airDate: String?) = (nil, nil),
         type: String?,
         seriesId: String?,
         posterThumbhash: String?
     ) {
         if let existing = records[row.id] {
             var merged = mergeExistingRecord(existing, with: row)
+            merged.episodeLabels = merged.episodeLabels ?? displayEpisodeDate.labels
+            merged.airDate = merged.airDate ?? displayEpisodeDate.airDate
             if existing.localStatus == .failed || existing.localStatus == .revoked {
                 merged.localStatus = Self.mapInitialStatus(row.status)
                 merged.lastError = nil
@@ -4327,6 +4600,10 @@ final class DownloadManager {
         var record = makeRecord(from: row, type: type)
         record.title = displayTitle
         record.subtitle = displaySubtitle
+        record.requestSeasonNumber = displayNumbers.season
+        record.requestEpisodeNumber = displayNumbers.episode
+        record.episodeLabels = displayEpisodeDate.labels
+        record.airDate = displayEpisodeDate.airDate
         record.seriesId = seriesId ?? record.seriesId
         record.posterThumbhash = posterThumbhash
         records[row.id] = record
@@ -4484,6 +4761,14 @@ final class DownloadManager {
         case "avi": return "avi"
         case "ts": return "ts"
         case "m2ts": return "m2ts"
+        // Audiobook files the server delivers as they are.
+        case "mp3": return "mp3"
+        case "flac": return "flac"
+        case "wav": return "wav"
+        case "aac": return "aac"
+        case "ogg": return "ogg"
+        case "opus": return "opus"
+        case "m4a", "m4b": return "m4a"
         default: return "mp4"
         }
     }

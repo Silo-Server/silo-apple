@@ -8,6 +8,8 @@ struct PhoneEpisodeRail: View {
     let onSelect: (String) -> Void
     var onPlay: ((String) -> Void)? = nil
     var currentContentId: String? = nil
+    /// The series' episode labels; "air_date" names episodes by date.
+    var episodeLabels: String? = nil
     var selectsCenteredEpisode = false
     var onSetWatched: ((EpisodeListItem, Bool) -> Void)? = nil
     var isUpdatingWatched = false
@@ -35,6 +37,7 @@ struct PhoneEpisodeRail: View {
                     PhoneEpisodeCard(
                         episode: episode,
                         isCurrent: currentContentId == episode.contentId,
+                        episodeLabels: episodeLabels,
                         cardWidth: cardWidth,
                         stillHeight: stillHeight,
                         stillCornerRadius: stillCornerRadius,
@@ -143,8 +146,10 @@ enum PhoneEpisodeRailLayout {
 }
 
 private struct PhoneEpisodeCard: View {
+    @Environment(\.locale) private var locale
     let episode: EpisodeListItem
     let isCurrent: Bool
+    let episodeLabels: String?
     let cardWidth: CGFloat
     let stillHeight: CGFloat
     let stillCornerRadius: CGFloat
@@ -193,9 +198,7 @@ private struct PhoneEpisodeCard: View {
                         .background(Circle().fill(Color.white.opacity(0.94)))
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(
-                    "Play Season \(episode.seasonNumber), Episode \(episode.episodeNumber)"
-                )
+                .accessibilityLabel(playButtonAccessibilityLabel)
             }
         }
         #if os(iOS)
@@ -203,14 +206,14 @@ private struct PhoneEpisodeCard: View {
         #endif
         .contextMenu {
             #if os(iOS)
-            WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode",
+            WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload (D44)
                 episode: episode)
             #endif
             MediaStateMenuItems(
                 isWatched: episode.userData?.played == true,
                 isFavorite: isFavorite,
                 inWatchlist: inWatchlist,
-                watchedSubject: "Episode",
+                watchedSubject: "Episode", // i18n-ignore: fragment for MediaStateMenuItems (shared component, not in this group)
                 isUpdating: isUpdatingWatched || actionFeedback.isUpdating,
                 onToggleWatched: onSetWatched.map { update in
                     { update(episode, !(episode.userData?.played ?? false)) }
@@ -231,7 +234,7 @@ private struct PhoneEpisodeCard: View {
                 nowViewingTag
             }
 
-            Text(EpisodeCardCaption.railTitle(for: episode))
+            Text(EpisodeCardCaption.railTitle(for: episode, episodeLabels: episodeLabels, locale: locale))
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(titleColor)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
@@ -284,7 +287,7 @@ private struct PhoneEpisodeCard: View {
     }
 
     private var nowViewingTag: some View {
-        Text("NOW VIEWING")
+        Text(.detailNowViewing)
             .font(.caption2.weight(.heavy))
             .tracking(0.8)
             .foregroundColor(.black)
@@ -293,8 +296,22 @@ private struct PhoneEpisodeCard: View {
             .background(Capsule().fill(Color.white))
     }
 
+    /// "Play season 1, episode 2", or "Play Lakers vs Celtics" for a
+    /// date-labeled series (its date when untitled).
+    private var playButtonAccessibilityLabel: Text {
+        if let name = EpisodeLabel.datedSeriesName(
+            title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber, style: .spoken,
+            labels: episodeLabels, airDate: episode.airDate, locale: locale
+        ) {
+            return Text(.detailPlayEpisodeCode(name))
+        }
+        return Text(.detailPlaySeasonEpisode(LocaleFormat.integer(episode.seasonNumber), LocaleFormat.integer(episode.episodeNumber)))
+    }
+
     private var accessibilityDescription: String {
-        PhoneEpisodeFormatting.accessibilityDescription(for: episode, isCurrent: isCurrent)
+        PhoneEpisodeFormatting.accessibilityDescription(
+            for: episode, isCurrent: isCurrent, episodeLabels: episodeLabels, locale: locale
+        )
     }
 
     private var spoilers: EpisodeSpoilerSettings {
@@ -329,7 +346,7 @@ private struct PhoneEpisodeCard: View {
             }
 
             if let progress = progressFraction {
-                progressBar(fraction: progress)
+                ProgressBar(value: progress)
             }
         }
         .frame(width: cardWidth, height: stillHeight)
@@ -359,17 +376,6 @@ private struct PhoneEpisodeCard: View {
                 .font(.system(size: 11, weight: .bold))
                 .foregroundColor(.black)
         }
-    }
-
-    private func progressBar(fraction: Double) -> some View {
-        ZStack(alignment: .leading) {
-            Rectangle()
-                .fill(Color.black.opacity(0.6))
-            Rectangle()
-                .fill(Color.white)
-                .frame(width: cardWidth * CGFloat(fraction))
-        }
-        .frame(width: cardWidth, height: 3)
     }
 
     private var progressFraction: Double? {

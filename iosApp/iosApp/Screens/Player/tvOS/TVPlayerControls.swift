@@ -2,17 +2,8 @@
 import CoreGraphics
 import SwiftUI
 
-enum TVPlayerTimeDisplayMode: Equatable {
-    case elapsedRemaining
-    case currentAndFinish
-
-    mutating func toggle() {
-        self = self == .elapsedRemaining ? .currentAndFinish : .elapsedRemaining
-    }
-}
-
 /// tvOS player overlay. The idle state is minimal: no hero strip, a thin
-/// scrubber, and an icon-only transport row along the bottom.
+/// scrubber, and a transport row along the bottom.
 /// When the user opens the options panel, the idle overlay steps aside and
 /// `TVPlayerInfoHUD` takes over as a floating top-center HUD (Infuse idiom).
 /// Controls auto-hide after 5 s of no focus movement while playing; Menu
@@ -25,7 +16,6 @@ struct TVPlayerControls: View {
 
     let viewModel: PlayerViewModel
     let showsTimelinePreview: Bool
-    let timeDisplayMode: TVPlayerTimeDisplayMode
     let timelineSelectionRequest: UUID?
     /// The buffering pill's buttons. The shell draws the pill at the notice
     /// position, outside this overlay, but it follows the intro pill's focus
@@ -34,19 +24,18 @@ struct TVPlayerControls: View {
     /// The shell's Watch Party sync capsule holds the top-trailing corner,
     /// so the status column starts below it.
     let showsCornerCapsule: Bool
-    let onToggleTimeDisplayMode: () -> Void
+    /// Remembered so reopening the HUD lands on the last-used tab rather
+    /// than always snapping back to Info. The shell owns it: the HUD view is
+    /// recreated each time HUD presentation toggles, and this overlay is
+    /// unmounted during a hold seek.
+    @Binding var activeHUDTab: TVPlayerInfoHUD.Tab
     /// Reports the explicit timeline scrub, so the shell can take the
-    /// buffering pill out of the focus graph during it as `introSkipLayer`
-    /// does for the intro pill.
+    /// buffering pill out of the focus graph during it as `skipPillLayer`
+    /// does for the skip pill.
     let onTimelineScrubbingChange: (Bool) -> Void
     let onDismiss: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
-
-    /// Remembered so reopening the HUD lands on the last-used tab rather
-    /// than always snapping back to Info. Lives at this level because the
-    /// HUD view is recreated each time HUD presentation toggles.
-    @State private var activeHUDTab: TVPlayerInfoHUD.Tab = .info
 
     /// Flipped on immediately *before* the HUD appears so the scrubber's
     /// focus-lost path treats the resulting blur as a cancel rather than a
@@ -71,10 +60,9 @@ struct TVPlayerControls: View {
     /// any other reason (intro skip, HUD) so direction moves into the row
     /// keep working from elsewhere.
     @State private var trapsTransportFocus = false
-    /// A touch-surface contact can toggle the full HUD's clock labels only
-    /// if it ends as a light touch. Select and drag interactions clear this
-    /// candidate so their existing transport behavior remains exclusive.
-    @State private var fullHUDContactCanToggle = false
+    /// Bumped each time the controls hide, which replaces the skip pill's
+    /// view (see `skipPillLayer`).
+    @State private var skipPillGeneration = 0
 
     // Focus states. SwiftUI's focus engine only holds focus on one
     // focusable at a time, so selecting one of these implicitly clears the
@@ -86,10 +74,31 @@ struct TVPlayerControls: View {
     @FocusState private var isScrubberFocused: Bool
     @FocusState private var focusedTransportButton: TVPlayerTransportCluster.FocusTarget?
     @FocusState private var focusedHUDTab: TVPlayerInfoHUD.Tab?
-    @FocusState private var isIntroSkipFocused: Bool
-    @FocusState private var isSegmentSkipFocused: Bool
+    @FocusState private var isSkipPillFocused: Bool
 
     private var isHUDPresented: Bool { viewModel.isHUDPresented }
+
+    /// The skip pill on screen: Skip Intro, or Skip Recap or Skip Credits,
+    /// which waits behind it (see `PlayerViewModel.skipPill`).
+    private var skipPill: IntroSkipPrompt.Pill? { viewModel.skipPill }
+
+    /// Which timed pill is up. Only a timed pill takes focus as it appears;
+    /// the untimed one that returns with the controls never does.
+    private var timedSkipPill: IntroSkipPrompt.Segment? {
+        skipPill.flatMap { $0.isTimed ? $0.segment : nil }
+    }
+
+    private var hidesSkipPillForScrub: Bool {
+        viewModel.showControls && isTimelineScrubbing
+    }
+
+    /// Where the skip pills sit above the bottom edge. While the controls
+    /// show it sits just above the scrubber, level with the title on the
+    /// other side, so a pill never covers the end of the timeline or the
+    /// remaining-time label; it drops toward the corner when they hide.
+    private var skipPillBottomInset: CGFloat {
+        viewModel.showControls && !isHUDPresented ? 240 : 96
+    }
 
     var body: some View {
         ZStack {
@@ -105,12 +114,9 @@ struct TVPlayerControls: View {
                 idleOverlay
                     .transition(.opacity)
             }
-            introSkipLayer
+            skipPillLayer
                 .transition(.opacity)
-            if viewModel.showSegmentSkip {
-                segmentSkipLayer
-                    .transition(.opacity)
-            }
+            skipPillSeekPresses
             if isHUDPresented {
                 TVPlayerInfoHUD(
                     viewModel: viewModel,
@@ -121,38 +127,14 @@ struct TVPlayerControls: View {
                 .transition(.opacity)
             }
         }
-        .background {
-            TVTouchSurfaceContactGestureView(
-                // Keep the raw contact observer active in both normal HUD
-                // and timeline-selection states. Its simultaneous-recognition
-                // delegate lets an actual pan continue to own scrubbing.
-                isActive: viewModel.showControls && !isHUDPresented,
-                onContactBegan: {
-                    fullHUDContactCanToggle = true
-                },
-                onContactEnded: {
-                    guard fullHUDContactCanToggle else { return }
-                    fullHUDContactCanToggle = false
-                    onToggleTimeDisplayMode()
-                },
-                onContactCancelled: {
-                    fullHUDContactCanToggle = false
-                },
-                onDirectionalPressBegan: {
-                    fullHUDContactCanToggle = false
-                }
-            )
-            .frame(width: 1, height: 1)
-        }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: isHUDPresented)
-        .animation(.easeOut(duration: 0.2), value: viewModel.showIntroSkip)
+        .animation(.easeOut(duration: 0.2), value: skipPill?.segment)
         // Menu / exit handling intentionally lives at the `PlayerView` level
         // rather than here. That higher handler reads `viewModel.isHUDPresented`
         // directly so it catches Menu presses even when focus has drifted off
         // the HUD's tab pill — adding a handler here would consume Menu while
         // the HUD is closed and break the "dismiss controls first" path.
         .onChange(of: isHUDPresented) { _, presented in
-            fullHUDContactCanToggle = false
             if !presented {
                 cancelPendingScrub = false
                 focusedHUDTab = nil
@@ -160,8 +142,10 @@ struct TVPlayerControls: View {
                 isScrubberFocused = true
             }
         }
-        .onChange(of: viewModel.showIntroSkip) { _, visible in
-            if visible {
+        // Keyed on the timed pill's segment, so a recap or credits pill that
+        // follows the intro pill in the same update takes focus in turn.
+        .onChange(of: timedSkipPill) { _, segment in
+            if segment != nil {
                 // The pill takes focus as it appears, except from a viewer who
                 // is mid-interaction: the HUD's focus graph, or a timeline
                 // scrub, which commits its seek when it loses focus. The pill
@@ -171,15 +155,17 @@ struct TVPlayerControls: View {
                 // already routes Select to the pill.
                 if viewModel.showControls && !isHUDPresented &&
                     !isTimelineScrubbing && !viewModel.isScrubbing {
-                    isIntroSkipFocused = true
+                    isSkipPillFocused = true
                 }
             } else {
-                isIntroSkipFocused = false
-                // Hand focus back to the transport when the pill disappears
-                // while controls are still up, instead of leaving nothing
-                // focused. A viewer who already moved onto the transport keeps
-                // their place. A buffering pill that was waiting on this one
-                // shows in the same update and takes the hand-off itself.
+                // The timed pill went, or lost its timer with the controls up.
+                // The untimed pill does not keep the focus the timed one had.
+                isSkipPillFocused = false
+                // Hand focus back to the transport while the controls are
+                // still up, instead of leaving nothing focused. A viewer who
+                // already moved onto the transport keeps their place. A
+                // buffering pill that was waiting on this one shows in the
+                // same update and takes the hand-off itself.
                 if viewModel.showControls && !isHUDPresented &&
                     focusedTransportButton == nil && !isScrubberFocused &&
                     !viewModel.showBufferingPill {
@@ -204,27 +190,7 @@ struct TVPlayerControls: View {
                 // hand-off instead.
                 if viewModel.showControls && !isHUDPresented &&
                     focusedTransportButton == nil && !isScrubberFocused &&
-                    !viewModel.showIntroSkip && !viewModel.showSegmentSkip {
-                    isScrubberFocused = true
-                }
-            }
-        }
-        .onChange(of: viewModel.showSegmentSkip) { _, visible in
-            if visible {
-                // Like the intro pill, never take focus from an active scrub:
-                // losing focus cancels the scrub preview.
-                if !isHUDPresented && !isTimelineScrubbing && !viewModel.isScrubbing {
-                    isSegmentSkipFocused = true
-                }
-            } else {
-                isSegmentSkipFocused = false
-                // A recap ends where the intro pill often appears. Keep the
-                // viewer on the intro pill or a transport button they moved to.
-                // A buffering pill held back by this one shows in the same
-                // update and takes the hand-off itself.
-                if viewModel.showControls && !isHUDPresented &&
-                    focusedTransportButton == nil && !isIntroSkipFocused &&
-                    !viewModel.showBufferingPill {
+                    timedSkipPill == nil {
                     isScrubberFocused = true
                 }
             }
@@ -236,14 +202,13 @@ struct TVPlayerControls: View {
         }
         .onChange(of: timelineSelectionRequest) { _, request in
             guard request != nil else { return }
-            fullHUDContactCanToggle = false
             // PlayerView only issues this request from its playing Select
             // path, immediately after pausing the backend.
             resumePlaybackAfterTimelineSelection = true
             enterTimelineSelection()
         }
-        .onChange(of: viewModel.showControls) { _, _ in
-            fullHUDContactCanToggle = false
+        .onChange(of: viewModel.showControls) { _, shown in
+            if !shown { skipPillGeneration += 1 }
         }
         .onChange(of: isTimelineScrubbing) { _, scrubbing in
             onTimelineScrubbingChange(scrubbing)
@@ -282,6 +247,11 @@ struct TVPlayerControls: View {
         .onChange(of: bufferingPillFocus.wrappedValue) { _, target in
             if target != nil { rearmAutoHideOnFocusMove() }
         }
+        // And the skip pill: a viewer who moves Up onto the untimed pill must
+        // not have the controls, and the pill with them, hide under them.
+        .onChange(of: isSkipPillFocused) { _, focused in
+            if focused { rearmAutoHideOnFocusMove() }
+        }
         // TV sleep discards the app's focus state, and a Watch Party player
         // stays open through it (others close when the app leaves the
         // foreground) with `showControls` true — so on wake the idle overlay is
@@ -311,10 +281,8 @@ struct TVPlayerControls: View {
                 if bufferingPillFocus.wrappedValue == nil {
                     bufferingPillFocus.wrappedValue = .primary
                 }
-            } else if viewModel.showIntroSkip && !isTimelineScrubbing && !isIntroSkipFocused {
-                isIntroSkipFocused = true
-            } else if viewModel.showSegmentSkip && !isTimelineScrubbing && !isSegmentSkipFocused {
-                isSegmentSkipFocused = true
+            } else if timedSkipPill != nil && !isTimelineScrubbing && !isSkipPillFocused {
+                isSkipPillFocused = true
             } else if focusedTransportButton == nil && !isScrubberFocused {
                 isScrubberFocused = true
             }
@@ -333,8 +301,9 @@ struct TVPlayerControls: View {
             bottomGradient.ignoresSafeArea()
             VStack(spacing: 10) {
                 TVPassiveTimelineBar(viewModel: viewModel)
-                TVPlayerTimeRow(viewModel: viewModel, mode: timeDisplayMode)
+                TVPlayerTimeRow(viewModel: viewModel)
             }
+            .mediaLayoutDirection()
             .padding(.horizontal, Self.transportHorizontalInset)
             .padding(.bottom, 48)
         }
@@ -356,23 +325,24 @@ struct TVPlayerControls: View {
         }
         .onAppear {
             focusedTransportButton = nil
-            // When a buffering or intro-skip pill is showing, let it own
+            // When a buffering or timed skip pill is showing, let it own
             // first focus instead of racing this scrubber seed — otherwise
             // revealing the controls while it is up lands focus
             // nondeterministically on the scrubber or the pill. A timeline
             // selection that revealed the controls keeps the scrubber: the
-            // pills are disabled mid-scrub.
+            // pills are disabled mid-scrub. The untimed skip pill that comes
+            // back with the controls leaves first focus to the scrubber.
             if isTimelineScrubbing {
                 isScrubberFocused = true
             } else if viewModel.showBufferingPill {
                 isScrubberFocused = false
                 bufferingPillFocus.wrappedValue = .primary
-            } else if viewModel.showIntroSkip {
+            } else if timedSkipPill != nil && !viewModel.isScrubbing {
+                // Not while a quick skip that brought the controls up is
+                // still in flight: that viewer is working the timeline, and
+                // from the scrubber the next Left or Right skips again.
                 isScrubberFocused = false
-                isIntroSkipFocused = true
-            } else if viewModel.showSegmentSkip {
-                isScrubberFocused = false
-                isSegmentSkipFocused = true
+                isSkipPillFocused = true
             } else {
                 isScrubberFocused = true
             }
@@ -401,72 +371,102 @@ struct TVPlayerControls: View {
             if viewModel.sleepTimer.isActive {
                 Label(PlayerTimeFormatter.formatCountdown(viewModel.sleepTimer.remainingSeconds),
                       systemImage: "moon.zzz.fill")
-                    .font(.siloSmall.weight(.medium))
+                    // The time row's size, so the chip reads with the "Ends" time.
+                    .font(.system(size: 28, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.85))
                     .monospacedDigit()
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
                     .siloPlayerGlass(in: Capsule())
             }
         }
     }
 
     /// Lower right, above the transport while the controls are up and closer
-    /// to the corner when they hide. Fades in, and fades out when its timer
+    /// to the corner when they hide. One pill at a time: Skip Intro, or Skip
+    /// Recap or Skip Credits behind it. Fades in, and fades out when its timer
     /// runs out; Select and Menu take it down instantly (see
-    /// `PlayerViewModel.selectIntroSkipPrompt`).
+    /// `PlayerViewModel.selectIntroSkipPrompt` and `skipCurrentSegment`).
     ///
     /// One focus owner at a time (docs/tvos-focus.md). With the controls
     /// hidden, the shell's press capture owns the remote and routes Select to
     /// the pill, so the pill is not focusable and is drawn lit as the Select
     /// target. With the controls up it is an ordinary button in the native
-    /// focus graph, and Down moves on to the transport while its timer runs.
+    /// focus graph, and Down moves on to the transport while its timer runs;
+    /// Left and Right seek (see `skipPillSeekPresses`). The untimed pill that
+    /// returns with the controls draws no fill and is reached by Up from the
+    /// scrubber.
     @ViewBuilder
-    private var introSkipLayer: some View {
-        if let pill = viewModel.introSkipPrompt.pill {
+    private var skipPillLayer: some View {
+        if let pill = skipPill {
             TVIntroSkipPill(
                 pill: pill,
                 isSelectTarget: !viewModel.showControls && !isHUDPresented
             ) {
-                viewModel.selectIntroSkipPrompt()
+                if pill.segment == .intro {
+                    viewModel.activateIntroSkipPrompt()
+                } else {
+                    viewModel.skipCurrentSegment()
+                }
             }
             // Out of the focus graph during a timeline scrub, like the
             // transport row: a drag that drifts upward would otherwise land
             // here and cancel the scrub.
             .disabled(!viewModel.showControls || isTimelineScrubbing)
-            .focused($isIntroSkipFocused)
+            .focused($isSkipPillFocused)
             // Its own focus region, sized to the pill: a section spanning the
             // screen would hold Down inside it instead of handing focus to the
             // transport below.
             .focusSection()
+            // Gone for a timeline scrub, where it is disabled anyway: at this
+            // height it would cover the scrub preview card. Only while the
+            // controls show, so the press capture's Select target is never
+            // invisible.
+            .opacity(hidesSkipPillForScrub ? 0 : 1)
+            .accessibilityHidden(hidesSkipPillForScrub)
+            // A new view each time the controls hide. A timed pill outlives
+            // the controls, and hiding them disables it where it stands: a
+            // disabled view keeps focus and swallows presses until the next
+            // move. Replacing it drops focus at once, so focus falls to the
+            // shell's press capture as it does when the transport leaves, and
+            // the pill is drawn lit as the Select target.
+            .id(skipPillGeneration)
             .padding(.horizontal, 80)
-            // Clears the whole transport stack — title, scrubber, time row and
-            // buttons — while it shows, so the pill never covers the end of
-            // the timeline or the remaining-time label.
-            .padding(.bottom, viewModel.showControls && !isHUDPresented ? 400 : 96)
+            .padding(.bottom, skipPillBottomInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .animation(.easeOut(duration: 0.22), value: viewModel.showControls)
         }
     }
 
-    private var segmentSkipLayer: some View {
-        Button {
-            viewModel.skipCurrentSegment()
-        } label: {
-            Label(viewModel.segmentSkipLabel, systemImage: "forward.end.fill")
-                .font(.system(size: 26, weight: .semibold))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(width: 220)
-        }
-        .buttonStyle(TVPillButtonStyle(kind: .primary, focusTreatment: .compact))
-        .disabled(isTimelineScrubbing)
-        .focused($isSegmentSkipFocused)
-        .accessibilityLabel(viewModel.segmentSkipLabel)
-        .padding(.horizontal, 80)
-        .padding(.bottom, viewModel.showControls && !isHUDPresented ? 156 : 96)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-        .focusSection()
+    /// Left and Right while a skip pill holds focus: a tap skips and a hold
+    /// starts a hold seek, as with the controls hidden. A pill is its own focus
+    /// section with nothing beside it, so these presses have no native target
+    /// and would otherwise do nothing until the pill goes. Physical presses
+    /// only, like the scrubber's: a swipe's stray move command must not seek.
+    /// Up and Down keep their native moves. Not while the HUD is up, which
+    /// owns the remote.
+    private var skipPillSeekPresses: some View {
+        TVDirectionalPressGestureView(
+            isActive: isSkipPillFocused &&
+                viewModel.showControls && !isHUDPresented,
+            onArrowTap: { direction in
+                switch direction {
+                case .left: viewModel.skipBackward()
+                case .right: viewModel.skipForward()
+                case .up, .down: break
+                }
+            },
+            onArrowHoldBegin: { direction in
+                switch direction {
+                case .left: viewModel.beginHoldSeek(forward: false)
+                case .right: viewModel.beginHoldSeek(forward: true)
+                case .up, .down: break
+                }
+            }
+        )
+        .frame(width: 1, height: 1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Transport stack
@@ -477,9 +477,6 @@ struct TVPlayerControls: View {
             TVPlayerScrubber(
                 viewModel: viewModel,
                 isFocused: $isScrubberFocused,
-                onSelectInteraction: {
-                    fullHUDContactCanToggle = false
-                },
                 onMoveToTransport: {
                     // This fires only because the trap kept the transport row
                     // out of the focus graph (no native Down target). Restore
@@ -498,6 +495,7 @@ struct TVPlayerControls: View {
                     // Menu takes one down first and the press ends there.
                     if viewModel.dismissBufferingPill() { return }
                     if viewModel.dismissIntroSkipPrompt() { return }
+                    if viewModel.dismissSegmentSkipPrompt() { return }
                     // While paused, Menu exits the player instead of hiding
                     // the controls over a frozen frame.
                     if viewModel.isPlaying {
@@ -510,7 +508,9 @@ struct TVPlayerControls: View {
                 resumePlaybackAfterTimelineSelection: $resumePlaybackAfterTimelineSelection,
                 cancelOnBlur: cancelPendingScrub
             )
-            TVPlayerTimeRow(viewModel: viewModel, mode: timeDisplayMode)
+            .mediaLayoutDirection()
+            TVPlayerTimeRow(viewModel: viewModel)
+                .mediaLayoutDirection()
             TVPlayerTransportCluster(
                 viewModel: viewModel,
                 onOpenHUD: { openHUD() },
@@ -528,6 +528,7 @@ struct TVPlayerControls: View {
                 allowsFocus: !isTimelineScrubbing && !trapsTransportFocus,
                 focusedButton: $focusedTransportButton
             )
+            .mediaLayoutDirection()
         }
     }
 
@@ -573,7 +574,7 @@ struct TVPlayerControls: View {
         cancelPendingScrub = false
         focusedHUDTab = nil
         focusedTransportButton = nil
-        isIntroSkipFocused = false
+        isSkipPillFocused = false
         viewModel.pinControlsVisible()
 
         guard viewModel.duration > 0 else {
@@ -611,9 +612,11 @@ struct TVPlayerControls: View {
         cancelPendingScrub = true
         isScrubberFocused = false
         focusedTransportButton = nil
+        // Info becomes the remembered tab, so the options button reopens
+        // it until the viewer picks another.
         switch entryPoint {
-        case .settings:
-            activeHUDTab = .video
+        case .info:
+            activeHUDTab = .info
         }
         focusedHUDTab = activeHUDTab
     }
@@ -635,29 +638,22 @@ private extension PlayerViewModel {
     }
 }
 
-/// Elapsed/remaining or clock/finish-time row. It reads the playback clock,
-/// so clock ticks re-render this view rather than the whole overlay.
+/// Elapsed time, and the time remaining with the finish time. It reads the
+/// playback clock, so clock ticks re-render this view rather than the whole
+/// overlay.
 private struct TVPlayerTimeRow: View {
     let viewModel: PlayerViewModel
-    let mode: TVPlayerTimeDisplayMode
+    @Environment(\.locale) private var locale
 
     var body: some View {
-        if mode == .currentAndFinish {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                HStack {
-                    clockText(formatClockTime(context.date))
-                    Spacer()
-                    if viewModel.duration > 0 {
-                        clockText(formatClockTime(estimatedFinishDate(from: context.date)))
-                    }
-                }
-            }
-        } else {
-            HStack {
-                clockText(PlayerTimeFormatter.formatHMS(viewModel.timelineDisplayTime))
-                Spacer()
-                if viewModel.duration > 0 {
-                    clockText("−\(PlayerTimeFormatter.formatHMS(remainingTime))")
+        HStack {
+            clockText(PlayerTimeFormatter.formatHMS(viewModel.timelineDisplayTime))
+            Spacer()
+            if viewModel.duration > 0 {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    // Date(), not the schedule date: the position redraws this
+                    // between ticks, and a stale clock would flicker the minute.
+                    clockText(trailingText(now: Date()))
                 }
             }
         }
@@ -670,17 +666,15 @@ private struct TVPlayerTimeRow: View {
             .monospacedDigit()
     }
 
-    private var remainingTime: Double {
-        max(0, viewModel.duration - viewModel.timelineDisplayTime)
-    }
-
-    private func estimatedFinishDate(from now: Date) -> Date {
-        let speed = max(viewModel.effectivePlaybackSpeed, 0.1)
-        return now.addingTimeInterval(remainingTime / speed)
-    }
-
-    private func formatClockTime(_ date: Date) -> String {
-        date.formatted(date: .omitted, time: .shortened)
+    private func trailingText(now: Date) -> String {
+        let remaining = max(0, viewModel.duration - viewModel.timelineDisplayTime)
+        return PlayerEndTime.appending(
+            to: "−\(PlayerTimeFormatter.formatHMS(remaining))",
+            now: now,
+            remaining: remaining,
+            speed: viewModel.nominalPlaybackSpeed,
+            locale: locale
+        )
     }
 }
 
