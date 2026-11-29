@@ -85,14 +85,22 @@ enum NotInterestedSync {
                 name: .titleMarkedNotInterested, object: nil, userInfo: [contentIdKey: contentId]
             )
         }
+        NotificationCenter.default.post(
+            name: .notInterestedMarkChanged, object: nil, userInfo: [contentIdKey: contentId, markedKey: marked]
+        )
         PersonalStateSync.invalidateItemState(contentId: contentId)
     }
 
     static let contentIdKey = "contentId"
+    static let markedKey = "marked"
 }
 
 extension Notification.Name {
     /// Posted on the main actor after the server applied a Not interested
     /// mark; `userInfo[NotInterestedSync.contentIdKey]` holds the title.
     static let titleMarkedNotInterested = Notification.Name("titleMarkedNotInterested")
+    /// Posted on the main actor after the server applied a Not interested
+    /// mark or clear, so Settings' list of marks can follow it.
+    /// `userInfo[NotInterestedSync.markedKey]` says which.
+    static let notInterestedMarkChanged = Notification.Name("notInterestedMarkChanged")
 }

@@ -17,6 +17,8 @@ struct IOSSettingsOverview: View {
     @State private var searchText = ""
     @State private var showsSignInTV = false
     @State private var accountSignIn = AccountSignInModel.live()
+    /// Set once the server reports the Not interested list.
+    @State private var showsNotInterested = false
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -82,6 +84,13 @@ struct IOSSettingsOverview: View {
         .siloToolbarColorSchemeDark()
         .onAppear(perform: navPrefs.refresh)
         .task { await accountSignIn.load() }
+        // An unanswered check keeps the entry as it was, so a dropped read
+        // never hides it while it is open.
+        .task {
+            if let supported = await SiloAPI.shared.notInterestedListSupported() {
+                showsNotInterested = supported
+            }
+        }
         .sheet(isPresented: $showsSignInTV) {
             SignInTVView(onAddAccount: { server, link, choosingAccount in
                 showsSignInTV = false
@@ -92,7 +101,7 @@ struct IOSSettingsOverview: View {
 
     @ViewBuilder
     private var preferencesSection: some View {
-        if matchesGeneral || matchesInterface {
+        if matchesGeneral || matchesInterface || matchesNotInterested {
             Section(.settingsOverviewPreferences) {
                 if matchesGeneral {
                     NavigationLink {
@@ -116,6 +125,18 @@ struct IOSSettingsOverview: View {
                             subtitle: .settingsOverviewInterfaceSubtitle,
                             systemImage: "rectangle.3.group.fill",
                             value: uiCustomization.cardPresentation.posterSize.title
+                        )
+                    }
+                }
+
+                if matchesNotInterested {
+                    NavigationLink {
+                        NotInterestedSettingsView()
+                    } label: {
+                        SettingsOverviewRow(
+                            title: .settingsNotInterestedTitle,
+                            subtitle: .settingsNotInterestedSummary,
+                            systemImage: "hand.thumbsdown.fill"
                         )
                     }
                 }
@@ -339,6 +360,11 @@ struct IOSSettingsOverview: View {
         matches(.settingsSearchIosTermsGeneral, "general", "profile", "selection", "launch", "startup", "automatic", "every time", "hours", "who's watching", "pin")
     }
 
+    private var matchesNotInterested: Bool {
+        showsNotInterested
+            && matches(.settingsSearchIosTermsNotInterested, "not interested", "recommendations", "recommended", "for you", "hidden", "hide", "thumbs down")
+    }
+
     private var matchesSubtitles: Bool {
         matches(.settingsSearchIosTermsSubtitles, "subtitles", "captions", "language", "behavior", "appearance")
     }
@@ -402,6 +428,7 @@ struct IOSSettingsOverview: View {
     private var hasSearchResults: Bool {
         matchesGeneral
             || matchesInterface
+            || matchesNotInterested
             || matchesPlaybackSection
             || (diagnosticsModel.shouldShowSettings && matchesDiagnostics)
             || matchesAccountSignIn

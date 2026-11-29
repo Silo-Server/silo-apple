@@ -25,7 +25,30 @@ extension APIv2Client {
         throw APIv2Error.incompletePersonalList
     }
 
+    /// One page of the profile's Not interested titles from
+    /// `/api/v2/not-interested`. A page that says there is more must name
+    /// a cursor, or the list could never continue.
+    func notInterestedPage(artwork: [String: String], cursor: String?,
+                           auth: CapturedOrdinaryRequestAuth) async throws -> NotInterestedPage {
+        let page = try await personalListPage(kind: .notInterested, artwork: artwork, cursor: cursor,
+                                              limit: Self.notInterestedPageSize, auth: auth)
+        guard page.page.hasMore else { return NotInterestedPage(items: page.items, nextCursor: nil) }
+        guard let next = page.page.nextCursor, !next.isEmpty, next != cursor else {
+            throw APIv2Error.invalidPersonalListContinuation
+        }
+        return NotInterestedPage(items: page.items, nextCursor: next)
+    }
+
+    static let notInterestedPageSize = 50
+
+    /// `GET /api/v2/capabilities/not-interested`.
+    func notInterestedCapability(auth: CapturedOrdinaryRequestAuth) async throws -> APIv2NotInterestedCapability {
+        let raw = try await collectionRequest("GET", path: "/api/v2/capabilities/not-interested", status: 200, auth: auth)
+        return try HTTPClient.makeJSONDecoder().decode(APIv2NotInterestedCapability.self, from: raw.data)
+    }
+
     private func personalListPage(kind: APIv2PersonalListKind, artwork: [String: String], cursor: String?,
+                                  limit: Int = 200,
                                   auth: CapturedOrdinaryRequestAuth) async throws -> APIv2PersonalListPage {
         try await gate()
         guard let profile = auth.profileId, !profile.isEmpty,
@@ -35,7 +58,7 @@ extension APIv2Client {
         try Task.checkCancellation()
         let identity = Self.requestIdentity(auth, profile: profile)
         var query = artwork
-        query["limit"] = "200"
+        query["limit"] = String(limit)
         if let cursor { query["cursor"] = cursor }
         let path = "/api/v2/\(kind.rawValue)"
         let requestQuery = query

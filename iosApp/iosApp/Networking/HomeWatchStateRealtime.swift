@@ -2,12 +2,16 @@ import Foundation
 
 /// Profile events invalidate Home; the section response still owns the rows
 /// and their resume positions. Each subscription also covers any missed events.
+/// Settings' Not interested list uses the same socket, narrowed to the
+/// `not_interested` change.
 @MainActor
 enum HomeWatchStateRealtime {
     private static let wireProtocol = "silo.events.v2"
     private static let channel = "user_state"
 
-    static func observe(onChange: () -> Void) async {
+    /// `changes` narrows the events to those `user_state.changed` kinds
+    /// (`data.change`); nil passes every one.
+    static func observe(changes: Set<String>? = nil, onChange: () -> Void) async {
         let tokens = TokenStore.shared
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -50,7 +54,7 @@ enum HomeWatchStateRealtime {
                             subscribed = true
                             retrySeconds = 1
                             onChange()
-                        } else if subscribed, frame.isWatchStateChange(profileID: profileID) {
+                        } else if subscribed, frame.isWatchStateChange(profileID: profileID, changes: changes) {
                             onChange()
                         }
                     }
@@ -68,7 +72,11 @@ enum HomeWatchStateRealtime {
     struct Frame: Decodable {
         struct Change: Decodable {
             let profileID: String
-            enum CodingKeys: String, CodingKey { case profileID = "profile_id" }
+            let change: String?
+            enum CodingKeys: String, CodingKey {
+                case profileID = "profile_id"
+                case change
+            }
         }
 
         let type: String
@@ -83,9 +91,11 @@ enum HomeWatchStateRealtime {
             case requiredAction = "required_action"
         }
 
-        func isWatchStateChange(profileID: String) -> Bool {
-            type == "event" && channel == "user_state" && event == "user_state.changed"
-                && data?.profileID == profileID
+        func isWatchStateChange(profileID: String, changes: Set<String>? = nil) -> Bool {
+            guard type == "event", channel == "user_state", event == "user_state.changed",
+                  data?.profileID == profileID else { return false }
+            guard let changes else { return true }
+            return data?.change.map(changes.contains) == true
         }
     }
 

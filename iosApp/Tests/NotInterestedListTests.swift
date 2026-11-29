@@ -1,0 +1,344 @@
+import Foundation
+import XCTest
+@testable import Silo
+
+/// Settings' Not interested list: the `/api/v2/not-interested` pages and
+/// capability, and the list model's paging, clearing and sync rules.
+final class NotInterestedListAPITests: XCTestCase {
+    private func client(stub: APIv2TestStub) async throws -> SiloAPI {
+        let name = "NotInterestedListAPITests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+            defaults: SharedDefaults(suite: suite, standard: suite))
+        await tokens.switchActiveServer(serverId: "not-interested-test")
+        await tokens.setServerUrl("https://marks.example")
+        await tokens.setProfileId("profile-one")
+        let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens)
+        return SiloAPI(http: http, tokenStore: tokens)
+    }
+
+    private func page(_ ids: [String], next: String?, hasMore: Bool? = nil) -> String {
+        let items = ids.map { #"{"content_id":"\#($0)","type":"movie","title":"\#($0)","year":1995}"# }
+            .joined(separator: ",")
+        let more = hasMore ?? (next != nil)
+        let cursor = next.map { #","next_cursor":"\#($0)""# } ?? ""
+        return #"{"items":[\#(items)],"page":{"has_more":\#(more)\#(cursor)}}"#
+    }
+
+    func testReadsOnePageAtATimeAsTheProfile() async throws {
+        let stub = APIv2TestStub()
+        let api = try await client(stub: stub)
+        stub.sequence([.json(200, page(["movie:heat", "series:lost"], next: "c2")),
+                       .json(200, page(["movie:last"], next: nil))])
+
+        let first = try await api.notInterestedPage(cursor: nil)
+        let second = try await api.notInterestedPage(cursor: "c2")
+
+        XCTAssertEqual(first.items.map(\.contentId), ["movie:heat", "series:lost"])
+        XCTAssertEqual(first.items.first?.year, 1995)
+        XCTAssertEqual(first.nextCursor, "c2")
+        XCTAssertEqual(second.items.map(\.contentId), ["movie:last"])
+        XCTAssertNil(second.nextCursor)
+        let requests = stub.requests
+        XCTAssertEqual(requests.map(\.path), ["/api/v2/not-interested", "/api/v2/not-interested"])
+        XCTAssertEqual(requests.map { $0.query["cursor"] }, [nil, "c2"])
+        for request in requests {
+            XCTAssertEqual(request.method, "GET")
+            XCTAssertEqual(request.query["limit"], "50")
+            XCTAssertEqual(request.header("x-profile-id"), "profile-one")
+        }
+    }
+
+    func testMorePagesWithoutACursorFail() async throws {
+        let stub = APIv2TestStub()
+        let api = try await client(stub: stub)
+        stub.sequence([.json(200, page(["movie:one"], next: nil, hasMore: true))])
+
+        do {
+            _ = try await api.notInterestedPage(cursor: nil)
+            XCTFail("a list that says there is more must say where it continues")
+        } catch APIv2Error.invalidPersonalListContinuation {
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+    }
+
+    func testCapabilityGatesTheList() async throws {
+        let stub = APIv2TestStub()
+        let api = try await client(stub: stub)
+        stub.sequence([
+            .json(200, #"{"revision":"r1","state":"available"}"#),
+            .json(200, #"{"revision":"r1","state":"unsupported"}"#),
+            .json(404, #"{"type":"about:blank","status":404}"#),
+            .failure(URLError(.networkConnectionLost)),
+            .json(503, #"{"type":"about:blank","status":503}"#),
+        ])
+
+        let available = await api.notInterestedListSupported()
+        let unsupported = await api.notInterestedListSupported()
+        let olderServer = await api.notInterestedListSupported()
+        let dropped = await api.notInterestedListSupported()
+        let unavailable = await api.notInterestedListSupported()
+
+        XCTAssertEqual(available, true)
+        XCTAssertEqual(unsupported, false)
+        XCTAssertEqual(olderServer, false, "a server that predates the route has no list")
+        XCTAssertNil(dropped, "a dropped read is no answer, so the entry keeps its state")
+        XCTAssertNil(unavailable, "a transient server error is no answer either")
+        XCTAssertEqual(stub.requests.map(\.path).first, "/api/v2/capabilities/not-interested")
+    }
+
+    func testRealtimeFilterPassesOnlyNotInterestedChangesForTheProfile() throws {
+        func frame(_ change: String, profile: String = "p1") throws -> HomeWatchStateRealtime.Frame {
+            let json = #"{"type":"event","channel":"user_state","event":"user_state.changed","data":{"profile_id":"\#(profile)","change":"\#(change)"}}"#
+            return try JSONDecoder().decode(HomeWatchStateRealtime.Frame.self, from: Data(json.utf8))
+        }
+        let filter: Set<String> = ["not_interested"]
+
+        XCTAssertTrue(try frame("not_interested").isWatchStateChange(profileID: "p1", changes: filter))
+        XCTAssertFalse(try frame("favorite").isWatchStateChange(profileID: "p1", changes: filter))
+        XCTAssertFalse(try frame("not_interested", profile: "p2").isWatchStateChange(profileID: "p1", changes: filter))
+        XCTAssertTrue(try frame("favorite").isWatchStateChange(profileID: "p1"), "Home still takes every change")
+    }
+}
+
+@MainActor
+final class NotInterestedListModelTests: XCTestCase {
+    private struct Failure: Error {}
+
+    private func item(_ id: String, type: String = "movie") -> BrowseItem {
+        BrowseItem(
+            contentId: id, type: type, title: id, year: 2001, genres: nil, contentRating: nil,
+            advisoryAge: nil, advisorySource: nil, status: nil, ratingImdb: nil, ratingTmdb: nil,
+            ratingRtCritic: nil, ratingRtAudience: nil, runtime: nil, originalLanguage: nil,
+            studios: nil, networks: nil, showStatus: nil, overview: nil, posterThumbhash: nil,
+            backdropThumbhash: nil, addedAt: nil, releaseDate: nil, lastAirDate: nil,
+            userState: nil, overlaySummary: nil
+        )
+    }
+
+    /// Serves `pages` by cursor ("" for the first) and records each read.
+    /// A cursor in `parked` waits for `release` before answering, with
+    /// the page as it stood when the read started.
+    @MainActor
+    private final class Server {
+        var pages: [String: Result<NotInterestedPage, Error>] = [:]
+        var reads: [String?] = []
+        var clearOutcome: PersonalStateOutcome = .applied
+        var cleared: [String] = []
+        var parked: Set<String> = []
+        private var gates: [String: CheckedContinuation<Void, Never>] = [:]
+
+        func park(_ cursor: String?) { parked.insert(cursor ?? "") }
+
+        func waitUntilParked(_ cursor: String?) async {
+            while gates[cursor ?? ""] == nil { await Task.yield() }
+        }
+
+        func release(_ cursor: String?) {
+            gates.removeValue(forKey: cursor ?? "")?.resume()
+        }
+
+        func read(_ cursor: String?) async throws -> NotInterestedPage {
+            reads.append(cursor)
+            let key = cursor ?? ""
+            let result = pages[key]
+            if parked.remove(key) != nil {
+                await withCheckedContinuation { gates[key] = $0 }
+            }
+            guard let result else { throw Failure() }
+            return try result.get()
+        }
+    }
+
+    private func model(_ server: Server) -> NotInterestedListModel {
+        NotInterestedListModel(dependencies: .init(
+            page: { try await server.read($0) },
+            clear: { id in
+                server.cleared.append(id)
+                return server.clearOutcome
+            }
+        ))
+    }
+
+    private func ids(_ model: NotInterestedListModel) -> [String] {
+        model.items.map(\.contentId)
+    }
+
+    func testLoadsThenAppendsTheNextPageWithoutRepeats() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [item("b"), item("c")], nextCursor: nil))
+        let model = model(server)
+
+        await model.loadIfNeeded()
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertTrue(model.hasMore)
+        await model.loadMore()
+
+        XCTAssertEqual(ids(model), ["a", "b", "c"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(server.reads, [nil, "c2"])
+    }
+
+    func testFirstLoadFailureOffersRetry() async {
+        let server = Server()
+        let model = model(server)
+
+        await model.loadIfNeeded()
+        XCTAssertEqual(model.phase, .failed)
+
+        server.pages[""] = .success(.init(items: [], nextCursor: nil))
+        await model.retry()
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertTrue(model.items.isEmpty)
+    }
+
+    func testLoadMoreFailureKeepsRowsAndRetries() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        await model.loadMore()
+        XCTAssertTrue(model.loadMoreFailed)
+        XCTAssertEqual(ids(model), ["a"])
+
+        server.pages["c2"] = .success(.init(items: [item("b")], nextCursor: nil))
+        await model.loadMore()
+        XCTAssertFalse(model.loadMoreFailed)
+        XCTAssertEqual(ids(model), ["a", "b"])
+    }
+
+    func testRefreshCoversThePagesAlreadyShownAndKeepsRowsOnFailure() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [item("c")], nextCursor: "c3"))
+        server.pages["c3"] = .success(.init(items: [item("d")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        await model.loadMore()
+        XCTAssertEqual(ids(model), ["a", "b", "c"])
+
+        // "b" was cleared on another client.
+        server.pages[""] = .success(.init(items: [item("a"), item("c")], nextCursor: "c2'"))
+        server.pages["c2'"] = .success(.init(items: [item("d")], nextCursor: nil))
+        server.reads = []
+        await model.refresh()
+        XCTAssertEqual(ids(model), ["a", "c", "d"])
+        XCTAssertEqual(server.reads, [nil, "c2'"], "reads until the three shown titles are covered")
+
+        server.pages[""] = .failure(Failure())
+        await model.refresh()
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertEqual(ids(model), ["a", "c", "d"])
+    }
+
+    func testRestoreRemovesTheRowOnlyWhenTheServerApplied() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        server.clearOutcome = .failed(nil)
+        await model.restore(model.items[0])
+        XCTAssertEqual(ids(model), ["a", "b"])
+        XCTAssertEqual(model.restoreFailedId, "a")
+        XCTAssertNil(model.notice)
+
+        server.clearOutcome = .applied
+        await model.restore(model.items[0])
+        XCTAssertEqual(ids(model), ["b"])
+        XCTAssertNil(model.restoreFailedId)
+        XCTAssertEqual(server.cleared, ["a", "a"])
+    }
+
+    func testHeldRestorePresentsTheNotice() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        let owner = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(serverId: "server", serverURL: "https://marks.example",
+                                            credentialGenerationID: UUID()),
+            credentialOwner: .persistentServer(serverId: "server"),
+            accessToken: "access", profileId: "profile-one", profileToken: nil)
+        let held = PersonalStateHeldChange(id: UUID(), owner: owner, target: .notInterested,
+                                           contentId: "a", included: false)
+        server.clearOutcome = .held(held)
+
+        await model.restore(model.items[0])
+
+        XCTAssertEqual(ids(model), ["a"])
+        XCTAssertEqual(model.notice, .held(held))
+    }
+
+    func testChangesElsewhereFollowTheList() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        await model.markChanged(contentId: "a", marked: false)
+        XCTAssertEqual(ids(model), ["b"])
+        XCTAssertEqual(server.reads.count, 1, "a clear needs no read")
+
+        server.pages[""] = .success(.init(items: [item("new"), item("b")], nextCursor: nil))
+        await model.markChanged(contentId: "new", marked: true)
+        XCTAssertEqual(ids(model), ["new", "b"])
+
+        await model.markChanged(contentId: "new", marked: true)
+        XCTAssertEqual(server.reads.count, 2, "a title already listed needs no read")
+    }
+
+    func testLoadMoreDuringAReloadWaitsForTheReloadsCursor() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "old"))
+        server.pages["old"] = .success(.init(items: [item("c")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        // Two titles were marked elsewhere; the refresh reads a new first page.
+        server.pages[""] = .success(.init(items: [item("x"), item("y")], nextCursor: "new"))
+        server.pages["new"] = .success(.init(items: [item("a"), item("b"), item("c")], nextCursor: nil))
+        server.park(nil)
+        let refresh = Task { await model.refresh() }
+        await server.waitUntilParked(nil)
+        await model.loadMore()
+        XCTAssertFalse(server.reads.contains("old"), "the replaced list's cursor is never read")
+
+        server.release(nil)
+        await refresh.value
+
+        XCTAssertEqual(ids(model), ["x", "y", "a", "b", "c"], "no row is skipped")
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(server.reads, [nil, nil, "new"])
+    }
+
+    func testAReadStartedBeforeAClearCannotBringTheTitleBack() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        server.park(nil)
+        let refresh = Task { await model.refresh() }
+        await server.waitUntilParked(nil)
+        await model.restore(model.items[0])
+        XCTAssertEqual(ids(model), ["b"])
+        server.release(nil)
+        await refresh.value
+        XCTAssertEqual(ids(model), ["b"], "the read answered before the clear landed")
+
+        // A read that starts after the clear is the server's answer: the
+        // title was marked again elsewhere.
+        await model.refresh()
+        XCTAssertEqual(ids(model), ["a", "b"])
+    }
+
+    func testSubtitleShowsYearAndKind() {
+        XCTAssertEqual(item("m").notInterestedSubtitle, "2001 · Movie")
+        XCTAssertEqual(item("s", type: "series").notInterestedSubtitle, "2001 · Series")
+    }
+}
