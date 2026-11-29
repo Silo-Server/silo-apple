@@ -90,6 +90,8 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
     let seriesTitle: String?
     let seasonNumber: Int
     let episodeNumber: Int
+    /// The last episode a multi-episode video plays (E04-E05 gives 5).
+    var episodeNumberEnd: Int? = nil
     let title: String
     let overview: String?
     let runtime: Int?
@@ -130,7 +132,8 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
     var episodeLabel: String? {
         guard isEpisode else { return nil }
         return EpisodeLabel.text(
-            season: seasonNumber, episode: episodeNumber, style: .colon, labels: episodeLabels, airDate: airDate
+            season: seasonNumber, episode: episodeNumber, end: episodeNumberEnd, style: .colon,
+            labels: episodeLabels, airDate: airDate
         )
     }
 
@@ -141,6 +144,7 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         self.seriesTitle = seriesTitle
         seasonNumber = episode.seasonNumber
         episodeNumber = episode.episodeNumber
+        episodeNumberEnd = episode.episodeNumberEnd
         let trimmedTitle = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let trimmedTitle, !trimmedTitle.isEmpty {
             title = trimmedTitle
@@ -4080,9 +4084,12 @@ class PlayerViewModel {
             return lhs.contentId < rhs.contentId
         }
 
-        let currentIndex = orderedEpisodes.firstIndex { $0.contentId == contentId }
+        // An episode a multi-episode video plays (E16 of E15–E16) has no row
+        // of its own; the row that plays it is the current one.
+        let currentIndex = orderedEpisodes.firstIndex { $0.contentId == contentId || $0.folds(contentId) }
             ?? orderedEpisodes.firstIndex {
-                $0.seasonNumber == seasonNumber && $0.episodeNumber == episodeNumber
+                $0.seasonNumber == seasonNumber && $0.episodeNumber <= episodeNumber
+                    && episodeNumber <= ($0.episodeNumberEnd ?? $0.episodeNumber)
             }
         guard let currentIndex, currentIndex < orderedEpisodes.index(before: orderedEpisodes.endIndex) else {
             return nil

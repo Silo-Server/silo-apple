@@ -1100,11 +1100,13 @@ struct TVSeriesDetailView: View {
         return ShuffleAvailability.hasEnoughToShuffle(playableCount: playable.count) ? selectedSeason : nil
     }
 
-    /// "S1·E2", or the air date for a date-labeled series (sports).
+    /// "S1·E2" ("S1·E4–E5" for a multi-episode video, whose row marking
+    /// watched covers every episode), or the air date for a date-labeled
+    /// series (sports).
     private func episodeCode(for episode: EpisodeListItem) -> String {
         EpisodeLabel.text(
-            season: episode.seasonNumber, episode: episode.episodeNumber, style: .dotted,
-            labels: detail.episodeLabels, airDate: episode.airDate, locale: locale
+            season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+            style: .dotted, labels: detail.episodeLabels, airDate: episode.airDate, locale: locale
         )
     }
 

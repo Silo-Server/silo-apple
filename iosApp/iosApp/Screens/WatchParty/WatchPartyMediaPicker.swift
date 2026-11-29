@@ -985,7 +985,8 @@ private struct WatchPartyEpisodePicker: View {
     }
 
     private func episodeLine(_ episode: EpisodeListItem) -> String {
-        var parts = [EpisodeLabel.text(season: episode.seasonNumber, episode: episode.episodeNumber, style: .watchPartyLine,
+        var parts = [EpisodeLabel.text(season: episode.seasonNumber, episode: episode.episodeNumber,
+                                       end: episode.episodeNumberEnd, style: .watchPartyLine,
                                        labels: series.episodeLabels, airDate: episode.airDate)]
         if let title = episode.title, !title.isEmpty { parts.append(title) }
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { parts.append(runtime) }
@@ -1114,10 +1115,13 @@ private struct WatchPartyEpisodePicker: View {
     private func phoneRowMetadata(_ episode: EpisodeListItem) -> String? {
         var parts: [String] = []
         if let count = episode.rangeCountText() {
-            parts.append(EpisodeLabel.code(
-                season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
-                style: .dotted
-            ))
+            // A date-labeled series (sports) never shows its synthetic numbers.
+            if !EpisodeLabel.isNamedByDate(labels: series.episodeLabels, airDate: episode.airDate) {
+                parts.append(EpisodeLabel.code(
+                    season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                    style: .dotted
+                ))
+            }
             parts.append(count)
         }
         if let date = EpisodeLabel.airDate(labels: series.episodeLabels, airDate: episode.airDate) {

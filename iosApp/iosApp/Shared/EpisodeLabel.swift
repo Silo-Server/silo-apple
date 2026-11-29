@@ -96,9 +96,9 @@ enum EpisodeLabel {
     /// `end` is the last episode a multi-episode video plays (E04-E05 gives
     /// 5; see `EpisodeRange`). The styles that name a range read
     /// "S01E04–E05" (`paddedTag`), "S1·E4–E5" (`dotted`, and `caption`,
-    /// `watchParty` and `watchPartyLine`, which have no range form of their
-    /// own) and "Season 1, Episodes 4 to 5" (`spoken`); the others, and an
-    /// `end` no later than `episode`, name the first episode alone.
+    /// `colon`, `watchParty` and `watchPartyLine`, which have no range form
+    /// of their own) and "Season 1, Episodes 4 to 5" (`spoken`); the others,
+    /// and an `end` no later than `episode`, name the first episode alone.
     static func code(
         season: Int,
         episode: Int,
@@ -135,9 +135,9 @@ enum EpisodeLabel {
         switch style {
         case .paddedTag:
             resource = .catalogEpisodeRangeTag(padded(season), padded(episode), padded(end))
-        case .dotted, .caption, .watchParty, .watchPartyLine:
+        case .dotted, .caption, .colon, .watchParty, .watchPartyLine:
             // The catalog has no spaced "S1 · E4–E5" or "S1:E4–E5" form; the
-            // caption and Watch Party styles borrow the dotted range code.
+            // caption, player and Watch Party styles borrow the dotted range code.
             resource = .detailEpisodeRangeCode(
                 LocaleFormat.codeNumber(season), LocaleFormat.codeNumber(episode), LocaleFormat.codeNumber(end)
             )
@@ -147,7 +147,7 @@ enum EpisodeLabel {
                 LocaleFormat.integer(episode, locale: locale),
                 LocaleFormat.integer(end, locale: locale)
             )
-        case .tag, .colon, .spaced:
+        case .tag, .spaced:
             return nil
         }
         return AppLanguage.string(resource, locale: locale)

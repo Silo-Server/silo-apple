@@ -15,6 +15,16 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         XCTAssertEqual(playback("s1e2", completed: true).episodeToSelect(in: episodes), "s1e3")
     }
 
+    func testFoldedEpisodeReturnsToTheRowThatPlaysIt() throws {
+        // E2 plays the E1–E2 file, so the season list has no row of its own for it.
+        var anchor = try episode(1, 1)
+        anchor.episodeNumberEnd = 2
+        anchor.spannedEpisodes = [SpannedEpisode(contentId: "s1e2", episodeNumber: 2, title: nil, overview: nil)]
+        let episodes = try [anchor, episode(1, 3)]
+        XCTAssertEqual(playback("s1e2", completed: false).episodeToSelect(in: episodes), "s1e1")
+        XCTAssertEqual(playback("s1e2", completed: true).episodeToSelect(in: episodes), "s1e3")
+    }
+
     func testFinishedLastLoadedEpisodeNeedsAnotherPage() throws {
         let episodes = try (1...3).map { try episode(1, $0) }
         XCTAssertNil(playback("s1e3", completed: true).episodeToSelect(in: episodes))

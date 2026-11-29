@@ -78,13 +78,14 @@ extension EpisodePart {
         .detailEpisodePartCode(LocaleFormat.codeNumber(episodeNumber))
     }
 
-    /// "Episode 4, Aliens of London", read for the tab.
+    /// "Episode 4, Aliens of London", read for the tab; "Episode 4" when
+    /// the episode is untitled.
     func tabSpoken(locale: Locale = AppLanguage.formattingLocale) -> String {
-        let title = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return AppLanguage.string(
-            .detailEpisodePartSpoken(LocaleFormat.integer(episodeNumber, locale: locale), title),
-            locale: locale
-        )
+        let number = LocaleFormat.integer(episodeNumber, locale: locale)
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
+            return AppLanguage.string(.detailEpisode(number), locale: locale)
+        }
+        return AppLanguage.string(.detailEpisodePartSpoken(number, title), locale: locale)
     }
 }
 

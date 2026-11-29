@@ -491,7 +491,7 @@ private struct ItemDetailPhoneContent: View {
     ) -> Bool {
         guard viewModel.detail?.type == "series" else { return false }
         let episodes = viewModel.episodes
-        let episode = episodeContentId.flatMap { id in episodes.first { $0.contentId == id } }
+        let episode = episodeContentId.flatMap { episodes.row(for: $0) }
             ?? episodes.preferredResumeEpisode()
         guard let episode else { return false }
         let cached: WatchDetail? = ResponseCache.shared.get(
