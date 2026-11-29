@@ -1148,7 +1148,11 @@ private struct WatchPartyEpisodePicker: View {
     }
 
     private func loadEpisodes() async {
-        guard let seasonNumber else { return }
+        guard let seasonNumber else {
+            // A season list that comes back must load its season again.
+            loadedSeasonNumber = nil
+            return
+        }
         let roomId = session.room?.roomId
         isLoading = true
         errorMessage = nil
