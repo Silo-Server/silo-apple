@@ -8,6 +8,8 @@ struct PhoneEpisodeCarousel: View {
     let onSelect: (String) -> Void
     var onPlay: ((String) -> Void)? = nil
     var currentContentId: String? = nil
+    /// The series' episode labels; "air_date" names episodes by date.
+    var episodeLabels: String? = nil
     var selectsCenteredEpisode = false
     var onSetWatched: ((EpisodeListItem, Bool) -> Void)? = nil
     var isUpdatingWatched = false
@@ -27,7 +29,7 @@ struct PhoneEpisodeCarousel: View {
             if isLoading, episodes.isEmpty {
                 PhoneEpisodeRailSkeleton()
             } else if episodes.isEmpty {
-                Text("No episodes available")
+                Text(.detailEpisodesEmpty)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, SiloTheme.safePadding)
@@ -38,6 +40,7 @@ struct PhoneEpisodeCarousel: View {
                     onSelect: onSelect,
                     onPlay: onPlay,
                     currentContentId: currentContentId,
+                    episodeLabels: episodeLabels,
                     selectsCenteredEpisode: selectsCenteredEpisode,
                     onSetWatched: onSetWatched,
                     isUpdatingWatched: isUpdatingWatched,

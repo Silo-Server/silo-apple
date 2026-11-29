@@ -72,13 +72,13 @@ final class ContentProvider: TVTopShelfContentProvider {
         }
 
         let continueWatching = collection(
-            title: "Continue Watching",
+            title: AppLanguage.string(.homeSectionContinueWatching),
             items: cwItems,
             seriesPosters: seriesPosters,
             hidesEpisodeStills: hidesEpisodeStills
         )
         let nextUp = collection(
-            title: "Next Up",
+            title: AppLanguage.string(.homeSectionNextUp),
             items: nuItems,
             seriesPosters: seriesPosters,
             hidesEpisodeStills: hidesEpisodeStills
@@ -302,6 +302,14 @@ final class ContentProvider: TVTopShelfContentProvider {
               let episode = item.episodeNumber else {
             return item.title
         }
-        return "\(seriesTitle) · S\(season)E\(episode)"
+        // A date-labeled series (sports): "Nov 20, 2026 · Lakers vs Kings",
+        // since two games of one league can share a date; the league when
+        // the game is untitled.
+        if let date = EpisodeLabel.airDate(labels: item.episodeLabels, airDate: item.airDate) {
+            let game = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return AppLanguage.string(.detailEpisodeCardTitle(date, AppLanguage.isolated(game.isEmpty ? seriesTitle : game)))
+        }
+        let code = EpisodeLabel.code(season: season, episode: episode, style: .tag)
+        return "\(AppLanguage.isolated(seriesTitle)) · \(code)"
     }
 }

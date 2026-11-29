@@ -313,7 +313,7 @@ struct MarqueeErrorText: View {
         .foregroundStyle(Color.siloErrorInk)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Error: \(text)")
+        .accessibilityLabel(.shellMarqueeErrorSpoken(text))
         .transition(.opacity)
     }
 
@@ -471,7 +471,7 @@ struct MarqueeServerCard: View {
                 .siloGlass(in: RoundedRectangle(cornerRadius: corner, style: .continuous))
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name), \(address)\(badge.map { ", \($0.text)" } ?? "")\(status.map { ", \($0.text)" } ?? "")")
+        .accessibilityLabel("\(name), \(address)\(badge.map { ", \($0.text)" } ?? "")\(status.map { ", \($0.text)" } ?? "")") // i18n-ignore: joins shown values with commas
     }
 
     #if os(tvOS)
@@ -494,6 +494,7 @@ struct MarqueeServerCard: View {
 }
 
 struct MarqueeBadge: View {
+    @Environment(\.locale) private var locale
     let text: String
     var systemImage: String?
     var warning: Bool = false
@@ -501,7 +502,7 @@ struct MarqueeBadge: View {
     var body: some View {
         HStack(spacing: 5) {
             if let systemImage { Image(systemName: systemImage).font(.system(size: font - 1, weight: .bold)) }
-            Text(text.uppercased())
+            Text(text.uppercased(with: locale))
         }
         .font(.system(size: font, weight: .semibold))
         .kerning(0.8)

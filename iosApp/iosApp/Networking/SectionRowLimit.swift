@@ -22,7 +22,12 @@ enum SectionRowLimit {
                 totalCount: section.totalCount,
                 isCustom: section.isCustom,
                 customized: section.customized,
-                items: Array(section.items.prefix(cards))
+                items: Array(section.items.prefix(cards)),
+                titleKey: section.titleKey,
+                titleArgs: section.titleArgs,
+                // `item_limit` does not apply to a row of collections: it
+                // shows every collection it lists.
+                collections: section.collections
             )
         })
     }
