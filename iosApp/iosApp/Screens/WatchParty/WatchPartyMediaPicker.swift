@@ -286,12 +286,10 @@ struct WatchPartyMediaPicker: View {
             .task { if !shelvesAreCurrent { await loadShelves(reset: true) } }
     }
 
-    /// The last load landed and nothing since has failed or dropped the
-    /// group picks: a failed picker read keeps the old picker and only sets
-    /// the session's error, and a rejoin clears the picker.
+    /// The last load landed, and the group picks it read are still there:
+    /// a rejoin clears them, and capabilities can arrive after the load.
     private var shelvesAreCurrent: Bool {
-        guard hasLoadedShelves, session.errorMessage == nil, let capabilities = session.capabilities else { return false }
-        return !capabilities.picker || session.picker != nil
+        hasLoadedShelves && (session.capabilities?.picker != true || session.picker != nil)
     }
 
     @ViewBuilder
@@ -671,14 +669,17 @@ struct WatchPartyMediaPicker: View {
         errorMessage = nil
         if reset { continuation = nil; items = []; hasLoadedShelves = false }
         defer { if loadID == requestID { isLoading = false } }
+        // A failed picker read keeps the previous picker, so the shelves count
+        // as loaded only when this read succeeded, never from `session.picker`.
+        var pickerLoaded = true
         if reset {
             let usesPicker = session.capabilities?.picker == true
             let needsWatchlist = !usesPicker && watchlistItems.isEmpty
-            async let picker: Void = usesPicker ? session.refreshPicker() : ()
+            async let picker: Bool = usesPicker ? session.refreshPicker() : true
             async let watchlist: Void = needsWatchlist ? loadWatchlistFallback(roomId: roomId) : ()
             async let home: Void = loadHomeShelves(roomId: roomId)
             async let series: Void = loadRecentSeries(roomId: roomId)
-            _ = await (picker, watchlist, home, series)
+            (pickerLoaded, _, _, _) = await (picker, watchlist, home, series)
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
         }
         do {
@@ -692,7 +693,7 @@ struct WatchPartyMediaPicker: View {
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
             if reset {
                 items = result.value.items
-                hasLoadedShelves = true
+                hasLoadedShelves = pickerLoaded
             } else {
                 let existing = Set(items.map(\.contentId))
                 items.append(contentsOf: result.value.items.filter { !existing.contains($0.contentId) })
