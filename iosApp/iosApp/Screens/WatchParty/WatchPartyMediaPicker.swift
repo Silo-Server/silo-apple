@@ -234,6 +234,9 @@ struct WatchPartyMediaPicker: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var loadID = UUID()
+    /// Set when a full load lands, so the page keeps its shelves when a
+    /// pushed page pops and SwiftUI restarts `.task`.
+    @State private var hasLoadedShelves = false
     @State private var destination: WatchPartyPickerDestination?
     /// Watchlist fallback for servers without the picker capability.
     @State private var watchlistItems: [BrowseItem] = []
@@ -278,8 +281,17 @@ struct WatchPartyMediaPicker: View {
             }
             // The shelves load once per open. A re-keyed task would cancel the
             // in-flight picker read and the session's single-flight guard
-            // would then drop the retry.
-            .task { await loadShelves(reset: true) }
+            // would then drop the retry. Popping a pushed page restarts this
+            // task; it reloads only when the shelves aren't current.
+            .task { if !shelvesAreCurrent { await loadShelves(reset: true) } }
+    }
+
+    /// The last load landed and nothing since has failed or dropped the
+    /// group picks: a failed picker read keeps the old picker and only sets
+    /// the session's error, and a rejoin clears the picker.
+    private var shelvesAreCurrent: Bool {
+        guard hasLoadedShelves, session.errorMessage == nil, let capabilities = session.capabilities else { return false }
+        return !capabilities.picker || session.picker != nil
     }
 
     @ViewBuilder
@@ -657,7 +669,7 @@ struct WatchPartyMediaPicker: View {
         loadID = requestID
         isLoading = true
         errorMessage = nil
-        if reset { continuation = nil; items = [] }
+        if reset { continuation = nil; items = []; hasLoadedShelves = false }
         defer { if loadID == requestID { isLoading = false } }
         if reset {
             let usesPicker = session.capabilities?.picker == true
@@ -678,8 +690,10 @@ struct WatchPartyMediaPicker: View {
                 result = try await SiloAPI.shared.apiV2Client.catalogPage(query: await Self.recentQuery(type: "movie"), auth: auth)
             }
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
-            if reset { items = result.value.items }
-            else {
+            if reset {
+                items = result.value.items
+                hasLoadedShelves = true
+            } else {
                 let existing = Set(items.map(\.contentId))
                 items.append(contentsOf: result.value.items.filter { !existing.contains($0.contentId) })
             }
