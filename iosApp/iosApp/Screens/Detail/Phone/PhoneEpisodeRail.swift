@@ -390,7 +390,8 @@ private struct PhoneEpisodeCard: View {
     /// date-labeled series (its date when untitled).
     private var playButtonAccessibilityLabel: Text {
         if let name = EpisodeLabel.datedSeriesName(
-            title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber, style: .spoken,
+            title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber,
+            end: episode.episodeNumberEnd, style: .spoken,
             labels: episodeLabels, airDate: episode.airDate, locale: locale
         ) {
             return Text(.detailPlayEpisodeCode(name))

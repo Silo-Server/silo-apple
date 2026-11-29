@@ -74,7 +74,7 @@ func episodeRailAccessibilityLabel(
 ) -> String {
     var components: [String] = []
     if let name = EpisodeLabel.datedSeriesName(
-        title: title, season: seasonNumber, episode: episodeNumber, style: .spoken,
+        title: title, season: seasonNumber, episode: episodeNumber, end: episodeNumberEnd, style: .spoken,
         labels: episodeLabels, airDate: airDate, locale: locale
     ) {
         // A date-labeled series (sports): the code means nothing.

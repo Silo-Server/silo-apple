@@ -79,6 +79,29 @@ final class EpisodeRangeTests: XCTestCase {
         )
     }
 
+    /// A date-labeled series falls back to the code when an episode has no
+    /// title and no air date; a multi-episode row keeps its range there.
+    func testAnUntitledUndatedDatedSeriesRowKeepsItsRange() throws {
+        let json = #"""
+        {
+          "content_id": "e4", "season_number": 1, "episode_number": 4, "episode_number_end": 5,
+          "spanned_episodes": [{ "content_id": "e5", "episode_number": 5 }]
+        }
+        """#
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let row = try decoder.decode(EpisodeListItem.self, from: Data(json.utf8))
+        XCTAssertEqual(
+            EpisodeCardCaption.railTitle(for: row, episodeLabels: "air_date", locale: Locale(identifier: "en")),
+            "S01E04–E05"
+        )
+        XCTAssertTrue(
+            episodeRailAccessibilityLabel(
+                for: row, isCurrent: false, isPlayed: false, episodeLabels: "air_date", locale: Locale(identifier: "en")
+            ).hasPrefix("Season 1, Episodes 4 to 5")
+        )
+    }
+
     // MARK: - Tabs
 
     func testTabsShowOnlyWhenTheDescriptionsDiffer() throws {

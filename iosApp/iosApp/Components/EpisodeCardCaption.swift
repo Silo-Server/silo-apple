@@ -110,7 +110,7 @@ extension EpisodeCardCaption {
     ) -> String {
         if let name = EpisodeLabel.datedSeriesName(
             title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber,
-            labels: episodeLabels, airDate: episode.airDate, locale: locale
+            end: episode.episodeNumberEnd, labels: episodeLabels, airDate: episode.airDate, locale: locale
         ) {
             return name
         }

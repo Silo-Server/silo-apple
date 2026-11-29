@@ -59,12 +59,14 @@ enum EpisodeLabel {
 
     /// How a list names an episode of a date-labeled series, whose air date
     /// sits on another line: its title (the matchup), or its date when
-    /// untitled, or its code in `style` when undated too. Nil for a numbered
-    /// series, which keeps its own "S01E02 · Title" form.
+    /// untitled, or its code in `style` when undated too (a range when `end`
+    /// is given; see `code`). Nil for a numbered series, which keeps its own
+    /// "S01E02 · Title" form.
     static func datedSeriesName(
         title: String?,
         season: Int,
         episode: Int,
+        end: Int? = nil,
         style: Style = .paddedTag,
         labels: String?,
         airDate: String?,
@@ -72,7 +74,7 @@ enum EpisodeLabel {
     ) -> String? {
         guard labelsByAirDate(labels) else { return nil }
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { return title }
-        return text(season: season, episode: episode, style: style, labels: labels, airDate: airDate, locale: locale)
+        return text(season: season, episode: episode, end: end, style: style, labels: labels, airDate: airDate, locale: locale)
     }
 
     /// The episode's label: its air date when the series is labeled by date
