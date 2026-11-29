@@ -423,8 +423,10 @@ struct WatchPartyMediaPicker: View {
         // First row, first card owns focus on open, as on Home. The token is
         // bumped whenever the section set changes identity so a late shelf
         // (picker rows arrive after the catalog) re-claims the first card
-        // instead of leaving focus on whichever row mounted first.
-        .onAppear { if chromeFocus == nil { feedFocusRequest += 1 } }
+        // instead of leaving focus on whichever row mounted first. Coming
+        // back from a pushed page with the shelves kept leaves focus on the
+        // card the viewer left.
+        .onAppear { if chromeFocus == nil, !shelvesAreCurrent { feedFocusRequest += 1 } }
         .onChange(of: chromeFocus) { _, focus in
             if focus == nil { feedFocusRequest += 1 }
         }
