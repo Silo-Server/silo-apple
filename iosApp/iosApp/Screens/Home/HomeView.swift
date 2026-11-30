@@ -272,7 +272,7 @@ struct HomeView: View {
             // Return to the server even if the socket is unavailable.
             if hasObservedWatchState { scheduleWatchStateRefresh() }
             hasObservedWatchState = true
-            await HomeWatchStateRealtime.observe { scheduleWatchStateRefresh() }
+            await HomeWatchStateRealtime.observe { _ in scheduleWatchStateRefresh() }
         }
         .onDisappear { cancelWatchStateRefresh() }
         .alert(

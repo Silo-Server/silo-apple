@@ -10,8 +10,9 @@ enum HomeWatchStateRealtime {
     private static let channel = "user_state"
 
     /// `changes` narrows the events to those `user_state.changed` kinds
-    /// (`data.change`); nil passes every one.
-    static func observe(changes: Set<String>? = nil, onChange: () -> Void) async {
+    /// (`data.change`); nil passes every one. `onChange` gets the event's
+    /// data, or nil when a new subscription starts and may have missed some.
+    static func observe(changes: Set<String>? = nil, onChange: (Frame.Change?) -> Void) async {
         let tokens = TokenStore.shared
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -53,9 +54,9 @@ enum HomeWatchStateRealtime {
                         } else if frame.type == "subscribed", frame.channels?.contains(channel) == true, !subscribed {
                             subscribed = true
                             retrySeconds = 1
-                            onChange()
+                            onChange(nil)
                         } else if subscribed, frame.isWatchStateChange(profileID: profileID, changes: changes) {
-                            onChange()
+                            onChange(frame.data)
                         }
                     }
                 } onCancel: {
@@ -73,9 +74,14 @@ enum HomeWatchStateRealtime {
         struct Change: Decodable {
             let profileID: String
             let change: String?
+            let contentID: String?
+            /// Present with change `not_interested`: the title's new state.
+            let notInterested: Bool?
             enum CodingKeys: String, CodingKey {
                 case profileID = "profile_id"
                 case change
+                case contentID = "content_id"
+                case notInterested = "not_interested"
             }
         }
 

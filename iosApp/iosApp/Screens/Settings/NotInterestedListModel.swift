@@ -95,16 +95,28 @@ final class NotInterestedListModel {
             loadMorePending = true
             return
         }
-        guard phase == .loaded, let cursor = nextCursor, !isLoadingMore else { return }
+        guard phase == .loaded, var cursor = nextCursor, !isLoadingMore else { return }
         let gen = generation
         isLoadingMore = true
         loadMoreFailed = false
         do {
-            let page = try await readPage(cursor)
-            guard gen == generation else { return }
+            // The server leaves out titles the viewer can't see, so a page can
+            // add no row and still continue. Nothing new appears on screen to
+            // ask for the next one, so keep reading until a row arrives.
+            var pages = 0
+            var added = false
+            repeat {
+                let page = try await readPage(cursor)
+                guard gen == generation else { return }
+                let before = items.count
+                items = Self.appending(page.items, to: items)
+                nextCursor = page.nextCursor
+                added = items.count > before
+                pages += 1
+                guard let next = page.nextCursor else { break }
+                cursor = next
+            } while !added && pages < Self.refreshPageBudget
             isLoadingMore = false
-            items = Self.appending(page.items, to: items)
-            nextCursor = page.nextCursor
         } catch {
             guard gen == generation else { return }
             isLoadingMore = false
@@ -123,6 +135,7 @@ final class NotInterestedListModel {
         switch outcome {
         case .applied:
             cleared(contentId: id)
+            await continueIfEmptied()
         case .failed(nil):
             restoreFailedId = id
         case .failed, .held:
@@ -141,7 +154,15 @@ final class NotInterestedListModel {
             await refresh()
         } else {
             cleared(contentId: contentId)
+            await continueIfEmptied()
         }
+    }
+
+    /// The last row on screen left while more pages remain: no row is left
+    /// to ask for the next page, so read it now.
+    private func continueIfEmptied() async {
+        guard phase == .loaded, items.isEmpty, hasMore else { return }
+        await loadMore()
     }
 
     /// The server confirmed the clear: drop the row, and keep any read that
@@ -169,6 +190,10 @@ final class NotInterestedListModel {
         generation &+= 1
         let gen = generation
         isReloading = true
+        // A page read in flight is discarded with the list it extends; read
+        // it again once this reload lands, or the footer that asked for it,
+        // already on screen, never asks again.
+        if isLoadingMore { loadMorePending = true }
         isLoadingMore = false
         loadMoreFailed = false
         if phase != .loaded { phase = .loading }
@@ -176,15 +201,26 @@ final class NotInterestedListModel {
         let firstSeq = readCount + 1
         do {
             var loaded: [BrowseItem] = []
+            // The number of the read that brought each title.
+            var readOf: [String: Int] = [:]
             var cursor: String?
             var pages = 0
             repeat {
+                let seq = readCount + 1
                 let page = try await readPage(cursor)
                 guard gen == generation else { return }
                 loaded = Self.appending(page.items, to: loaded)
+                for item in page.items where readOf[item.contentId] == nil { readOf[item.contentId] = seq }
                 cursor = page.nextCursor
                 pages += 1
             } while cursor != nil && loaded.count < shown && pages < Self.refreshPageBudget
+            // A clear that landed while a later page was reading came after
+            // the earlier pages answered, so they may still list the title.
+            loaded.removeAll { item in
+                guard let clearedAt = clearedBeforeRead[item.contentId],
+                      let read = readOf[item.contentId] else { return false }
+                return read <= clearedAt
+            }
             items = loaded
             nextCursor = cursor
             phase = .loaded

@@ -613,6 +613,8 @@ actor SiloAPI {
             return capability.isAvailable
         } catch APIv2Error.httpStatus(404), APIv2Error.serverUpdateRequired {
             return false
+        } catch APIv2Error.problem(let problem) where problem.status == 404 {
+            return false
         } catch {
             return nil
         }

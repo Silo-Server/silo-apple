@@ -71,6 +71,7 @@ final class NotInterestedListAPITests: XCTestCase {
             .json(200, #"{"revision":"r1","state":"available"}"#),
             .json(200, #"{"revision":"r1","state":"unsupported"}"#),
             .json(404, #"{"type":"about:blank","status":404}"#),
+            .json(404, #"{"type":"https://silo.example/problems/not_found","title":"Not Found","status":404,"detail":"No such route."}"#),
             .failure(URLError(.networkConnectionLost)),
             .json(503, #"{"type":"about:blank","status":503}"#),
         ])
@@ -78,12 +79,14 @@ final class NotInterestedListAPITests: XCTestCase {
         let available = await api.notInterestedListSupported()
         let unsupported = await api.notInterestedListSupported()
         let olderServer = await api.notInterestedListSupported()
+        let olderV2Server = await api.notInterestedListSupported()
         let dropped = await api.notInterestedListSupported()
         let unavailable = await api.notInterestedListSupported()
 
         XCTAssertEqual(available, true)
         XCTAssertEqual(unsupported, false)
         XCTAssertEqual(olderServer, false, "a server that predates the route has no list")
+        XCTAssertEqual(olderV2Server, false, "nor does a v2 server whose 404 is a problem document")
         XCTAssertNil(dropped, "a dropped read is no answer, so the entry keeps its state")
         XCTAssertNil(unavailable, "a transient server error is no answer either")
         XCTAssertEqual(stub.requests.map(\.path).first, "/api/v2/capabilities/not-interested")
@@ -100,6 +103,13 @@ final class NotInterestedListAPITests: XCTestCase {
         XCTAssertFalse(try frame("favorite").isWatchStateChange(profileID: "p1", changes: filter))
         XCTAssertFalse(try frame("not_interested", profile: "p2").isWatchStateChange(profileID: "p1", changes: filter))
         XCTAssertTrue(try frame("favorite").isWatchStateChange(profileID: "p1"), "Home still takes every change")
+    }
+
+    func testRealtimeChangeNamesTheTitleAndItsState() throws {
+        let json = #"{"type":"event","channel":"user_state","event":"user_state.changed","data":{"profile_id":"p1","content_id":"movie:heat","change":"not_interested","not_interested":false}}"#
+        let frame = try JSONDecoder().decode(HomeWatchStateRealtime.Frame.self, from: Data(json.utf8))
+        XCTAssertEqual(frame.data?.contentID, "movie:heat")
+        XCTAssertEqual(frame.data?.notInterested, false)
     }
 }
 
@@ -335,6 +345,79 @@ final class NotInterestedListModelTests: XCTestCase {
         // title was marked again elsewhere.
         await model.refresh()
         XCTAssertEqual(ids(model), ["a", "b"])
+    }
+
+    func testAClearDuringALaterRefreshPageStaysCleared() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [item("c")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        await model.loadMore()
+        XCTAssertEqual(ids(model), ["a", "b", "c"])
+
+        // The refresh has its first page, which still lists "a", and is
+        // reading the second when "a" is cleared here.
+        server.park("c2")
+        let refresh = Task { await model.refresh() }
+        await server.waitUntilParked("c2")
+        await model.restore(model.items[0])
+        XCTAssertEqual(ids(model), ["b", "c"])
+        server.release("c2")
+        await refresh.value
+
+        XCTAssertEqual(ids(model), ["b", "c"], "the page read before the clear can't bring it back")
+    }
+
+    func testPagesThatAddNoRowKeepPaging() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [], nextCursor: "c3"))
+        server.pages["c3"] = .success(.init(items: [item("a")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertTrue(model.hasMore)
+
+        await model.loadMore()
+
+        XCTAssertEqual(ids(model), ["a"], "an empty page leaves no new row to ask for the next one")
+        XCTAssertFalse(model.hasMore)
+        XCTAssertEqual(server.reads, [nil, "c2", "c3"])
+    }
+
+    func testClearingTheLastRowReadsTheNextPage() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        await model.restore(model.items[0])
+
+        XCTAssertEqual(ids(model), ["b"], "no row is left on screen to ask for the next page")
+        XCTAssertEqual(server.reads, [nil, "c2"])
+    }
+
+    func testAPageReadSupersededByAFailedRefreshIsReadAgain() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        // The footer asked for the next page; a change elsewhere starts a
+        // refresh before it answers, and the refresh fails.
+        server.park("c2")
+        let loadMore = Task { await model.loadMore() }
+        await server.waitUntilParked("c2")
+        server.pages[""] = .failure(Failure())
+        await model.refresh()
+        server.release("c2")
+        await loadMore.value
+
+        XCTAssertEqual(ids(model), ["a", "b"], "the footer already on screen won't ask again")
+        XCTAssertFalse(model.hasMore)
     }
 
     func testSubtitleShowsYearAndKind() {

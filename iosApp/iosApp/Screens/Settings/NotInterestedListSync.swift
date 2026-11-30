@@ -6,7 +6,9 @@ extension View {
     /// profile's other clients through the realtime `user_state.changed`
     /// event with `change: "not_interested"`. The socket stays open only
     /// while the app is active; a new subscription refreshes once to cover
-    /// what it missed.
+    /// what it missed. An event names its title, so a clear (this device's
+    /// own echoed back included) only drops the row, and only a mark the list
+    /// lacks reads it again.
     func notInterestedListSync(_ model: NotInterestedListModel) -> some View {
         modifier(NotInterestedListSyncModifier(model: model))
     }
@@ -26,7 +28,17 @@ private struct NotInterestedListSyncModifier: ViewModifier {
             }
             .task(id: scenePhase == .active) {
                 guard scenePhase == .active else { return }
-                await HomeWatchStateRealtime.observe(changes: ["not_interested"]) { scheduleRefresh() }
+                await HomeWatchStateRealtime.observe(changes: ["not_interested"]) { change in
+                    guard let id = change?.contentID, let marked = change?.notInterested else {
+                        scheduleRefresh()
+                        return
+                    }
+                    if !marked {
+                        Task { await model.markChanged(contentId: id, marked: false) }
+                    } else if !model.items.contains(where: { $0.contentId == id }) {
+                        scheduleRefresh()
+                    }
+                }
             }
             .onDisappear {
                 pendingRefresh?.cancel()
