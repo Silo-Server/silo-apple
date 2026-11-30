@@ -72,7 +72,7 @@ struct TVNotInterestedSettingsPane: View {
         HStack(spacing: 14) {
             Button { open(item) } label: {
                 HStack(spacing: 20) {
-                    poster(item)
+                    NotInterestedPoster(item: item, size: CGSize(width: 60, height: 90), cornerRadius: 8)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: item.title)
                             .font(.system(size: 26, weight: .medium))
@@ -109,26 +109,6 @@ struct TVNotInterestedSettingsPane: View {
         }
         .fixedSize(horizontal: false, vertical: true)
     }
-
-    private func poster(_ item: BrowseItem) -> some View {
-        Group {
-            if let url = item.posterUrl {
-                AsyncImageView(
-                    url: url,
-                    thumbhash: item.posterThumbhash,
-                    targetSize: Self.posterSize,
-                    placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(item.type)
-                )
-            } else {
-                DefaultArtwork(symbol: ArtworkPlaceholderSymbol.forMediaType(item.type))
-            }
-        }
-        .frame(width: Self.posterSize.width, height: Self.posterSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .accessibilityHidden(true)
-    }
-
-    private static let posterSize = CGSize(width: 60, height: 90)
 
     private func retryRow(_ message: LocalizedStringResource, action: @escaping () -> Void) -> some View {
         Button(action: action) {

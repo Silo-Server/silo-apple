@@ -36,11 +36,7 @@ struct NotInterestedSettingsView: View {
     private var content: some View {
         switch model.phase {
         case .loading:
-            HStack(spacing: 12) {
-                ProgressView()
-                Text(.settingsNotInterestedLoading)
-                    .foregroundStyle(Color.siloSecondaryText)
-            }
+            loadingRow
         case .failed:
             statusRow(.settingsNotInterestedLoadFailed) {
                 Task { await model.retry() }
@@ -70,15 +66,19 @@ struct NotInterestedSettingsView: View {
                         Task { await model.loadMore() }
                     }
                 } else {
-                    HStack(spacing: 12) {
-                        ProgressView()
-                        Text(.settingsNotInterestedLoading)
-                            .foregroundStyle(Color.siloSecondaryText)
-                    }
-                    // An empty page after a refresh leaves no row to appear.
-                    .onAppear { Task { await model.loadMore() } }
+                    loadingRow
+                        // An empty page after a refresh leaves no row to appear.
+                        .onAppear { Task { await model.loadMore() } }
                 }
             }
+        }
+    }
+
+    private var loadingRow: some View {
+        HStack(spacing: 12) {
+            ProgressView()
+            Text(.settingsNotInterestedLoading)
+                .foregroundStyle(Color.siloSecondaryText)
         }
     }
 
@@ -106,7 +106,7 @@ private struct NotInterestedSettingsRow: View {
         HStack(spacing: 12) {
             Button(action: open) {
                 HStack(spacing: 12) {
-                    poster
+                    NotInterestedPoster(item: item, size: CGSize(width: 44, height: 66), cornerRadius: 6)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: item.title)
                             .font(.body.weight(.medium))
@@ -139,25 +139,5 @@ private struct NotInterestedSettingsRow: View {
         }
         .padding(.vertical, 2)
     }
-
-    private var poster: some View {
-        Group {
-            if let url = item.posterUrl {
-                AsyncImageView(
-                    url: url,
-                    thumbhash: item.posterThumbhash,
-                    targetSize: Self.posterSize,
-                    placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(item.type)
-                )
-            } else {
-                DefaultArtwork(symbol: ArtworkPlaceholderSymbol.forMediaType(item.type))
-            }
-        }
-        .frame(width: Self.posterSize.width, height: Self.posterSize.height)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .accessibilityHidden(true)
-    }
-
-    static let posterSize = CGSize(width: 44, height: 66)
 }
 #endif

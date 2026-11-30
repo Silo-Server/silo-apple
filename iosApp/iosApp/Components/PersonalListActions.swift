@@ -80,11 +80,6 @@ enum NotInterestedSync {
 
     /// Local follow-up to a mark or clear the server applied.
     static func applied(contentId: String, marked: Bool) {
-        if marked {
-            NotificationCenter.default.post(
-                name: .titleMarkedNotInterested, object: nil, userInfo: [contentIdKey: contentId]
-            )
-        }
         NotificationCenter.default.post(
             name: .notInterestedMarkChanged, object: nil, userInfo: [contentIdKey: contentId, markedKey: marked]
         )
@@ -97,10 +92,7 @@ enum NotInterestedSync {
 
 extension Notification.Name {
     /// Posted on the main actor after the server applied a Not interested
-    /// mark; `userInfo[NotInterestedSync.contentIdKey]` holds the title.
-    static let titleMarkedNotInterested = Notification.Name("titleMarkedNotInterested")
-    /// Posted on the main actor after the server applied a Not interested
-    /// mark or clear, so Settings' list of marks can follow it.
-    /// `userInfo[NotInterestedSync.markedKey]` says which.
+    /// mark or clear. `userInfo[NotInterestedSync.contentIdKey]` holds the
+    /// title and `userInfo[NotInterestedSync.markedKey]` says which.
     static let notInterestedMarkChanged = Notification.Name("notInterestedMarkChanged")
 }

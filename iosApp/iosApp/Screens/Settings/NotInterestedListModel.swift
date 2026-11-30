@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// Settings' list of the titles the acting profile marked Not interested,
 /// read a page at a time from `/api/v2/not-interested`, newest mark first.
@@ -48,7 +49,6 @@ final class NotInterestedListModel {
     /// Bumped by every read that replaces the list, so an older read or a
     /// page fetched before it lands nowhere.
     private var generation = 0
-    private var hasLoaded = false
     /// A reload is reading. Paging waits for it: the cursor it would use
     /// belongs to the list the reload replaces.
     private var isReloading = false
@@ -71,7 +71,7 @@ final class NotInterestedListModel {
 
     /// The first read when the screen appears; later appearances refresh.
     func loadIfNeeded() async {
-        if hasLoaded {
+        if phase == .loaded {
             await refresh()
         } else {
             await reload(keeping: 0)
@@ -100,7 +100,7 @@ final class NotInterestedListModel {
         isLoadingMore = true
         loadMoreFailed = false
         do {
-            let (page, _) = try await readPage(cursor)
+            let page = try await readPage(cursor)
             guard gen == generation else { return }
             isLoadingMore = false
             items = Self.appending(page.items, to: items)
@@ -152,12 +152,12 @@ final class NotInterestedListModel {
     }
 
     /// One page, without the titles cleared after the read started.
-    private func readPage(_ cursor: String?) async throws -> (page: NotInterestedPage, seq: Int) {
+    private func readPage(_ cursor: String?) async throws -> NotInterestedPage {
         readCount += 1
         let seq = readCount
         let page = try await dependencies.page(cursor)
         let items = page.items.filter { clearedBeforeRead[$0.contentId].map { seq > $0 } ?? true }
-        return (NotInterestedPage(items: items, nextCursor: page.nextCursor), seq)
+        return NotInterestedPage(items: items, nextCursor: page.nextCursor)
     }
 
     private func remove(contentId: String) {
@@ -171,16 +171,16 @@ final class NotInterestedListModel {
         isReloading = true
         isLoadingMore = false
         loadMoreFailed = false
-        if !hasLoaded { phase = .loading }
+        if phase != .loaded { phase = .loading }
+        // The number of this reload's first page read.
+        let firstSeq = readCount + 1
         do {
             var loaded: [BrowseItem] = []
             var cursor: String?
             var pages = 0
-            var firstSeq: Int?
             repeat {
-                let (page, seq) = try await readPage(cursor)
+                let page = try await readPage(cursor)
                 guard gen == generation else { return }
-                firstSeq = firstSeq ?? seq
                 loaded = Self.appending(page.items, to: loaded)
                 cursor = page.nextCursor
                 pages += 1
@@ -188,19 +188,16 @@ final class NotInterestedListModel {
             items = loaded
             nextCursor = cursor
             phase = .loaded
-            hasLoaded = true
             if let failed = restoreFailedId, !loaded.contains(where: { $0.contentId == failed }) {
                 restoreFailedId = nil
             }
             // Every older read is now discarded, so a clear made before this
             // reload started has nothing left to guard against.
-            if let firstSeq {
-                clearedBeforeRead = clearedBeforeRead.filter { $0.value >= firstSeq }
-            }
+            clearedBeforeRead = clearedBeforeRead.filter { $0.value >= firstSeq }
         } catch {
             guard gen == generation else { return }
             // A refresh that fails keeps what the last read showed.
-            if !hasLoaded, !Self.isCancellation(error) { phase = .failed }
+            if phase != .loaded, !Self.isCancellation(error) { phase = .failed }
         }
         isReloading = false
         if loadMorePending {
@@ -230,5 +227,30 @@ extension BrowseItem {
             SiloMediaType.isSeries(type) ? .settingsNotInterestedSeries : .settingsNotInterestedMovie
         ))
         return parts.joined(separator: " · ")
+    }
+}
+
+/// A Settings › Not Interested row's poster, or the kind's artwork without one.
+struct NotInterestedPoster: View {
+    let item: BrowseItem
+    let size: CGSize
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        Group {
+            if let url = item.posterUrl {
+                AsyncImageView(
+                    url: url,
+                    thumbhash: item.posterThumbhash,
+                    targetSize: size,
+                    placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(item.type)
+                )
+            } else {
+                DefaultArtwork(symbol: ArtworkPlaceholderSymbol.forMediaType(item.type))
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .accessibilityHidden(true)
     }
 }

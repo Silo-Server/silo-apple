@@ -55,8 +55,9 @@ struct RecommendationsView: View {
             .task {
                 await viewModel.loadRecommendations()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .titleMarkedNotInterested)) { note in
-                guard let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String else { return }
+            .onReceive(NotificationCenter.default.publisher(for: .notInterestedMarkChanged)) { note in
+                guard note.userInfo?[NotInterestedSync.markedKey] as? Bool == true,
+                      let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String else { return }
                 viewModel.removeNotInterested(contentId: contentId)
             }
         #if !os(tvOS)
