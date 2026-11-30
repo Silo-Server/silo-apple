@@ -354,8 +354,8 @@ final class ServerNicknameTests: XCTestCase {
     /// launch. With no iCloud store to bring the name back, it moves to the
     /// surviving entry with the address's other data.
     func testANameMovesWithAnAddressMergedAtLaunch() throws {
-        let registry = try launchMergingLANIntoPublic { droppedId in
-            ServerNickname(serverId: droppedId, verifiedServerId: Self.deployment, name: "Home", updatedAt: Date())
+        let registry = try launchMergingLANIntoPublic { droppedId, _ in
+            [ServerNickname(serverId: droppedId, verifiedServerId: Self.deployment, name: "Home", updatedAt: Date())]
         }
         let survivorId = Self.id(Self.publicURL)
         XCTAssertEqual(registry.entry(with: survivorId)?.displayName, "Home")
@@ -370,11 +370,26 @@ final class ServerNicknameTests: XCTestCase {
     /// (another Apple TV user's session saw it start reporting this one). The
     /// merge leaves that name behind instead of giving it this deployment.
     func testAMergeLeavesBehindANameCopiedFromAnotherDeployment() throws {
-        let registry = try launchMergingLANIntoPublic { droppedId in
-            ServerNickname(serverId: droppedId, verifiedServerId: "deployment-old", name: "Old", updatedAt: Date(),
-                           inheritedFrom: Self.id(Self.otherURL))
+        let registry = try launchMergingLANIntoPublic { droppedId, _ in
+            [ServerNickname(serverId: droppedId, verifiedServerId: "deployment-old", name: "Old", updatedAt: Date(),
+                            inheritedFrom: Self.id(Self.otherURL))]
         }
         XCTAssertEqual(registry.entry(with: Self.id(Self.publicURL))?.displayName, "Silo")
+    }
+
+    /// The surviving address holds a newer name copied from an older
+    /// deployment. It doesn't keep out the LAN address's own name, which
+    /// would leave the server with neither once the stale copy goes.
+    func testAStaleCopyOnTheSurvivorGivesWayToTheMergedAddressesName() throws {
+        let registry = try launchMergingLANIntoPublic { droppedId, survivorId in
+            [
+                ServerNickname(serverId: droppedId, verifiedServerId: Self.deployment, name: "Home",
+                               updatedAt: Date().addingTimeInterval(-60)),
+                ServerNickname(serverId: survivorId, verifiedServerId: "deployment-old", name: "Old", updatedAt: Date(),
+                               inheritedFrom: Self.id(Self.otherURL)),
+            ]
+        }
+        XCTAssertEqual(registry.entry(with: Self.id(Self.publicURL))?.displayName, "Home")
     }
 
     func testANameIsCutToTheLengthLimit() throws {
@@ -389,8 +404,11 @@ final class ServerNicknameTests: XCTestCase {
 
     /// Launches a registry holding the LAN and public addresses of one
     /// deployment, with a stored proof, so `init` merges the LAN address into
-    /// the public one. `droppedNickname` builds the LAN address's local record.
-    private func launchMergingLANIntoPublic(droppedNickname: (String) -> ServerNickname) throws -> ServerRegistry {
+    /// the public one. `nicknames` builds the local records from the LAN
+    /// (dropped) and public (surviving) ids.
+    private func launchMergingLANIntoPublic(
+        nicknames: (_ droppedId: String, _ survivorId: String) -> [ServerNickname]
+    ) throws -> ServerRegistry {
         let name = "ServerNicknameTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         let defaults = SharedDefaults(suite: suite, standard: suite)
@@ -413,7 +431,7 @@ final class ServerNicknameTests: XCTestCase {
         defaults.set(true, forKey: ServerRegistry.migratedKey)
         defaults.set(try JSONEncoder().encode(SavedRegistry(activeServerId: survivor.id, entries: [dropped, survivor])),
                      forKey: ServerRegistry.defaultsKey)
-        defaults.set(try JSONEncoder().encode([droppedNickname(dropped.id)]), forKey: ServerRegistry.nicknamesKey)
+        defaults.set(try JSONEncoder().encode(nicknames(dropped.id, survivor.id)), forKey: ServerRegistry.nicknamesKey)
         // The stored login-session proof that lets `init` merge offline.
         let proofsKey = "serverMerge.proofs.v1"
         let previousProofs = SharedDefaults.shared.data(forKey: proofsKey)

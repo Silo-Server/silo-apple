@@ -491,15 +491,14 @@ final class ServerRegistry {
         guard let record = nicknameRecords.first(where: { $0.serverId == droppedId }) else { return }
         var records = nicknameRecords.filter { $0.serverId != droppedId }
         // The survivor's own name stays; a copy gives way to a newer name.
+        // A copy from another deployment than the survivor's goes, on either
+        // side: it no longer applies (see reconcileNicknames).
         let existing = records.first { $0.serverId == survivor.id }
-        // A copy belongs to the deployment it came from; one the dropped
-        // address kept after it began reporting another deployment goes.
-        let survivorIdentity = ServerIdentity.usable(survivor.verifiedServerId)
-        let staleCopy = record.inheritedFrom != nil
-            && survivorIdentity != nil
-            && ServerIdentity.usable(record.verifiedServerId) != survivorIdentity
-        if record.name != nil, !staleCopy,
-           existing.map({ $0.inheritedFrom != nil && record.updatedAt > $0.updatedAt }) ?? true {
+        if record.name != nil, !record.isStaleCopy(for: survivor.verifiedServerId),
+           existing.map({
+               $0.isStaleCopy(for: survivor.verifiedServerId)
+                   || ($0.inheritedFrom != nil && record.updatedAt > $0.updatedAt)
+           }) ?? true {
             records.removeAll { $0.serverId == survivor.id }
             var moved = record
             moved.serverId = survivor.id
@@ -559,10 +558,7 @@ final class ServerRegistry {
         // address reports another deployment, the copy no longer applies,
         // with or without an iCloud store.
         for entry in entries {
-            guard let identity = ServerIdentity.usable(entry.verifiedServerId) else { continue }
-            local.removeAll {
-                $0.serverId == entry.id && $0.inheritedFrom != nil && $0.verifiedServerId != identity
-            }
+            local.removeAll { $0.serverId == entry.id && $0.isStaleCopy(for: entry.verifiedServerId) }
         }
         guard let nicknameCloud else {
             if local != nicknameRecords, !saveNicknames(local) {

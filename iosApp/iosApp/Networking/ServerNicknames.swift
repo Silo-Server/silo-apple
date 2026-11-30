@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// A name someone gave a saved server, shown in place of the name the server
 /// advertises.
@@ -24,6 +25,14 @@ struct ServerNickname: Codable, Equatable {
     /// Longest nickname kept; anything longer is cut to this.
     static let lengthLimit = 60
 
+    /// A name this device copied from an address of another deployment than
+    /// `identity`, the one its address now reports. A copy belongs to the
+    /// deployment it came from, so it no longer applies.
+    func isStaleCopy(for identity: String?) -> Bool {
+        guard inheritedFrom != nil, let identity = ServerIdentity.usable(identity) else { return false }
+        return ServerIdentity.usable(verifiedServerId) != identity
+    }
+
     /// A typed name as stored: trimmed, at most `lengthLimit` characters, and
     /// nil when blank.
     static func normalized(_ name: String?) -> String? {
@@ -41,9 +50,7 @@ enum ServerNicknameSync {
     /// The newest record for `entry`'s own address (same origin, see
     /// ``ServerRegistry/serverIdsMatch(_:_:)``).
     static func addressRecord(for entry: ServerEntry, in records: [ServerNickname]) -> ServerNickname? {
-        records
-            .filter { ServerRegistry.serverIdsMatch($0.serverId, entry.id) }
-            .max(by: { $0.updatedAt < $1.updatedAt })
+        newest(records.filter { ServerRegistry.serverIdsMatch($0.serverId, entry.id) })
     }
 
     /// The newest record for another address of `entry`'s deployment. It
@@ -51,9 +58,15 @@ enum ServerNicknameSync {
     /// "Home (LAN)" and "Home (Remote)" can keep different names.
     static func deploymentRecord(for entry: ServerEntry, in records: [ServerNickname]) -> ServerNickname? {
         guard let identity = ServerIdentity.usable(entry.verifiedServerId) else { return nil }
-        return records
-            .filter { $0.verifiedServerId == identity && !ServerRegistry.serverIdsMatch($0.serverId, entry.id) }
-            .max(by: { $0.updatedAt < $1.updatedAt })
+        return newest(records.filter {
+            $0.verifiedServerId == identity && !ServerRegistry.serverIdsMatch($0.serverId, entry.id)
+        })
+    }
+
+    /// The newest record; a tie goes to the larger address id, so every
+    /// device picks the same one whatever order the synced copy lists them in.
+    private static func newest(_ records: [ServerNickname]) -> ServerNickname? {
+        records.max { ($0.updatedAt, $0.serverId) < ($1.updatedAt, $1.serverId) }
     }
 
     /// `synced` with `record` replacing every record for the same address.
@@ -84,6 +97,10 @@ protocol ServerNicknameCloud: AnyObject {
 /// nothing, and the registry's local copy stays the source of truth.
 final class UbiquitousServerNicknameCloud: ServerNicknameCloud {
     static let key = "siloServerNicknames.v1"
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "org.siloserver.silo",
+        category: "ServerNicknames"
+    )
 
     var onExternalChange: ((_ accountChanged: Bool) -> Void)?
 
@@ -127,8 +144,9 @@ final class UbiquitousServerNicknameCloud: ServerNicknameCloud {
     func save(_ records: [ServerNickname]) {
         // `load` reads a value this build can't decode as no records. Writing
         // over it would replace every name another app version stored there.
-        if let current = store.data(forKey: Self.key),
-           (try? JSONDecoder().decode([ServerNickname].self, from: current)) == nil {
+        if let current = store.object(forKey: Self.key),
+           (current as? Data).flatMap({ try? JSONDecoder().decode([ServerNickname].self, from: $0) }) == nil {
+            Self.logger.error("Synced nicknames are unreadable; not overwriting them")
             return
         }
         guard let data = try? JSONEncoder().encode(records) else { return }
