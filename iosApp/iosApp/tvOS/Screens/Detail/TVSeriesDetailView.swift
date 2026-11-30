@@ -452,7 +452,9 @@ struct TVSeriesDetailView: View {
             metadataReservedHeight: 36,
             // Fits three 26-point synopsis lines plus line spacing.
             synopsisReservedHeight: 112,
-            synopsisAccessory: heroPartTabs.map { AnyView($0) },
+            // The rating editor must stay the only enabled control while it
+            // edits; an enabled tab above it would take focus and cancel the draft.
+            synopsisAccessory: heroPartTabs.map { AnyView($0.disabled(isRatingEditing)) },
             creditReservedHeight: 28,
             actionSpacing: 4,
             extendsBackdropFadeBelowHero: true,
