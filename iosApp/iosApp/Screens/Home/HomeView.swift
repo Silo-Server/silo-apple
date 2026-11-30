@@ -19,6 +19,10 @@ struct HomeView: View {
     var onTopMenuFocusRequest: (() -> Void)? = nil
 
     @State private var viewModel = HomeViewModel()
+    #if !os(tvOS)
+    @State private var isCustomizingHome = false
+    @State private var homeEditor = HomeSectionsEditorModel(scope: .home)
+    #endif
     @State private var watchStateRefresh: Task<Void, Never>?
     @State private var watchStateRefreshPending = false
     @State private var hasObservedWatchState = false
@@ -136,8 +140,22 @@ struct HomeView: View {
                 .ignoresSafeArea()
 
             Group {
-                if !viewModel.sections.isEmpty {
+                if isCustomizingHome {
+                    IOSHomeCustomizeView(
+                        editor: homeEditor,
+                        loadedSections: viewModel.sections,
+                        topInset: topRunwaySpacing(topSafeAreaInset: 0),
+                        onDone: {
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                                isCustomizingHome = false
+                            }
+                            Task { await viewModel.loadSections() }
+                        }
+                    )
+                    .transition(.opacity)
+                } else if !viewModel.sections.isEmpty {
                     scrollContent
+                        .transition(.opacity)
                 } else if let error = viewModel.error {
                     ErrorView(
                         state: error,
@@ -152,10 +170,14 @@ struct HomeView: View {
                         icon: "play.rectangle.on.rectangle",
                         title: AppLanguage.string(.homeEmpty, locale: locale),
                         subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
-                    )
+                    ) {
+                        customizeHomeButton
+                            .padding(.top, 4)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.2), value: isCustomizingHome)
 
             HStack(alignment: .center, spacing: 12) {
                 SidebarToggleButton(chromeScrollState: chromeScrollState)
@@ -320,6 +342,15 @@ struct HomeView: View {
                     feedSection(section, leadsPage: section.id == sections.first?.id)
                         .onAppear { warmRows(after: section) }
                 }
+
+                // Quiet bottom-of-feed entry point (like Apple Today View / Safari Start Page)
+                // so customizing Home stays discoverable without cluttering the top bar.
+                HStack {
+                    Spacer(minLength: 0)
+                    customizeHomeButton
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 8)
             }
             // Clear runway under the pinned header. The first row starts right
             // below it, at the same height as on the Libraries and For You tabs.
@@ -327,6 +358,30 @@ struct HomeView: View {
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
         }
         .reportsPageChromeScroll(to: chromeScrollState)
+    }
+
+    private var customizeHomeButton: some View {
+        Button {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                isCustomizingHome = true
+            }
+        } label: {
+            Label(.homeCustomizeTitleHome, systemImage: "slider.horizontal.3")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.siloSecondaryText)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.07))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                        )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     /// The displayed rows in feed order. The Mac draws the first featured
@@ -363,7 +418,36 @@ struct HomeView: View {
             section: section,
             onExploreAll: { router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home))) },
             onRemoveFromContinueWatching: dismissContinueWatching,
-            onSetWatched: setWatched
+            onSetWatched: setWatched,
+            onMoveToTop: {
+                Task {
+                    let result = await homeEditor.performQuickAction { editor in
+                        editor.moveToTop(id: section.id)
+                    }
+                    if result.succeeded {
+                        await viewModel.loadSections()
+                    } else if let message = result.errorMessage {
+                        viewModel.presentActionError(message: message)
+                    }
+                }
+            },
+            onHideRow: {
+                Task {
+                    let result = await homeEditor.performQuickAction { editor in
+                        editor.setHidden(true, id: section.id)
+                    }
+                    if result.succeeded {
+                        await viewModel.loadSections()
+                    } else if let message = result.errorMessage {
+                        viewModel.presentActionError(message: message)
+                    }
+                }
+            },
+            onCustomizeHome: {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                    isCustomizingHome = true
+                }
+            }
         )
     }
 

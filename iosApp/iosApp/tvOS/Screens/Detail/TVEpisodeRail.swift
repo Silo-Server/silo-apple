@@ -24,6 +24,8 @@ struct TVEpisodeRail: View {
     /// When non-nil, the matching card is visually highlighted and anchored
     /// at first appearance.
     var currentContentId: String? = nil
+    /// The series' episode labels; "air_date" names episodes by date.
+    var episodeLabels: String? = nil
     var favoriteStates: [String: Bool] = [:]
     var watchlistStates: [String: Bool] = [:]
     /// Card width before the poster-size scale.
@@ -32,6 +34,11 @@ struct TVEpisodeRail: View {
     var cardHeightRatio: CGFloat = 9 / 16
     var cardSpacing: CGFloat = 54
     var anchorsFocusedCard = false
+    /// While set, the plain rail claims focus on its entry card whenever the
+    /// flag turns on or the entry card changes, retrying until a card holds
+    /// focus, so a page whose episodes arrive after it opens still opens on
+    /// its next episode.
+    var claimsFocusOnAppear = false
     /// Explicit season-chip jumps scroll the existing carousel without
     /// taking focus from the chip. Loaded edges extend the same episode row.
     var scrollRequest = 0
@@ -217,6 +224,32 @@ struct TVEpisodeRail: View {
                     proxy.scrollTo(id, anchor: .center)
                 }
             }
+            // Keyed to the parent's current intent and entry card, so a viewer
+            // moving to the season row, or a new entry card, cancels retries
+            // aimed at the old one.
+            .task(id: EntryFocusClaim(isRequested: claimsFocusOnAppear, contentId: legacyEntryContentId)) {
+                await claimEntryFocus()
+            }
+        }
+    }
+
+    private struct EntryFocusClaim: Equatable {
+        let isRequested: Bool
+        let contentId: String?
+    }
+
+    /// Claims the entry card, then re-asserts until the claim sticks. The
+    /// focus engine silently drops a write to a card lazy layout has not
+    /// mounted yet, and one made while a pushed page is still animating in.
+    /// Stops once any card holds focus, so a viewer already moving along the
+    /// row keeps their place.
+    private func claimEntryFocus() async {
+        guard claimsFocusOnAppear, let id = legacyEntryContentId else { return }
+        for _ in 0..<12 {
+            await Task.yield()
+            guard !Task.isCancelled, focusedCardId == nil else { return }
+            focusedCardId = id
+            try? await Task.sleep(for: .milliseconds(80))
         }
     }
 
@@ -224,6 +257,7 @@ struct TVEpisodeRail: View {
         TVEpisodeCard(
             episode: episode,
             isCurrent: currentContentId == episode.contentId,
+            episodeLabels: episodeLabels,
             baseCardWidth: baseCardWidth,
             posterSize: uiCustomization.cardPresentation.posterSize,
             onSelect: { onSelect(episode.contentId) },
@@ -518,6 +552,8 @@ struct TVEpisodeCard: View {
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
     var isCurrent: Bool = false
+    /// The series' episode labels; "air_date" names episodes by date.
+    var episodeLabels: String? = nil
     var baseCardWidth: CGFloat = 480
     var posterSize: CardPosterSize = .standard
     let onSelect: () -> Void
@@ -551,6 +587,7 @@ struct TVEpisodeCard: View {
                     for: EpisodeWatchState(episode.userData, playedOverride: playedOverride), isEpisodeStill: episode.stillIsEpisodeStill
                 ),
                 isCurrent: isCurrent,
+                episodeLabels: episodeLabels,
                 cardWidth: cardWidth,
                 stillHeight: stillHeight,
                 stillCornerRadius: stillCornerRadius,
@@ -607,6 +644,8 @@ struct TVEpisodeCard: View {
             metadata: EpisodeCardCaption.railMetadata(for: episode),
             isCurrent: isCurrent,
             isPlayed: isPlayed,
+            episodeLabels: episodeLabels,
+            airDate: episode.airDate,
             locale: locale
         )
     }
@@ -696,6 +735,7 @@ private struct EpisodeCardLabel: View {
     /// started.
     var hidesStill = false
     let isCurrent: Bool
+    let episodeLabels: String?
     let cardWidth: CGFloat
     let stillHeight: CGFloat
     let stillCornerRadius: CGFloat
@@ -713,7 +753,7 @@ private struct EpisodeCardLabel: View {
             // episode's synopsis is already in the hero above the rail.
             VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.lineSpacing) {
                 captionLine(
-                    EpisodeCardCaption.railTitle(for: episode, locale: locale),
+                    EpisodeCardCaption.railTitle(for: episode, episodeLabels: episodeLabels, locale: locale),
                     font: .system(size: usesAnchoredStyle ? 20 : 24, weight: .semibold),
                     height: usesAnchoredStyle
                         ? TVEpisodeCardCaptionMetrics.anchoredTitleHeight

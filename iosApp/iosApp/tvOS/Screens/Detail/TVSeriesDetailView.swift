@@ -184,6 +184,8 @@ struct TVSeriesDetailView: View {
     let isSeriesWatched: Bool
     /// The selected season's state for More's season entry.
     let isSeasonWatched: Bool
+    /// The collections holding the series; nil draws no row.
+    var itemCollections: CatalogItemCollections? = nil
     let seasons: [Season]
     let selectedSeason: Season?
     let episodes: [EpisodeListItem]
@@ -263,6 +265,11 @@ struct TVSeriesDetailView: View {
     @State private var primaryFocusRegion: PrimaryFocusRegion = .outside
     @State private var supportingRailFocusRequest = 0
     @State private var supportingRailFocusGeneration = 0
+    /// The rail that led the supporting sections when the last handoff was
+    /// requested. Only it receives `supportingRailFocusRequest`, so a rail
+    /// that starts or stops leading later (the collections row loading or
+    /// going away) never takes focus on its own.
+    @State private var supportingRailHandoffTarget: SupportingRail?
     @State private var modeActivationTask: Task<Void, Never>?
     @State private var modeFocusAppearanceTask: Task<Void, Never>?
     @State private var presentedFocusedModeId: String?
@@ -276,6 +283,7 @@ struct TVSeriesDetailView: View {
     /// True while the star button edits; the season row, episodes and the
     /// rest of the page are disabled meanwhile.
     @State private var isRatingEditing = false
+    @State private var collectionsModel: AddToCollectionModel?
     @ObservedObject private var profilePrefsStore = ProfilePrefsStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
@@ -296,6 +304,7 @@ struct TVSeriesDetailView: View {
                             if let cast = detail.cast, !cast.isEmpty {
                                 castSection(cast: cast)
                             }
+                            collectionsSection
                             trailersSection
                             similarSection
                             detailsSection
@@ -313,6 +322,22 @@ struct TVSeriesDetailView: View {
                 .ignoresSafeArea()
                 .focusScope(detailFocusNamespace)
                 .defaultFocus($focusedAction, preferredAction, priority: .userInitiated)
+                .onChange(of: detail.contentId) { _, _ in
+                    collectionsModel = nil
+                }
+                .alert(
+                    Text(.homeUpdateFailedTitle),
+                    isPresented: Binding(
+                        get: { collectionsModel?.errorMessage != nil && collectionsModel?.hasMutationError == true },
+                        set: { if !$0 { collectionsModel?.clearError() } }
+                    )
+                ) {
+                    Button(.homeUpdateFailedOk, role: .cancel) {}
+                } message: {
+                    if let error = collectionsModel?.errorMessage {
+                        Text(verbatim: error)
+                    }
+                }
                 .detailFocusScroll(
                     proxy: scrollProxy,
                     actionRowFocused: showActionRowFocused,
@@ -320,6 +345,11 @@ struct TVSeriesDetailView: View {
                 )
                 .tvActionPopoverHost()
             }
+        }
+        // A handoff belongs to the rail that led when it was asked for; once
+        // another rail leads, it is dropped rather than delivered late.
+        .onChange(of: leadingSupportingRail) { _, leader in
+            if supportingRailHandoffTarget != leader { supportingRailHandoffTarget = nil }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { notification in
             // Nothing resets this flag, so stop walking the hierarchy once set.
@@ -478,6 +508,11 @@ struct TVSeriesDetailView: View {
         guard let episode = displayedEpisode else {
             return TVHeroMetadata.seriesSourceTokens(from: detail)
         }
+        // A date-labeled series (sports): the facts line below already shows
+        // the air date, which replaces the synthetic season and episode.
+        if EpisodeLabel.isNamedByDate(labels: detail.episodeLabels, airDate: episode.airDate) {
+            return []
+        }
         let season = AppLanguage.string(
             episode.seasonNumber == 0 ? .detailSpecials : .detailSeason(LocaleFormat.integer(episode.seasonNumber)),
             locale: locale
@@ -595,6 +630,13 @@ struct TVSeriesDetailView: View {
             && DetailVersionSelection.savedPositionIsInEdition(
                 of: shown, in: nextUpVersions, userData: episode.userData
             )
+        // A date-labeled series (sports): "Play Nov 20, 2026".
+        if let date = EpisodeLabel.airDate(labels: detail.episodeLabels, airDate: episode.airDate, locale: locale) {
+            return AppLanguage.string(
+                resumes ? .detailResumeEpisodeCode(date) : .detailPlayEpisodeCode(date),
+                locale: locale
+            )
+        }
         return AppLanguage.string(
             resumes
                 ? .detailResumeEpisode(season, number)
@@ -881,6 +923,7 @@ struct TVSeriesDetailView: View {
                 onSetFavorite: onSetEpisodeFavorite,
                 onSetWatchlist: onSetEpisodeWatchlist,
                 currentContentId: displayedEpisode?.contentId,
+                episodeLabels: detail.episodeLabels,
                 favoriteStates: episodeFavoriteStates,
                 watchlistStates: episodeWatchlistStates,
                 baseCardWidth: SiloTheme.thumbnailCardWidth,
@@ -923,6 +966,7 @@ struct TVSeriesDetailView: View {
         DispatchQueue.main.async {
             guard supportingRailFocusGeneration == generation,
                   primaryFocusRegion == .outside else { return }
+            supportingRailHandoffTarget = leadingSupportingRail
             supportingRailFocusRequest &+= 1
         }
     }
@@ -987,13 +1031,11 @@ struct TVSeriesDetailView: View {
         return ShuffleAvailability.hasEnoughToShuffle(playableCount: playable.count) ? selectedSeason : nil
     }
 
+    /// "S1·E2", or the air date for a date-labeled series (sports).
     private func episodeCode(for episode: EpisodeListItem) -> String {
-        AppLanguage.string(
-            .detailEpisodeCode(
-                LocaleFormat.codeNumber(episode.seasonNumber),
-                LocaleFormat.codeNumber(episode.episodeNumber)
-            ),
-            locale: locale
+        EpisodeLabel.text(
+            season: episode.seasonNumber, episode: episode.episodeNumber, style: .dotted,
+            labels: detail.episodeLabels, airDate: episode.airDate, locale: locale
         )
     }
 
@@ -1125,6 +1167,78 @@ struct TVSeriesDetailView: View {
                     systemImage: isFavorite ? "heart.fill" : "heart",
                     startsSection: true
                 ))
+                let collectionChildren: [TVActionPopoverItem] = {
+                    let loadingTitle = AppLanguage.string(.collectionsAddToLoading, locale: locale)
+                    guard let model = collectionsModel else {
+                        return [TVActionPopoverItem(id: "col:loading", title: loadingTitle, isEnabled: false)]
+                    }
+                    if model.isLoading && !model.hasLoaded {
+                        return [TVActionPopoverItem(id: "col:loading", title: loadingTitle, isEnabled: false)]
+                    }
+                    if !model.hasLoaded {
+                        var rows: [TVActionPopoverItem] = []
+                        if let error = model.loadErrorMessage ?? model.errorMessage {
+                            rows.append(TVActionPopoverItem(id: "col:error", title: error, isEnabled: false))
+                        }
+                        rows.append(TVActionPopoverItem(id: "col:retry", title: AppLanguage.string(.commonRetry, locale: locale), systemImage: "arrow.clockwise"))
+                        return rows
+                    }
+                    if model.entries.isEmpty {
+                        return [
+                            TVActionPopoverItem(
+                                id: "col:empty",
+                                title: AppLanguage.string(.collectionsAddToEmptyTv, locale: locale),
+                                isEnabled: false
+                            ),
+                            TVActionPopoverItem(
+                                id: "col:close",
+                                title: AppLanguage.string(.commonBack, locale: locale),
+                                systemImage: "chevron.left",
+                                navigatesBack: true
+                            ),
+                        ]
+                    }
+                    var rows = model.entries.map { entry in
+                        let isUnconfirmed = model.unconfirmedCollectionIds.contains(entry.id)
+                        let systemImage: String = isUnconfirmed
+                            ? "exclamationmark.triangle"
+                            : (entry.containsItem == nil ? "folder.badge.plus" : "folder")
+                        return TVActionPopoverItem(
+                            id: "col:\(entry.id)",
+                            title: entry.collection.name,
+                            detail: entry.itemCount.map { count in
+                                AppLanguage.string(
+                                    .collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)),
+                                    locale: locale
+                                )
+                            },
+                            systemImage: systemImage,
+                            isSelected: !isUnconfirmed && entry.containsItem == true,
+                            isEnabled: !model.busyCollectionIds.contains(entry.id) && !isUnconfirmed
+                        )
+                    }
+                    if !model.unconfirmedCollectionIds.isEmpty && !model.isLoading {
+                        rows.insert(
+                            TVActionPopoverItem(id: "col:retry", title: AppLanguage.string(.commonRetry, locale: locale), systemImage: "arrow.clockwise"),
+                            at: 0
+                        )
+                    }
+                    return rows
+                }()
+                let emptyCollectionsHint: String? = {
+                    guard let model = collectionsModel,
+                          model.hasLoaded,
+                          model.errorMessage == nil,
+                          model.entries.isEmpty else { return nil }
+                    return AppLanguage.string(.collectionsAddToEmptyTv, locale: locale)
+                }()
+                items.append(TVActionPopoverItem(
+                    id: "add-to-collection-submenu",
+                    title: AppLanguage.string(.collectionsAddToTitle, locale: locale),
+                    detail: emptyCollectionsHint,
+                    systemImage: "folder.badge.plus",
+                    children: collectionChildren
+                ))
                 if onTranslateDescription != nil {
                     items.append(TVActionPopoverItem(
                         id: MoreAction.translate.rawValue,
@@ -1144,7 +1258,33 @@ struct TVSeriesDetailView: View {
                 }
                 return items
             },
+            onOpen: {
+                let targetId = detail.seriesId ?? detail.contentId
+                if collectionsModel == nil || collectionsModel?.contentId != targetId {
+                    let model = AddToCollectionModel(contentId: targetId)
+                    collectionsModel = model
+                    Task { await model.load() }
+                } else if let model = collectionsModel, !model.isLoading, !model.isCreating, model.busyCollectionIds.isEmpty {
+                    Task { await model.load() }
+                }
+            },
             onSelect: { item in
+                if item.id == "col:close" {
+                    return
+                }
+                if item.id == "col:retry" {
+                    if let model = collectionsModel {
+                        Task { await model.load() }
+                    }
+                    return
+                }
+                if item.id.hasPrefix("col:") {
+                    let colId = String(item.id.dropFirst(4))
+                    if let model = collectionsModel {
+                        Task { await model.toggle(collectionId: colId) }
+                    }
+                    return
+                }
                 switch MoreAction(rawValue: item.id) {
                 case .episodeWatched:
                     toggleDisplayedEpisodeWatched()
@@ -1268,19 +1408,60 @@ struct TVSeriesDetailView: View {
         }
     }
 
+    /// The rails below the episodes that can lead the supporting sections,
+    /// in page order.
+    private enum SupportingRail { case cast, collections, trailers, similar }
+
+    /// The first supporting section: it takes the season row's handoff and
+    /// anchors the first reveal.
+    private var leadingSupportingRail: SupportingRail {
+        if hasCast { return .cast }
+        if ItemCollectionsRowContent(itemCollections) != nil { return .collections }
+        return trailerEntries.isEmpty ? .similar : .trailers
+    }
+
+    private func leadsSupportingRails(_ rail: SupportingRail) -> Bool {
+        leadingSupportingRail == rail
+    }
+
+    /// The handoff token for `rail`, nonzero only for the rail the last
+    /// handoff was meant for, and only while it still leads.
+    private func handoffRequest(for rail: SupportingRail) -> Int {
+        supportingRailHandoffTarget == rail && leadsSupportingRails(rail) ? supportingRailFocusRequest : 0
+    }
+
+    @ViewBuilder
+    private var collectionsSection: some View {
+        if let collections = ItemCollectionsRowContent(itemCollections) {
+            TVItemCollectionsRow(
+                content: collections,
+                focusRequest: handoffRequest(for: .collections),
+                onFocusChange: { focused in
+                    guard focused else { return }
+                    supportingRailDidFocus(centerFirstSection: leadsSupportingRails(.collections))
+                }
+            )
+            .background {
+                if leadsSupportingRails(.collections) {
+                    TVSeriesAnchorResolver { pageScrollCoordinator.supportingAnchorView = $0 }
+                }
+            }
+        }
+    }
+
     private var similarSection: some View {
         TVSimilarRail(
             contentId: detail.contentId,
             title: AppLanguage.string(.detailRecommendedSeries, locale: locale),
             onSelect: onNavigateToItem,
-            focusRequest: !hasCast && trailerEntries.isEmpty ? supportingRailFocusRequest : 0,
+            focusRequest: handoffRequest(for: .similar),
             onFocusChange: { focused in
                 guard focused else { return }
-                supportingRailDidFocus(centerFirstSection: !hasCast && trailerEntries.isEmpty)
+                supportingRailDidFocus(centerFirstSection: leadsSupportingRails(.similar))
             }
         )
         .background {
-            if !hasCast && trailerEntries.isEmpty {
+            if leadsSupportingRails(.similar) {
                 TVSeriesAnchorResolver { pageScrollCoordinator.supportingAnchorView = $0 }
             }
         }
@@ -1291,14 +1472,14 @@ struct TVSeriesDetailView: View {
             entries: trailerEntries,
             onSelect: onSelectTrailer,
             focusScale: 1.0,
-            focusRequest: hasCast ? 0 : supportingRailFocusRequest,
+            focusRequest: handoffRequest(for: .trailers),
             onFocusChange: { focused in
                 guard focused else { return }
-                supportingRailDidFocus(centerFirstSection: !hasCast)
+                supportingRailDidFocus(centerFirstSection: leadsSupportingRails(.trailers))
             }
         )
         .background {
-            if !hasCast && !trailerEntries.isEmpty {
+            if leadsSupportingRails(.trailers) {
                 TVSeriesAnchorResolver { pageScrollCoordinator.supportingAnchorView = $0 }
             }
         }
@@ -1310,7 +1491,7 @@ struct TVSeriesDetailView: View {
             TVDetailCastRail(
                 cast: cast,
                 onTap: onPersonTap,
-                focusRequest: supportingRailFocusRequest,
+                focusRequest: handoffRequest(for: .cast),
                 onFocusChange: { focused in
                     guard focused else { return }
                     supportingRailDidFocus(centerFirstSection: true)
