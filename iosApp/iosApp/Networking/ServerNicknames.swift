@@ -125,6 +125,12 @@ final class UbiquitousServerNicknameCloud: ServerNicknameCloud {
     }
 
     func save(_ records: [ServerNickname]) {
+        // `load` reads a value this build can't decode as no records. Writing
+        // over it would replace every name another app version stored there.
+        if let current = store.data(forKey: Self.key),
+           (try? JSONDecoder().decode([ServerNickname].self, from: current)) == nil {
+            return
+        }
         guard let data = try? JSONEncoder().encode(records) else { return }
         store.set(data, forKey: Self.key)
     }

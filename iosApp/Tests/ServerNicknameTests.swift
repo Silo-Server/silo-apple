@@ -292,6 +292,23 @@ final class ServerNicknameTests: XCTestCase {
         XCTAssertEqual(tv.registry.entry(with: Self.id(Self.publicURL))?.displayName, "Lounge")
     }
 
+    /// A device on the LAN address copied one of two same-time renames of the
+    /// public address before iCloud kept the other. It follows iCloud's.
+    func testACopiedNameFollowsTheSameTimeRenameICloudKeeps() throws {
+        let time = Date()
+        let cloud = CloudStorage()
+        cloud.records = [ServerNickname(serverId: Self.id(Self.publicURL), verifiedServerId: Self.deployment,
+                                        name: "Den", updatedAt: time)]
+        let device = try Device(saved: [Self.entry(Self.lanURL, name: "Silo", deployment: Self.deployment)], cloud: cloud)
+        XCTAssertEqual(device.registry.entry(with: Self.id(Self.lanURL))?.displayName, "Den")
+
+        cloud.records = [ServerNickname(serverId: Self.id(Self.publicURL), verifiedServerId: Self.deployment,
+                                        name: "Lounge", updatedAt: time)]
+        device.cloudChanged()
+
+        XCTAssertEqual(device.registry.entry(with: Self.id(Self.lanURL))?.displayName, "Lounge")
+    }
+
     /// An address that took another address's name later reports a different
     /// deployment: the copied name belonged to the old server and goes.
     func testACopiedNameGoesWhenTheAddressReportsAnotherDeployment() throws {
@@ -337,6 +354,43 @@ final class ServerNicknameTests: XCTestCase {
     /// launch. With no iCloud store to bring the name back, it moves to the
     /// surviving entry with the address's other data.
     func testANameMovesWithAnAddressMergedAtLaunch() throws {
+        let registry = try launchMergingLANIntoPublic { droppedId in
+            ServerNickname(serverId: droppedId, verifiedServerId: Self.deployment, name: "Home", updatedAt: Date())
+        }
+        let survivorId = Self.id(Self.publicURL)
+        XCTAssertEqual(registry.entry(with: survivorId)?.displayName, "Home")
+
+        // The moved name is a copy, so it goes once the address reports
+        // another deployment, without an iCloud store too.
+        XCTAssertTrue(registry.updateVerifiedServerId(for: survivorId, verifiedServerId: "deployment-2"))
+        XCTAssertEqual(registry.entry(with: survivorId)?.displayName, "Silo")
+    }
+
+    /// The LAN address still holds a name it copied from an older deployment
+    /// (another Apple TV user's session saw it start reporting this one). The
+    /// merge leaves that name behind instead of giving it this deployment.
+    func testAMergeLeavesBehindANameCopiedFromAnotherDeployment() throws {
+        let registry = try launchMergingLANIntoPublic { droppedId in
+            ServerNickname(serverId: droppedId, verifiedServerId: "deployment-old", name: "Old", updatedAt: Date(),
+                           inheritedFrom: Self.id(Self.otherURL))
+        }
+        XCTAssertEqual(registry.entry(with: Self.id(Self.publicURL))?.displayName, "Silo")
+    }
+
+    func testANameIsCutToTheLengthLimit() throws {
+        let device = try Device(saved: [Self.entry(Self.publicURL, name: "Silo")])
+
+        device.registry.rename(serverId: Self.id(Self.publicURL), to: String(repeating: "a", count: 200))
+
+        XCTAssertEqual(device.registry.entry(with: Self.id(Self.publicURL))?.nickname?.count, ServerNickname.lengthLimit)
+    }
+
+    // MARK: - Helpers
+
+    /// Launches a registry holding the LAN and public addresses of one
+    /// deployment, with a stored proof, so `init` merges the LAN address into
+    /// the public one. `droppedNickname` builds the LAN address's local record.
+    private func launchMergingLANIntoPublic(droppedNickname: (String) -> ServerNickname) throws -> ServerRegistry {
         let name = "ServerNicknameTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         let defaults = SharedDefaults(suite: suite, standard: suite)
@@ -359,9 +413,7 @@ final class ServerNicknameTests: XCTestCase {
         defaults.set(true, forKey: ServerRegistry.migratedKey)
         defaults.set(try JSONEncoder().encode(SavedRegistry(activeServerId: survivor.id, entries: [dropped, survivor])),
                      forKey: ServerRegistry.defaultsKey)
-        defaults.set(try JSONEncoder().encode([ServerNickname(
-            serverId: dropped.id, verifiedServerId: Self.deployment, name: "Home", updatedAt: Date()
-        )]), forKey: ServerRegistry.nicknamesKey)
+        defaults.set(try JSONEncoder().encode([droppedNickname(dropped.id)]), forKey: ServerRegistry.nicknamesKey)
         // The stored login-session proof that lets `init` merge offline.
         let proofsKey = "serverMerge.proofs.v1"
         let previousProofs = SharedDefaults.shared.data(forKey: proofsKey)
@@ -384,25 +436,9 @@ final class ServerNicknameTests: XCTestCase {
             launchPreferences: ProfileLaunchPreferences(defaults: defaults),
             persistenceOverride: { _, _ in true }
         )
-
         XCTAssertEqual(registry.entries.map(\.id), [survivor.id], "the proven duplicate merged in init")
-        XCTAssertEqual(registry.entry(with: survivor.id)?.displayName, "Home")
-
-        // The moved name is a copy, so it goes once the address reports
-        // another deployment, without an iCloud store too.
-        XCTAssertTrue(registry.updateVerifiedServerId(for: survivor.id, verifiedServerId: "deployment-2"))
-        XCTAssertEqual(registry.entry(with: survivor.id)?.displayName, "Silo")
+        return registry
     }
-
-    func testANameIsCutToTheLengthLimit() throws {
-        let device = try Device(saved: [Self.entry(Self.publicURL, name: "Silo")])
-
-        device.registry.rename(serverId: Self.id(Self.publicURL), to: String(repeating: "a", count: 200))
-
-        XCTAssertEqual(device.registry.entry(with: Self.id(Self.publicURL))?.nickname?.count, ServerNickname.lengthLimit)
-    }
-
-    // MARK: - Helpers
 
     private static func id(_ url: String) -> String { ServerRegistry.serverId(for: url) }
 

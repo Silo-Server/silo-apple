@@ -492,7 +492,13 @@ final class ServerRegistry {
         var records = nicknameRecords.filter { $0.serverId != droppedId }
         // The survivor's own name stays; a copy gives way to a newer name.
         let existing = records.first { $0.serverId == survivor.id }
-        if record.name != nil,
+        // A copy belongs to the deployment it came from; one the dropped
+        // address kept after it began reporting another deployment goes.
+        let survivorIdentity = ServerIdentity.usable(survivor.verifiedServerId)
+        let staleCopy = record.inheritedFrom != nil
+            && survivorIdentity != nil
+            && ServerIdentity.usable(record.verifiedServerId) != survivorIdentity
+        if record.name != nil, !staleCopy,
            existing.map({ $0.inheritedFrom != nil && record.updatedAt > $0.updatedAt }) ?? true {
             records.removeAll { $0.serverId == survivor.id }
             var moved = record
@@ -581,7 +587,10 @@ final class ServerRegistry {
                     )
                 }
             } else if let theirs = ServerNicknameSync.deploymentRecord(for: entry, in: synced) {
-                if mine.map({ $0.inheritedFrom != nil && theirs.updatedAt > $0.updatedAt }) ?? true {
+                // A tie goes to the synced record here too, so a copy taken
+                // before iCloud settled two same-time renames follows the one
+                // it kept.
+                if mine.map({ $0.inheritedFrom != nil && theirs.updatedAt >= $0.updatedAt }) ?? true {
                     adopted = ServerNickname(
                         serverId: entry.id,
                         verifiedServerId: entry.verifiedServerId,
@@ -1215,7 +1224,11 @@ final class ServerRegistry {
         // the user's other devices, and brings it back if the server is added
         // here again.
         if nicknameRecords.contains(where: { $0.serverId == serverId }) {
-            _ = saveNicknames(nicknameRecords.filter { $0.serverId != serverId })
+            let remaining = nicknameRecords.filter { $0.serverId != serverId }
+            // Forgotten in memory when the save fails, as moveNickname does.
+            if !saveNicknames(remaining) {
+                nicknameRecords = remaining
+            }
         }
         // Branding is cached by address; another saved entry for the same
         // address still uses it.
