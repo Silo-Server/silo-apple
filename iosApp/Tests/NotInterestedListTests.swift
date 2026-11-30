@@ -386,6 +386,27 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(server.reads, [nil, "c2", "c3"])
     }
 
+    func testABatchOfEmptyPagesOffersRetry() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [], nextCursor: "c1"))
+        let budget = NotInterestedListModel.refreshPageBudget
+        for n in 1...budget {
+            server.pages["c\(n)"] = .success(.init(items: [], nextCursor: "c\(n + 1)"))
+        }
+        server.pages["c\(budget + 1)"] = .success(.init(items: [item("a")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        await model.loadMore()
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertTrue(model.hasMore)
+        XCTAssertTrue(model.loadMoreFailed, "a footer nothing asks again would spin forever")
+
+        await model.loadMore()
+        XCTAssertEqual(ids(model), ["a"])
+        XCTAssertFalse(model.loadMoreFailed)
+    }
+
     func testClearingTheLastRowReadsTheNextPage() async {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))

@@ -117,6 +117,9 @@ final class NotInterestedListModel {
                 cursor = next
             } while !added && pages < Self.refreshPageBudget
             isLoadingMore = false
+            // Still nothing to show after a full batch: offer Retry, which
+            // reads on from here, rather than a footer nothing will ask again.
+            loadMoreFailed = !added && hasMore
         } catch {
             guard gen == generation else { return }
             isLoadingMore = false
