@@ -241,6 +241,9 @@ struct WatchPartyMediaPicker: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var loadID = UUID()
+    /// Set when a full load lands, so the page keeps its shelves when a
+    /// pushed page pops and SwiftUI restarts `.task`.
+    @State private var hasLoadedShelves = false
     @State private var destination: WatchPartyPickerDestination?
     /// Watchlist fallback for servers without the picker capability.
     @State private var watchlistItems: [BrowseItem] = []
@@ -285,8 +288,15 @@ struct WatchPartyMediaPicker: View {
             }
             // The shelves load once per open. A re-keyed task would cancel the
             // in-flight picker read and the session's single-flight guard
-            // would then drop the retry.
-            .task { await loadShelves(reset: true) }
+            // would then drop the retry. Popping a pushed page restarts this
+            // task; it reloads only when the shelves aren't current.
+            .task { if !shelvesAreCurrent { await loadShelves(reset: true) } }
+    }
+
+    /// The last load landed, and the group picks it read are still there:
+    /// a rejoin clears them, and capabilities can arrive after the load.
+    private var shelvesAreCurrent: Bool {
+        hasLoadedShelves && (session.capabilities?.picker != true || session.picker != nil)
     }
 
     @ViewBuilder
@@ -420,8 +430,10 @@ struct WatchPartyMediaPicker: View {
         // First row, first card owns focus on open, as on Home. The token is
         // bumped whenever the section set changes identity so a late shelf
         // (picker rows arrive after the catalog) re-claims the first card
-        // instead of leaving focus on whichever row mounted first.
-        .onAppear { if chromeFocus == nil { feedFocusRequest += 1 } }
+        // instead of leaving focus on whichever row mounted first. Coming
+        // back from a pushed page with the shelves kept leaves focus on the
+        // card the viewer left.
+        .onAppear { if chromeFocus == nil, !shelvesAreCurrent { feedFocusRequest += 1 } }
         .onChange(of: chromeFocus) { _, focus in
             if focus == nil { feedFocusRequest += 1 }
         }
@@ -664,16 +676,19 @@ struct WatchPartyMediaPicker: View {
         loadID = requestID
         isLoading = true
         errorMessage = nil
-        if reset { continuation = nil; items = [] }
+        if reset { continuation = nil; items = []; hasLoadedShelves = false }
         defer { if loadID == requestID { isLoading = false } }
+        // A failed picker read keeps the previous picker, so the shelves count
+        // as loaded only when this read succeeded, never from `session.picker`.
+        var pickerLoaded = true
         if reset {
             let usesPicker = session.capabilities?.picker == true
             let needsWatchlist = !usesPicker && watchlistItems.isEmpty
-            async let picker: Void = usesPicker ? session.refreshPicker() : ()
+            async let picker: Bool = usesPicker ? session.refreshPicker() : true
             async let watchlist: Void = needsWatchlist ? loadWatchlistFallback(roomId: roomId) : ()
             async let home: Void = loadHomeShelves(roomId: roomId)
             async let series: Void = loadRecentSeries(roomId: roomId)
-            _ = await (picker, watchlist, home, series)
+            (pickerLoaded, _, _, _) = await (picker, watchlist, home, series)
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
         }
         do {
@@ -685,8 +700,10 @@ struct WatchPartyMediaPicker: View {
                 result = try await SiloAPI.shared.apiV2Client.catalogPage(query: await Self.recentQuery(type: "movie"), auth: auth)
             }
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
-            if reset { items = result.value.items }
-            else {
+            if reset {
+                items = result.value.items
+                hasLoadedShelves = pickerLoaded
+            } else {
                 let existing = Set(items.map(\.contentId))
                 items.append(contentsOf: result.value.items.filter { !existing.contains($0.contentId) })
             }
@@ -847,6 +864,10 @@ private struct WatchPartyEpisodePicker: View {
     #if os(tvOS)
     @State private var focusedEpisodeId: String?
     @FocusState private var focusedSeasonNumber: Int?
+    /// The page opens on the resume episode, as the series page opens on
+    /// Play. One-shot: cleared once the viewer reaches the season row or
+    /// chooses an episode, never by the rail's own focus claim.
+    @State private var opensOnResumeEpisode = true
     #endif
 
     private var spoilers: EpisodeSpoilerSettings { EpisodeSpoilerPreferences.shared.settings }
@@ -928,6 +949,7 @@ private struct WatchPartyEpisodePicker: View {
                                     isSelected: seasonNumber == season.seasonNumber,
                                     rendersFocusedAppearance: focusedSeasonNumber == season.seasonNumber
                                 ) {
+                                    opensOnResumeEpisode = false
                                     seasonNumber = season.seasonNumber
                                 }
                                 .focused($focusedSeasonNumber, equals: season.seasonNumber)
@@ -939,12 +961,19 @@ private struct WatchPartyEpisodePicker: View {
                     .padding(.horizontal, -8)
                     .focusSection()
                     .defaultFocus($focusedSeasonNumber, seasonNumber, priority: .userInitiated)
+                    // Reaching the season row ends the opening claim for good,
+                    // so moving between pills cannot re-arm it.
+                    .onChange(of: focusedSeasonNumber) { _, number in
+                        if number != nil { opensOnResumeEpisode = false }
+                    }
                     .padding(.bottom, 24)
                 }
                 Group {
-                    if isLoading && episodes.isEmpty && seasons.isEmpty {
+                    if isLoading && episodes.isEmpty && (seasons.isEmpty || opensOnResumeEpisode) {
                         // Nothing else on the page can hold focus until the
                         // seasons arrive; without an owner Menu cannot leave.
+                        // It holds focus through the first episodes too, so
+                        // the rail can take it from here.
                         ProgressView().tint(Color.siloSecondaryText).frame(maxWidth: .infinity)
                             .tvPageFocusOwner(focusRequest: 0, isTopMenuFocused: false,
                                               accessibilityLabel: AppLanguage.string(.watchPartyEpisodesLoading), onMoveUp: nil)
@@ -962,13 +991,19 @@ private struct WatchPartyEpisodePicker: View {
                             episodes: episodes,
                             onSelect: { id in
                                 guard let episode = episodes.first(where: { $0.contentId == id }) else { return }
+                                opensOnResumeEpisode = false
                                 chosen = WatchPartyMediaChoice(series: series, episode: episode)
                             },
+                            // Leaves the claim flag alone: the claim's own write
+                            // lands here, and clearing it would cancel the retries.
                             onFocusedEpisodeChange: { id in if let id { focusedEpisodeId = id } },
                             currentContentId: resumeEpisode?.contentId,
                             episodeLabels: series.episodeLabels,
                             baseCardWidth: 400,
-                            cardSpacing: 36
+                            cardSpacing: 36,
+                            // The season term cancels pending retries in the same
+                            // update that focus reaches a pill.
+                            claimsFocusOnAppear: opensOnResumeEpisode && focusedSeasonNumber == nil
                         )
                         .padding(.horizontal, -WatchPartyMetrics.pageInset)
                     }
