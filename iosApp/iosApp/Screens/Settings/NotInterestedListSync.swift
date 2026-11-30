@@ -34,7 +34,7 @@ private struct NotInterestedListSyncModifier: ViewModifier {
                         return
                     }
                     if !marked {
-                        Task { await model.markChanged(contentId: id, marked: false) }
+                        model.clearedElsewhere(contentId: id)
                     } else if !model.items.contains(where: { $0.contentId == id }) {
                         scheduleRefresh()
                     }

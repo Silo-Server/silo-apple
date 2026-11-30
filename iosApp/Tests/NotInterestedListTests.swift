@@ -302,6 +302,17 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(server.reads.count, 2, "a title already listed needs no read")
     }
 
+    func testARealtimeClearLeavesAtOnce() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        model.clearedElsewhere(contentId: "a")
+
+        XCTAssertEqual(ids(model), ["b"], "a re-mark right behind the clear must find the title gone")
+    }
+
     func testLoadMoreDuringAReloadWaitsForTheReloadsCursor() async {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "old"))

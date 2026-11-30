@@ -161,6 +161,14 @@ final class NotInterestedListModel {
         }
     }
 
+    /// A clear another client made, from the realtime socket. The row leaves
+    /// before this returns, so a mark of the same title that arrives next
+    /// finds it gone and reads the list again.
+    func clearedElsewhere(contentId: String) {
+        cleared(contentId: contentId)
+        Task { await continueIfEmptied() }
+    }
+
     /// The last row on screen left while more pages remain: no row is left
     /// to ask for the next page, so read it now.
     private func continueIfEmptied() async {
