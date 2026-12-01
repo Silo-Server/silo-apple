@@ -1273,15 +1273,16 @@ struct PlayerNextUpScreen: View {
                     .font(.callout)
                     .foregroundStyle(.white)
             } else {
-                Text(viewModel.nextUpScreenVideoEnded ? LocalizedStringResource.upNextEndOfPlayback : .upNextAlmostFinished)
+                Text(finishedHeadline)
                     .font(.headline)
                     .foregroundStyle(.white)
+                    .lineLimit(2)
             }
             actionRow(hasNextEpisode: viewModel.nextUpEpisode != nil, compact: compact)
             shuffleActionErrorText
             if viewModel.nextUpEpisode != nil {
                 if !compact { autoPlayFooter }
-            } else if !viewModel.isLoadingNextUpEpisode {
+            } else if !viewModel.isLoadingNextUpEpisode, let finishedMessage {
                 Text(finishedMessage)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.62))
@@ -1399,13 +1400,16 @@ struct PlayerNextUpScreen: View {
 
     private var finishedContent: some View {
         VStack(alignment: isTV ? .leading : .center, spacing: panelSpacing) {
-            Text(viewModel.nextUpScreenVideoEnded ? LocalizedStringResource.upNextEndOfPlayback : .upNextAlmostFinished)
+            Text(finishedHeadline)
                 .font(.system(size: titleSize, weight: .bold))
                 .foregroundStyle(.white)
-            Text(finishedMessage)
-                .font(.system(size: bodySize, weight: .medium))
-                .foregroundStyle(.white.opacity(0.62))
-                .frame(maxWidth: 560, alignment: isTV ? .leading : .center)
+                .lineLimit(2)
+            if let finishedMessage {
+                Text(finishedMessage)
+                    .font(.system(size: bodySize, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .frame(maxWidth: 560, alignment: isTV ? .leading : .center)
+            }
             actionRow(hasNextEpisode: false)
         }
     }
@@ -1740,11 +1744,10 @@ struct PlayerNextUpScreen: View {
 
     private var statusLabel: LocalizedStringResource {
         if viewModel.nextUpEpisode == nil && !viewModel.isLoadingNextUpEpisode {
-            return viewModel.nextUpScreenVideoEnded ? .upNextHeadingFinished : .upNextHeadingNothing
+            return viewModel.nextUpScreenVideoEnded || viewModel.nextUpFinishedTitle != nil
+                ? .upNextHeadingFinished : .upNextHeadingNothing
         }
         if viewModel.shuffleState != nil { return .upNextHeadingShuffle }
-        // An On Deck pick waits for Play Now, so it never reads as playing.
-        if viewModel.nextUpEpisode?.isFromOnDeck == true { return .upNextHeading }
         return viewModel.nextUpScreenVideoEnded ? .upNextHeadingEnded : .upNextHeading
     }
 
@@ -1752,7 +1755,16 @@ struct PlayerNextUpScreen: View {
         viewModel.shuffleState != nil ? .upNextPicking : .upNextFinding
     }
 
-    private var finishedMessage: LocalizedStringResource {
+    /// "You've finished Andor" after a finale or a movie; otherwise the
+    /// screen only says playback ended or is about to.
+    private var finishedHeadline: LocalizedStringResource {
+        if let title = viewModel.nextUpFinishedTitle {
+            return .upNextFinishedTitle(title)
+        }
+        return viewModel.nextUpScreenVideoEnded ? .upNextEndOfPlayback : .upNextAlmostFinished
+    }
+
+    private var finishedMessage: LocalizedStringResource? {
         if viewModel.shuffleState != nil {
             if viewModel.nextUpStartError != nil {
                 return .upNextStartPickFailed
@@ -1762,7 +1774,7 @@ struct PlayerNextUpScreen: View {
         return episodeFinishedMessage
     }
 
-    private var episodeFinishedMessage: LocalizedStringResource {
+    private var episodeFinishedMessage: LocalizedStringResource? {
         #if os(iOS)
         if viewModel.nextUpStartError != nil {
             return .upNextStartFailed
@@ -1770,7 +1782,7 @@ struct PlayerNextUpScreen: View {
         if viewModel.nextUpLookupError != nil {
             return .upNextLookupFailedAlone
         }
-        return .upNextNoNext
+        return viewModel.nextUpFinishedItemIsEpisode ? .upNextNoNext : nil
         #else
         if let startError = viewModel.nextUpStartError {
             return viewModel.nextUpCarouselItems.isEmpty
@@ -1779,6 +1791,9 @@ struct PlayerNextUpScreen: View {
         }
         if viewModel.nextUpLookupError != nil {
             return .upNextLookupFailed
+        }
+        if !viewModel.nextUpFinishedItemIsEpisode {
+            return viewModel.nextUpCarouselItems.isEmpty ? nil : .upNextPickFromOnDeck
         }
         if viewModel.nextUpCarouselItems.isEmpty {
             return .upNextNoNext
