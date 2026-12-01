@@ -1658,17 +1658,29 @@ class PlayerViewModel {
     private var refreshHomeAfterPlaybackWrite: (@MainActor () -> Void)?
     #endif
     /// The series, or the movie, the Up Next screen says the viewer finished:
-    /// nothing follows it, it reached its end or credits rather than being
-    /// opened early from the controls, and no lookup or start failed. Nil
-    /// otherwise.
+    /// nothing follows it, it reached its end credits or its natural end, and
+    /// no lookup or start failed. Nil otherwise.
     var nextUpFinishedTitle: String? {
         guard nextUpEpisode == nil,
               !isLoadingNextUpEpisode,
               shuffleState == nil,
               nextUpLookupError == nil,
               nextUpStartError == nil,
-              nextUpScreenVideoEnded || nextUpPresentationSource != .hud else { return nil }
+              nextUpItemReachedItsEnd else { return nil }
         return Self.nonEmpty(nextUpFinishedItemIsEpisode ? metadata.seriesTitle : metadata.primaryTitle)
+    }
+
+    /// The playing item reached its end credits, where the server counts it
+    /// watched, or the end of the file. A stream that dropped short of the end
+    /// has not, and the prompt window before the end can open earlier.
+    private var nextUpItemReachedItsEnd: Bool {
+        if nextUpScreenVideoEnded { return !reachedEndPrematurely }
+        if nextUpPresentationSource == .credits { return true }
+        guard let creditsStart = markerTimeline.endCreditsStart(
+            duration: duration,
+            isEpisode: nextUpFinishedItemIsEpisode
+        ) else { return false }
+        return currentTime >= creditsStart
     }
 
     /// The finished item is an episode, so the Up Next screen says no next

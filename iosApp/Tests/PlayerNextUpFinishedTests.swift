@@ -32,10 +32,25 @@ final class PlayerNextUpFinishedTests: XCTestCase {
         XCTAssertNil(model.nextUpFinishedTitle)
     }
 
+    func testThePromptBeforeTheEndCreditsDoesNotClaimTheSeriesFinished() throws {
+        let model = try endedModel(type: "episode", title: "Finale", seriesTitle: "Andor")
+        defer { model.cleanup() }
+        // The prompt window opened while the episode still plays.
+        model.nextUpScreenVideoEnded = false
+        // Another file's markers replace the bound file's.
+        model.adoptReplannedVersion(try fileVersion(fileId: 2, credits: TimeRange(start: 2_200, end: 2_590)))
+        model.duration = 2_600
+
+        model.currentTime = 2_190
+        XCTAssertNil(model.nextUpFinishedTitle)
+        model.currentTime = 2_210
+        XCTAssertEqual(model.nextUpFinishedTitle, "Andor")
+    }
+
     // MARK: - Fixtures
 
     private func endedModel(type: String, title: String, seriesTitle: String?) throws -> PlayerViewModel {
-        let isEpisode = type == "episode"
+        let isEpisode = SiloMediaType.isEpisode(type)
         let detail = WatchDetail(
             contentId: "playing", type: type, title: title, year: nil, overview: nil,
             versions: [try fileVersion()], subtitles: nil,
@@ -61,9 +76,11 @@ final class PlayerNextUpFinishedTests: XCTestCase {
         )))
     }
 
-    private func fileVersion() throws -> FileVersion {
+    private func fileVersion(fileId: Int = 1, credits: TimeRange? = nil) throws -> FileVersion {
+        var json: [String: Any] = ["file_id": fileId]
+        if let credits { json["credits"] = ["start": credits.start, "end": credits.end] }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try decoder.decode(FileVersion.self, from: Data(#"{"file_id":1}"#.utf8))
+        return try decoder.decode(FileVersion.self, from: JSONSerialization.data(withJSONObject: json))
     }
 }
