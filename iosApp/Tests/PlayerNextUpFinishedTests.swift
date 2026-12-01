@@ -47,7 +47,32 @@ final class PlayerNextUpFinishedTests: XCTestCase {
         XCTAssertEqual(model.nextUpFinishedTitle, "Andor")
     }
 
+    /// A stream that drops short of the end lands on the same screen, where
+    /// Keep Watching resumes the unfinished item.
+    func testAStreamThatEndsEarlyDoesNotClaimTheSeriesFinished() throws {
+        XCTAssertEqual(try titleAfterEndOfFile(at: 3_599), "Andor")
+        XCTAssertNil(try titleAfterEndOfFile(at: 1_200))
+    }
+
     // MARK: - Fixtures
+
+    private func titleAfterEndOfFile(at position: Double) throws -> String? {
+        let model = try endedModel(type: "episode", title: "Finale", seriesTitle: "Andor")
+        defer { model.cleanup() }
+        model.showNextUpScreen = false
+        model.nextUpScreenVideoEnded = false
+        model.duration = 3_600
+        model.currentTime = position
+
+        model.handleEndOfFile()
+        XCTAssertTrue(model.nextUpScreenVideoEnded)
+        // The test process has no server; settle the next-episode lookup as
+        // finding nothing.
+        model.isLoadingNextUpEpisode = false
+        model.nextUpLookupError = nil
+        model.nextUpStartError = nil
+        return model.nextUpFinishedTitle
+    }
 
     private func endedModel(type: String, title: String, seriesTitle: String?) throws -> PlayerViewModel {
         let isEpisode = SiloMediaType.isEpisode(type)
