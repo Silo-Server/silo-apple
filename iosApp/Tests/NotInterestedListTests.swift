@@ -313,6 +313,27 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["b"], "a re-mark right behind the clear must find the title gone")
     }
 
+    func testAMarkDuringARefreshReadsAgain() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        // A clear of "a" was missed while the socket was down; the refresh
+        // that covers it reads a list without "a". Before it answers,
+        // another client marks "a" again.
+        server.pages[""] = .success(.init(items: [item("b")], nextCursor: nil))
+        server.park(nil)
+        let refresh = Task { await model.refresh() }
+        await server.waitUntilParked(nil)
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        await model.markChanged(contentId: "a", marked: true)
+        server.release(nil)
+        await refresh.value
+
+        XCTAssertEqual(ids(model), ["a", "b"], "the older read can't drop the new mark")
+    }
+
     func testLoadMoreDuringAReloadWaitsForTheReloadsCursor() async {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "old"))

@@ -153,12 +153,19 @@ final class NotInterestedListModel {
     func markChanged(contentId: String, marked: Bool) async {
         if marked {
             clearedBeforeRead[contentId] = nil
-            guard !items.contains(where: { $0.contentId == contentId }) else { return }
+            guard needsRead(forMarkOf: contentId) else { return }
             await refresh()
         } else {
             cleared(contentId: contentId)
             await continueIfEmptied()
         }
+    }
+
+    /// Whether a new mark of `contentId` needs the list read again: the list
+    /// lacks the title, or a reload under way may have read the server before
+    /// the mark and would replace the rows with an answer that lacks it.
+    func needsRead(forMarkOf contentId: String) -> Bool {
+        isReloading || !items.contains { $0.contentId == contentId }
     }
 
     /// A clear another client made, from the realtime socket. The row leaves

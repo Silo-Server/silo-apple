@@ -8,7 +8,7 @@ extension View {
     /// while the app is active; a new subscription refreshes once to cover
     /// what it missed. An event names its title, so a clear (this device's
     /// own echoed back included) only drops the row, and only a mark the list
-    /// lacks reads it again.
+    /// lacks, or one that arrives while a refresh is reading, reads it again.
     func notInterestedListSync(_ model: NotInterestedListModel) -> some View {
         modifier(NotInterestedListSyncModifier(model: model))
     }
@@ -35,7 +35,7 @@ private struct NotInterestedListSyncModifier: ViewModifier {
                     }
                     if !marked {
                         model.clearedElsewhere(contentId: id)
-                    } else if !model.items.contains(where: { $0.contentId == id }) {
+                    } else if model.needsRead(forMarkOf: id) {
                         scheduleRefresh()
                     }
                 }
