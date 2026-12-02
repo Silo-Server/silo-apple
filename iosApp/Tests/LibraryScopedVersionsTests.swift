@@ -26,6 +26,28 @@ final class LibraryScopedVersionsTests: XCTestCase {
         XCTAssertEqual(enriched.versions?.map(\.fileId), [1, 2])
     }
 
+    /// The page lists one library's Directors Cut; the title was last played
+    /// on a Theatrical file only another library holds. That position
+    /// belongs to the other cut, so Play starts the Directors Cut at 0.
+    func testPositionOnACutThePageDoesNotListDoesNotCarry() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let listed = try decoder.decode([FileVersion].self, from: Data(
+            #"[{ "file_id": 28, "resolution": "2160p", "edition_key": "directors_cut", "edition_raw": "Directors Cut" }]"#.utf8))
+        let onOtherLibrarysTheatrical = try decoder.decode(LeafItemUserData.self, from: Data(
+            #"{ "played": false, "position_seconds": 900, "duration_seconds": 7000, "last_file_id": 56, "last_edition_key": "theatrical" }"#.utf8))
+
+        let start = DetailVersionSelection.pageStart(
+            versions: listed, pinnedFileId: nil, editionId: nil,
+            shownWith: onOtherLibrarysTheatrical, startsWith: onOtherLibrarysTheatrical,
+            resumePosition: 900, preferredQualityId: "auto",
+            startFromBeginning: false, audioTrackIndex: nil, subtitleTrackIndex: nil
+        )
+
+        XCTAssertEqual(start.fileId, 28)
+        XCTAssertEqual(start.resumePosition, 0)
+    }
+
     private func version(_ fileId: Int, name: String) throws -> FileVersion {
         try JSONDecoder().decode(FileVersion.self, from: Data(#"{"fileId":\#(fileId),"fileName":"\#(name)"}"#.utf8))
     }
