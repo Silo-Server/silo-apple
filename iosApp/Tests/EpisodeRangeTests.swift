@@ -123,6 +123,19 @@ final class EpisodeRangeTests: XCTestCase {
         XCTAssertTrue(EpisodeRange.partsDiffer([nil, "Second."]))
     }
 
+    /// Each tab carries its own episode's AI-translation flag, so a later
+    /// episode's machine-translated description keeps its marker.
+    func testEachTabCarriesItsOwnTranslationFlag() throws {
+        let row = try episode(#"""
+        "episode_number_end": 5,
+        "spanned_episodes": [
+          { "content_id": "e5", "episode_number": 5, "title": "B", "overview": "Second.", "machine_translated_fields": ["overview"] }
+        ]
+        """#)
+        XCTAssertFalse(MachineTranslation.isOverviewMarked(row.tabbedPart(selectedId: "e4")?.machineTranslatedFields))
+        XCTAssertTrue(MachineTranslation.isOverviewMarked(row.tabbedPart(selectedId: "e5")?.machineTranslatedFields))
+    }
+
     private func episode(_ extraFields: String) throws -> EpisodeListItem {
         let extra = extraFields.isEmpty ? "" : ",\n" + extraFields
         let json = """

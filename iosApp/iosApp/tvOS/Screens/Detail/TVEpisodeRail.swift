@@ -770,6 +770,12 @@ private struct EpisodeCardLabel: View {
                     }
                     .frame(width: cardWidth, height: TVEpisodeCardCaptionMetrics.metadataHeight, alignment: .topLeading)
                     .clipped()
+                    // Still in the carousel, like `captionLine`.
+                    .transaction { transaction in
+                        guard usesAnchoredStyle else { return }
+                        transaction.animation = nil
+                        transaction.disablesAnimations = true
+                    }
                     .tvCardSubtitleFocus(isFocused: isHighlighted)
                 } else if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
                     captionLine(

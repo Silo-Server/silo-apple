@@ -513,7 +513,7 @@ struct TVSeriesDetailView: View {
         if let part = heroSelectedPart, part.contentId != displayedEpisode?.contentId {
             // A later episode's tab: its description arrives with the row.
             guard let overview = part.overview, !overview.isEmpty else { return nil }
-            return (overview, nil)
+            return (overview, part.machineTranslatedFields)
         }
         if let episode = displayedEpisode, let overview = episode.overview, !overview.isEmpty {
             return (overview, episode.machineTranslatedFields)
@@ -527,11 +527,12 @@ struct TVSeriesDetailView: View {
     private var heroSynopsisStatus: DescriptionTranslationStatus? {
         guard displayedEpisode != nil else { return synopsisStatus }
         guard let overview = heroEpisodeOverview else { return nil }
-        // The AI-translation status describes the row's own (first
-        // episode's) description, so a later episode's tab drops it.
-        if let part = heroSelectedPart, part.contentId != displayedEpisode?.contentId { return nil }
+        // A pending translation is known for the row's own (first episode's)
+        // description; a later episode's tab carries only its AI marker.
+        let showsLaterPart = heroSelectedPart.map { $0.contentId != displayedEpisode?.contentId } ?? false
         return .resolve(
-            translating: isTranslatingEpisodes && displayedEpisode?.pendingTranslationLanguage?.isEmpty == false,
+            translating: !showsLaterPart && isTranslatingEpisodes
+                && displayedEpisode?.pendingTranslationLanguage?.isEmpty == false,
             machineTranslatedFields: overview.machineTranslatedFields
         )
     }
@@ -542,7 +543,7 @@ struct TVSeriesDetailView: View {
         // without tabs it shows its first episode's title, as a single
         // episode does, playback detail's title first. That detail describes
         // the first episode, so an untitled later tab reads "Episode 5".
-        let partTitle = heroSelectedPart.map { $0.title ?? "" }
+        let partTitle = heroSelectedPart.map { $0.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
         let laterPart = heroSelectedPart.flatMap { $0.contentId == displayedEpisode?.contentId ? nil : $0 }
         let episodeTitle = partTitle.flatMap { $0.isEmpty ? nil : $0 }
             ?? laterPart.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }
@@ -1401,8 +1402,9 @@ struct TVSeriesDetailView: View {
     }
 
     private var displayedEpisode: EpisodeListItem? {
+        // A folded episode (E16 of E15–E16) shows its row's video.
         if let activeEpisodeContentId,
-           let active = episodeWindow.episodes.first(where: { $0.contentId == activeEpisodeContentId }) {
+           let active = episodeWindow.episodes.row(for: activeEpisodeContentId) {
             return active
         }
         return suggestedEpisode
@@ -1693,6 +1695,7 @@ struct TVHeroEpisodePartTabs: View {
                         .id(part.contentId)
                         .focused(focusedId, equals: part.contentId)
                         .accessibilityLabel(part.tabSpoken(locale: locale))
+                        .accessibilityAddTraits(part.contentId == selectedId ? .isSelected : [])
                     }
                 }
             }

@@ -1230,6 +1230,8 @@ struct SpannedEpisode: Codable, Hashable {
     let episodeNumber: Int
     let title: String?
     let overview: String?
+    /// This episode's fields machine-translated by AI (`overview`).
+    var machineTranslatedFields: [String]? = nil
 }
 
 struct EpisodeFile: Codable, Hashable {

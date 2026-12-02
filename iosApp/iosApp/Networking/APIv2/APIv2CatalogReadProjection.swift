@@ -170,7 +170,8 @@ extension EpisodeListItem {
                     contentId: $0.contentId,
                     episodeNumber: try catalogLegacyInt($0.episodeNumber),
                     title: $0.title,
-                    overview: $0.overview
+                    overview: $0.overview,
+                    machineTranslatedFields: $0.machineTranslatedFields
                 )
             }
         }

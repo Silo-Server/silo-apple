@@ -7,6 +7,8 @@ struct EpisodePart: Hashable, Identifiable {
     let episodeNumber: Int
     let title: String?
     let overview: String?
+    /// The fields of this episode machine-translated by AI (`overview`).
+    let machineTranslatedFields: [String]?
     var id: String { contentId }
 }
 
@@ -34,10 +36,14 @@ extension EpisodeListItem {
 
     /// The row's own episode, then the folded ones, in order.
     var parts: [EpisodePart] {
-        [EpisodePart(contentId: contentId, episodeNumber: episodeNumber, title: title, overview: overview)]
+        [EpisodePart(
+            contentId: contentId, episodeNumber: episodeNumber, title: title, overview: overview,
+            machineTranslatedFields: machineTranslatedFields
+        )]
             + (spannedEpisodes ?? []).map {
                 EpisodePart(
-                    contentId: $0.contentId, episodeNumber: $0.episodeNumber, title: $0.title, overview: $0.overview
+                    contentId: $0.contentId, episodeNumber: $0.episodeNumber, title: $0.title, overview: $0.overview,
+                    machineTranslatedFields: $0.machineTranslatedFields
                 )
             }
     }

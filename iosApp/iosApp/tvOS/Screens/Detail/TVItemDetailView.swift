@@ -979,10 +979,10 @@ struct TVItemDetailView: View {
 
     private func seriesNextUpEpisode(for detail: ItemDetail) -> EpisodeListItem? {
         guard detail.type == "series" else { return nil }
+        // A folded episode (E16 of E15–E16) resolves to its row before
+        // `selectFoldedEpisodeAnchor` rewrites the active ID.
         if let activeSeriesEpisodeContentId,
-           let active = viewModel.seriesEpisodeWindow.episodes.first(where: {
-               $0.contentId == activeSeriesEpisodeContentId
-           }) {
+           let active = viewModel.seriesEpisodeWindow.episodes.row(for: activeSeriesEpisodeContentId) {
             return active
         }
         return viewModel.episodes.preferredResumeEpisode()

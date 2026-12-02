@@ -133,6 +133,7 @@ enum APIv2CatalogRead {
     struct SpannedEpisode: Decodable {
         let contentId: String
         let episodeNumber: Int64
+        let machineTranslatedFields: [String]?
         let overview: String?
         let title: String
     }

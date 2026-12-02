@@ -272,7 +272,7 @@ private struct PhoneEpisodeCard: View {
                 nowViewingTag
             }
             PhoneEpisodePartTabs(
-                parts: [EpisodePart(contentId: "", episodeNumber: 0, title: nil, overview: nil)],
+                parts: [EpisodePart(contentId: "", episodeNumber: 0, title: nil, overview: nil, machineTranslatedFields: nil)],
                 selectedId: "",
                 onSelect: { _ in }
             )
@@ -362,14 +362,14 @@ private struct PhoneEpisodeCard: View {
         }
     }
 
-    /// The description shown under the title was machine-translated by AI.
-    /// The marker describes the row's own (first episode's) description, so
-    /// a later episode's tab drops it.
+    /// The description shown under the title was machine-translated by AI:
+    /// the chosen episode tab's description, else the row's own.
     private var showsMachineTranslationMarker: Bool {
-        !spoilers.hidesOverview(for: watchState)
-            && (episode.tabbedPart(selectedId: selectedPartId)?.contentId ?? episode.contentId) == episode.contentId
-            && episode.overview?.isEmpty == false
-            && MachineTranslation.isOverviewMarked(episode.machineTranslatedFields)
+        guard !spoilers.hidesOverview(for: watchState) else { return false }
+        let shown = episode.tabbedPart(selectedId: selectedPartId)
+        let overview = shown.map(\.overview) ?? episode.overview
+        let fields = shown.map(\.machineTranslatedFields) ?? episode.machineTranslatedFields
+        return overview?.isEmpty == false && MachineTranslation.isOverviewMarked(fields)
     }
 
     private var titleColor: Color {

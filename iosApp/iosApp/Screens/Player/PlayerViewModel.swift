@@ -3984,7 +3984,8 @@ class PlayerViewModel {
         // over item.backdropUrl, which usually points at the show-level keyart.
         if let key = SeasonKey(item),
            let episode = seasons[key]?.first(where: {
-               $0.contentId == item.contentId || $0.episodeNumber == item.episodeNumber
+               // A folded episode (E5 of E4–E5) takes its row's still.
+               $0.contentId == item.contentId || $0.folds(item.contentId) || $0.episodeNumber == item.episodeNumber
            }),
            let stillUrl = nonEmpty(episode.stillUrl) {
             return (stillUrl, episode.stillThumbhash)
