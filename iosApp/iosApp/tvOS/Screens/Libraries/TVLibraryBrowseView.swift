@@ -63,7 +63,7 @@ struct TVLibraryBrowseView: View {
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
                     onTopMenuFocusRequest: onMoveUp,
-                    onItemTap: { destinationContentId, item in
+                    onItemTap: { destinationContentId, item, _ in
                         router.navigate(
                             to: .itemDetail(
                                 destinationContentId: destinationContentId,

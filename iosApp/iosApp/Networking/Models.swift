@@ -647,6 +647,10 @@ struct ResolvedSection: Codable, Identifiable {
     /// A row of collections' cards, in the row's order. Such a row has no
     /// `items`; every other row has no collections.
     let collections: [SectionCollectionCard]
+    /// The one library the row's filter names, when the viewer can open it.
+    /// Its cards open in that library, as a library page's do, so
+    /// `catalog.scope_versions_to_library` applies to them.
+    let libraryId: Int?
 
     /// Whether this row's cards are collections. Rows like this have no
     /// titles, so they have no full page, are never the hero, and are left
@@ -679,7 +683,8 @@ struct ResolvedSection: Codable, Identifiable {
             items: items,
             titleKey: titleKey,
             titleArgs: titleArgs,
-            collections: collections
+            collections: collections,
+            libraryId: libraryId
         )
     }
 
@@ -705,7 +710,8 @@ struct ResolvedSection: Codable, Identifiable {
         items: [SectionItem],
         titleKey: String? = nil,
         titleArgs: [String: String]? = nil,
-        collections: [SectionCollectionCard] = []
+        collections: [SectionCollectionCard] = [],
+        libraryId: Int? = nil
     ) {
         self.id = id
         self.sectionType = sectionType
@@ -719,6 +725,7 @@ struct ResolvedSection: Codable, Identifiable {
         self.titleKey = titleKey
         self.titleArgs = titleArgs
         self.collections = collections
+        self.libraryId = libraryId
     }
 
     init(from decoder: Decoder) throws {
@@ -740,6 +747,11 @@ struct ResolvedSection: Codable, Identifiable {
         // collections the viewer can't see; the row keeps the others.
         collections = ((try? c.decodeIfPresent([LossyElement<SectionCollectionCard>].self, forKey: .collections)) ?? nil)?
             .compactMap(\.value) ?? []
+        // The API sends the id as a string; a cached row holds an Int. A
+        // malformed one opens the row's cards without a library.
+        let rawLibraryId = (try? c.decode(Int.self, forKey: .libraryId))
+            ?? (try? c.decode(String.self, forKey: .libraryId)).flatMap { Int($0) }
+        libraryId = rawLibraryId.flatMap { $0 > 0 ? $0 : nil }
     }
 }
 

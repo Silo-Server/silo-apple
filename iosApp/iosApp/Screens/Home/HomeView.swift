@@ -449,6 +449,9 @@ struct HomeView: View {
                 }
             }
         )
+        // A row filtered to one library opens its cards there, as that
+        // library's page does. Its full page stays Home's.
+        .environment(\.browseLibraryId, section.libraryId)
     }
 
     /// Decode the leading cards of the rows below one that appeared, so
@@ -478,11 +481,12 @@ struct HomeView: View {
 
     // MARK: - Navigation
 
-    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem) {
+    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem, libraryId: Int?) {
         router.navigate(
             to: .itemDetail(
                 destinationContentId: destinationContentId,
-                sectionItem: item
+                sectionItem: item,
+                libraryId: libraryId
             )
         )
     }
