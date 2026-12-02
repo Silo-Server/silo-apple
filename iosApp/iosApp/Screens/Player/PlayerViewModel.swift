@@ -81,9 +81,8 @@ enum RecapAutoSkipPolicy {
     }
 }
 
-/// What the up-next screen offers: the series' next episode, a shuffle's
-/// next pick, which may be a movie, or, when neither exists, the first On
-/// Deck item.
+/// What the up-next screen offers: the series' next episode, or a shuffle's
+/// next pick, which may be a movie.
 struct PlayerNextUpEpisode: Identifiable, Hashable {
     let contentId: String
     let seriesId: String?
@@ -103,9 +102,6 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
     /// The profile's watch state for the next episode, so the Up Next screen
     /// can apply spoiler protection.
     let watchState: EpisodeWatchState
-    /// Taken from On Deck because the current item has no successor. It may
-    /// be another title in another library.
-    var isFromOnDeck = false
     /// `title` is the app's "Episode N" for an episode the server left untitled.
     private(set) var titleIsFallback = false
     /// The series' episode labels: "air_date" names the episode by its air
@@ -180,29 +176,6 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         episodeLabels = item.episodeLabels
         // Shuffle picks carry no watch state, so an episode reads as untouched.
         watchState = EpisodeWatchState(played: false)
-    }
-
-    init(onDeckItem item: PlayerOnDeckItem) {
-        let section = item.sectionItem
-        isFromOnDeck = true
-        contentId = item.contentId
-        isEpisode = section.isEpisodeItem
-        seriesId = isEpisode ? section.seriesId : nil
-        seriesTitle = isEpisode ? section.seriesTitle : nil
-        seasonNumber = section.seasonNumber ?? 0
-        episodeNumber = section.episodeNumber ?? 0
-        let trimmedTitle = section.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        titleIsFallback = trimmedTitle.isEmpty && isEpisode
-        title = titleIsFallback ? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episodeNumber))) : trimmedTitle
-        overview = section.overview
-        runtime = section.runtime
-        stillUrl = item.artworkUrl
-        stillThumbhash = item.artworkThumbhash
-        // A Home card carries its series' episode labels and, for a
-        // date-labeled series (sports), the air date that names it.
-        airDate = section.airDate
-        episodeLabels = section.episodeLabels
-        watchState = EpisodeWatchState(sectionItem: section)
     }
 }
 
@@ -1688,6 +1661,38 @@ class PlayerViewModel {
     @ObservationIgnored
     private var refreshHomeAfterPlaybackWrite: (@MainActor () -> Void)?
     #endif
+    /// The series, or the movie, the Up Next screen says the viewer finished:
+    /// nothing follows it, it reached its end credits or its natural end, and
+    /// no lookup or start failed. Nil otherwise.
+    var nextUpFinishedTitle: String? {
+        guard nextUpEpisode == nil,
+              !isLoadingNextUpEpisode,
+              shuffleState == nil,
+              nextUpLookupError == nil,
+              nextUpStartError == nil,
+              nextUpItemReachedItsEnd else { return nil }
+        return Self.nonEmpty(nextUpFinishedItemIsEpisode ? metadata.seriesTitle : metadata.primaryTitle)
+    }
+
+    /// The playing item reached its end credits, where the server counts it
+    /// watched, or the end of the file. A stream that dropped short of the end
+    /// has not, and the prompt window before the end can open earlier.
+    private var nextUpItemReachedItsEnd: Bool {
+        if nextUpScreenVideoEnded { return !reachedEndPrematurely }
+        if nextUpPresentationSource == .credits { return true }
+        guard let creditsStart = markerTimeline.endCreditsStart(
+            duration: duration,
+            isEpisode: nextUpFinishedItemIsEpisode
+        ) else { return false }
+        return currentTime >= creditsStart
+    }
+
+    /// The finished item is an episode, so the Up Next screen says no next
+    /// episode is available; after a movie it only points to On Deck.
+    var nextUpFinishedItemIsEpisode: Bool {
+        currentWatchDetail.map { SiloMediaType.isEpisode($0.type) } ?? false
+    }
+
     var nextUpCarouselItems: [PlayerOnDeckItem] {
         let hiddenIds = Set([lastLoadRequest?.contentId, nextUpEpisode?.contentId].compactMap { $0 })
         return nextUpOnDeckItems.filter { !hiddenIds.contains($0.contentId) }
@@ -3799,7 +3804,6 @@ class PlayerViewModel {
               let seriesId = detail.seriesId,
               let seasonNumber = detail.seasonNumber,
               let episodeNumber = detail.episodeNumber else {
-            offerOnDeckItemIfNothingNext()
             return
         }
 
@@ -3825,7 +3829,6 @@ class PlayerViewModel {
                 self.nextUpEpisode = episode
                 self.isLoadingNextUpEpisode = false
                 self.nextUpLookupError = nil
-                if episode == nil && self.offerOnDeckItemIfNothingNext() { return }
                 if self.showNextUpScreen {
                     self.startNextUpCountdownIfNeeded()
                 } else {
@@ -3865,12 +3868,11 @@ class PlayerViewModel {
                 guard isCurrentOwner else { throw HTTPError.requestIdentityChanged }
                 let response = read.response
                 let items = await self.resolveOnDeckItems(from: response, currentDetail: detail)
-                // A newer load cancels this task; its items would become that
-                // load's Up Next pick.
+                // A newer load cancels this task; its items would fill that
+                // load's On Deck row.
                 guard !Task.isCancelled, !self.isDisposed else { return }
                 self.nextUpOnDeckItems = items
                 self.isLoadingNextUpOnDeck = false
-                if self.offerOnDeckItemIfNothingNext() { return }
                 self.updateNextUpPresentation(for: self.currentTime)
             } catch {
                 guard !Task.isCancelled, !self.isDisposed else { return }
@@ -3878,34 +3880,6 @@ class PlayerViewModel {
                 self.isLoadingNextUpOnDeck = false
             }
         }
-    }
-
-    /// With no next episode, the first On Deck item is up next. It never
-    /// counts down (`nextUpPickAutoPlays`), so it plays only from Play Now.
-    /// A failed episode lookup offers nothing: the series may still have a
-    /// next episode. Returns whether it offered one.
-    @discardableResult
-    private func offerOnDeckItemIfNothingNext() -> Bool {
-        #if os(macOS)
-        // macOS has no Up Next screen, so the pick would start another title
-        // with no countdown on screen and no way to cancel it.
-        return false
-        #else
-        guard !isWatchPartyPlayback,
-              shuffleState == nil,
-              nextUpEpisode == nil,
-              !isLoadingNextUpEpisode,
-              nextUpLookupError == nil,
-              !isStartingNextUp,
-              let item = nextUpCarouselItems.first else { return false }
-        nextUpEpisode = PlayerNextUpEpisode(onDeckItem: item)
-        if showNextUpScreen {
-            startNextUpCountdownIfNeeded()
-        } else {
-            updateNextUpPresentation(for: currentTime)
-        }
-        return true
-        #endif
     }
 
     private func resolveOnDeckItems(
@@ -4173,16 +4147,15 @@ class PlayerViewModel {
         startNextUpCountdownIfNeeded()
     }
 
-    /// Auto-play is on and the pick is the next episode or a shuffle's pick.
-    /// An On Deck pick is another title the viewer didn't ask to continue
-    /// into, so it waits for Play Now.
+    /// Auto-play is on and there is a next episode or a shuffle's pick.
     private var nextUpPickAutoPlays: Bool {
-        guard settings.autoPlayNextEpisode, let pick = nextUpEpisode else { return false }
-        #if !os(macOS)
+        guard settings.autoPlayNextEpisode, nextUpEpisode != nil else { return false }
+        #if os(macOS)
         // The Mac player has no Next Up screen to wait on, so it never gates.
-        guard !stillWatchingGuard.shouldGate(threshold: settings.stillWatchingThreshold) else { return false }
+        return true
+        #else
+        return !stillWatchingGuard.shouldGate(threshold: settings.stillWatchingThreshold)
         #endif
-        return !pick.isFromOnDeck
     }
 
     private func startNextUpCountdownIfNeeded() {
@@ -4416,11 +4389,8 @@ class PlayerViewModel {
         )
         // No quality override: the next title starts on the saved settings
         // for the connection, since an in-player pick applies only to the
-        // title it was made on. An On Deck pick is another title, often in
-        // another library; it starts like a tap on its card.
-        if nextUpEpisode?.isFromOnDeck != true {
-            request.libraryId = libraryId
-        }
+        // title it was made on.
+        request.libraryId = libraryId
         beginFreshLoad(
             request: request,
             progressPosition: completionProgressPositionForCurrentItem(),
@@ -4761,14 +4731,11 @@ class PlayerViewModel {
         }
         // The player closed while the next episode was still loading. Autoplay
         // keeps that episode's season in `nextUpEpisode`; otherwise assume the
-        // previous episode's season. An On Deck pick belongs to its own
-        // series, or to none, not to the one that just finished. A remount of
-        // the same episode, such as Keep Watching after the end, still knows
-        // whether it was finished.
+        // previous episode's season. A remount of the same episode, such as
+        // Keep Watching after the end, still knows whether it was finished.
         guard let loadingId = lastLoadRequest?.contentId else { return nil }
         let queued = nextUpEpisode?.contentId == loadingId ? nextUpEpisode : nil
-        let seriesId = queued?.isFromOnDeck == true ? queued?.seriesId : lastSeriesPlayback?.seriesId
-        guard let seriesId = Self.nonEmpty(seriesId) else { return nil }
+        guard let seriesId = Self.nonEmpty(lastSeriesPlayback?.seriesId) else { return nil }
         return SeriesPlaybackReturn(
             episodeContentId: loadingId,
             seriesContentId: seriesId,

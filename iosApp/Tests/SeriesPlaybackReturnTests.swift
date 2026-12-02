@@ -255,23 +255,6 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         XCTAssertEqual(SeriesPlaybackReturnInbox.take(seriesContentId: seriesId)?.episodeContentId, "s1e2")
     }
 
-    func testClosingWhileAnOnDeckPickLoadsReturnsToItsOwnSeries() throws {
-        SeriesPlaybackReturnInbox.discardPending()
-        let model = PlayerViewModel()
-        model.loadAndPlay(contentId: "finale", startFromBeginning: false)
-        let pick = try JSONDecoder().decode(SectionItem.self, from: Data(
-            #"{"contentId":"b-s3e4","type":"episode","title":"Pick","seriesId":"series-b","seasonNumber":3,"episodeNumber":4}"#.utf8
-        ))
-        model.nextUpEpisode = PlayerNextUpEpisode(onDeckItem: PlayerOnDeckItem(item: pick))
-        model.showNextUpScreen = true
-        model.playNextEpisodeNow()
-        model.cleanup()
-
-        let returned = SeriesPlaybackReturnInbox.take(seriesContentId: "series-b")
-        XCTAssertEqual(returned?.episodeContentId, "b-s3e4")
-        XCTAssertEqual(returned?.seasonNumber, 3)
-    }
-
     /// The server marks an episode watched once playback reaches its end
     /// credits, even below 90%. Leaving there moves the page on; credits
     /// placed outside the file's tail window don't count.
@@ -297,32 +280,6 @@ final class SeriesPlaybackReturnTests: XCTestCase {
             let returned = SeriesPlaybackReturnInbox.take(seriesContentId: seriesId)
             XCTAssertEqual(returned?.episodeContentId, "s1e1")
             XCTAssertEqual(returned?.completed, completed, "credits \(String(describing: credits)), stopped at \(stoppedAt)")
-        }
-    }
-
-    func testUpNextCountsDownOnlyForTheNextEpisodeNotAnOnDeckPick() throws {
-        let item = try JSONDecoder().decode(SectionItem.self, from: Data(
-            #"{"contentId":"half-watched-movie","type":"movie","title":"Elsewhere"}"#.utf8
-        ))
-        for fromOnDeck in [true, false] {
-            let model = PlayerViewModel()
-            defer { model.cleanup() }
-            // PlayerSettings.shared keeps a cached value; turning it on here
-            // would queue a server write and a device override.
-            try XCTSkipUnless(model.settings.autoPlayNextEpisode, "needs auto-play on, its default")
-            model.duration = 2600
-            model.currentTime = 2550
-            var pick = PlayerNextUpEpisode(onDeckItem: PlayerOnDeckItem(item: item))
-            pick.isFromOnDeck = fromOnDeck
-            model.nextUpEpisode = pick
-            // The controls' Up Next button, 50 s from the end.
-            model.showNextUpNow()
-            XCTAssertTrue(model.showNextUpScreen)
-            if fromOnDeck {
-                XCTAssertNil(model.nextUpCountdownSeconds, "an On Deck pick waits for Play Now")
-            } else {
-                XCTAssertEqual(model.nextUpCountdownSeconds, 50, "the next episode counts down")
-            }
         }
     }
 
