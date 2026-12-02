@@ -237,6 +237,9 @@ final class ServerRegistry {
         migrateLegacyProfileMappingsIfNeeded()
         migrateAccountsIfNeeded()
         mergeDuplicateServers()
+        #if !os(tvOS)
+        repairActiveServerMirror()
+        #endif
         let initialActiveServerId = activeServerId
         activeServerSnapshot.withLock { $0 = initialActiveServerId }
         observeForegroundForDuplicateServerProof()
@@ -1135,12 +1138,10 @@ final class ServerRegistry {
         // Seed the shared App Group suite on first launch after upgrade.
         // `SharedDefaults.data(forKey:)` falls back to `.standard`, so the
         // registry loads fine on the first run, but the Top Shelf extension
-        // only sees the suite. Re-persist to mirror the state forward.
+        // only sees the suite. Re-persist to mirror the state forward; `init`
+        // rewrites the active-server mirrors (`repairActiveServerMirror`).
         if defaults.suite.data(forKey: Self.defaultsKey) == nil {
             persist()
-            if let active = activeServer {
-                defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
-            }
         }
         #endif
     }
@@ -1234,6 +1235,31 @@ final class ServerRegistry {
         defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
         defaults.set(active.id, forKey: SharedStorage.activeServerIdKey)
     }
+
+    #if !os(tvOS)
+    /// Rewrites the active-server mirrors from the saved registry at launch.
+    /// iOS and macOS keep the active server in the registry record and wrote
+    /// the mirrors only on a switch, a merge, or a removal. An install that
+    /// chose its server before the ID mirror existed had none, so
+    /// `AccountScope.current` stayed nil while requests worked; a switch
+    /// stopped before the registry saved left both mirrors on the other
+    /// server. Writes both domains of `SharedDefaults`, since extensions read
+    /// only the App Group suite.
+    ///
+    /// The URL and ID always move together, to the registry's server. On iOS
+    /// and macOS `TokenStore` mirrors the extension's credentials only after
+    /// a switch saves the registry, so they belong to that server too, and
+    /// the notification extension never pairs one server's URL with another
+    /// server's credentials. (The pairing receiver, which sets the URL before
+    /// the registry commits, runs only on tvOS.) Leaves the mirrors alone
+    /// without an active entry, which a failed legacy migration retries from
+    /// `serverUrlKey`.
+    private func repairActiveServerMirror() {
+        guard let active = activeServer else { return }
+        defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
+        defaults.set(active.id, forKey: SharedStorage.activeServerIdKey)
+    }
+    #endif
 
     /// Move the old registry-owned profile ID into the current user's launch
     /// store. The legacy field remains encoded until the destination mapping

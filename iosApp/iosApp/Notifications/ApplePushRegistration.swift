@@ -1337,8 +1337,12 @@ final class ApplePushRegistrationCoordinator {
     /// Moves an earlier build's single display token into a target. Runs at
     /// launch, before a registration pass could renew it.
     static func migrateLegacyDisplayToken() {
+        // Loading the registry first repairs the active-server mirror the
+        // migration compares against. With that mirror missing, the
+        // migration would delete the token instead of moving it.
+        let registry = ServerRegistry.shared
         ApplePushDisplayTargetStore(keychain: SharedKeychain(audience: TokenStore.profileCredentialAudience))
-            .migrateLegacyToken(defaults: .shared) { ServerRegistry.shared.entry(with: $0) }
+            .migrateLegacyToken(defaults: .shared) { registry.entry(with: $0) }
     }
 
     /// Waits for `operation` at most `limit`. Past that it runs on unawaited;

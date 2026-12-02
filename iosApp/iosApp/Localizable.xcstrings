@@ -732355,44 +732355,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "تبقى العناوين التي وضعت عليها علامة «غير مهتم» خارج توصياتك، وتأتي العناوين المشابهة في مرتبة أدنى. لا يزال بإمكانك العثور عليها وتشغيلها في أي مكان آخر."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Заглавията, които сте отбелязали с „Не ме интересува“, не се показват в препоръките ви, а подобните заглавия се класират по-ниско. Пак можете да ги намирате и възпроизвеждате навсякъде другаде."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Els títols que has marcat com a No m’interessa queden fora de les teves recomanacions, i els títols similars hi surten més avall. Encara els pots trobar i reproduir a qualsevol altre lloc."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Tituly označené jako „Nezajímá mě“ se nezobrazují ve vašich doporučeních a podobné tituly mají nižší prioritu. Kdekoli jinde je můžete dál najít a přehrát."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Titler, du har markeret som Ikke interesseret, holdes ude af dine anbefalinger, og lignende titler rangeres lavere. Du kan stadig finde og afspille dem alle andre steder."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Titel, die du mit „Kein Interesse“ markiert hast, erscheinen nicht in deinen Empfehlungen, und ähnliche Titel werden niedriger eingestuft. Überall sonst kannst du sie weiterhin finden und abspielen."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Οι τίτλοι που σημειώσατε ως «Δεν με ενδιαφέρει» δεν εμφανίζονται στις προτάσεις σας και οι παρόμοιοι τίτλοι κατατάσσονται χαμηλότερα. Μπορείτε ακόμα να τους βρείτε και να τους αναπαραγάγετε οπουδήποτε αλλού."
           }
         },
         "en" : {
@@ -732403,188 +732403,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Los títulos que marcaste como No me interesa no aparecen en tus recomendaciones, y los títulos similares bajan de posición. Puedes seguir encontrándolos y reproduciéndolos en cualquier otro lugar."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Pealkirjad, mille olete märkinud valikuga „Ei huvita“, jäetakse teie soovitustest välja ja sarnased pealkirjad paigutatakse madalamale. Mujal saate neid endiselt leida ja esitada."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Nimikkeet, jotka merkitsit valinnalla Ei kiinnosta, jätetään pois suosituksistasi, ja samankaltaiset nimikkeet sijoittuvat alemmas. Voit silti löytää ja toistaa niitä kaikkialla muualla."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Les titres que vous avez marqués « Pas intéressé » n’apparaissent pas dans vos recommandations, et les titres similaires sont moins bien classés. Vous pouvez toujours les trouver et les lire partout ailleurs."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "פריטים שסימנת בתור ”לא מעניין” לא מופיעים בהמלצות שלך, ופריטים דומים מדורגים נמוך יותר. עדיין אפשר למצוא ולהפעיל אותם בכל מקום אחר."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "जिन टाइटल को आपने “दिलचस्पी नहीं” मार्क किया है, वे आपके सुझावों में नहीं आते, और उनसे मिलते-जुलते टाइटल नीचे रैंक होते हैं। उन्हें अब भी बाकी हर जगह खोजा और चलाया जा सकता है।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Naslovi koje ste označili s „Ne zanima me“ ne pojavljuju se u vašim preporukama, a slični naslovi rangiraju se niže. I dalje ih možete pronaći i reproducirati bilo gdje drugdje."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "A „Nem érdekel” jelöléssel ellátott címek kimaradnak az ajánlatokból, a hasonló címek pedig hátrébb kerülnek. Máshol továbbra is megtalálhatja és lejátszhatja őket."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Judul yang Anda tandai “Tidak tertarik” tidak muncul di rekomendasi Anda, dan judul serupa mendapat peringkat lebih rendah. Anda tetap dapat menemukan dan memutarnya di tempat lain."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "I titoli che hai segnato come “Non mi interessa” restano fuori dai tuoi consigli e i titoli simili finiscono più in basso. Puoi comunque trovarli e riprodurli in qualsiasi altro punto."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "「興味なし」にしたタイトルはおすすめに表示されず、似たタイトルの順位も下がります。それ以外の場所では、引き続き検索して再生できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "관심 없음으로 표시한 작품은 추천에서 제외되고, 비슷한 작품은 순위가 낮아져요. 다른 곳에서는 여전히 찾아서 재생할 수 있어요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Pavadinimai, kuriuos pažymėjote kaip „Nedomina“, nerodomi jūsų rekomendacijose, o panašūs pavadinimai reitinguojami žemiau. Juos vis tiek galite rasti ir leisti bet kur kitur."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Vienumi, kurus atzīmējāt ar „Neinteresē”, netiek rādīti jūsu ieteikumos, un līdzīgi vienumi tiek ierindoti zemāk. Tos joprojām varat atrast un atskaņot jebkur citur."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Tajuk yang anda tanda Tidak berminat tidak dimasukkan dalam cadangan anda, dan tajuk yang serupa diletakkan pada kedudukan lebih rendah. Anda masih boleh mencari dan memainkannya di tempat lain."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Titler du har merket som Ikke interessert, holdes utenfor anbefalingene dine, og lignende titler rangeres lavere. Du kan fortsatt finne og spille dem av alle andre steder."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Titels die je als Niet geïnteresseerd hebt gemarkeerd, blijven buiten je aanbevelingen en vergelijkbare titels komen lager te staan. Je kunt ze overal elders nog steeds vinden en afspelen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Tytuły oznaczone jako „Nie interesuje mnie” nie pojawiają się w polecanych, a podobne tytuły mają niższą pozycję. Nadal możesz je znaleźć i odtworzyć w innych miejscach."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Os títulos que você marcou como “Não tenho interesse” ficam fora das suas recomendações, e títulos parecidos aparecem mais abaixo. Você ainda pode encontrá-los e reproduzi-los em qualquer outro lugar."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Os títulos que marcou como Sem interesse ficam fora das suas recomendações e os títulos semelhantes descem na classificação. Pode continuar a encontrá-los e a reproduzi-los em qualquer outro sítio."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Titlurile marcate „Nu mă interesează” nu apar în recomandările dvs., iar titlurile similare sunt clasate mai jos. Le puteți găsi și reda în continuare oriunde altundeva."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Фильмы и сериалы, которые вы отметили как «Не интересует», не попадают в ваши рекомендации, а похожие на них оказываются ниже. Их по-прежнему можно найти и посмотреть в других разделах."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Tituly, ktoré ste označili ako „Nezaujíma ma“, sa nezobrazujú vo vašich odporúčaniach a podobné tituly majú nižšie poradie. Všade inde ich stále môžete nájsť a prehrať."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Naslovi, ki ste jih označili z „Ne zanima me“, so izključeni iz vaših priporočil, podobni naslovi pa so uvrščeni nižje. Drugje jih lahko še vedno najdete in predvajate."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Titlar som du har markerat som ”Inte intresserad” visas inte i dina rekommendationer, och liknande titlar rankas lägre. Du kan fortfarande hitta och spela upp dem överallt annars."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "เรื่องที่คุณทำเครื่องหมายว่า “ไม่สนใจ” จะไม่อยู่ในคำแนะนำ และเรื่องที่คล้ายกันจะมีอันดับต่ำลง คุณยังค้นหาและเล่นเรื่องเหล่านี้ได้ในส่วนอื่นทั้งหมด"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "“İlgilenmiyorum” olarak işaretlediğiniz içerikler önerilerinizde yer almaz ve benzer içerikler daha alt sıralarda gösterilir. Bunları başka her yerde bulup oynatmaya devam edebilirsiniz."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Назви з позначкою «Не цікавить» не потрапляють до ваших рекомендацій, а схожі назви отримують нижчий пріоритет. Їх і далі можна знайти й відтворити в будь-якому іншому місці."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "Các tựa bạn đã đánh dấu Không quan tâm sẽ không xuất hiện trong đề xuất của bạn, và các tựa tương tự sẽ được xếp hạng thấp hơn. Bạn vẫn có thể tìm và phát các tựa này ở mọi nơi khác."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "你标记为“不感兴趣”的作品不会出现在你的推荐中，类似作品的排名也会降低。你仍可在其他任何地方找到并播放它们。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles you marked Not interested stay out of your recommendations, and similar titles rank lower. You can still find and play them anywhere else."
+            "state" : "translated",
+            "value" : "你標記為「不感興趣」的作品不會出現在你的推薦中，類似作品的排名也會降低。你仍可在其他任何地方找到並播放這些作品。"
           }
         }
       }
@@ -732595,44 +732595,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "لا شيء بعد. اختر «غير مهتم» من قائمة أي فيلم أو مسلسل."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Все още няма нищо. Изберете „Не ме интересува“ от менюто на филм или сериал."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Encara no n’hi ha cap. Tria No m’interessa al menú d’una pel·lícula o d’una sèrie."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Zatím nic. V nabídce filmu nebo seriálu vyberte „Nezajímá mě“."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Intet endnu. Vælg Ikke interesseret i menuen for en film eller serie."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Noch nichts vorhanden. Wähle „Kein Interesse“ im Menü eines Films oder einer Serie."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Τίποτα ακόμα. Επιλέξτε «Δεν με ενδιαφέρει» από το μενού μιας ταινίας ή σειράς."
           }
         },
         "en" : {
@@ -732643,188 +732643,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Aún no hay nada. Elige No me interesa en el menú de una película o serie."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Siin pole veel midagi. Valige filmi või sarja menüüst „Ei huvita“."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Ei vielä mitään. Valitse Ei kiinnosta elokuvan tai sarjan valikosta."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Rien pour l’instant. Choisissez « Pas intéressé » dans le menu d’un film ou d’une série."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "אין עדיין פריטים. אפשר לבחור באפשרות ”לא מעניין” בתפריט של סרט או סדרה."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "अभी कुछ नहीं है। किसी फ़िल्म या सीरीज़ के मेन्यू से “दिलचस्पी नहीं” चुनें।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Još ništa. Odaberite „Ne zanima me“ u izborniku filma ili serije."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Még nincs semmi. Válassza a „Nem érdekel” lehetőséget egy film vagy sorozat menüjében."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Belum ada apa pun. Pilih “Tidak tertarik” dari menu film atau serial."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Ancora niente. Scegli Non mi interessa dal menu di un film o di una serie."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "まだありません。映画またはシリーズのメニューから「興味なし」を選択してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "아직 없어요. 영화나 시리즈 메뉴에서 관심 없음을 선택하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Kol kas nieko. Filmo ar serialo meniu pasirinkite „Nedomina“."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Pagaidām nekā nav. Filmas vai seriāla izvēlnē izvēlieties „Neinteresē”."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Belum ada apa-apa. Pilih Tidak berminat daripada menu filem atau siri."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Ingenting her ennå. Velg Ikke interessert i menyen til en film eller serie."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Nog niets. Kies Niet geïnteresseerd in het menu van een film of serie."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Na razie nic tu nie ma. Wybierz „Nie interesuje mnie” w menu filmu lub serialu."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Nada por aqui ainda. Escolha “Não tenho interesse” no menu de um filme ou série."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Ainda não há nada. Escolha Sem interesse no menu de um filme ou de uma série."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Nimic încă. Alegeți „Nu mă interesează” din meniul unui film sau al unui serial."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Пока ничего нет. Выберите «Не интересует» в меню фильма или сериала."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Zatiaľ tu nič nie je. V ponuke filmu alebo seriálu vyberte možnosť „Nezaujíma ma“."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Še ničesar. V meniju filma ali serije izberite „Ne zanima me“."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Inget här ännu. Välj Inte intresserad i menyn för en film eller serie."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "ยังไม่มีรายการ เลือก “ไม่สนใจ” จากเมนูของภาพยนตร์หรือซีรีส์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Henüz bir şey yok. Bir film veya dizinin menüsünden “İlgilenmiyorum” seçeneğini seçin."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Тут поки нічого немає. Виберіть «Не цікавить» у меню фільму або серіалу."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "Chưa có gì. Chọn Không quan tâm từ menu của một phim hoặc phim bộ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "暂无内容。在电影或剧集的菜单中选择“不感兴趣”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nothing yet. Choose Not Interested from a movie or show's menu."
+            "state" : "translated",
+            "value" : "目前沒有項目。請從電影或影集的選單中選擇「不感興趣」。"
           }
         }
       }
@@ -732835,44 +732835,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "تعذّر تحميل العناوين التي وضعت عليها علامة «غير مهتم»."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Не можаха да се заредят заглавията, отбелязани с „Не ме интересува“."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "No s’han pogut carregar els títols marcats com a No m’interessa."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Tituly označené jako „Nezajímá mě“ se nepodařilo načíst."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Kunne ikke indlæse dine titler markeret som Ikke interesseret."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Deine Titel mit „Kein Interesse“ konnten nicht geladen werden."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Δεν ήταν δυνατή η φόρτωση των τίτλων σας με την ένδειξη «Δεν με ενδιαφέρει»."
           }
         },
         "en" : {
@@ -732883,188 +732883,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "No se pudieron cargar tus títulos marcados como No me interesa."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Loendi „Ei huvita“ pealkirju ei õnnestunud laadida."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Ei kiinnosta -nimikkeidesi lataaminen epäonnistui."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Impossible de charger vos titres marqués « Pas intéressé »."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "לא ניתן היה לטעון את הפריטים שסימנת בתור ”לא מעניין”."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "“दिलचस्पी नहीं” वाले आपके टाइटल लोड नहीं किए जा सके।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Nije moguće učitati naslove označene s „Ne zanima me“."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Nem sikerült betölteni a „Nem érdekel” jelölésű címeket."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Tidak dapat memuat judul “Tidak tertarik” Anda."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Impossibile caricare i titoli segnati come “Non mi interessa”."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "「興味なし」のタイトルを読み込めませんでした。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "관심 없음으로 표시한 작품을 불러올 수 없어요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Nepavyko įkelti pavadinimų, pažymėtų kaip „Nedomina“."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Neizdevās ielādēt jūsu vienumus ar atzīmi „Neinteresē”."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Tidak dapat memuatkan tajuk Tidak berminat anda."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Kunne ikke laste inn titlene du har merket som Ikke interessert."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Kan je titels onder Niet geïnteresseerd niet laden."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Nie udało się wczytać tytułów oznaczonych jako „Nie interesuje mnie”."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Não foi possível carregar seus títulos marcados como “Não tenho interesse”."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Não foi possível carregar os seus títulos marcados como Sem interesse."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Nu s-au putut încărca titlurile marcate „Nu mă interesează”."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Не удалось загрузить список «Не интересует»."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Nepodarilo sa načítať vaše tituly označené ako „Nezaujíma ma“."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Naslovov z oznako „Ne zanima me“ ni bilo mogoče naložiti."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Det gick inte att läsa in dina titlar markerade som ”Inte intresserad”."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "โหลดเรื่องที่ไม่สนใจไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "“İlgilenmiyorum” olarak işaretlediğiniz içerikler yüklenemedi."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Не вдалося завантажити назви з позначкою «Не цікавить»."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "Không thể tải các tựa Không quan tâm của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "无法加载你标记为“不感兴趣”的作品。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load your Not interested titles."
+            "state" : "translated",
+            "value" : "無法載入你標記為「不感興趣」的作品。"
           }
         }
       }
@@ -733075,44 +733075,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "تعذّر تحميل المزيد من العناوين."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Не можаха да се заредят още заглавия."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "No s’han pogut carregar més títols."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Další tituly se nepodařilo načíst."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Kunne ikke indlæse flere titler."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Weitere Titel konnten nicht geladen werden."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Δεν ήταν δυνατή η φόρτωση περισσότερων τίτλων."
           }
         },
         "en" : {
@@ -733123,188 +733123,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "No se pudieron cargar más títulos."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Rohkem pealkirju ei õnnestunud laadida."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Lisänimikkeiden lataaminen epäonnistui."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Impossible de charger plus de titres."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "לא ניתן היה לטעון פריטים נוספים."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "और टाइटल लोड नहीं किए जा सके।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Nije moguće učitati još naslova."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Nem sikerült további címeket betölteni."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Tidak dapat memuat judul lainnya."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Impossibile caricare altri titoli."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "さらにタイトルを読み込めませんでした。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "작품을 더 불러올 수 없어요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Nepavyko įkelti daugiau pavadinimų."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Neizdevās ielādēt vairāk vienumu."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Tidak dapat memuatkan lebih banyak tajuk."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Kunne ikke laste inn flere titler."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Kan geen extra titels laden."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Nie udało się wczytać kolejnych tytułów."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Não foi possível carregar mais títulos."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Não foi possível carregar mais títulos."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Nu s-au putut încărca mai multe titluri."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Не удалось загрузить остальные фильмы и сериалы."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Nepodarilo sa načítať ďalšie tituly."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Več naslovov ni bilo mogoče naložiti."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Det gick inte att läsa in fler titlar."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "โหลดเรื่องเพิ่มเติมไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Daha fazla içerik yüklenemedi."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Не вдалося завантажити більше назв."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "Không thể tải thêm tựa."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "无法加载更多作品。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't load more titles."
+            "state" : "translated",
+            "value" : "無法載入更多作品。"
           }
         }
       }
@@ -733315,44 +733315,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "جارٍ التحميل…"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Зарежда се…"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "S’està carregant…"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Načítání…"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Indlæser…"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Wird geladen …"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Φόρτωση…"
           }
         },
         "en" : {
@@ -733363,188 +733363,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Cargando…"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Laadimine…"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Ladataan…"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Chargement…"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "בטעינה…"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "लोड हो रहा है…"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Učitavanje…"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Betöltés…"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Memuat…"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Caricamento…"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "読み込み中…"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "불러오는 중…"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Įkeliama…"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Notiek ielāde…"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Memuatkan…"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Laster inn …"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Laden…"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Wczytywanie…"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Carregando…"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "A carregar…"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Se încarcă…"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Загрузка…"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Načítava sa…"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Nalaganje …"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Läser in…"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "กำลังโหลด…"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Yükleniyor…"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Завантаження…"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "Đang tải…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "正在加载……"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Loading…"
+            "state" : "translated",
+            "value" : "正在載入……"
           }
         }
       }
@@ -733555,44 +733555,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "فيلم"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Филм"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Pel·lícula"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Ταινία"
           }
         },
         "en" : {
@@ -733603,188 +733603,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Película"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Elokuva"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "סרט"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "फ़िल्म"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "映画"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "영화"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Filmas"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Filma"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Filem"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Filme"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Filme"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Фильм"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "ภาพยนตร์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Film"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Фільм"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "Phim"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "电影"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Movie"
+            "state" : "translated",
+            "value" : "電影"
           }
         }
       }
@@ -733795,44 +733795,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "العرض في التوصيات"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Показване в препоръките"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Mostra a les recomanacions"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Zobrazovat v doporučeních"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Vis i anbefalinger"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "In Empfehlungen anzeigen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Εμφάνιση στις προτάσεις"
           }
         },
         "en" : {
@@ -733843,188 +733843,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Mostrar en recomendaciones"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Näita soovitustes"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Näytä suosituksissa"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Afficher dans les recommandations"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "הצגה בהמלצות"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "सुझावों में दिखाएँ"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Prikaži u preporukama"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Megjelenítés az ajánlatokban"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Tampilkan di rekomendasi"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Mostra nei consigli"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "おすすめに表示"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "추천에 표시"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Rodyti rekomendacijose"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Rādīt ieteikumos"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Tunjukkan dalam cadangan"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Vis i anbefalinger"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Tonen in aanbevelingen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Pokazuj w polecanych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Mostrar nas recomendações"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Mostrar nas recomendações"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Afișați în recomandări"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Показывать в рекомендациях"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Zobrazovať v odporúčaniach"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Prikaži v priporočilih"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Visa i rekommendationer"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "แสดงในคำแนะนำ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Önerilerde göster"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Показувати в рекомендаціях"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "Hiển thị trong đề xuất"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "在推荐中显示"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Show in Recommendations"
+            "state" : "translated",
+            "value" : "在推薦中顯示"
           }
         }
       }
@@ -734035,44 +734035,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "تعذّرت إعادة هذا العنوان إلى توصياتك."
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Не можа да се върне това заглавие в препоръките ви."
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "No s’ha pogut tornar a afegir aquest títol a les teves recomanacions."
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Tento titul se nepodařilo vrátit do vašich doporučení."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Kunne ikke sætte denne titel tilbage i dine anbefalinger."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Dieser Titel konnte nicht wieder in deine Empfehlungen aufgenommen werden."
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Δεν ήταν δυνατή η επαναφορά αυτού του τίτλου στις προτάσεις σας."
           }
         },
         "en" : {
@@ -734083,188 +734083,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "No se pudo volver a incluir este título en tus recomendaciones."
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Seda pealkirja ei õnnestunud teie soovitustesse tagasi panna."
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Nimikkeen palauttaminen suosituksiisi epäonnistui."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Impossible de remettre ce titre dans vos recommandations."
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "לא ניתן היה להחזיר את הפריט הזה להמלצות שלך."
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "यह टाइटल आपके सुझावों में वापस नहीं जोड़ा जा सका।"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Nije moguće vratiti ovaj naslov u vaše preporuke."
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Nem sikerült visszahelyezni ezt a címet az ajánlatok közé."
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Tidak dapat mengembalikan judul ini ke rekomendasi Anda."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Impossibile riportare questo titolo nei tuoi consigli."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "このタイトルをおすすめに戻せませんでした。"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "이 작품을 추천에 다시 표시할 수 없어요."
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Nepavyko grąžinti šio pavadinimo į jūsų rekomendacijas."
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Neizdevās atgriezt šo vienumu jūsu ieteikumos."
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Tidak dapat mengembalikan tajuk ini ke dalam cadangan anda."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Kunne ikke legge denne tittelen tilbake i anbefalingene dine."
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Kan deze titel niet terugzetten in je aanbevelingen."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Nie udało się przywrócić tego tytułu do polecanych."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Não foi possível colocar este título de volta nas suas recomendações."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Não foi possível voltar a colocar este título nas suas recomendações."
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Nu s-a putut readuce acest titlu în recomandările dvs."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Не удалось вернуть этот фильм или сериал в ваши рекомендации."
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Nepodarilo sa vrátiť tento titul do vašich odporúčaní."
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Tega naslova ni bilo mogoče vrniti med vaša priporočila."
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Det gick inte att lägga tillbaka den här titeln i dina rekommendationer."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "นำเรื่องนี้กลับไปไว้ในคำแนะนำไม่ได้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Bu içerik önerilerinize geri eklenemedi."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Не вдалося повернути цю назву до ваших рекомендацій."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "Không thể đưa tựa này trở lại đề xuất của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "无法将此作品放回你的推荐中。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Couldn't put this title back in your recommendations."
+            "state" : "translated",
+            "value" : "無法將此作品放回你的推薦中。"
           }
         }
       }
@@ -734275,44 +734275,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "مسلسل"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Сериал"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Sèrie"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Seriál"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serie"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serie"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Σειρά"
           }
         },
         "en" : {
@@ -734323,188 +734323,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serie"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Sari"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Sarja"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Série"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "סדרה"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "सीरीज़"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serija"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Sorozat"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serial"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serie"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "シリーズ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "시리즈"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serialas"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Seriāls"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Siri"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serie"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serie"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serial"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Série"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Série"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serial"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Сериал"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Seriál"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serija"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Serie"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "ซีรีส์"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Dizi"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Серіал"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "Phim bộ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "剧集"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Series"
+            "state" : "translated",
+            "value" : "影集"
           }
         }
       }
@@ -734515,44 +734515,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "عناوين مستبعدة من توصياتك"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Заглавия, изключени от препоръките ви"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Títols exclosos de les teves recomanacions"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Tituly vyřazené z vašich doporučení"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Titler, der holdes ude af dine anbefalinger"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Titel, die nicht in deinen Empfehlungen erscheinen"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Τίτλοι που εξαιρούνται από τις προτάσεις σας"
           }
         },
         "en" : {
@@ -734563,188 +734563,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Títulos excluidos de tus recomendaciones"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Pealkirjad, mis on teie soovitustest välja jäetud"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Suosituksistasi pois jätetyt nimikkeet"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Titres exclus de vos recommandations"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "פריטים שלא מופיעים בהמלצות שלך"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "आपके सुझावों से बाहर रखे गए टाइटल"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Naslovi isključeni iz vaših preporuka"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Az ajánlatokból kizárt címek"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Judul yang dikeluarkan dari rekomendasi Anda"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Titoli esclusi dai tuoi consigli"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "おすすめから除外したタイトル"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "추천에서 제외된 작품"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Pavadinimai, nerodomi jūsų rekomendacijose"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Vienumi, kas netiek rādīti jūsu ieteikumos"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Tajuk yang tidak dimasukkan dalam cadangan anda"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Titler som holdes utenfor anbefalingene dine"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Titels die buiten je aanbevelingen blijven"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Tytuły wykluczone z polecanych"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Títulos mantidos fora das suas recomendações"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Títulos mantidos fora das suas recomendações"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Titluri excluse din recomandările dvs."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Фильмы и сериалы, исключённые из рекомендаций"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Tituly vynechané z vašich odporúčaní"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Naslovi, izključeni iz vaših priporočil"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Titlar som hålls utanför dina rekommendationer"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "เรื่องที่ไม่แสดงในคำแนะนำ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Önerilerinizin dışında tutulan içerikler"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Назви, вилучені з ваших рекомендацій"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "Các tựa không xuất hiện trong đề xuất của bạn"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "不会出现在你推荐中的作品"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Titles kept out of your recommendations"
+            "state" : "translated",
+            "value" : "不會出現在你推薦中的作品"
           }
         }
       }
@@ -734755,44 +734755,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "غير مهتم"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Не ме интересува"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "No m’interessa"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Nezajímá mě"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Ikke interesseret"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Kein Interesse"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Δεν με ενδιαφέρει"
           }
         },
         "en" : {
@@ -734803,188 +734803,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "No me interesa"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Ei huvita"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Ei kiinnosta"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Pas intéressé"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "לא מעניין"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "दिलचस्पी नहीं"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Ne zanima me"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Nem érdekel"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Tidak tertarik"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Non mi interessa"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "興味なし"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "관심 없음"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Nedomina"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Neinteresē"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Tidak berminat"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Ikke interessert"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Niet geïnteresseerd"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Nie interesuje mnie"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Não tenho interesse"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Sem interesse"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Nu mă interesează"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Не интересует"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Nezaujíma ma"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Ne zanima me"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Inte intresserad"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "ไม่สนใจ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "İlgilenmiyorum"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Не цікавить"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "Không quan tâm"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "不感兴趣"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Not Interested"
+            "state" : "translated",
+            "value" : "不感興趣"
           }
         }
       }
@@ -760789,44 +760789,44 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "غير مهتم, التوصيات, توصية, موصى به, مقترحات, لك, مخفي, إخفاء, عدم الإعجاب, إبهام لأسفل"
           }
         },
         "bg" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "не ме интересува, препоръки, препоръчани, препоръчано, за вас, скрити, скриване, палец надолу, не харесвам"
           }
         },
         "ca" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "no m’interessa, recomanacions, recomanat, per a tu, amagat, amaga, ocult, no m’agrada, polze avall"
           }
         },
         "cs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "nezajímá mě, nezajímá, doporučení, doporučené, pro vás, skryté, skrýt, palec dolů, nelíbí se"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "ikke interesseret, anbefalinger, anbefalet, til dig, skjult, skjul, tommel ned"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "kein interesse, nicht interessiert, empfehlungen, empfohlen, für dich, ausgeblendet, ausblenden, verbergen, daumen runter"
           }
         },
         "el" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "δεν με ενδιαφέρει, προτάσεις, προτεινόμενα, για εσάς, κρυφά, απόκρυψη, αντίχειρας κάτω, δεν μου αρέσει"
           }
         },
         "en" : {
@@ -760837,188 +760837,188 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "no me interesa, no interesa, recomendaciones, recomendado, para ti, oculto, ocultar, pulgar abajo, no me gusta"
           }
         },
         "et" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "ei huvita, soovitused, soovitatud, soovitus, teile, peidetud, peida, pöial alla"
           }
         },
         "fi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "ei kiinnosta, suositukset, suositeltu, sinulle, piilotettu, piilota, peukku alas"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "pas intéressé, recommandations, recommandé, pour vous, masqué, masquer, pouce vers le bas, je n’aime pas"
           }
         },
         "he" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "לא מעניין, המלצות, מומלץ, בשבילך, מוסתר, הסתרה, לא אהבתי, אגודל למטה"
           }
         },
         "hi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "दिलचस्पी नहीं, सुझाव, सुझाए गए, आपके लिए, छिपे हुए, छिपाएँ, नापसंद, थम्स डाउन"
           }
         },
         "hr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "ne zanima me, preporuke, preporučeno, za vas, skriveno, sakrij, ne sviđa mi se, palac dolje"
           }
         },
         "hu" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "nem érdekel, ajánlatok, ajánlott, ajánlás, önnek, rejtett, elrejtés, nem tetszik"
           }
         },
         "id" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "tidak tertarik, rekomendasi, direkomendasikan, untuk anda, disembunyikan, sembunyikan, jempol ke bawah, tidak suka"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "non mi interessa, non interessato, consigli, consigliati, per te, nascosti, nascondi, pollice verso"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "興味なし, おすすめ, 推奨, レコメンド, 非表示, 隠す, 低評価"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "관심 없음, 추천, 추천 작품, 맞춤 추천, 숨김, 숨기기, 싫어요"
           }
         },
         "lt" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "nedomina, rekomendacijos, rekomenduojama, jums, paslėpta, slėpti, nepatinka"
           }
         },
         "lv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "neinteresē, ieteikumi, ieteikts, jums, paslēpts, paslēpt, slēpt, nepatīk, īkšķis uz leju"
           }
         },
         "ms" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "tidak berminat, cadangan, disyorkan, untuk anda, tersembunyi, sembunyikan, tidak suka"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "ikke interessert, anbefalinger, anbefalt, for deg, skjult, skjul, tommel ned, uinteressant"
           }
         },
         "nl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "niet geïnteresseerd, aanbevelingen, aanbevolen, voor jou, verborgen, verbergen, duim omlaag"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "nie interesuje mnie, polecane, rekomendacje, dla ciebie, ukryte, ukryj, kciuk w dół, łapka w dół, niechciane"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "não tenho interesse, sem interesse, recomendações, recomendado, para você, oculto, ocultar, esconder, não gostei, polegar para baixo"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "sem interesse, não interessa, recomendações, recomendado, para si, oculto, ocultar, esconder, não gosto, polegar para baixo"
           }
         },
         "ro" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "nu mă interesează, nu ma intereseaza, recomandări, recomandari, recomandat, pentru dvs., ascuns, ascundeți, ascundere, nu-mi place, deget în jos"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "не интересует, рекомендации, рекомендовано, рекомендуемое, для вас, скрытые, скрыть, не нравится, дизлайк"
           }
         },
         "sk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "nezaujíma ma, odporúčania, odporúčané, pre vás, skryté, skryť, palec dole, nepáči sa mi"
           }
         },
         "sl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "ne zanima me, nezanimivo, priporočila, priporočeno, za vas, skrito, skrij, palec dol"
           }
         },
         "sv" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "inte intresserad, ointresserad, rekommendationer, rekommenderat, rekommenderad, för dig, dold, dolda, dölj, tummen ner"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "ไม่สนใจ, คำแนะนำ, แนะนำ, สำหรับคุณ, ซ่อนอยู่, ซ่อน, ไม่ชอบ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "ilgilenmiyorum, ilgilenmiyor, öneriler, öneri, önerilen, sizin için, gizli, gizle, beğenmedim, beğenme"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "не цікавить, рекомендації, рекомендовано, для вас, приховано, приховати, не подобається, дизлайк"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "không quan tâm, đề xuất, được đề xuất, dành cho bạn, đã ẩn, ẩn, không thích"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "不感兴趣, 推荐, 已推荐, 为你推荐, 隐藏, 已隐藏, 踩, 不喜欢"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "not interested, recommendations, recommended, for you, hidden, hide, thumbs down"
+            "state" : "translated",
+            "value" : "不感興趣, 推薦, 建議, 為你推薦, 已隱藏, 隱藏, 倒讚, 不喜歡"
           }
         }
       }
@@ -950863,6 +950863,246 @@
         }
       }
     },
+    "upNext.finishedTitle" : {
+      "comment" : "Apple iOS and tvOS: headline on the player's Up Next screen when the series or movie that just ended has nothing after it. {title}: the series title for an episode, or the movie title.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أنهيت %1$@"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изгледахте %1$@"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Has acabat %1$@"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dokoukáno: %1$@"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har set %1$@ færdig"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du hast %1$@ beendet"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ολοκληρώσατε την παρακολούθηση: %1$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You've finished %1$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminaste %1$@"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Olete pealkirja %1$@ lõpuni vaadanud"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Katsoit kohteen %1$@ loppuun"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous avez terminé %1$@"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "סיימת את %1$@"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपने %1$@ को पूरा देख लिया है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Završili ste %1$@"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Befejezte: %1$@"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anda telah selesai menonton %1$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hai finito %1$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@を見終わりました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 시청을 마쳤어요"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baigėte žiūrėti: „%1$@“"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jūs pabeidzāt skatīties: %1$@"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anda telah selesai menonton %1$@"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har sett ferdig %1$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je hebt %1$@ uitgekeken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obejrzano: %1$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você terminou %1$@"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminou de ver %1$@"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ați terminat de vizionat %1$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы досмотрели «%1$@»"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopozerali ste titul %1$@"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Končali ste ogled: %1$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du har tittat klart på %1$@"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ดู %1$@ จบแล้ว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzlemeyi bitirdiniz: %1$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ви переглянули «%1$@»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn đã xem xong %1$@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你已看完%1$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你已看完 %1$@"
+          }
+        }
+      }
+    },
     "upNext.heading" : {
       "comment" : "Heading of the Up Next panel on Roku, Android phone and Android TV, shown near the end of an episode above the next episode's card. Android phone shows it in capitals. Apple iOS/tvOS: eyebrow on the player's Up Next screen (shown in capitals).",
       "extractionState" : "manual",
@@ -955179,6 +955419,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法換一個。"
+          }
+        }
+      }
+    },
+    "upNext.pickFromOnDeck" : {
+      "comment" : "Apple tvOS: message on the player's Up Next screen after a movie ends, above the On Deck row of in-progress and next-up titles.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختر ما تشاهده بعد ذلك من «قيد المشاهدة»."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изберете какво да гледате след това от „В процес“."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tria alguna cosa per veure a continuació de la fila En curs."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "V sekci Rozkoukané si vyberte, co sledovat dál."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vælg noget at se som det næste fra I gang."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle aus „Laufend“ etwas, das du als Nächstes schauen möchtest."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Επιλέξτε τι θα δείτε στη συνέχεια από την ενότητα «Σε εξέλιξη»."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick something to watch next from On Deck."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elige algo de En curso para ver a continuación."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valige reast „Pooleli“, mida järgmisena vaadata."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valitse Kesken-riviltä jotain katsottavaa seuraavaksi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez le prochain titre à regarder dans En cours."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אפשר לבחור משהו לצפייה בהמשך מהשורה ”בצפייה”."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आगे देखने के लिए “जारी” में से कुछ चुनें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iz retka U tijeku odaberite što ćete sljedeće gledati."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Válassza ki a Folyamatban sorból, mit szeretne nézni következőként."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih tontonan berikutnya dari Sedang ditonton."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli cosa guardare dopo dalla riga In corso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次に観る作品を視聴中から選んでください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시청 중에서 다음에 볼 항목을 선택하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pasirinkite, ką žiūrėti toliau, iš eilutės „Nebaigta žiūrėti“."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izvēlieties, ko skatīties tālāk, no rindas „Nepabeigtie”."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilih sesuatu untuk ditonton seterusnya daripada Sedang ditonton."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velg noe å se på neste fra Pågående."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kies uit Bezig wat je hierna wilt kijken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wybierz z sekcji W toku, co obejrzeć dalej."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha algo para assistir em seguida em Em andamento."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escolha algo de Em curso para ver a seguir."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alegeți din „În curs” ce să vizionați în continuare."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите, что посмотреть дальше, в разделе «В процессе»."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vyberte z riadka Rozpozerané, čo si pozriete ďalej."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izberite nekaj za naslednji ogled iz vrstice V teku."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välj något att titta på härnäst från Pågående."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เลือกรายการที่จะดูต่อจากแถว “กำลังดู”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sıradaki izleyeceğiniz içeriği Devam edenler satırından seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть із розділу «Розпочате», що подивитися далі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn nội dung để xem tiếp trong Đang xem."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请从进行中选择接下来要看的内容。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請從進行中挑選接下來要看的內容。"
           }
         }
       }
