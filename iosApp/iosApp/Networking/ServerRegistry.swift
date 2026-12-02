@@ -1243,25 +1243,21 @@ final class ServerRegistry {
     /// chose its server before the ID mirror existed had none, so
     /// `AccountScope.current` stayed nil while requests worked; a switch
     /// stopped before the registry saved left both mirrors on the other
-    /// server. Checks the App Group suite, the only domain extensions read,
-    /// and writes both domains of `SharedDefaults`.
+    /// server. Writes both domains of `SharedDefaults`, since extensions read
+    /// only the App Group suite.
     ///
-    /// The URL moves only with the ID. A pairing stopped after `TokenStore`
-    /// took the new server's URL and credentials, but before the registry
-    /// committed, leaves the right ID beside the other server's URL; the
-    /// notification extension then holds that server's credentials until the
-    /// token store mirrors again, so pointing the URL back here first would
-    /// send them to the wrong server. Leaves the mirrors alone without an
-    /// active entry, which a failed legacy migration retries from
+    /// The URL and ID always move together, to the registry's server. On iOS
+    /// and macOS `TokenStore` mirrors the extension's credentials only after
+    /// a switch saves the registry, so they belong to that server too, and
+    /// the notification extension never pairs one server's URL with another
+    /// server's credentials. (The pairing receiver, which sets the URL before
+    /// the registry commits, runs only on tvOS.) Leaves the mirrors alone
+    /// without an active entry, which a failed legacy migration retries from
     /// `serverUrlKey`.
     private func repairActiveServerMirror() {
         guard let active = activeServer else { return }
-        if defaults.suite.string(forKey: SharedStorage.activeServerIdKey) != active.id {
-            defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
-            defaults.set(active.id, forKey: SharedStorage.activeServerIdKey)
-        } else if defaults.suite.string(forKey: SharedStorage.serverUrlKey) == nil {
-            defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
-        }
+        defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
+        defaults.set(active.id, forKey: SharedStorage.activeServerIdKey)
     }
     #endif
 
