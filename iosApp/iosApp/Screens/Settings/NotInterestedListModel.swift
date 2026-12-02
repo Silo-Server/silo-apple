@@ -21,12 +21,13 @@ final class NotInterestedListModel {
 
     struct Dependencies {
         var page: @MainActor (_ cursor: String?) async throws -> NotInterestedPage
-        var clear: @MainActor (_ contentId: String) async -> PersonalStateOutcome
+        /// `sender` tags the app-wide broadcast of an applied clear.
+        var clear: @MainActor (_ contentId: String, _ sender: AnyObject) async -> PersonalStateOutcome
 
         static var live: Dependencies {
             Dependencies(
                 page: { try await SiloAPI.shared.notInterestedPage(cursor: $0) },
-                clear: { await NotInterestedSync.set(contentId: $0, to: false) }
+                clear: { await NotInterestedSync.set(contentId: $0, to: false, sender: $1) }
             )
         }
     }
@@ -38,6 +39,8 @@ final class NotInterestedListModel {
     private(set) var loadMoreFailed = false
     /// Titles whose Show in Recommendations is in flight.
     private(set) var restoring: Set<String> = []
+    /// Titles in `restoring` whose clear the socket already reported.
+    private var clearReportedDuringRestore: Set<String> = []
     /// The title whose last Show in Recommendations failed outright.
     private(set) var restoreFailedId: String?
     /// A held change, or a failure that needs an update first; the screen
@@ -133,11 +136,15 @@ final class NotInterestedListModel {
         guard !restoring.contains(id) else { return }
         restoring.insert(id)
         if restoreFailedId == id { restoreFailedId = nil }
-        let outcome = await dependencies.clear(id)
+        let outcome = await dependencies.clear(id, self)
         restoring.remove(id)
+        let reported = clearReportedDuringRestore.remove(id) != nil
         switch outcome {
         case .applied:
-            cleared(contentId: id)
+            // The socket's report of this clear already dropped the row at
+            // the right point; a row back since then came from a later read,
+            // so the title was marked again after the clear.
+            if !reported { cleared(contentId: id) }
             await continueIfEmptied()
         case .failed(nil):
             restoreFailedId = id
@@ -172,6 +179,7 @@ final class NotInterestedListModel {
     /// before this returns, so a mark of the same title that arrives next
     /// finds it gone and reads the list again.
     func clearedElsewhere(contentId: String) {
+        if restoring.contains(contentId) { clearReportedDuringRestore.insert(contentId) }
         cleared(contentId: contentId)
         Task { await continueIfEmptied() }
     }

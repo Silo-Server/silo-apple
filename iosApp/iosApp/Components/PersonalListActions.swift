@@ -67,21 +67,23 @@ enum NotInterestedSync {
 
     /// Anything but `.applied` means nothing changed locally. A new mark tells
     /// a mounted Home to drop the card from its recommendation rows at once;
-    /// the refetch that follows already leaves it out.
-    static func set(contentId: String, to marked: Bool) async -> PersonalStateOutcome {
+    /// the refetch that follows already leaves it out. `sender` becomes the
+    /// notification's object, so a caller that applies the outcome itself
+    /// can skip its own broadcast.
+    static func set(contentId: String, to marked: Bool, sender: AnyObject? = nil) async -> PersonalStateOutcome {
         let outcome = await PersonalStateSync.outcome {
             try await PersonalStateSync.set(.notInterested, contentId: contentId, to: marked)
         }
         if outcome == .applied {
-            applied(contentId: contentId, marked: marked)
+            applied(contentId: contentId, marked: marked, sender: sender)
         }
         return outcome
     }
 
     /// Local follow-up to a mark or clear the server applied.
-    static func applied(contentId: String, marked: Bool) {
+    static func applied(contentId: String, marked: Bool, sender: AnyObject? = nil) {
         NotificationCenter.default.post(
-            name: .notInterestedMarkChanged, object: nil, userInfo: [contentIdKey: contentId, markedKey: marked]
+            name: .notInterestedMarkChanged, object: sender, userInfo: [contentIdKey: contentId, markedKey: marked]
         )
         PersonalStateSync.invalidateItemState(contentId: contentId)
     }

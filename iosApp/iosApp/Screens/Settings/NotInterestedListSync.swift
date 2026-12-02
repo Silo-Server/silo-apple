@@ -22,7 +22,9 @@ private struct NotInterestedListSyncModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onReceive(NotificationCenter.default.publisher(for: .notInterestedMarkChanged)) { note in
-                guard let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String,
+                // The list's own Show in Recommendations already applied its outcome.
+                guard (note.object as? NotInterestedListModel) !== model,
+                      let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String,
                       let marked = note.userInfo?[NotInterestedSync.markedKey] as? Bool else { return }
                 Task { await model.markChanged(contentId: contentId, marked: marked) }
             }

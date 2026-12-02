@@ -138,7 +138,28 @@ final class NotInterestedListModelTests: XCTestCase {
         var clearOutcome: PersonalStateOutcome = .applied
         var cleared: [String] = []
         var parked: Set<String> = []
+        /// The next clear waits for `releaseClear` before answering.
+        var parkClear = false
         private var gates: [String: CheckedContinuation<Void, Never>] = [:]
+        private var clearGate: CheckedContinuation<Void, Never>?
+
+        func waitUntilClearParked() async {
+            while clearGate == nil { await Task.yield() }
+        }
+
+        func releaseClear() {
+            clearGate?.resume()
+            clearGate = nil
+        }
+
+        func clear(_ id: String) async -> PersonalStateOutcome {
+            cleared.append(id)
+            if parkClear {
+                parkClear = false
+                await withCheckedContinuation { clearGate = $0 }
+            }
+            return clearOutcome
+        }
 
         func park(_ cursor: String?) { parked.insert(cursor ?? "") }
 
@@ -165,10 +186,7 @@ final class NotInterestedListModelTests: XCTestCase {
     private func model(_ server: Server) -> NotInterestedListModel {
         NotInterestedListModel(dependencies: .init(
             page: { try await server.read($0) },
-            clear: { id in
-                server.cleared.append(id)
-                return server.clearOutcome
-            }
+            clear: { id, _ in await server.clear(id) }
         ))
     }
 
@@ -332,6 +350,28 @@ final class NotInterestedListModelTests: XCTestCase {
         await refresh.value
 
         XCTAssertEqual(ids(model), ["a", "b"], "the older read can't drop the new mark")
+    }
+
+    func testARemarkSeenBeforeASlowClearReturnsStaysListed() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        // The clear lands on the server but its response is slow. The socket
+        // reports it, then another client's re-mark, and the refresh that
+        // follows lists "a" again before the clear returns.
+        server.parkClear = true
+        let restore = Task { await model.restore(model.items[0]) }
+        await server.waitUntilClearParked()
+        model.clearedElsewhere(contentId: "a")
+        XCTAssertEqual(ids(model), ["b"])
+        await model.refresh()
+        XCTAssertEqual(ids(model), ["a", "b"])
+        server.releaseClear()
+        await restore.value
+
+        XCTAssertEqual(ids(model), ["a", "b"], "the clear's late answer can't drop the newer mark")
     }
 
     func testLoadMoreDuringAReloadWaitsForTheReloadsCursor() async {
