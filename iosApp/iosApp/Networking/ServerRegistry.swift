@@ -1243,13 +1243,25 @@ final class ServerRegistry {
     /// chose its server before the ID mirror existed had none, so
     /// `AccountScope.current` stayed nil while requests worked; a switch
     /// stopped before the registry saved left both mirrors on the other
-    /// server. Writes both domains of `SharedDefaults`, since extensions read
-    /// only the App Group suite. Leaves the mirrors alone without an active
-    /// entry, which a failed legacy migration retries from `serverUrlKey`.
+    /// server. Checks the App Group suite, the only domain extensions read,
+    /// and writes both domains of `SharedDefaults`.
+    ///
+    /// The URL moves only with the ID. A pairing stopped after `TokenStore`
+    /// took the new server's URL and credentials, but before the registry
+    /// committed, leaves the right ID beside the other server's URL; the
+    /// notification extension then holds that server's credentials until the
+    /// token store mirrors again, so pointing the URL back here first would
+    /// send them to the wrong server. Leaves the mirrors alone without an
+    /// active entry, which a failed legacy migration retries from
+    /// `serverUrlKey`.
     private func repairActiveServerMirror() {
         guard let active = activeServer else { return }
-        defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
-        defaults.set(active.id, forKey: SharedStorage.activeServerIdKey)
+        if defaults.suite.string(forKey: SharedStorage.activeServerIdKey) != active.id {
+            defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
+            defaults.set(active.id, forKey: SharedStorage.activeServerIdKey)
+        } else if defaults.suite.string(forKey: SharedStorage.serverUrlKey) == nil {
+            defaults.set(active.url, forKey: SharedStorage.serverUrlKey)
+        }
     }
     #endif
 

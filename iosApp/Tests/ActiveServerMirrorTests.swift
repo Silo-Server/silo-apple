@@ -46,6 +46,23 @@ final class ActiveServerMirrorTests: XCTestCase {
         XCTAssertEqual(h.suite.string(forKey: SharedStorage.serverUrlKey), saved.url)
     }
 
+    /// A pairing stopped before the registry committed leaves the saved ID
+    /// beside the other server's URL, whose credentials the extension still
+    /// holds. The URL stays until the token store mirrors again.
+    func testLaunchLeavesAnotherServersURLWhenTheIDMirrorMatches() throws {
+        let h = try makeDefaults()
+        let saved = entry("https://media.example")
+        let paired = entry("https://other.example")
+        try saveRegistry(h.defaults, active: saved, entries: [saved, paired])
+        h.suite.set(saved.id, forKey: SharedStorage.activeServerIdKey)
+        h.suite.set(paired.url, forKey: SharedStorage.serverUrlKey)
+
+        _ = makeRegistry(h)
+
+        XCTAssertEqual(h.suite.string(forKey: SharedStorage.activeServerIdKey), saved.id)
+        XCTAssertEqual(h.suite.string(forKey: SharedStorage.serverUrlKey), paired.url)
+    }
+
     /// The single-server state from before the registry becomes the active
     /// entry, and its mirrors are written on that same launch.
     func testLegacySingleServerMigrationWritesTheMirrors() throws {
