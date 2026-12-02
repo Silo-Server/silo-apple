@@ -130,6 +130,8 @@ struct TVSkylineSectionFeed: View {
         }
         .onChange(of: sections.map(\.items)) { _, _ in refreshMarqueeSource() }
         .onChange(of: sections.map(\.collections)) { _, _ in refreshMarqueeSource() }
+        // A refresh can change only a row's library; the marquee warms in it.
+        .onChange(of: sections.map(\.libraryId)) { _, _ in refreshMarqueeSource() }
         // A collection preview names another profile's collection from the
         // profile list, which can arrive after the first preview is built.
         .task(id: sections.flatMap(\.collections).compactMap(\.creatorProfileId)) {
@@ -581,7 +583,7 @@ struct TVSkylineMarquee: View {
             CardDescriptionTranslation.shared.cardDidAppear(
                 contentId: trigger.contentId,
                 pendingLanguage: trigger.language,
-                libraryId: model.content?.libraryId ?? model.libraryId
+                libraryId: model.content?.libraryId
             )
         }
     }

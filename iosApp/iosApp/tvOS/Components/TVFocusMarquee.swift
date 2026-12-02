@@ -132,8 +132,8 @@ struct TVMarqueeContent: Equatable {
     /// `backdropUrl` is the episode's series backdrop from the card itself
     /// (`episode_parent_artwork`), so the hero needs no detail enrichment.
     var backdropIsSeriesArtwork = false
-    /// The library the previewed card opens in, so detail enrichment warms
-    /// the detail Select opens. Nil uses the marquee's own library.
+    /// The library the previewed card opens in (the page's, else its row's),
+    /// so detail enrichment warms the detail Select opens.
     var libraryId: Int? = nil
     /// Rebuilt from the current section watch state and profile preference.
     let protectsEpisodeImages: Bool
@@ -827,9 +827,10 @@ final class TVFocusMarqueeModel {
         guard let content, content.id == candidate.id, content != candidate else { return }
         self.content = candidate
         // A refresh can name a different library for the same card; its
-        // detail is then another read.
-        if candidate.libraryId != content.libraryId {
-            loadEnrichment(for: candidate)
+        // detail is then another read, held to the same rest debounce as a
+        // focus move. A suspended marquee warms it in `resume`.
+        if isActive, candidate.libraryId != content.libraryId {
+            loadEnrichment(for: candidate, deferNetwork: true)
         }
         updateBackdropIfReady()
     }
@@ -1049,7 +1050,7 @@ final class TVFocusMarqueeModel {
             return
         }
         // The card opens in its row's library, so warm that detail.
-        let libraryId = candidate.libraryId ?? self.libraryId
+        let libraryId = candidate.libraryId
         let cacheKey = CacheKey.itemDetail(contentId, libraryId: libraryId)
         if let cached = enrichmentCache[cacheKey] {
             enrichment = cached
@@ -1251,7 +1252,6 @@ final class TVFocusMarqueeModel {
 /// description of the focused item.
 struct TVFocusMarquee: View {
     @Environment(\.locale) private var locale
-    @Environment(\.browseLibraryId) private var browseLibraryId
     enum Scale {
         /// Home — full-bleed scale (title 84), anchored bottom-left above
         /// the row band.
@@ -1359,7 +1359,7 @@ struct TVFocusMarquee: View {
         guard content.prefersLastUsedPlaybackMetadata,
               let presentation = TVContinueWatchingPlaybackMetadataStore.shared.presentation(
                   for: content.contentId,
-                  libraryId: content.libraryId ?? browseLibraryId
+                  libraryId: content.libraryId
               ) else {
             return nil
         }
