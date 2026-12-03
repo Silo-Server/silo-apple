@@ -74,6 +74,12 @@ final class DownloadScopeLookupTests: XCTestCase {
         revision: Int? = nil,
         _ body: (_ serverId: String, _ record: DownloadRecord) async throws -> Void
     ) async throws {
+        #if os(iOS)
+        // Drain the host app's launch bootstrap before touching ServerRegistry.shared,
+        // so `AccountSessions.removeServersWithoutAccounts()` cannot race our synthetic
+        // accountless test server.
+        _ = await SessionBootstrap.shared.localResolution(applyingAwayTimeout: false)
+        #endif
         let defaults = SharedDefaults.shared
         let priorServerId = defaults.string(forKey: SharedStorage.activeServerIdKey)
         let priorServerURL = defaults.string(forKey: SharedStorage.serverUrlKey)
@@ -137,7 +143,8 @@ final class DownloadScopeLookupTests: XCTestCase {
             caughtError = error
         }
 
-        if let priorRegistryActive {
+        if let priorRegistryActive,
+           ServerRegistry.shared.entry(with: priorRegistryActive) != nil {
             _ = await ServerRegistry.shared.switchTo(serverId: priorRegistryActive)
         }
         _ = await ServerRegistry.shared.remove(serverId: serverId)

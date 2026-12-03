@@ -49,6 +49,12 @@ final class AudioPlaybackStore {
         preview: AudioPlaybackPreview? = nil
     ) {
         let expectedOwner = player.temporaryOwnerSnapshot
+        #if os(tvOS)
+        if player.usesSharedAPI {
+            let publishedGeneration = RemotePlaybackIdentityManager.shared.activeIdentity?.generationID
+            guard publishedGeneration == expectedOwner?.credentialGenerationID else { return }
+        }
+        #endif
         let expectedScope: AccountScope? = expectedOwner == nil ? AccountScope.current : nil
         let request = AudioPlaybackRequest(
             contentId: contentId,
@@ -61,7 +67,7 @@ final class AudioPlaybackStore {
         )
         lastRequest = request
         isShowingFullPlayer = true
-        _ = startRequest(request, dismissFullPlayerIfSuperseded: true)
+        _ = startRequest(request)
     }
 
     /// Starts a book without presenting the phone's full player, and returns
@@ -150,14 +156,11 @@ final class AudioPlaybackStore {
 
     func retryLastRequest() {
         guard let lastRequest else { return }
-        _ = startRequest(lastRequest, dismissFullPlayerIfSuperseded: true)
+        _ = startRequest(lastRequest)
     }
 
     @discardableResult
-    private func startRequest(
-        _ request: AudioPlaybackRequest,
-        dismissFullPlayerIfSuperseded: Bool = false
-    ) -> Task<AudioStartOutcome, Never> {
+    private func startRequest(_ request: AudioPlaybackRequest) -> Task<AudioStartOutcome, Never> {
         playbackTask?.cancel()
         playbackTaskSequence += 1
         let sequence = playbackTaskSequence
@@ -177,8 +180,7 @@ final class AudioPlaybackStore {
                 expectedScope: request.expectedScope,
                 expectedOwner: request.expectedOwner
             )
-            if dismissFullPlayerIfSuperseded,
-               outcome == .superseded,
+            if outcome == .superseded,
                self.playbackTaskSequence == sequence,
                !self.player.hasActiveSession {
                 self.dismissFullPlayer()

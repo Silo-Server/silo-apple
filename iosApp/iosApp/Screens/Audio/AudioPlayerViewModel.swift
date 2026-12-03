@@ -129,6 +129,8 @@ final class AudioPlayerViewModel {
     var activeDownloadScope: AccountScope? { playbackDownloadScope }
     /// Synchronous snapshot of an active temporary handoff owner on `api`.
     var temporaryOwnerSnapshot: CredentialOwnerSnapshot? { api.temporaryOwnerSnapshot }
+    /// Whether this player uses the process-wide `SiloAPI.shared` / `TokenStore.shared`.
+    var usesSharedAPI: Bool { api === SiloAPI.shared }
     /// Monotonic token incremented on every `start` or `close`, so callers
     /// (such as CarPlay menus) can verify the same session is still active.
     var activeSessionGeneration: Int { startGeneration }
@@ -316,7 +318,7 @@ final class AudioPlayerViewModel {
             let artwork = await resolvedURL(context.posterUrl)
             guard generation == startGeneration else { return .superseded }
             guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: expectedOwner) else {
-                resetSessionState()
+                await abortStartedPlaybackWithoutSavingProgress()
                 return .superseded
             }
             if let artwork {

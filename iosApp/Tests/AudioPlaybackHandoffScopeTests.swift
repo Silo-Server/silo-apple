@@ -47,24 +47,20 @@ final class AudioPlaybackHandoffScopeTests: XCTestCase {
         )
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
         let store = AudioPlaybackStore(player: AudioPlayerViewModel(api: api))
+        store.isShowingFullPlayer = true
 
-        // Queue play() while the temporary handoff is active, then end the
-        // handoff before the queued Task executes start().
-        store.play(contentId: "book-handoff")
-        XCTAssertTrue(store.isShowingFullPlayer)
-
+        // End the temporary handoff deterministically before running the start
+        // bound to `capturedTemp`, so scheduling cannot let the guest request
+        // dispatch before teardown completes.
         let endResult = await tokens.endTemporaryScope(expectedGenerationID: generation)
         if case .ended = endResult {} else {
             XCTFail("Expected temporary scope to end cleanly, got \(endResult)")
         }
         XCTAssertNil(tokens.temporaryOwnerSnapshot)
 
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-        while store.hasActiveOrPendingPlayback, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertFalse(store.hasActiveOrPendingPlayback)
-        XCTAssertFalse(store.isShowingFullPlayer)
+        let outcome = await store.start(contentId: "book-handoff", expectedOwner: capturedTemp)
+        XCTAssertEqual(outcome, .superseded)
+        XCTAssertFalse(store.isShowingFullPlayer, "Superseded start must dismiss an open empty full player")
         XCTAssertEqual(stub.requests.count, 0, "Ended temporary handoff must not issue requests under the restored persistent account")
     }
 }
