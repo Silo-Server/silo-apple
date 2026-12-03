@@ -436,6 +436,8 @@ targets:
           - "TrackpadScrubTests.swift"
           # HomeFeedMeta is declared under #if !os(tvOS).
           - "CardYearsTests.swift"
+          # CarPlayLibraryModel and CarPlayChapterWindow (iOS/CarPlay, #if os(iOS)).
+          - "CarPlayLibraryModelTests.swift"
           # Same non-fixture files as SiloTests, re-added below with no phase.
           - "Fixtures/ASS/README.md"
           - "Fixtures/ASS/generate-font.py"

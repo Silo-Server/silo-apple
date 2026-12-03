@@ -8,7 +8,12 @@ import AppKit
 struct ContentView: View {
     @State private var router = AppRouter()
     @State private var serverRegistry = ServerRegistry.shared
+    #if os(iOS)
+    /// The app's one audiobook player, shared with CarPlay.
+    @State private var audioStore = AudioPlaybackStore.shared
+    #else
     @State private var audioStore = AudioPlaybackStore()
+    #endif
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var deepLinkCoordinator = SiloDeepLinkCoordinator.shared
     @State private var isApplyingProfileReturnPolicy = false
@@ -1188,8 +1193,13 @@ struct ContentView: View {
     /// validation is cancelled and the local route stands, which keeps an
     /// offline launch from waiting on the network.
     private func checkInitialState() async {
+        #if os(iOS)
+        // Shared with CarPlay, which may have restored the session already.
+        let local = await SessionBootstrap.shared.localResolution()
+        #else
         await AccountSessions.removeServersWithoutAccounts()
         let local = await RestoredSessionAuthResolver.resolveLocal()
+        #endif
         guard !Task.isCancelled, router.authState == .loading else { return }
         commitInitialState(local.state)
 

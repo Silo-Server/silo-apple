@@ -15,7 +15,7 @@ final class AudioPlayerViewModel {
     }
 
     private let engine = AetherAudioPlaybackController()
-    private let nowPlaying = AudioNowPlayingCoordinator()
+    private let nowPlaying = AudioNowPlayingCoordinator(supportedRates: AudioPlayerViewModel.availableRates)
     private var syncTask: Task<Void, Never>?
     private var activeTrackIndex: Int?
     /// Standard playback session for the file currently loaded in the
@@ -134,13 +134,18 @@ final class AudioPlayerViewModel {
         }
     }
 
+    /// Starts `contentId` and returns once it plays, fails, or a newer start
+    /// or a close takes the player over.
+    @discardableResult
     func start(
         contentId: String,
         restart: Bool = false,
         startPosition: Double? = nil,
         libraryId: Int? = nil,
         preview: AudioPlaybackPreview? = nil
-    ) async {
+    ) async -> AudioStartOutcome {
+        // A start cancelled before it ran must not take over the player.
+        guard !Task.isCancelled else { return .superseded }
         startGeneration += 1
         let generation = startGeneration
         isLoading = true
@@ -148,6 +153,7 @@ final class AudioPlayerViewModel {
         error = nil
         pendingSeekTarget = nil
         Task { await seekIntervalPreferences.refresh() }
+        var outcome = AudioStartOutcome.superseded
         do {
             // No AVAudioSession setup here: AetherEngine declares the category
             // (.playback/.moviePlayback, multichannel, off-main) at init and activates it
@@ -155,14 +161,21 @@ final class AudioPlayerViewModel {
             if context != nil {
                 await closePlayback()
             }
-            guard generation == startGeneration else { return }
+            guard generation == startGeneration else { return .superseded }
             if let loadingPreview {
                 loadPreviewPalette(posterUrl: loadingPreview.posterUrl, generation: generation)
+                // Fetch the cover the caller already showed while the book's
+                // details and stream load, so Now Playing has it when playback
+                // starts. The book keeps it from then on.
+                if let cover = await resolvedURL(loadingPreview.posterUrl) {
+                    guard generation == startGeneration else { return .superseded }
+                    nowPlaying.setArtworkURL(cover)
+                }
             }
             let downloads = DownloadManager.shared
             let download = Self.playableDownload(contentId: contentId, in: downloads)
             let auth = await TokenStore.shared.captureOrdinaryRequestAuth()
-            guard generation == startGeneration else { return }
+            guard generation == startGeneration else { return .superseded }
             let progressOwner = downloads.progressOwner(forProfile: auth?.profileId)
             let context: AudiobookPlaybackContext
             var opensOffline = false
@@ -186,7 +199,7 @@ final class AudioPlayerViewModel {
                 // A newer start() superseded this request while the context
                 // loaded; abandon it so the older, slower result cannot
                 // overwrite the newer book's context.
-                return
+                return .superseded
             }
             self.context = context
             isOfflineSession = opensOffline
@@ -196,18 +209,25 @@ final class AudioPlayerViewModel {
             setPlayhead(clampGlobal(startPosition ?? (restart ? 0 : context.resumePositionSeconds)))
             loadPalette(posterUrl: context.posterUrl)
             let artwork = await resolvedURL(context.posterUrl)
-            guard generation == startGeneration else { return }
+            guard generation == startGeneration else { return .superseded }
             if let artwork {
-                nowPlaying.setArtworkURL(artwork)
+                // Only when the caller had no cover, or it failed to load: the
+                // details' cover is the same picture, and swapping it in would
+                // redraw Now Playing for nothing.
+                nowPlaying.setArtworkURLIfMissing(artwork)
             }
             try await loadTrack(at: currentTime, autoplay: true)
-            guard generation == startGeneration else { return }
+            guard generation == startGeneration else { return .superseded }
             startSyncLoop()
-        } catch is CancellationError {
-            // A newer start/seek/close owns the player now.
+            outcome = .playing
+            onStarted?(context, auth)
+        } catch where error is CancellationError || Self.isCancellation(error) {
+            // A newer start/seek/close owns the player now, or an identity
+            // change cancelled the requests: nothing failed.
         } catch {
             if generation == startGeneration {
                 handlePlaybackError(error)
+                outcome = .failed(self.error ?? ErrorState(error))
                 resetSessionState()
             }
         }
@@ -215,7 +235,13 @@ final class AudioPlayerViewModel {
             isLoading = false
             loadingPreview = nil
         }
+        return outcome
     }
+
+    /// Called once a start reaches playback, with the book and the identity
+    /// it started under. The playback store records it as that profile's
+    /// last played book.
+    @ObservationIgnored var onStarted: ((AudiobookPlaybackContext, CapturedOrdinaryRequestAuth?) -> Void)?
 
     func play() {
         guard context != nil else { return }
@@ -771,6 +797,8 @@ final class AudioPlayerViewModel {
         let chapter = AudioPlaybackTimeline.chapter(at: globalTime, in: chapters)
         if chapter != currentChapter {
             currentChapter = chapter
+            // Now Playing names the chapter; republish when it changes.
+            if context != nil { pushNowPlaying() }
         }
     }
 
@@ -887,7 +915,8 @@ final class AudioPlayerViewModel {
             pause: { [weak self] in self?.pause() },
             isPaused: { [weak self] in !(self?.isPlaying ?? false) },
             seek: { [weak self] target in self?.seek(to: target) },
-            skip: { [weak self] delta in self?.skip(by: delta) }
+            skip: { [weak self] delta in self?.skip(by: delta) },
+            setRate: { [weak self] rate in self?.setPlaybackRate(rate) }
         )
         if !isObservingSeekIntervals {
             isObservingSeekIntervals = true
@@ -914,14 +943,19 @@ final class AudioPlayerViewModel {
 
     private func pushNowPlaying() {
         guard let context else { return }
+        let chapterIndex = currentChapter.flatMap { current in chapters.firstIndex { $0.id == current.id } }
         nowPlaying.update(
             title: context.title,
             artist: context.subtitle,
-            albumTitle: AppLanguage.string(.audiobookPlayerLabel),
+            // The chapter playing, as the phone's player shows it under the
+            // author; "Audiobook" for a book without chapters.
+            albumTitle: currentChapter?.displayTitle(locale: AppLanguage.formattingLocale)
+                ?? AppLanguage.string(.audiobookPlayerLabel),
             duration: duration,
             position: currentTime,
             isPlaying: isPlaying,
-            playbackRate: playbackRate
+            playbackRate: playbackRate,
+            chapter: chapterIndex.map { (number: $0, count: chapters.count) }
         )
     }
 

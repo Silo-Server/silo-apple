@@ -1,0 +1,555 @@
+#if os(iOS)
+import CarPlay
+import Nuke
+import UIKit
+
+/// Drives one CarPlay connection. Tabs, as audiobook apps lay them out:
+/// Home (the library's rows as cover strips), Library (Search, A–Z, Authors,
+/// Series, Collections), Downloads, and Libraries when there is more than one
+/// audiobook library to choose from. Now Playing adds chapters, speed and the
+/// sleep timer (`CarPlayNowPlaying`).
+///
+/// Every list stays within CarPlay's limit of five screens: a book row plays
+/// at once rather than opening a page of its own, letters open in place, and
+/// "More" pages within the same list.
+@MainActor
+final class CarPlayController: NSObject {
+    let interfaceController: CPInterfaceController
+    let displayScale: CGFloat
+    private let store = AudioPlaybackStore.shared
+    private var player: AudioPlayerViewModel { store.player }
+    private lazy var nowPlaying = CarPlayNowPlaying(interfaceController: interfaceController, player: player)
+
+    private var isConnected = false
+    /// The account and profile the current screens were built for.
+    private var builtIdentity: AccountScope?
+    /// The root the screens show now: built for a signed-in profile, or a
+    /// message for a session without one.
+    private var shownState: AppRouter.AuthState?
+    /// The one rebuild in flight. A newer trigger replaces it.
+    private var rebuildTask: Task<Void, Never>?
+    private var librariesTask: Task<Void, Never>?
+    /// Whether the library list has been read since the tabs were built.
+    private var librariesLoaded = false
+    /// The first downloaded book the Downloads tab lists, for paging.
+    private var downloadsOffset = 0
+    private var notificationObservers: [NSObjectProtocol] = []
+    private var playerObservation: CarPlayObservation<PlayerSnapshot>?
+
+    private var tabBar: CPTabBarTemplate?
+    private var home: CarPlayHomeTab?
+    private var libraryTab: CarPlayLibraryTab?
+    private var downloadsTemplate: CPListTemplate?
+    private var librariesTemplate: CPListTemplate?
+    private var libraries: [Library] = []
+    private var currentLibrary: Library?
+    /// Every book row on screen, to mark the one playing.
+    private let bookItems = NSHashTable<CPListItem>.weakObjects()
+
+    /// How long a tapped row shows its spinner before CarPlay gets control
+    /// back, while a slow start carries on.
+    private static let rowSpinnerLimit: Duration = .seconds(12)
+    /// How old Home's rows may get before choosing the tab reloads them.
+    private static let homeRefreshInterval: TimeInterval = 120
+
+    init(interfaceController: CPInterfaceController, displayScale: CGFloat) {
+        self.interfaceController = interfaceController
+        self.displayScale = displayScale
+    }
+
+    // MARK: - Connection
+
+    func connect() {
+        isConnected = true
+        nowPlaying.connect()
+        let loading = CPListTemplate(title: "Silo", sections: []) // i18n-ignore: product name
+        CarPlayTemplates.showLoading(loading)
+        CarPlayTemplates.setRoot(loading, on: interfaceController)
+        observeIdentity()
+        observePlayer()
+        rebuild(after: .zero, restoringSession: true)
+    }
+
+    func disconnect() {
+        isConnected = false
+        rebuildTask?.cancel()
+        librariesTask?.cancel()
+        playerObservation?.cancel()
+        playerObservation = nil
+        notificationObservers.forEach(NotificationCenter.default.removeObserver)
+        notificationObservers = []
+        nowPlaying.disconnect()
+        startAwayIntervalIfUnused()
+    }
+
+    // MARK: - Root
+
+    /// Rebuilds the screens for the session as it stands, after `delay`.
+    /// Every trigger (connecting, an identity change, an expired session)
+    /// goes through here, so only the newest rebuild runs.
+    private func rebuild(after delay: Duration, restoringSession: Bool = false) {
+        rebuildTask?.cancel()
+        rebuildTask = Task { [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled else { return }
+            }
+            if restoringSession {
+                // The first scene to connect restores the session; CarPlay may
+                // be that scene, with no phone window yet.
+                _ = await SessionBootstrap.shared.localResolution(applyingAwayTimeout: false)
+            }
+            await self?.rebuildRoot()
+        }
+    }
+
+    private func rebuildRoot() async {
+        guard isConnected else { return }
+        // A server switch publishes its destination before the token store
+        // commits it; reading the session before then could retarget mid-way.
+        guard await HTTPClient.shared.waitForRequestDispatchOpen(), isConnected, !Task.isCancelled else { return }
+        let local = await RestoredSessionAuthResolver.currentLocal()
+        guard isConnected, !Task.isCancelled else { return }
+        builtIdentity = AccountScope.current
+        var state = local.state
+        // The phone's away timeout ran out and nothing is playing: the
+        // profile must be chosen again, as the phone will ask when it opens.
+        // CarPlay leaves the choice (and the timeout) to the phone.
+        if state == .authenticated, !player.isPlaying, AuthService.shared.profileId != nil,
+           ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() {
+            state = .needsProfile
+        }
+        switch state {
+        case .authenticated:
+            // Downloads belong to the profile; a car-only launch loads them here.
+            _ = await DownloadManager.shared.activateScopeIfNeeded()
+            guard isConnected, !Task.isCancelled else { return }
+            showTabs()
+        case .needsProfile:
+            showMessage(AppLanguage.string(.settingsProfilePrefsChooseProfile), for: state)
+        default:
+            // Signed out, or the server or account is gone: the book that was
+            // playing belonged to it.
+            if player.hasActiveSession { await player.close() }
+            guard isConnected, !Task.isCancelled else { return }
+            showMessage(AppLanguage.string(.errorAuthenticationRequired), for: state)
+        }
+    }
+
+    /// A root with nothing to list: signed out or no profile chosen. It
+    /// states the condition and never asks the driver to use the phone.
+    private func showMessage(_ message: String, for state: AppRouter.AuthState) {
+        // The same message stays as it is rather than being drawn again.
+        guard shownState != state || tabBar != nil else { return }
+        shownState = state
+        tabBar = nil
+        home = nil
+        libraryTab = nil
+        downloadsTemplate = nil
+        librariesTemplate = nil
+        let template = CPListTemplate(title: "Silo", sections: []) // i18n-ignore: product name
+        template.emptyViewTitleVariants = [message]
+        CarPlayTemplates.setRoot(template, on: interfaceController)
+    }
+
+    private func showTabs() {
+        let home = CarPlayHomeTab(controller: self)
+        let libraryTab = CarPlayLibraryTab(controller: self)
+        let downloads = Self.tabTemplate(title: AppLanguage.string(.tabDownloads), systemImage: "arrow.down.circle.fill")
+        let tabs = CPTabBarTemplate(templates: [home.template, libraryTab.template, downloads])
+        tabs.delegate = self
+        self.home = home
+        self.libraryTab = libraryTab
+        downloadsTemplate = downloads
+        librariesTemplate = nil
+        tabBar = tabs
+        shownState = .authenticated
+        librariesLoaded = false
+        downloadsOffset = 0
+        CarPlayTemplates.showLoading(home.template)
+        CarPlayTemplates.showLoading(libraryTab.template)
+        CarPlayTemplates.setRoot(tabs, on: interfaceController)
+        reloadDownloads()
+        loadLibraries()
+    }
+
+    static func tabTemplate(title: String, systemImage: String) -> CPListTemplate {
+        let template = CPListTemplate(title: title, sections: [])
+        template.tabTitle = title
+        template.tabImage = UIImage(systemName: systemImage)
+        return template
+    }
+
+    // MARK: - Libraries
+
+    /// The profile's audiobook libraries. CarPlay lists them whether or not
+    /// the profile turned on the phone's experimental "Show Audiobooks"
+    /// setting: audiobooks are all CarPlay plays.
+    func loadLibraries() {
+        librariesTask?.cancel()
+        librariesTask = Task { [weak self] in
+            let response = try? await StartupContentPrefetcher.fetchUserLibraries(reusingRecent: false)
+            guard let self, !Task.isCancelled, self.isConnected else { return }
+            guard let response else {
+                // Offline at connect: both tabs offer a retry, which reads
+                // the libraries again.
+                let retry: @MainActor () -> Void = { [weak self] in self?.retryLibraries() }
+                if let home = self.home { CarPlayTemplates.showFailure(home.template, retry: retry) }
+                if let libraryTab = self.libraryTab { CarPlayTemplates.showFailure(libraryTab.template, retry: retry) }
+                return
+            }
+            self.librariesLoaded = true
+            self.libraries = response.libraries.filter(\.isAudiobookLibrary)
+            self.currentLibrary = CarPlayLibraryChoice.current(in: self.libraries, for: HTTPRequestIdentity.activeProfile())
+            self.showLibrary()
+            self.updateLibrariesTab()
+        }
+    }
+
+    private func retryLibraries() {
+        if let home { CarPlayTemplates.showLoading(home.template) }
+        if let libraryTab { CarPlayTemplates.showLoading(libraryTab.template) }
+        loadLibraries()
+    }
+
+    private func showLibrary() {
+        home?.load(currentLibrary)
+        libraryTab?.show(currentLibrary)
+    }
+
+    /// A fourth tab to switch libraries, only while there is a choice.
+    private func updateLibrariesTab() {
+        guard let tabBar, let home, let libraryTab, let downloadsTemplate else { return }
+        var templates: [CPTemplate] = [home.template, libraryTab.template, downloadsTemplate]
+        if libraries.count > 1 {
+            let template = librariesTemplate ?? Self.tabTemplate(
+                title: AppLanguage.string(.libraryLibraries),
+                systemImage: "square.stack.fill"
+            )
+            librariesTemplate = template
+            let checkmark = UIImage(systemName: "checkmark")
+            template.updateSections([CPListSection(items: libraries.prefix(CPListTemplate.maximumItemCount).map { library in
+                let isCurrent = library.id == currentLibrary?.id
+                let item = CPListItem(
+                    text: library.name, detailText: nil, image: nil,
+                    accessoryImage: isCurrent ? checkmark : nil, accessoryType: .none
+                )
+                item.handler = { [weak self] _, completion in
+                    MainActor.assumeIsolated { self?.choose(library) }
+                    completion()
+                }
+                return item
+            })])
+            templates.append(template)
+        } else {
+            librariesTemplate = nil
+        }
+        templates = Array(templates.prefix(max(1, CPTabBarTemplate.maximumTabCount)))
+        if tabBar.templates.count != templates.count {
+            tabBar.updateTemplates(templates)
+        }
+    }
+
+    private func choose(_ library: Library) {
+        guard library.id != currentLibrary?.id else { return }
+        CarPlayLibraryChoice.choose(library, for: HTTPRequestIdentity.activeProfile())
+        currentLibrary = library
+        showLibrary()
+        updateLibrariesTab()
+        if let home { tabBar?.select(home.template) }
+    }
+
+    // MARK: - Downloads
+
+    /// Downloaded audiobooks with the progress kept on this device. When
+    /// they outnumber the car's rows, "More" moves to the next ones and wraps
+    /// back to the first.
+    private func reloadDownloads() {
+        guard let downloadsTemplate else { return }
+        let downloads = DownloadManager.shared
+        let rows = CarPlayLibraryModel.downloadRows(
+            downloads.audiobookRecords,
+            posterURL: { downloads.posterImageURL(for: $0) },
+            localProgress: { record in
+                downloads.localProgress(forMediaItemId: record.contentId).map { ($0.position, $0.duration) }
+            },
+            locale: AppLanguage.formattingLocale
+        )
+        let window = CarPlayLibraryModel.window(
+            count: rows.count,
+            offset: downloadsOffset,
+            maximumItemCount: CPListTemplate.maximumItemCount
+        )
+        downloadsOffset = window.range.lowerBound
+        var items = rows[window.range].map(bookItem)
+        if let next = window.nextOffset {
+            let more = CPListItem(text: AppLanguage.string(.detailMore), detailText: nil)
+            more.handler = { [weak self] _, completion in
+                MainActor.assumeIsolated {
+                    self?.downloadsOffset = next
+                    self?.reloadDownloads()
+                }
+                completion()
+            }
+            items.append(more)
+        }
+        CarPlayTemplates.show(
+            [CPListSection(items: items)],
+            in: downloadsTemplate,
+            emptyTitle: AppLanguage.string(.downloadsManagerEmptyTitle)
+        )
+    }
+
+    // MARK: - Rows
+
+    /// A book row that plays its book, with cover, progress and the playing
+    /// mark.
+    func bookItem(_ row: CarPlayBookRow) -> CPListItem {
+        let item = CPListItem(text: row.title, detailText: row.detail)
+        item.userInfo = row.contentId
+        if let progress = row.progress {
+            item.playbackProgress = CGFloat(progress)
+        }
+        item.isPlaying = player.context?.contentId == row.contentId && player.isPlaying
+        item.handler = { [weak self] _, completion in
+            MainActor.assumeIsolated {
+                guard let self else { return completion() }
+                self.play(row, completion: completion)
+            }
+        }
+        bookItems.add(item)
+        loadArtwork(row.artworkURL, into: item)
+        return item
+    }
+
+    func loadArtwork(_ url: URL?, into item: CPListItem) {
+        guard let url,
+              let request = PosterImageCache.displayRequest(
+                  url: url,
+                  pointSize: CPListItem.maximumImageSize,
+                  scale: displayScale
+              ) else { return }
+        Task { [weak item] in
+            guard let image = try? await ImagePipeline.shared.image(for: request) else { return }
+            item?.setImage(image)
+        }
+    }
+
+    // MARK: - Playback
+
+    /// Plays `row` and calls `completion` once: when the book plays or
+    /// fails, or after the spinner limit, whichever comes first.
+    func play(_ row: CarPlayBookRow, completion: @escaping () -> Void) {
+        let finish = CompletionOnce(completion)
+        Task { @MainActor in
+            try? await Task.sleep(for: Self.rowSpinnerLimit)
+            finish()
+        }
+        Task { @MainActor [weak self] in
+            await self?.play(row)
+            finish()
+        }
+    }
+
+    private func play(_ row: CarPlayBookRow) async {
+        let identity = AccountScope.current
+        let outcome = await store.start(
+            contentId: row.contentId,
+            libraryId: row.libraryId,
+            preview: AudioPlaybackPreview(
+                contentId: row.contentId,
+                title: row.title,
+                subtitle: nil,
+                posterUrl: row.artworkURL?.absoluteString
+            )
+        )
+        // A start that finished for another profile, or after the car
+        // disconnected, shows nothing.
+        guard isConnected, AccountScope.current == identity else { return }
+        switch outcome {
+        case .playing:
+            nowPlaying.show()
+        case .failed(let error):
+            showAlert(CarPlayTemplates.playbackFailureMessage(error))
+        case .superseded:
+            break
+        }
+    }
+
+    private func showAlert(_ message: String) {
+        let ok = CPAlertAction(title: AppLanguage.string(.shellNoticeOk), style: .cancel) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                CarPlayTemplates.dismiss(on: self.interfaceController)
+            }
+        }
+        CarPlayTemplates.present(CPAlertTemplate(titleVariants: [message], actions: [ok]), on: interfaceController)
+    }
+
+    // MARK: - Observation
+
+    private struct PlayerSnapshot: Equatable {
+        let contentId: String?
+        let isPlaying: Bool
+    }
+
+    private func observePlayer() {
+        playerObservation = CarPlayObservation { [weak self] in
+            PlayerSnapshot(contentId: self?.player.context?.contentId, isPlaying: self?.player.isPlaying ?? false)
+        } onChange: { [weak self] snapshot in
+            self?.playerDidChange(snapshot)
+        }
+    }
+
+    private func playerDidChange(_ snapshot: PlayerSnapshot) {
+        guard isConnected else { return }
+        for item in bookItems.allObjects {
+            item.isPlaying = snapshot.isPlaying && (item.userInfo as? String) == snapshot.contentId
+        }
+        // Listening in the car is using the profile, so it holds off the
+        // profile's away timeout as background playback on the phone does.
+        if snapshot.isPlaying, AuthService.shared.profileId != nil {
+            ProfileLaunchPreferences.shared.clearBackgroundedAt()
+        }
+    }
+
+    /// Rebuilds the screens when the account, profile or server changes,
+    /// from whatever scene or task changed it. The active identity lives in
+    /// shared defaults, so every defaults write is a chance it changed.
+    private func observeIdentity() {
+        let center = NotificationCenter.default
+        notificationObservers.append(center.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.identityMayHaveChanged() }
+        })
+        notificationObservers.append(center.addObserver(
+            forName: .siloSessionExpired, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let event = notification.object as? SessionExpiryEvent,
+                  event.disposition == .persistentSessionCleared else { return }
+            MainActor.assumeIsolated { self?.sessionExpired(event) }
+        })
+        notificationObservers.append(center.addObserver(
+            forName: .siloProfileSelectionRequired, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.profileSelectionRequired() }
+        })
+        // The server stopped accepting the profile (a PIN was added, access
+        // changed). The phone recovers from this, but it may have no window;
+        // recovery is safe to start from several observers.
+        notificationObservers.append(center.addObserver(
+            forName: .siloProfileVerificationRequired, object: nil, queue: .main
+        ) { notification in
+            guard let event = notification.object as? ProfileVerificationRequiredEvent else { return }
+            Task { await AuthService.shared.recoverFromProfileVerificationRequired(event) }
+        })
+    }
+
+    /// Rebuilds once the identity writes settle, when the account, profile
+    /// or server changed, or while a message is shown (a sign-in can keep
+    /// the same account and profile).
+    private func identityMayHaveChanged() {
+        guard isConnected, AccountScope.current != builtIdentity || shownState != .authenticated else { return }
+        rebuild(after: .milliseconds(400))
+    }
+
+    /// The server refused the session: the phone closes the player for it,
+    /// and so does the car, which may be the only scene.
+    private func sessionExpired(_ event: SessionExpiryEvent) {
+        Task { [weak self] in
+            guard await TokenStore.shared.shouldConsumeSessionExpiryEvent(event) else { return }
+            await self?.player.close()
+            self?.rebuild(after: .zero)
+        }
+    }
+
+    /// The profile that owned the player is gone.
+    private func profileSelectionRequired() {
+        Task { [weak self] in
+            if AuthService.shared.profileId == nil {
+                await self?.player.close()
+            }
+            self?.rebuild(after: .zero)
+        }
+    }
+
+    /// Leaving the car with nothing playing and the phone app not in use
+    /// starts the profile's away interval, as backgrounding the phone does.
+    private func startAwayIntervalIfUnused() {
+        guard AuthService.shared.profileId != nil, !player.isPlaying else { return }
+        let phoneInUse = UIApplication.shared.connectedScenes.contains {
+            $0 is UIWindowScene && $0.activationState == .foregroundActive
+        }
+        guard !phoneInUse else { return }
+        ProfileLaunchPreferences.shared.markBackgrounded(at: .now)
+    }
+}
+
+// MARK: - Template callbacks
+
+extension CarPlayController: CPTabBarTemplateDelegate {
+    nonisolated func tabBarTemplate(_ tabBarTemplate: CPTabBarTemplate, didSelect selectedTemplate: CPTemplate) {
+        MainActor.assumeIsolated {
+            if selectedTemplate === downloadsTemplate {
+                reloadDownloads()
+            } else if !librariesLoaded, selectedTemplate === home?.template || selectedTemplate === libraryTab?.template {
+                // Offline at connect: try again now the driver looks.
+                retryLibraries()
+            } else if let home, selectedTemplate === home.template,
+                      Date.now.timeIntervalSince(home.loadedAt ?? .distantPast) > Self.homeRefreshInterval {
+                home.load(currentLibrary)
+            }
+        }
+    }
+}
+
+/// Calls a CarPlay row's completion handler once, whichever of the start
+/// or its time limit finishes first.
+@MainActor
+private final class CompletionOnce {
+    private var completion: (() -> Void)?
+
+    init(_ completion: @escaping () -> Void) {
+        self.completion = completion
+    }
+
+    func callAsFunction() {
+        completion?()
+        completion = nil
+    }
+}
+
+/// Re-reads `value` whenever an observed property it touched changes, and
+/// reports each new value once.
+@MainActor
+final class CarPlayObservation<Value: Equatable> {
+    private let value: () -> Value
+    private let onChange: (Value) -> Void
+    private var last: Value?
+    private var isActive = true
+
+    init(_ value: @escaping () -> Value, onChange: @escaping (Value) -> Void) {
+        self.value = value
+        self.onChange = onChange
+        track()
+    }
+
+    func cancel() {
+        isActive = false
+    }
+
+    private func track() {
+        guard isActive else { return }
+        let current = withObservationTracking {
+            value()
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.track() }
+        }
+        if current != last {
+            last = current
+            onChange(current)
+        }
+    }
+}
+#endif
