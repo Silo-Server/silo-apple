@@ -7,6 +7,18 @@ struct AutoDownloadBanner: View {
     let seriesId: String
     let seriesTitle: String
     let seasons: [Season]
+    var selectedSeason: Season? = nil
+    var episode: EpisodeListItem? = nil
+    var episodeFileId: Int? = nil
+    var versions: [FileVersion] = []
+    var selectedVersionFileId: Int? = nil
+    var selectedEditionId: String? = nil
+    var lastVersionFileId: Int? = nil
+    var lastFileInProgress = false
+    var lastEditionKey: String? = nil
+    var variants: [PlaybackVariant]? = nil
+    var posterThumbhash: String? = nil
+    var episodeLabels: String? = nil
 
     @State private var showOptions = false
     private var manager: DownloadManager { DownloadManager.shared }
@@ -56,7 +68,24 @@ struct AutoDownloadBanner: View {
             .accessibilityHint(Text(.downloadsMonitorListBannerHint))
             .task(id: seriesId) { await schedule.refresh() }
             .sheet(isPresented: $showOptions) {
-                SeriesDownloadSheet(seriesId: seriesId, seriesTitle: seriesTitle, seasons: seasons, startsOnMonitor: true)
+                SeriesDownloadSheet(
+                    seriesId: seriesId,
+                    seriesTitle: seriesTitle,
+                    seasons: seasons,
+                    selectedSeason: selectedSeason,
+                    episode: episode,
+                    episodeFileId: episodeFileId,
+                    versions: versions,
+                    selectedVersionFileId: selectedVersionFileId,
+                    selectedEditionId: selectedEditionId,
+                    lastVersionFileId: lastVersionFileId,
+                    lastFileInProgress: lastFileInProgress,
+                    lastEditionKey: lastEditionKey,
+                    variants: variants,
+                    posterThumbhash: posterThumbhash,
+                    episodeLabels: episodeLabels,
+                    startsOnMonitor: true
+                )
             }
         }
     }

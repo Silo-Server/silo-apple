@@ -1606,6 +1606,9 @@ final class DownloadManager {
     /// Whether season and series batches take a quality other than original.
     var canChooseBatchQuality: Bool { capability?.bulkQuality == true }
 
+    /// Whether season and series batches accept a version template.
+    var canChooseBatchVersion: Bool { capability?.batchVersion == true }
+
     /// Whether monitors take a quality other than original.
     var canChooseMonitorQuality: Bool { capability?.monitorQuality == true }
 
