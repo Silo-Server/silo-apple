@@ -258,7 +258,11 @@ final class AudioPlayerViewModel {
             let artwork = await resolvedURL(context.posterUrl)
             guard generation == startGeneration else { return .superseded }
             if let expectedScope, AccountScope.current != expectedScope {
-                resetSessionState()
+                if activeSession != nil {
+                    await closePlayback()
+                } else {
+                    resetSessionState()
+                }
                 return .superseded
             }
             if let artwork {
