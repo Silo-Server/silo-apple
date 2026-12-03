@@ -91,7 +91,7 @@ final class CarPlayBookPager {
                       controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
                     return
                 }
-                showFailureIfEmpty()
+                showFailure()
                 return
             }
             guard !Task.isCancelled,
@@ -118,11 +118,20 @@ final class CarPlayBookPager {
         }
     }
 
-    private func showFailureIfEmpty() {
-        guard let template, rows.isEmpty else { return }
-        CarPlayTemplates.showFailure(template) { [weak self, weak template] in
-            if let template { CarPlayTemplates.showLoading(template) }
-            self?.loadFirstPage()
+    private func showFailure() {
+        guard let template, let controller else { return }
+        if rows.isEmpty {
+            CarPlayTemplates.showFailure(template) { [weak self, weak template] in
+                if let template { CarPlayTemplates.showLoading(template) }
+                self?.loadFirstPage()
+            }
+        } else {
+            // Keep visible rows and `continuation` intact so tapping More again
+            // retries the failed page, while telling the driver why it stalled.
+            CarPlayTemplates.showAlert(
+                AppLanguage.string(.settingsProfilePrefsUnreachable),
+                on: controller.interfaceController
+            )
         }
     }
 
@@ -137,8 +146,10 @@ final class CarPlayBookPager {
             rows = Array(fresh.prefix(capacity))
             held = Array(fresh.dropFirst(capacity))
         } else if fresh.isEmpty {
+            // Keep trimmed rows in `held` when driving shrinks `capacity` so
+            // they stay reachable via More instead of being discarded.
+            held = Array(rows.dropFirst(capacity))
             rows = Array(rows.prefix(capacity))
-            held = []
         } else if rows.count + fresh.count <= capacity {
             rows += fresh
             held = []

@@ -77,6 +77,11 @@ final class AudioPlayerViewModel {
     /// answers late must not record its older position over a newer one;
     /// kept across sessions, since a close's save can race the last tick's.
     private var latestRecordedSample: [String: Date] = [:]
+    /// Latest sample time dispatched for whole-book `/sync/progress` upload
+    /// per content ID, paired with a serialized task chain so a periodic sync
+    /// can never land after `close()` or a subsequent Mark as Finished.
+    private var latestDispatchedSample: [String: Date] = [:]
+    private var inFlightPositionSaves: [String: Task<Void, Never>] = [:]
     private(set) var isLoading = false
     private(set) var error: ErrorState?
     /// The playhead, updated on every ~10 Hz clock tick. Read it only in
@@ -159,6 +164,8 @@ final class AudioPlayerViewModel {
         pendingSeekTarget = nil
         Task { await seekIntervalPreferences.refresh() }
         var outcome = AudioStartOutcome.superseded
+        var contextLoadGeneration: Int?
+        var startOwnedLoadGeneration: Int?
         do {
             // No AVAudioSession setup here: AetherEngine declares the category
             // (.playback/.moviePlayback, multichannel, off-main) at init and activates it
@@ -211,6 +218,7 @@ final class AudioPlayerViewModel {
                 return .superseded
             }
             self.context = context
+            contextLoadGeneration = loadGeneration
             isOfflineSession = opensOffline
             progressScopeOwner = progressOwner
             playbackAuth = auth
@@ -231,16 +239,22 @@ final class AudioPlayerViewModel {
                     nowPlaying.setArtworkURLIfMissing(artwork)
                 }
             }
-            try await loadTrack(at: currentTime, autoplay: true)
+            if loadGeneration == contextLoadGeneration {
+                startOwnedLoadGeneration = loadGeneration + 1
+                try await loadTrack(at: currentTime, autoplay: true)
+            }
             guard generation == startGeneration else { return .superseded }
             startSyncLoop()
             outcome = .playing
             onStarted?(context, auth)
         } catch where error is CancellationError || Self.isCancellation(error) {
             // A newer start/seek/close owns the player now, or an identity
-            // change cancelled the requests: clear any half-loaded state if
-            // this start is still the active generation.
-            if generation == startGeneration {
+            // change cancelled the requests: reset only when this start still
+            // owns both the session and the active track load, never wiping a
+            // newer seek or chapter jump that superseded the initial load.
+            let ownedByThisStart = (startOwnedLoadGeneration ?? contextLoadGeneration)
+                .map { $0 == loadGeneration } ?? true
+            if generation == startGeneration, ownedByThisStart {
                 resetSessionState()
             }
         } catch {
@@ -866,6 +880,7 @@ final class AudioPlayerViewModel {
         guard let context else { return }
         // The whole-book sample is taken before any await, so a newer start
         // while the session sample is on the wire can't mix into it.
+        let generation = startGeneration
         let contentId = context.contentId
         let position = currentTime
         let total = duration
@@ -894,6 +909,7 @@ final class AudioPlayerViewModel {
                 )
             }
         }
+        guard generation == startGeneration, !Task.isCancelled else { return }
         await saveBookPosition(
             contentId: contentId,
             position: position,
@@ -1030,6 +1046,35 @@ final class AudioPlayerViewModel {
     private func saveBookPosition(contentId: String, position: Double, duration: Double, sampledAt: Date,
                                   scopeOwner: DownloadManager.ProgressOwner?,
                                   auth: CapturedOrdinaryRequestAuth?, label: String) async {
+        // Serialize whole-book writes per content ID so `closePlayback()` waits
+        // for any in-flight periodic upload and no older sample can overwrite a
+        // newer close save or a subsequent Mark as Finished mutation.
+        let previous = inFlightPositionSaves[contentId]
+        let task = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            if let latest = self.latestDispatchedSample[contentId], latest > sampledAt { return }
+            self.latestDispatchedSample[contentId] = sampledAt
+            await self.performSaveBookPosition(
+                contentId: contentId,
+                position: position,
+                duration: duration,
+                sampledAt: sampledAt,
+                scopeOwner: scopeOwner,
+                auth: auth,
+                label: label
+            )
+        }
+        inFlightPositionSaves[contentId] = task
+        await task.value
+        if inFlightPositionSaves[contentId] == task {
+            inFlightPositionSaves[contentId] = nil
+        }
+    }
+
+    private func performSaveBookPosition(contentId: String, position: Double, duration: Double, sampledAt: Date,
+                                         scopeOwner: DownloadManager.ProgressOwner?,
+                                         auth: CapturedOrdinaryRequestAuth?, label: String) async {
         let completed = AudiobookProgress.isFinished(played: false, position: position, totalDuration: duration)
         let downloads = DownloadManager.shared
         // Decided at each save, so a download that finishes mid-book counts

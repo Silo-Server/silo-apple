@@ -114,6 +114,22 @@ final class CarPlayLibraryModelTests: XCTestCase {
         XCTAssertEqual(second.slices, [21..<23])
     }
 
+    func testLetterRangesHandlesOutOfRangeFallbackEntriesWithoutOverflow() throws {
+        let json = """
+        {
+          "letters": [
+            {"letter": "A", "count": \(Int.max), "position": 5},
+            {"letter": "B", "count": 4, "position": \(Int.max)}
+          ],
+          "runs": [],
+          "total": 10
+        }
+        """
+        let index = try HTTPClient.makeJSONDecoder().decode(APIv2CatalogLetters.self, from: Data(json.utf8))
+        XCTAssertEqual(CarPlayLibraryModel.letterRanges(for: ["A"], in: index), [5..<10])
+        XCTAssertEqual(CarPlayLibraryModel.letterRanges(for: ["B"], in: index), [])
+    }
+
     // MARK: Library and downloads
 
     func testLibraryRowsKeepServerOrderAndCarryTheLibrary() throws {
@@ -214,20 +230,42 @@ final class CarPlayLibraryModelTests: XCTestCase {
     @MainActor
     func testBootstrapWaitsForUnlockOnlyWhenKeychainReportsBeforeFirstUnlock() async {
         var locked = true
+        var probeCount = 0
+        var finished = false
         var continuation: AsyncStream<Void>.Continuation?
         let stream = AsyncStream<Void> { continuation = $0 }
+        var firstProbeContinuation: CheckedContinuation<Void, Never>?
         let waitTask = Task { @MainActor in
             await SessionBootstrap.waitForAfterFirstUnlockKeychain(
-                isKeychainLocked: { locked },
+                isKeychainLocked: {
+                    probeCount += 1
+                    if probeCount == 1 {
+                        firstProbeContinuation?.resume()
+                        firstProbeContinuation = nil
+                    }
+                    return locked
+                },
                 unlockNotifications: stream
             )
+            finished = true
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            if probeCount >= 1 {
+                cont.resume()
+            } else {
+                firstProbeContinuation = cont
+            }
         }
         await Task.yield()
+        XCTAssertEqual(probeCount, 1)
+        XCTAssertFalse(finished, "bootstrap must stay suspended while the keychain is locked")
+
         locked = false
         continuation?.yield(())
         continuation?.finish()
         await waitTask.value
-        XCTAssertFalse(locked)
+        XCTAssertTrue(finished)
+        XCTAssertEqual(probeCount, 2)
     }
 
     // MARK: Last played
@@ -238,8 +276,9 @@ final class CarPlayLibraryModelTests: XCTestCase {
         let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { suite.removePersistentDomain(forName: suiteName) }
         let defaults = SharedDefaults(suite: suite, standard: suite)
+        let startedAt = Date(timeIntervalSinceReferenceDate: 1_000)
         let book = LastPlayedAudiobook(
-            contentId: "book", title: "Book", author: nil, posterUrl: "https://img.example/a.jpg", startedAt: .now
+            contentId: "book", title: "Book", author: nil, posterUrl: "https://img.example/a.jpg", startedAt: startedAt
         )
         LastPlayedAudiobookStore.save(book, serverId: "server", localAccountId: "account", profileId: "p1",
                                       defaults: defaults)
@@ -250,10 +289,22 @@ final class CarPlayLibraryModelTests: XCTestCase {
                                                              profileId: "p1"))
         XCTAssertTrue(AccountScopedKeyAdoption.isKey(key, ofAccount: "account", onServer: "server"))
 
-        // Clearing only removes the matching book, leaving a newer replacement intact.
+        // Clearing only removes the matching book and preserves a newer start of the same book.
         LastPlayedAudiobookStore.clear(contentId: "other", for: identity(profile: "p1"), defaults: defaults)
         XCTAssertEqual(LastPlayedAudiobookStore.book(for: identity(profile: "p1"), defaults: defaults), book)
-        LastPlayedAudiobookStore.clear(contentId: "book", for: identity(profile: "p1"), defaults: defaults)
+        LastPlayedAudiobookStore.clear(
+            contentId: "book",
+            for: identity(profile: "p1"),
+            notNewerThan: startedAt.addingTimeInterval(-1),
+            defaults: defaults
+        )
+        XCTAssertEqual(LastPlayedAudiobookStore.book(for: identity(profile: "p1"), defaults: defaults), book)
+        LastPlayedAudiobookStore.clear(
+            contentId: "book",
+            for: identity(profile: "p1"),
+            notNewerThan: startedAt,
+            defaults: defaults
+        )
         XCTAssertNil(LastPlayedAudiobookStore.book(for: identity(profile: "p1"), defaults: defaults))
     }
 

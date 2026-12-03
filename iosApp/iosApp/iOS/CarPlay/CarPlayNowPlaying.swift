@@ -88,7 +88,7 @@ final class CarPlayNowPlaying: NSObject {
     }
 
     private func playerDidChange(_ snapshot: Snapshot) {
-        let hasChapters = snapshot.chapterCount > 0
+        let hasChapters = snapshot.chapterCount > 0 && !snapshot.isLoading
         let hasNextChapter = hasChapters && !snapshot.isLastChapter
         CPNowPlayingTemplate.shared.isUpNextButtonEnabled = hasChapters
         if lastButtonState?.hasChapters != hasChapters || lastButtonState?.hasNextChapter != hasNextChapter {
@@ -219,6 +219,7 @@ final class CarPlayNowPlaying: NSObject {
                   self.player.context?.contentId == contentId else {
                 return
             }
+            let finishedBefore = LastPlayedAudiobookStore.book(for: identity)?.startedAt ?? Date()
             await AudioPlaybackStore.shared.close()
             guard let mutationOwner else {
                 guard self.observation != nil,
@@ -234,7 +235,11 @@ final class CarPlayNowPlaying: NSObject {
             }
             switch outcome {
             case .applied:
-                LastPlayedAudiobookStore.clear(contentId: contentId, for: identity)
+                LastPlayedAudiobookStore.clear(
+                    contentId: contentId,
+                    for: identity,
+                    notNewerThan: finishedBefore
+                )
                 if HTTPRequestIdentity.activeProfile() == identity {
                     PersonalStateSync.invalidateItemState(contentId: contentId)
                     self.onHomeContentChanged?()
@@ -259,8 +264,13 @@ final class CarPlayNowPlaying: NSObject {
             CarPlayTemplates.pop(to: CPNowPlayingTemplate.shared, on: interfaceController)
         }
         Task { [weak self] in
+            guard let self,
+                  self.player.activeSessionGeneration == generation,
+                  self.player.context?.contentId == contentId else {
+                return
+            }
             let outcome = await AudioPlaybackStore.shared.restart(contentId: contentId)
-            if case .failed(let error) = outcome, let self, self.observation != nil {
+            if case .failed(let error) = outcome, self.observation != nil {
                 CarPlayTemplates.showAlert(CarPlayTemplates.playbackFailureMessage(error), on: self.interfaceController)
             }
         }
@@ -270,7 +280,14 @@ final class CarPlayNowPlaying: NSObject {
         guard player.activeSessionGeneration == generation, player.context?.contentId == contentId else {
             return
         }
-        Task { await AudioPlaybackStore.shared.close() }
+        Task { [weak self] in
+            guard let self,
+                  self.player.activeSessionGeneration == generation,
+                  self.player.context?.contentId == contentId else {
+                return
+            }
+            await AudioPlaybackStore.shared.close()
+        }
     }
 
     /// A closed book leaves nothing to show: back to the screen it was

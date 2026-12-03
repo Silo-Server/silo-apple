@@ -101,8 +101,11 @@ final class AudioPlaybackStore {
     }
 
     /// Dismisses any presented phone full player and closes the active
-    /// playback session.
+    /// playback session. Cancels any queued start task first so it cannot
+    /// begin playback after `close()`.
     func close() async {
+        playbackTask?.cancel()
+        playbackTask = nil
         dismissFullPlayer()
         await player.close()
     }
@@ -155,7 +158,7 @@ final class AudioPlaybackStore {
             if !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() {
                 ProfileLaunchPreferences.shared.clearBackgroundedAt()
             }
-        } else if wasPlaying, !SessionBootstrap.shared.isCarPlayConnected {
+        } else if wasPlaying, !SessionBootstrap.shared.isCarPlayAuthenticated {
             let phoneInUse = UIApplication.shared.connectedScenes.contains {
                 $0 is UIWindowScene && $0.activationState == .foregroundActive
             }

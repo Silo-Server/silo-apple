@@ -88,6 +88,7 @@ final class CarPlayController: NSObject {
     func disconnect() {
         isConnected = false
         SessionBootstrap.shared.isCarPlayConnected = false
+        SessionBootstrap.shared.isCarPlayAuthenticated = false
         scopeGeneration += 1
         rebuildTask?.cancel()
         librariesTask?.cancel()
@@ -190,6 +191,7 @@ final class CarPlayController: NSObject {
     /// A root with nothing to list: signed out or no profile chosen. It
     /// states the condition and never asks the driver to use the phone.
     private func showMessage(_ message: String, for state: AppRouter.AuthState) {
+        SessionBootstrap.shared.isCarPlayAuthenticated = false
         librariesTask?.cancel()
         librariesTask = nil
         // The same message stays as it is rather than being drawn again.
@@ -217,6 +219,7 @@ final class CarPlayController: NSObject {
         librariesTemplate = nil
         tabBar = tabs
         shownState = .authenticated
+        SessionBootstrap.shared.isCarPlayAuthenticated = true
         librariesLoaded = false
         downloadsOffset = 0
         CarPlayTemplates.showLoading(home.template)

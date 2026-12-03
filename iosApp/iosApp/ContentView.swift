@@ -698,13 +698,17 @@ struct ContentView: View {
         if let auth { await PlanSummaryJournal.shared.replay(as: auth) }
     }
 
-    /// Background audio, PiP, and an active CarPlay connection are still
-    /// active use of the selected profile, so their running time does not
-    /// count toward a profile-selection timeout.
+    /// Background audio, PiP, and an authenticated, non-expired CarPlay
+    /// session are still active use of the selected profile, so their running
+    /// time does not count toward a profile-selection timeout.
     private var keepsProfileActiveInBackground: Bool {
         if audioStore.player.isPlaying { return true }
         #if os(iOS)
-        if pictureInPicture.isEngaged || SessionBootstrap.shared.isCarPlayConnected { return true }
+        if pictureInPicture.isEngaged { return true }
+        if SessionBootstrap.shared.isCarPlayAuthenticated,
+           !launchPreferences.requiresSelectionAfterBackground() {
+            return true
+        }
         #endif
         return false
     }

@@ -216,7 +216,7 @@ enum CarPlayLibraryModel {
             raw = index.letters.compactMap { entry in
                 guard wanted.contains(entry.letter), entry.count > 0 else { return nil }
                 let start = max(0, min(entry.position, index.total))
-                let end = max(start, min(entry.position + entry.count, index.total))
+                let end = start + max(0, min(entry.count, index.total - start))
                 return start < end ? start..<end : nil
             }
         }

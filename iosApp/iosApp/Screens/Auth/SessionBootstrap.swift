@@ -15,9 +15,14 @@ import UIKit
 final class SessionBootstrap {
     static let shared = SessionBootstrap()
 
-    /// True while a CarPlay scene is connected. Kept here so the phone window
-    /// and shared audio player treat an active car session as profile use.
+    /// True while a CarPlay scene is connected (used to keep local-network
+    /// route discovery alive when the phone window backgrounds).
     var isCarPlayConnected = false
+
+    /// True only while CarPlay is connected AND showing an authenticated
+    /// profile's tabs. A CarPlay scene showing a profile-selection or sign-in
+    /// message must never suppress an expired away timeout on the phone.
+    var isCarPlayAuthenticated = false
 
     private var launchRestore: Task<RestoredSessionAuthResolver.LocalResolution, Never>?
 

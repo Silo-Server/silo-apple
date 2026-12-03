@@ -123,6 +123,8 @@ final class CarPlayHomeTab {
 
     private func render(sections: [ResolvedSection], library: Library?) {
         guard let controller else { return }
+        let expectedScope = controller.activeScope
+        let expectedGeneration = controller.activeScopeGeneration
         cancelCoverTasks()
         let locale = AppLanguage.formattingLocale
         let lastPlayed = LastPlayedAudiobookStore.book(for: HTTPRequestIdentity.activeProfile())
@@ -162,7 +164,10 @@ final class CarPlayHomeTab {
                 var items = Array(shelf.books.prefix(bookCount)).map(controller.bookItem)
                 if needsMore && room > 1 {
                     items.append(CarPlayTemplates.moreItem { [weak self] completion in
-                        self?.openShelf(shelf, library: library)
+                        if let self,
+                           self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true {
+                            self.openShelf(shelf, library: library)
+                        }
                         completion()
                     })
                 }

@@ -67,10 +67,13 @@ enum LastPlayedAudiobookStore {
     }
 
     /// Removes the stored book when it matches `contentId`, such as after
-    /// marking the book finished.
+    /// marking the book finished. When `notNewerThan` is provided, a record
+    /// started strictly after that timestamp is preserved so a late mutation
+    /// cannot erase a newer session of the same book.
     static func clear(
         contentId: String,
         for identity: HTTPRequestIdentity?,
+        notNewerThan: Date? = nil,
         defaults: SharedDefaults = .shared
     ) {
         guard let key = key(
@@ -80,7 +83,8 @@ enum LastPlayedAudiobookStore {
         ),
         let data = defaults.data(forKey: key),
         let stored = try? JSONDecoder().decode(LastPlayedAudiobook.self, from: data),
-        stored.contentId == contentId else { return }
+        stored.contentId == contentId,
+        notNewerThan.map({ stored.startedAt <= $0 }) ?? true else { return }
         defaults.removeObject(forKey: key)
     }
 
