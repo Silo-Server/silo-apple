@@ -40,6 +40,7 @@ enum DownloadVersionOptions {
         let version: FileVersion
         let title: String
         let detail: String?
+        fileprivate let disambiguator: String?
     }
 
     /// Version rows with a disambiguator appended when two distinct files
@@ -52,7 +53,8 @@ enum DownloadVersionOptions {
             Row(
                 version: version,
                 title: DetailPlaybackFormatting.versionPrimaryText(version),
-                detail: rowDetail(for: version, includeSize: includeSize)
+                detail: rowDetail(for: version, includeSize: includeSize, locale: locale),
+                disambiguator: nil
             )
         }
         result = disambiguate(result) { editionLabel(for: $0) }
@@ -63,22 +65,28 @@ enum DownloadVersionOptions {
         return result
     }
 
-    /// Container and (when requested) file size, without repeating the video
-    /// codec already shown in `versionPrimaryText`.
-    private static func rowDetail(for version: FileVersion, includeSize: Bool) -> String? {
+    /// Container and (when requested and known) file size, without repeating
+    /// the video codec already shown in `versionPrimaryText`.
+    private static func rowDetail(for version: FileVersion, includeSize: Bool, locale: Locale) -> String? {
         let container = version.container?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
+        let sizeText: String? = if includeSize, let size = version.fileSize, size > 0 {
+            LocaleFormat.bytes(size, locale: locale)
+        } else {
+            nil
+        }
         let tokens = [
             container?.isEmpty == false ? container : nil,
-            includeSize ? version.fileSize.map(DetailPlaybackFormatting.formatFileSize) : nil,
+            sizeText,
         ].compactMap { $0 }
         return tokens.isEmpty ? nil : tokens.joined(separator: " · ")
     }
 
     /// Names the version Auto resolves to, so choosing Auto never hides
-    /// which file will be saved. Omit `includeSize` for multi-episode batches
-    /// where one episode's byte size would misstate the total download size.
+    /// which file will be saved. Includes any disambiguator needed when
+    /// multiple versions share the same summary, and omits single-episode
+    /// byte sizes for multi-episode batches.
     static func autoDetail(
         for autoVersion: FileVersion?,
         in versions: [FileVersion],
@@ -89,11 +97,17 @@ enum DownloadVersionOptions {
             return AppLanguage.string(.downloadsOptionsServerChooses, locale: locale)
         }
         let label = DetailPlaybackFormatting.versionPrimaryText(autoVersion)
-        guard includeSize,
-              let estimate = DownloadSizeEstimate.estimate(versions: versions, fileId: autoVersion.fileId) else {
-            return label
+        let disambiguator = rows(from: versions, includeSize: includeSize, locale: locale)
+            .first { $0.version.fileId == autoVersion.fileId }?
+            .disambiguator
+        let sizeText: String? = if includeSize, let size = autoVersion.fileSize, size > 0 {
+            LocaleFormat.bytes(size, locale: locale)
+        } else {
+            nil
         }
-        return "\(label) · \(estimate.sizeLabel)"
+        return [label, disambiguator, sizeText]
+            .compactMap { $0 }
+            .joined(separator: " · ")
     }
 
     private static func disambiguate(_ rows: [Row], suffix: (FileVersion) -> String?) -> [Row] {
@@ -111,7 +125,13 @@ enum DownloadVersionOptions {
                 guard let extra else { continue }
                 let row = updated[index]
                 let detail = [row.detail, extra].compactMap { $0 }.joined(separator: " · ")
-                updated[index] = Row(version: row.version, title: row.title, detail: detail)
+                let disambiguator = [row.disambiguator, extra].compactMap { $0 }.joined(separator: " · ")
+                updated[index] = Row(
+                    version: row.version,
+                    title: row.title,
+                    detail: detail,
+                    disambiguator: disambiguator
+                )
             }
         }
         return updated
@@ -119,7 +139,7 @@ enum DownloadVersionOptions {
 
     private static func editionLabel(for version: FileVersion) -> String? {
         let edition = version.editionDisplayLabel
-        return edition != "Standard" ? edition : nil
+        return edition != PlaybackEditions.standardLabel ? edition : nil
     }
 
     private static func fileNameFragment(for version: FileVersion) -> String? {
@@ -385,7 +405,7 @@ struct DownloadOptionsSheet: View {
     private var autoVersionDetail: String {
         DownloadVersionOptions.autoDetail(
             for: resolvedVersion(fileId: nil),
-            in: versions,
+            in: scopedVersions,
             locale: locale
         )
     }

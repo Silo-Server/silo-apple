@@ -60,13 +60,65 @@ final class SeriesDownloadVersionTests: XCTestCase {
         let remux = version(fileId: 176, fileName: "S01E01.Remux.mkv", codecAudio: "flac", fileSize: 7_342_499_891)
         let encode = version(fileId: 113, fileName: "S01E01.Encode.mkv", codecAudio: "aac", fileSize: 984_332_049)
 
-        let rows = DownloadVersionOptions.rows(from: [remux, encode], includeSize: false, locale: locale)
+        let distinctRows = DownloadVersionOptions.rows(from: [remux, encode], includeSize: false, locale: locale)
 
-        XCTAssertEqual(rows.count, 2)
-        XCTAssertFalse(rows[0].detail?.contains("GB") == true)
-        XCTAssertFalse(rows[1].detail?.contains("MB") == true)
+        XCTAssertEqual(distinctRows.count, 2)
+        XCTAssertEqual(distinctRows[0].detail, "MKV")
+        XCTAssertEqual(distinctRows[1].detail, "MKV")
+
+        // When two versions share the same title and container, omitting sizes in
+        // batch mode still disambiguates both the explicit rows and the Auto summary.
+        let sameTitleRemux = version(fileId: 176, fileName: "S01E01.Remux.mkv", codecAudio: "aac", fileSize: 7_342_499_891)
+        let sameTitleEncode = version(fileId: 113, fileName: "S01E01.Encode.mkv", codecAudio: "aac", fileSize: 984_332_049)
+
+        let collidingRows = DownloadVersionOptions.rows(
+            from: [sameTitleRemux, sameTitleEncode],
+            includeSize: false,
+            locale: locale
+        )
+        XCTAssertEqual(collidingRows.count, 2)
+        XCTAssertNotEqual(collidingRows[0].detail, collidingRows[1].detail)
+        XCTAssertTrue(collidingRows[0].detail?.contains("S01E01.Remux.mkv") == true)
+        XCTAssertTrue(collidingRows[1].detail?.contains("S01E01.Encode.mkv") == true)
+        XCTAssertFalse(collidingRows[0].detail?.contains("GB") == true)
+
+        let autoDetail = DownloadVersionOptions.autoDetail(
+            for: sameTitleRemux,
+            in: [sameTitleRemux, sameTitleEncode],
+            includeSize: false,
+            locale: locale
+        )
+        XCTAssertTrue(autoDetail.contains("S01E01.Remux.mkv"))
+        XCTAssertFalse(autoDetail.contains("GB"))
+    }
+
+    func testZeroFileSizeIsOmittedFromRowDetailAndAutoDetail() {
+        let unprobed = version(fileId: 301, codecAudio: "flac", fileSize: 0)
+        let known = version(fileId: 302, codecAudio: "aac", fileSize: 984_332_049)
+
+        let rows = DownloadVersionOptions.rows(from: [unprobed, known], locale: locale)
         XCTAssertEqual(rows[0].detail, "MKV")
-        XCTAssertEqual(rows[1].detail, "MKV")
+
+        let autoDetail = DownloadVersionOptions.autoDetail(
+            for: unprobed,
+            in: [unprobed, known],
+            includeSize: true,
+            locale: locale
+        )
+        XCTAssertEqual(autoDetail, DetailPlaybackFormatting.versionPrimaryText(unprobed))
+    }
+
+    func testRowsAndAutoDetailHonorExplicitLocale() {
+        let frLocale = Locale(identifier: "fr_FR")
+        let remux = version(fileId: 176, codecAudio: "flac", fileSize: 7_342_499_891)
+        let encode = version(fileId: 113, codecAudio: "aac", fileSize: 984_332_049)
+        let expectedSize = LocaleFormat.bytes(7_342_499_891, locale: frLocale)
+
+        let rows = DownloadVersionOptions.rows(from: [remux, encode], locale: frLocale)
+        let autoDetail = DownloadVersionOptions.autoDetail(for: remux, in: [remux, encode], locale: frLocale)
+
+        XCTAssertEqual(rows[0].detail, "MKV · \(expectedSize)")
+        XCTAssertTrue(autoDetail.contains(expectedSize))
     }
 
     func testRowsDisambiguateIdenticalFilesInsideSameNamedEdition() {

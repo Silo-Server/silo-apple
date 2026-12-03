@@ -160,13 +160,23 @@ struct SeriesDownloadSheet: View {
         .presentationSizing(.page)
         #endif
         .onChange(of: manager.availableFormats) { _, _ in clampQualities() }
+        .onChange(of: versions.map(\.fileId)) { _, _ in seedOpeningEditionIfNeeded() }
+        .onChange(of: episode?.contentId) { _, _ in
+            loadedWatchDetail = nil
+            fileId = selectedVersionFileId
+            editionId = selectedEditionId
+            seedOpeningEditionIfNeeded()
+        }
         .task {
             prefill()
             availableBytes = DownloadFilePaths.availableCapacity()
-            await loadEpisodeVersionsIfNeeded()
-            await manager.refreshCapability()
+            async let versionsLoad: Void = loadEpisodeVersionsIfNeeded()
+            async let capabilityLoad: Void = manager.refreshCapability()
+            async let seasonsLoad: Void = loadSeasonsIfNeeded()
+            _ = await (versionsLoad, capabilityLoad, seasonsLoad)
+            guard !Task.isCancelled else { return }
             clampQualities()
-            await loadSeasonsIfNeeded()
+            clampOneTimeScope()
             await schedule.refresh(evenWithoutMonitors: true)
         }
         .alert(
@@ -345,7 +355,7 @@ struct SeriesDownloadSheet: View {
     /// offer monitoring (an existing monitor can only be stopped).
     private var primaryEnabled: Bool {
         switch kind {
-        case .oneTime: return isAvailable(oneTime)
+        case .oneTime: return oneTimeRows.contains(oneTime) && isAvailable(oneTime)
         case .monitor: return manager.canMonitorSeries && ruleRows.contains(rule)
         }
     }
@@ -386,24 +396,29 @@ struct SeriesDownloadSheet: View {
 
     // MARK: - Version & Edition
 
+    private var fallbackWatchDetail: WatchDetail? {
+        guard let episode, loadedWatchDetail?.contentId == episode.contentId else { return nil }
+        return loadedWatchDetail
+    }
+
     private var effectiveVersions: [FileVersion] {
-        versions.isEmpty ? (loadedWatchDetail?.versions ?? []) : versions
+        versions.isEmpty ? (fallbackWatchDetail?.versions ?? []) : versions
     }
 
     private var effectiveLastVersionFileId: Int? {
-        versions.isEmpty ? loadedWatchDetail?.userData?.lastFileId : lastVersionFileId
+        versions.isEmpty ? fallbackWatchDetail?.userData?.lastFileId : lastVersionFileId
     }
 
     private var effectiveLastFileInProgress: Bool {
-        versions.isEmpty ? (loadedWatchDetail?.userData?.hasResumePoint ?? false) : lastFileInProgress
+        versions.isEmpty ? (fallbackWatchDetail?.userData?.hasResumePoint ?? false) : lastFileInProgress
     }
 
     private var effectiveLastEditionKey: String? {
-        versions.isEmpty ? loadedWatchDetail?.userData?.lastEditionKey : lastEditionKey
+        versions.isEmpty ? fallbackWatchDetail?.userData?.lastEditionKey : lastEditionKey
     }
 
     private var effectiveVariants: [PlaybackVariant]? {
-        versions.isEmpty ? loadedWatchDetail?.playbackVariants : variants
+        versions.isEmpty ? fallbackWatchDetail?.playbackVariants : variants
     }
 
     private var editions: [PlaybackEditions.Edition] {
@@ -435,10 +450,10 @@ struct SeriesDownloadSheet: View {
     }
 
     private var scopedVersions: [FileVersion] {
-        if editions.count > 1, let currentEdition {
-            return currentEdition.versions
-        }
-        return effectiveVersions
+        DetailPlaybackFormatting.versionSelectorVersions(
+            versions: effectiveVersions,
+            currentVersion: effectiveVersion
+        )
     }
 
     private var canChooseVersionForScope: Bool {
@@ -493,7 +508,7 @@ struct SeriesDownloadSheet: View {
         )
         let autoDetail = DownloadVersionOptions.autoDetail(
             for: resolvedVersion(fileId: nil),
-            in: effectiveVersions,
+            in: scopedVersions,
             includeSize: includeSize,
             locale: locale
         )
@@ -558,9 +573,14 @@ struct SeriesDownloadSheet: View {
     private func isAvailable(_ row: OneTime) -> Bool {
         switch row {
         case .episode: return episode != nil && !episodeDownloaded
-        case .season: return oneTimeSeason != nil
+        case .season: return manager.canDownloadSeason && oneTimeSeason != nil
         case .all: return true
         }
+    }
+
+    private func clampOneTimeScope() {
+        guard !oneTimeRows.contains(oneTime) || !isAvailable(oneTime) else { return }
+        oneTime = oneTimeRows.first(where: isAvailable) ?? .all
     }
 
     private func text(_ resource: LocalizedStringResource) -> String {
@@ -863,11 +883,13 @@ struct SeriesDownloadSheet: View {
     }
 
     private func loadEpisodeVersionsIfNeeded() async {
-        guard let episode, versions.isEmpty, loadedWatchDetail == nil else { return }
+        guard let episode, versions.isEmpty, fallbackWatchDetail == nil else { return }
+        let requestedEpisodeId = episode.contentId
         if let detail = try? await MetadataRequestPool.shared.watchDetail(
-            contentId: episode.contentId,
+            contentId: requestedEpisodeId,
             libraryId: libraryId
         ) {
+            guard !Task.isCancelled, self.episode?.contentId == requestedEpisodeId else { return }
             loadedWatchDetail = detail
             seedOpeningEditionIfNeeded()
         }
