@@ -13,6 +13,7 @@ final class CarPlayHomeTab {
     private weak var controller: CarPlayController?
     private var loadedLibraryId: Int?
     private var task: Task<Void, Never>?
+    private var loadGeneration = 0
     private var coverTasks: [Task<Void, Never>] = []
     private(set) var loadedAt: Date?
 
@@ -26,9 +27,13 @@ final class CarPlayHomeTab {
         template = CarPlayController.tabTemplate(title: AppLanguage.string(.tabHome), systemImage: "house.fill")
     }
 
-    /// Marks the currently rendered Home sections stale so the next visit or
-    /// reload refreshes from the server.
+    /// Cancels any in-flight Home load and marks the currently rendered
+    /// sections stale so the next visit or reload refreshes from the server.
     func invalidate() {
+        loadGeneration += 1
+        task?.cancel()
+        task = nil
+        cancelCoverTasks()
         loadedAt = nil
     }
 
@@ -42,6 +47,8 @@ final class CarPlayHomeTab {
     func load(_ library: Library?) {
         task?.cancel()
         cancelCoverTasks()
+        loadGeneration += 1
+        let generation = loadGeneration
         if library?.id != loadedLibraryId {
             loadedAt = nil
         }
@@ -55,6 +62,7 @@ final class CarPlayHomeTab {
                 do {
                     let read = try await StartupContentPrefetcher.fetchLibrarySectionsRead(libraryId: library.id)
                     guard !Task.isCancelled,
+                          self.loadGeneration == generation,
                           await SiloAPI.shared.isCurrentOwner(read.auth),
                           self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
                         return
@@ -62,6 +70,7 @@ final class CarPlayHomeTab {
                     sections = read.sections
                 } catch {
                     guard !Task.isCancelled,
+                          self.loadGeneration == generation,
                           !CarPlayTemplates.isStaleOwnerError(error),
                           self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
                         return
@@ -75,6 +84,7 @@ final class CarPlayHomeTab {
                 }
             }
             guard !Task.isCancelled,
+                  self.loadGeneration == generation,
                   self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else { return }
             self.render(sections: sections, library: library)
         }
@@ -83,7 +93,9 @@ final class CarPlayHomeTab {
     /// The server did not answer: a downloaded last-played book can still play
     /// immediately, and Retry reads the rows (or libraries) again.
     func showUnreachable(retry: @escaping @MainActor () -> Void) {
+        loadGeneration += 1
         task?.cancel()
+        task = nil
         cancelCoverTasks()
         loadedAt = nil
         guard let controller else { return }

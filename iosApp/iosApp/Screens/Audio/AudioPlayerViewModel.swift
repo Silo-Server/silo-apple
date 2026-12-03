@@ -230,8 +230,6 @@ final class AudioPlayerViewModel {
                     // redraw Now Playing for nothing.
                     nowPlaying.setArtworkURLIfMissing(artwork)
                 }
-            } else {
-                nowPlaying.setArtworkURL(nil)
             }
             try await loadTrack(at: currentTime, autoplay: true)
             guard generation == startGeneration else { return .superseded }

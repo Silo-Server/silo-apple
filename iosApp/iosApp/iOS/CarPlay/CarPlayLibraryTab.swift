@@ -141,7 +141,8 @@ final class CarPlayLibraryTab {
                     return
                 }
                 CarPlayTemplates.showFailure(template) { [weak self, weak template] in
-                    guard let self, let template else { return }
+                    guard let self, let template,
+                          self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else { return }
                     CarPlayTemplates.showLoading(template)
                     self.loadAllBooks(library, into: template)
                 }
@@ -155,13 +156,14 @@ final class CarPlayLibraryTab {
                 return
             }
             let rawLetters = letters.letters.map { ($0.letter, $0.count, $0.position) }
-            CarPlayLetterBrowser(template: template, letters: rawLetters, controller: controller) { [weak controller] group, offset, limit in
+            CarPlayLetterBrowser(template: template, letters: rawLetters, controller: controller) { [weak controller] group, offset, limit, displayedIds in
                 guard let controller,
                       controller.isActiveScope(expectedScope, generation: expectedGeneration) else { return nil }
                 return await Self.loadLetterBookPage(
                     group: group,
                     offset: offset,
                     limit: limit,
+                    displayedIds: displayedIds,
                     letters: letters,
                     baseQuery: query,
                     libraryId: library.id,
@@ -180,6 +182,7 @@ final class CarPlayLibraryTab {
         group: CarPlayLetterGroup,
         offset: Int,
         limit: Int,
+        displayedIds: Set<String>,
         letters: APIv2CatalogLetters,
         baseQuery: APIv2CatalogQuery,
         libraryId: Int,
@@ -194,7 +197,7 @@ final class CarPlayLibraryTab {
         }
         var cursor = offset
         var entries: [CarPlayLetterBrowser.Entry] = []
-        var seenIds = Set<String>()
+        var seenIds = displayedIds
         var fetches = 0
         var reachedCatalogEnd = false
         let maxFetches = 4
@@ -238,6 +241,7 @@ final class CarPlayLibraryTab {
                         continue
                     }
                     entries.append(CarPlayLetterBrowser.Entry(
+                        id: row.contentId,
                         item: controller.bookItem(row),
                         nextOffset: afterItemOffset
                     ))
@@ -303,7 +307,8 @@ final class CarPlayLibraryTab {
                     return
                 }
                 CarPlayTemplates.showFailure(template) { [weak self, weak template] in
-                    guard let self, let template else { return }
+                    guard let self, let template,
+                          self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else { return }
                     CarPlayTemplates.showLoading(template)
                     self.loadNames(kind, in: library, into: template)
                 }
@@ -335,7 +340,7 @@ final class CarPlayLibraryTab {
             }
             let names = Dictionary(uniqueKeysWithValues: lettered.map { ($0.letter, $0.names) })
             let rawLetters = lettered.map { ($0.letter, $0.names.count, nil as Int?) }
-            CarPlayLetterBrowser(template: template, letters: rawLetters, controller: controller) { [weak self] group, offset, limit in
+            CarPlayLetterBrowser(template: template, letters: rawLetters, controller: controller) { [weak self] group, offset, limit, _ in
                 guard let self,
                       self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
                     return nil
@@ -442,7 +447,8 @@ final class CarPlayLibraryTab {
                     return
                 }
                 CarPlayTemplates.showFailure(template) { [weak self, weak template] in
-                    guard let self, let template else { return }
+                    guard let self, let template,
+                          self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else { return }
                     CarPlayTemplates.showLoading(template)
                     self.loadCollections(library, into: template)
                 }
@@ -450,7 +456,7 @@ final class CarPlayLibraryTab {
             }
             guard !Task.isCancelled,
                   controller.isActiveScope(expectedScope, generation: expectedGeneration) else { return }
-            CarPlayCollectionsPager(
+            let pager = CarPlayCollectionsPager(
                 template: template,
                 collections: response.collections,
                 controller: controller,
@@ -458,7 +464,8 @@ final class CarPlayLibraryTab {
                 expectedGeneration: expectedGeneration
             ) { [weak self] collection in
                 self?.openCollection(collection)
-            }.show(offset: 0)
+            }
+            pager.show(offset: 0)
         }
     }
 

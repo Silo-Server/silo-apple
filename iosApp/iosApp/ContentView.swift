@@ -527,7 +527,13 @@ struct ContentView: View {
                 LocalRouteController.shared.sceneDidBecomeActive()
                 BandwidthProbeScheduler.shared.setForeground(true)
             case .background:
+                #if os(iOS)
+                if !SessionBootstrap.shared.isCarPlayConnected {
+                    LocalRouteController.shared.sceneDidEnterBackground()
+                }
+                #else
                 LocalRouteController.shared.sceneDidEnterBackground()
+                #endif
                 BandwidthProbeScheduler.shared.setForeground(false)
             default: break
             }

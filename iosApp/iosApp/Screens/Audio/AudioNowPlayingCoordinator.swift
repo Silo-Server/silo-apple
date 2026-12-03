@@ -69,6 +69,9 @@ final class AudioNowPlayingCoordinator {
     /// the book's details arrive with a freshly signed one.
     private var fallbackArtworkURL: URL?
     private var artworkFetchTask: Task<Void, Never>?
+    /// Monotonic token per artwork fetch/lifetime so a cancelled fetch can
+    /// never clear a newer fetch's handle or publish into a later session.
+    private var artworkFetchGeneration = 0
 
     /// `now` is the clock `updatePlayhead` measures its interval with.
     init(
@@ -164,6 +167,7 @@ final class AudioNowPlayingCoordinator {
     func detach() {
         handlers = nil
         unbindCurrentCenters()
+        artworkFetchGeneration += 1
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
         artworkKey = nil
@@ -222,6 +226,7 @@ final class AudioNowPlayingCoordinator {
     /// arrive.
     func setArtworkURL(_ url: URL?) {
         guard let url else {
+            artworkFetchGeneration += 1
             artworkFetchTask?.cancel()
             artworkFetchTask = nil
             artworkKey = nil
@@ -241,6 +246,8 @@ final class AudioNowPlayingCoordinator {
         artworkKey = key
         artworkFetchFailed = false
         fallbackArtworkURL = nil
+        artworkFetchGeneration += 1
+        let generation = artworkFetchGeneration
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
         if let lastArtwork, lastArtwork.key == key {
@@ -254,7 +261,7 @@ final class AudioNowPlayingCoordinator {
             publishNowPlayingInfo()
         }
         artworkFetchTask = Task { [weak self] in
-            await self?.fetchArtwork(request, key: key)
+            await self?.fetchArtwork(request, key: key, generation: generation)
         }
         #endif
     }
@@ -279,22 +286,22 @@ final class AudioNowPlayingCoordinator {
     /// Loads through the shared Nuke pipeline, as video does, so a cover
     /// already in its disk cache is not downloaded again and the decode is
     /// capped at the size the system draws. macOS publishes no artwork.
-    private func fetchArtwork(_ request: ImageRequest, key: String) async {
+    private func fetchArtwork(_ request: ImageRequest, key: String, generation: Int) async {
         do {
             let image = try await ImagePipeline.shared.image(for: request)
             try Task.checkCancellation()
-            guard artworkKey == key else { return }
+            guard artworkFetchGeneration == generation, artworkKey == key else { return }
             artworkFetchTask = nil
             lastArtwork = (key, image)
             showArtwork(image)
         } catch is CancellationError {
-            if artworkKey == key { artworkFetchTask = nil }
+            if artworkFetchGeneration == generation { artworkFetchTask = nil }
             return
         } catch ImagePipeline.Error.cancelled {
-            if artworkKey == key { artworkFetchTask = nil }
+            if artworkFetchGeneration == generation { artworkFetchTask = nil }
             return
         } catch {
-            if artworkKey == key {
+            if artworkFetchGeneration == generation, artworkKey == key {
                 artworkFetchTask = nil
                 artworkFetchFailed = true
                 if let fallback = fallbackArtworkURL {

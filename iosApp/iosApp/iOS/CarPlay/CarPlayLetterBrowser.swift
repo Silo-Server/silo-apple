@@ -13,8 +13,15 @@ final class CarPlayLetterBrowser {
     /// re-clamping for a smaller driving limit or skipping filtered items
     /// never loses or repeats rows on "More".
     struct Entry {
+        let id: String?
         let item: CPListItem
         let nextOffset: Int
+
+        init(id: String? = nil, item: CPListItem, nextOffset: Int) {
+            self.id = id
+            self.item = item
+            self.nextOffset = nextOffset
+        }
     }
 
     /// One window of a letter group's entries.
@@ -24,9 +31,15 @@ final class CarPlayLetterBrowser {
         let hasMore: Bool
     }
 
-    /// Reads `limit` entries of `group` starting `offset` entries in; nil
-    /// when the read failed.
-    typealias Loader = (_ group: CarPlayLetterGroup, _ offset: Int, _ limit: Int) async -> Page?
+    /// Reads `limit` entries of `group` starting `offset` entries in, skipping
+    /// any IDs already displayed in earlier pages of the same group; nil when
+    /// the read failed.
+    typealias Loader = (
+        _ group: CarPlayLetterGroup,
+        _ offset: Int,
+        _ limit: Int,
+        _ displayedIds: Set<String>
+    ) async -> Page?
 
     private weak var template: CPListTemplate?
     private weak var controller: CarPlayController?
@@ -34,6 +47,7 @@ final class CarPlayLetterBrowser {
     private let expectedGeneration: Int
     private let rawLetters: [(letter: String, count: Int, position: Int?)]
     private let load: Loader
+    private var displayedIds: Set<String> = []
     private var task: Task<Void, Never>?
 
     init(
@@ -54,6 +68,7 @@ final class CarPlayLetterBrowser {
 
     func showLetters() {
         task?.cancel()
+        displayedIds = []
         guard let template,
               controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else { return }
         let groups = CarPlayLibraryModel.letterGroups(rawLetters, maximumRows: CPListTemplate.maximumItemCount)
@@ -76,9 +91,13 @@ final class CarPlayLetterBrowser {
         guard controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
             return completion()
         }
+        if offset == 0 {
+            displayedIds = []
+        }
+        let seen = displayedIds
         let limit = Self.windowSize
         task = Task { [weak self, load] in
-            let page = await load(group, offset, limit)
+            let page = await load(group, offset, limit, seen)
             guard let self,
                   !Task.isCancelled,
                   self.controller?.isActiveScope(self.expectedScope, generation: self.expectedGeneration) == true else {
@@ -119,6 +138,9 @@ final class CarPlayLetterBrowser {
         guard let template else { return }
         let visibleLimit = Self.windowSize
         let shown = Array(page.entries.prefix(visibleLimit))
+        for entry in shown {
+            if let id = entry.id { displayedIds.insert(id) }
+        }
         let truncated = shown.count < page.entries.count
         let hasMore = page.hasMore || truncated
         let nextOffset = truncated ? (shown.last?.nextOffset ?? requestOffset) : page.nextOffset

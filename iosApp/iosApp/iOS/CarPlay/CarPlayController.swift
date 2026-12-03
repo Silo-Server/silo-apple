@@ -75,6 +75,7 @@ final class CarPlayController: NSObject {
     func connect() {
         isConnected = true
         SessionBootstrap.shared.isCarPlayConnected = true
+        LocalRouteController.shared.sceneDidBecomeActive()
         nowPlaying.connect()
         let loading = CPListTemplate(title: "Silo", sections: []) // i18n-ignore: product name
         CarPlayTemplates.showLoading(loading)
@@ -96,6 +97,12 @@ final class CarPlayController: NSObject {
         notificationObservers.forEach(NotificationCenter.default.removeObserver)
         notificationObservers = []
         nowPlaying.disconnect()
+        let phoneInUse = UIApplication.shared.connectedScenes.contains {
+            $0 is UIWindowScene && $0.activationState == .foregroundActive
+        }
+        if !phoneInUse {
+            LocalRouteController.shared.sceneDidEnterBackground()
+        }
         startAwayIntervalIfUnused()
     }
 
@@ -442,14 +449,20 @@ final class CarPlayController: NSObject {
                 posterUrl: row.artworkURL?.absoluteString
             )
         )
-        // A start that finished for another profile, or after the car
-        // disconnected, is closed if it succeeded and never opens Now Playing.
-        guard isActiveScope(expectedScope, generation: expectedGeneration) else {
-            if case .playing = outcome {
+        // A start that finished after an account or profile switch is closed
+        // only if the player still belongs to the outgoing scope; a plain
+        // CarPlay disconnect leaves the driver's book playing without pushing UI.
+        guard AccountScope.current == expectedScope else {
+            if case .playing = outcome,
+               let activeAuth = player.activePlaybackAuth,
+               activeAuth.account.serverId == expectedScope.serverId,
+               activeAuth.account.localAccountId == expectedScope.localAccountId,
+               activeAuth.profileId == expectedScope.profileId {
                 await store.close()
             }
             return
         }
+        guard isActiveScope(expectedScope, generation: expectedGeneration) else { return }
         switch outcome {
         case .playing:
             nowPlaying.show()
