@@ -13,7 +13,7 @@ final class AudioPlaybackStore {
     static let shared = AudioPlaybackStore(tracksBackgroundAwayInterval: true)
     #endif
 
-    let player = AudioPlayerViewModel()
+    let player: AudioPlayerViewModel
     /// Whether the phone UI shows the full player. CarPlay never sets it.
     var isShowingFullPlayer = false
     private var lastRequest: AudioPlaybackRequest?
@@ -23,10 +23,11 @@ final class AudioPlaybackStore {
     @ObservationIgnored private var wasPlayingForAwayTracking = false
     #endif
 
-    init(tracksBackgroundAwayInterval: Bool = false) {
+    init(player: AudioPlayerViewModel? = nil, tracksBackgroundAwayInterval: Bool = false) {
+        self.player = player ?? AudioPlayerViewModel()
         #if os(iOS)
         // CarPlay offers this book again when the server has nothing to list.
-        player.onStarted = { context, auth in
+        self.player.onStarted = { context, auth in
             LastPlayedAudiobookStore.record(context, startedAs: auth)
         }
         if tracksBackgroundAwayInterval {
@@ -47,24 +48,20 @@ final class AudioPlaybackStore {
         libraryId: Int? = nil,
         preview: AudioPlaybackPreview? = nil
     ) {
-        #if os(tvOS)
-        let expectedScope: AccountScope? = RemotePlaybackIdentityManager.shared.activeIdentity == nil
-            ? AccountScope.current
-            : nil
-        #else
-        let expectedScope = AccountScope.current
-        #endif
+        let expectedOwner = player.temporaryOwnerSnapshot
+        let expectedScope: AccountScope? = expectedOwner == nil ? AccountScope.current : nil
         let request = AudioPlaybackRequest(
             contentId: contentId,
             restart: restart,
             startPosition: startPosition,
             libraryId: libraryId,
             preview: preview,
-            expectedScope: expectedScope
+            expectedScope: expectedScope,
+            expectedOwner: expectedOwner
         )
         lastRequest = request
         isShowingFullPlayer = true
-        _ = startRequest(request)
+        _ = startRequest(request, dismissFullPlayerIfSuperseded: true)
     }
 
     /// Starts a book without presenting the phone's full player, and returns
@@ -74,7 +71,8 @@ final class AudioPlaybackStore {
         restart: Bool = false,
         libraryId: Int? = nil,
         preview: AudioPlaybackPreview? = nil,
-        expectedScope: AccountScope? = nil
+        expectedScope: AccountScope? = nil,
+        expectedOwner: CredentialOwnerSnapshot? = nil
     ) async -> AudioStartOutcome {
         let request = AudioPlaybackRequest(
             contentId: contentId,
@@ -82,7 +80,8 @@ final class AudioPlaybackStore {
             startPosition: nil,
             libraryId: libraryId,
             preview: preview,
-            expectedScope: expectedScope
+            expectedScope: expectedScope,
+            expectedOwner: expectedOwner
         )
         lastRequest = request
         let task = startRequest(request)
@@ -103,20 +102,32 @@ final class AudioPlaybackStore {
                 )
                 : nil
         }
-        let ownerScope = matching?.expectedScope ?? player.activePlaybackAuth.flatMap { auth -> AccountScope? in
-            guard let localAccountId = auth.account.localAccountId else { return nil }
-            return AccountScope(
-                serverId: auth.account.serverId,
-                localAccountId: localAccountId,
-                profileId: auth.profileId
-            )
-        }
+        let ownerScope = matching?.expectedScope
+            ?? player.activeDownloadScope
+            ?? player.activePlaybackAuth.flatMap { auth -> AccountScope? in
+                guard auth.credentialOwner != .temporary,
+                      let localAccountId = auth.account.localAccountId else { return nil }
+                return AccountScope(
+                    serverId: auth.account.serverId,
+                    localAccountId: localAccountId,
+                    profileId: auth.profileId
+                )
+            }
+        let ownerSnapshot = matching?.expectedOwner ?? (player.activePlaybackAuth?.credentialOwner == .temporary
+            ? player.activePlaybackAuth.map {
+                CredentialOwnerSnapshot(
+                    credentialGenerationID: $0.account.credentialGenerationID,
+                    profileId: $0.profileId
+                )
+            }
+            : nil)
         return await start(
             contentId: contentId,
             restart: true,
             libraryId: matching?.libraryId,
             preview: preview,
-            expectedScope: ownerScope
+            expectedScope: ownerScope,
+            expectedOwner: ownerSnapshot
         )
     }
 
@@ -139,11 +150,14 @@ final class AudioPlaybackStore {
 
     func retryLastRequest() {
         guard let lastRequest else { return }
-        _ = startRequest(lastRequest)
+        _ = startRequest(lastRequest, dismissFullPlayerIfSuperseded: true)
     }
 
     @discardableResult
-    private func startRequest(_ request: AudioPlaybackRequest) -> Task<AudioStartOutcome, Never> {
+    private func startRequest(
+        _ request: AudioPlaybackRequest,
+        dismissFullPlayerIfSuperseded: Bool = false
+    ) -> Task<AudioStartOutcome, Never> {
         playbackTask?.cancel()
         playbackTaskSequence += 1
         let sequence = playbackTaskSequence
@@ -154,14 +168,22 @@ final class AudioPlaybackStore {
                     self.playbackTask = nil
                 }
             }
-            return await self.player.start(
+            let outcome = await self.player.start(
                 contentId: request.contentId,
                 restart: request.restart,
                 startPosition: request.startPosition,
                 libraryId: request.libraryId,
                 preview: request.preview,
-                expectedScope: request.expectedScope
+                expectedScope: request.expectedScope,
+                expectedOwner: request.expectedOwner
             )
+            if dismissFullPlayerIfSuperseded,
+               outcome == .superseded,
+               self.playbackTaskSequence == sequence,
+               !self.player.hasActiveSession {
+                self.dismissFullPlayer()
+            }
+            return outcome
         }
         playbackTask = task
         return task
@@ -222,6 +244,7 @@ private struct AudioPlaybackRequest {
     let libraryId: Int?
     let preview: AudioPlaybackPreview?
     let expectedScope: AccountScope?
+    let expectedOwner: CredentialOwnerSnapshot?
 }
 
 /// Book metadata a caller already has on screen, shown by the full player

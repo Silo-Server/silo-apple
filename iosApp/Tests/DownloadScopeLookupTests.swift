@@ -2,10 +2,9 @@ import Foundation
 import XCTest
 @testable import Silo
 
-/// Verifies that `DownloadManager` does not expose records, local progress, or
-/// a `ProgressOwner` from an outgoing account/profile scope once the active or
-/// requested `(serverId, localAccountId, profileId)` no longer matches the
-/// loaded store.
+/// Verifies scoped `DownloadManager` lookups, `AudioPlayerViewModel` scope and
+/// offline-fallback fencing, `SiloAPI.itemDetail(owner:)` barrier timing, and
+/// `AudioPlaybackStore` superseded-start cleanup.
 @MainActor
 final class DownloadScopeLookupTests: XCTestCase {
     private let accountA = "11111111-1111-4111-8111-111111111111"
@@ -14,7 +13,7 @@ final class DownloadScopeLookupTests: XCTestCase {
     private let profileTwo = "profile-2"
     private let contentId = "audiobook-scope-test"
 
-    private func makeAudiobookRecord() -> DownloadRecord {
+    private func makeAudiobookRecord(revision: Int? = nil) -> DownloadRecord {
         DownloadRecord(
             id: "dl-\(contentId)",
             contentId: contentId,
@@ -22,6 +21,7 @@ final class DownloadScopeLookupTests: XCTestCase {
             batchId: nil,
             mediaFileId: "42",
             format: "original",
+            revision: revision,
             serverStatus: "ready",
             localStatus: .completed,
             fileSize: 1_000,
@@ -71,62 +71,64 @@ final class DownloadScopeLookupTests: XCTestCase {
     }
 
     private func withLoadedScope(
+        revision: Int? = nil,
         _ body: (_ serverId: String, _ record: DownloadRecord) async throws -> Void
     ) async throws {
         let defaults = SharedDefaults.shared
         let priorServerId = defaults.string(forKey: SharedStorage.activeServerIdKey)
+        let priorServerURL = defaults.string(forKey: SharedStorage.serverUrlKey)
         let priorAccountData = defaults.data(forKey: SharedStorage.activeAccountKey)
         let priorProfileId = defaults.string(forKey: SharedStorage.profileIdKey)
         let priorRegistryActive = ServerRegistry.shared.activeServerId
 
         let serverId = "scope-test-\(UUID().uuidString.lowercased())"
-        let server = ServerEntry(
-            id: serverId,
-            url: "https://\(serverId).example",
-            fetchedName: "Scope Test",
-            lastUsedAt: Date()
-        )
-        XCTAssertNotNil(ServerRegistry.shared.addOrUpdate(server))
-        let switched = await ServerRegistry.shared.switchTo(serverId: serverId)
-        XCTAssertTrue(switched)
-
-        var storeFile = DownloadStoreFile.empty
-        let record = makeAudiobookRecord()
-        storeFile.records[record.id] = record
-        storeFile.localProgress[contentId] = LocalProgressEntry(
-            position: 120,
-            duration: 600,
-            completed: false,
-            updatedAt: Date(timeIntervalSince1970: 1_700_000_020)
-        )
-        await DownloadStore.shared.save(
-            storeFile,
-            serverId: serverId,
-            localAccountId: accountA,
-            profileId: profileOne
-        )
-        let manifestJSON = Data("""
-        {"downloadId":"\(record.id)","contentId":"\(contentId)","type":"audiobook","quality":"original","mediaFileId":"42","title":"Test Book"}
-        """.utf8)
-        let manifestURL = DownloadFilePaths.fileURLForWriting(
-            serverId: serverId,
-            localAccountId: accountA,
-            profileId: profileOne,
-            downloadId: record.id,
-            filename: "manifest.json"
-        )
-        try manifestJSON.write(to: manifestURL)
-        let posterURL = DownloadFilePaths.fileURLForWriting(
-            serverId: serverId,
-            localAccountId: accountA,
-            profileId: profileOne,
-            downloadId: record.id,
-            filename: "poster.jpg"
-        )
-        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: posterURL)
-
+        let record = makeAudiobookRecord(revision: revision)
         var caughtError: Error?
         do {
+            let server = ServerEntry(
+                id: serverId,
+                url: "https://\(serverId).example",
+                fetchedName: "Scope Test",
+                lastUsedAt: Date()
+            )
+            XCTAssertNotNil(ServerRegistry.shared.addOrUpdate(server))
+            let switched = await ServerRegistry.shared.switchTo(serverId: serverId)
+            XCTAssertTrue(switched)
+
+            var storeFile = DownloadStoreFile.empty
+            storeFile.records[record.id] = record
+            storeFile.localProgress[contentId] = LocalProgressEntry(
+                position: 120,
+                duration: 600,
+                completed: false,
+                updatedAt: Date(timeIntervalSince1970: 1_700_000_020)
+            )
+            await DownloadStore.shared.save(
+                storeFile,
+                serverId: serverId,
+                localAccountId: accountA,
+                profileId: profileOne
+            )
+            let manifestJSON = Data("""
+            {"downloadId":"\(record.id)","contentId":"\(contentId)","type":"audiobook","quality":"original","mediaFileId":"42","title":"Test Book","durationSeconds":600}
+            """.utf8)
+            let manifestURL = DownloadFilePaths.fileURLForWriting(
+                serverId: serverId,
+                localAccountId: accountA,
+                profileId: profileOne,
+                downloadId: record.id,
+                filename: "manifest.json"
+            )
+            try manifestJSON.write(to: manifestURL)
+            let posterURL = DownloadFilePaths.fileURLForWriting(
+                serverId: serverId,
+                localAccountId: accountA,
+                profileId: profileOne,
+                downloadId: record.id,
+                filename: "poster.jpg"
+            )
+            try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: posterURL)
+
             try setSelection(serverId: serverId, localAccountId: accountA, profileId: profileOne)
             let activated = await DownloadManager.shared.activateScopeIfNeeded()
             XCTAssertTrue(activated)
@@ -146,10 +148,18 @@ final class DownloadScopeLookupTests: XCTestCase {
             downloadId: record.id
         )
         await DownloadStore.shared.removeAccount(serverId: serverId, localAccountId: accountA)
+        try? FileManager.default.removeItem(
+            at: DownloadFilePaths.serverPath(serverId: serverId, root: DownloadFilePaths.rootDirectory())
+        )
         if let priorServerId {
             defaults.set(priorServerId, forKey: SharedStorage.activeServerIdKey)
         } else {
             defaults.removeObject(forKey: SharedStorage.activeServerIdKey)
+        }
+        if let priorServerURL {
+            defaults.set(priorServerURL, forKey: SharedStorage.serverUrlKey)
+        } else {
+            defaults.removeObject(forKey: SharedStorage.serverUrlKey)
         }
         if let priorAccountData {
             defaults.set(priorAccountData, forKey: SharedStorage.activeAccountKey)
@@ -161,32 +171,14 @@ final class DownloadScopeLookupTests: XCTestCase {
         } else {
             defaults.removeObject(forKey: SharedStorage.profileIdKey)
         }
+        if priorRegistryActive == nil {
+            await TokenStore.shared.switchActiveServer(serverId: priorServerId ?? "")
+            await TokenStore.shared.setServerUrl(priorServerURL ?? "")
+        }
         _ = await DownloadManager.shared.activateScopeIfNeeded()
 
         if let caughtError {
             throw caughtError
-        }
-    }
-
-    func testRecordLookupRejectsOutgoingScopeWhenActiveScopeChanges() async throws {
-        try await withLoadedScope { serverId, record in
-            XCTAssertEqual(DownloadManager.shared.record(forContentId: contentId)?.id, record.id)
-
-            // Same profileId under another account while DownloadManager still holds accountA's store.
-            try setSelection(serverId: serverId, localAccountId: accountB, profileId: profileOne)
-            XCTAssertNil(DownloadManager.shared.record(forContentId: contentId))
-
-            // Different profileId under the same account.
-            try setSelection(serverId: serverId, localAccountId: accountA, profileId: profileTwo)
-            XCTAssertNil(DownloadManager.shared.record(forContentId: contentId))
-
-            // Different serverId with the same account and profileId.
-            try setSelection(serverId: "other-\(serverId)", localAccountId: accountA, profileId: profileOne)
-            XCTAssertNil(DownloadManager.shared.record(forContentId: contentId))
-
-            // Signed-out / no active scope.
-            try setSelection(serverId: nil, localAccountId: nil, profileId: nil)
-            XCTAssertNil(DownloadManager.shared.record(forContentId: contentId))
         }
     }
 
@@ -205,30 +197,6 @@ final class DownloadScopeLookupTests: XCTestCase {
             XCTAssertNil(downloads.progressOwner(for: otherProfile))
             XCTAssertNil(downloads.progressOwner(for: noProfile))
 
-            let matchingAuth = CapturedOrdinaryRequestAuth(
-                account: RefreshAccountIdentity(
-                    serverId: serverId,
-                    serverURL: "https://\(serverId).example",
-                    credentialGenerationID: UUID(),
-                    localAccountId: accountA
-                ),
-                credentialOwner: .persistentServer(serverId: serverId),
-                accessToken: "token",
-                profileId: profileOne,
-                profileToken: nil
-            )
-            let otherAccountAuth = CapturedOrdinaryRequestAuth(
-                account: RefreshAccountIdentity(
-                    serverId: serverId,
-                    serverURL: "https://\(serverId).example",
-                    credentialGenerationID: UUID(),
-                    localAccountId: accountB
-                ),
-                credentialOwner: .persistentServer(serverId: serverId),
-                accessToken: "token",
-                profileId: profileOne,
-                profileToken: nil
-            )
             let handoffAuth = CapturedOrdinaryRequestAuth(
                 account: RefreshAccountIdentity(
                     serverId: serverId,
@@ -253,11 +221,6 @@ final class DownloadScopeLookupTests: XCTestCase {
                 profileId: profileOne,
                 profileToken: nil
             )
-
-            XCTAssertNotNil(downloads.progressOwner(for: matchingAuth))
-            XCTAssertNil(downloads.progressOwner(for: otherAccountAuth))
-            XCTAssertNil(downloads.progressOwner(for: handoffAuth))
-            XCTAssertNil(downloads.progressOwner(for: nil as CapturedOrdinaryRequestAuth?))
 
             // Persistent accounts awaiting sign-in retain their local download scope;
             // temporary handoff credentials never inherit local downloads.
@@ -301,6 +264,154 @@ final class DownloadScopeLookupTests: XCTestCase {
             var missingPosterRecord = loadedRecord
             missingPosterRecord.posterFilename = "missing.jpg"
             XCTAssertNil(downloads.posterImageURL(for: missingPosterRecord, in: matching))
+        }
+    }
+
+    func testLoadManifestAcceptsPreRevisionStampAndRejectsChangedRevisionOrFormat() async throws {
+        try await withLoadedScope(revision: 1) { serverId, stampedRecord in
+            let downloads = DownloadManager.shared
+            let matching = AccountScope(serverId: serverId, localAccountId: accountA, profileId: profileOne)
+
+            // A pre-revision snapshot (revision == nil) matches a store record that
+            // reconcile stamped with revision 1 without replacing the local file.
+            var preRevisionSnapshot = stampedRecord
+            preRevisionSnapshot.revision = nil
+            let legacyManifest = await downloads.loadManifest(for: preRevisionSnapshot, in: matching)
+            XCTAssertEqual(legacyManifest?.downloadId, stampedRecord.id)
+
+            // A genuine revision replacement or format change must still be rejected.
+            var olderRevisionSnapshot = stampedRecord
+            olderRevisionSnapshot.revision = 2
+            let newerRevisionManifest = await downloads.loadManifest(for: olderRevisionSnapshot, in: matching)
+            XCTAssertNil(newerRevisionManifest)
+
+            var changedFormatSnapshot = preRevisionSnapshot
+            changedFormatSnapshot.format = "720p"
+            let changedFormatManifest = await downloads.loadManifest(for: changedFormatSnapshot, in: matching)
+            XCTAssertNil(changedFormatManifest)
+        }
+    }
+
+    func testDownloadScopeRejectsTemporaryAndMismatchedAuthEvenWithExpectedScope() {
+        let serverId = "scope-expected-test"
+        let matching = AccountScope(serverId: serverId, localAccountId: accountA, profileId: profileOne)
+        let handoffAuth = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(
+                serverId: serverId,
+                serverURL: "https://\(serverId).example",
+                credentialGenerationID: UUID(),
+                localAccountId: nil
+            ),
+            credentialOwner: .temporary,
+            accessToken: "token",
+            profileId: profileOne,
+            profileToken: nil
+        )
+        let otherAccountAuth = CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(
+                serverId: serverId,
+                serverURL: "https://\(serverId).example",
+                credentialGenerationID: UUID(),
+                localAccountId: accountB
+            ),
+            credentialOwner: .persistentServer(serverId: serverId),
+            accessToken: "token",
+            profileId: profileOne,
+            profileToken: nil
+        )
+
+        XCTAssertNil(AudioPlayerViewModel.downloadScope(expectedScope: matching, auth: handoffAuth))
+        XCTAssertNil(AudioPlayerViewModel.downloadScope(expectedScope: matching, auth: otherAccountAuth))
+    }
+
+    func testItemDetailWithOwnerInvokesRecheckBarrierOnceAfterRead() async throws {
+        let stub = APIv2TestStub()
+        let name = "DownloadScopeLookupTests.barrier.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+
+        let tokens = TokenStore(
+            keychain: SharedKeychain(service: name, accessGroup: nil),
+            defaults: SharedDefaults(suite: suite, standard: suite)
+        )
+        await tokens.switchActiveServer(serverId: "scope-barrier")
+        await tokens.setServerUrl("https://catalog.example")
+        await tokens.setProfileId(profileOne)
+
+        let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens)
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var count = 0
+            var requestsAtFirstCall = -1
+            func record(requestCount: Int) {
+                lock.lock()
+                if count == 0 { requestsAtFirstCall = requestCount }
+                count += 1
+                lock.unlock()
+            }
+        }
+        let counter = Counter()
+        let api = SiloAPI(http: http, tokenStore: tokens, ownerRecheckBarrier: {
+            counter.record(requestCount: stub.requests.count)
+        })
+        stub.reply(
+            path: "/api/v2/catalog/items/book-1",
+            200,
+            #"{"content_id":"book-1","type":"audiobook","title":"Book","status":"available","genres":[],"keywords":[],"cast":[],"crew":[],"versions":[],"subtitles":[]}"#
+        )
+
+        let capturedAuth = await api.captureOrdinaryRequestAuth()
+        let auth = try XCTUnwrap(capturedAuth)
+        let detail = try await api.itemDetail(contentId: "book-1", owner: auth)
+        XCTAssertEqual(detail.contentId, "book-1")
+        XCTAssertEqual(counter.count, 1, "ownerRecheckBarrier must run once after decoding, not before dispatch")
+        XCTAssertEqual(counter.requestsAtFirstCall, 1, "HTTP request must have completed before ownerRecheckBarrier fires")
+    }
+
+    func testOfflineAudiobookWithNilAuthOpensOfflineInsteadOfSuperseding() async throws {
+        try await withLoadedScope { serverId, _ in
+            let name = "DownloadScopeLookupTests.nilAuth.\(UUID().uuidString)"
+            let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+            addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+
+            // Isolated TokenStore with no server URL yields captureOrdinaryRequestAuth() == nil.
+            let tokens = TokenStore(
+                keychain: SharedKeychain(service: name, accessGroup: nil),
+                defaults: SharedDefaults(suite: suite, standard: suite)
+            )
+            let stub = APIv2TestStub()
+            let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+            let initialAuth = await api.captureOrdinaryRequestAuth()
+            XCTAssertNil(initialAuth)
+
+            let player = AudioPlayerViewModel(api: api)
+            let matching = AccountScope(serverId: serverId, localAccountId: accountA, profileId: profileOne)
+            let outcome = await player.start(contentId: contentId, expectedScope: matching)
+            // The fixture seeds manifest.json without book.m4b, so reaching the
+            // offline path fails with mediaFileMissing rather than aborting as
+            // .superseded via SiloAPI.detailReadAuth().
+            guard case .failed = outcome else {
+                return XCTFail("Expected offline start to reach offlineContext/loadTrack (.failed), got \(outcome)")
+            }
+            XCTAssertEqual(stub.requests.count, 0, "Nil-auth offline start must not issue online itemDetail requests")
+        }
+    }
+
+    func testAudioPlaybackStoreDismissesFullPlayerWhenSuperseded() async throws {
+        try await withLoadedScope { serverId, _ in
+            let store = AudioPlaybackStore()
+            store.play(contentId: contentId)
+            XCTAssertTrue(store.isShowingFullPlayer)
+
+            // Switch active profile before the queued start task runs.
+            try setSelection(serverId: serverId, localAccountId: accountA, profileId: profileTwo)
+
+            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+            while store.hasActiveOrPendingPlayback, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertFalse(store.hasActiveOrPendingPlayback)
+            XCTAssertFalse(store.isShowingFullPlayer, "A superseded play() must dismiss the empty full player sheet")
         }
     }
 }

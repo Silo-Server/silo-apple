@@ -580,21 +580,21 @@ final class DownloadManager {
     }
 
     /// Decode the on-disk offline manifest only when the loaded store belongs
-    /// to `scope` and holds `record`, verifying both before resolving the
-    /// on-disk path and after decoding returns.
+    /// to `scope` and holds a compatible playable record, verifying both before
+    /// resolving the on-disk path and after decoding returns.
     func loadManifest(for record: DownloadRecord, in scope: AccountScope?) async -> OfflineManifest? {
         guard isLoaded(scope),
-              let expectedScope = loadedScope,
-              file.records[record.id] != nil,
+              let initial = file.records[record.id],
+              Self.holdsSameLocalFile(initial, as: record),
+              initial.manifestFilename == record.manifestFilename,
               let filename = record.manifestFilename,
               let url = absoluteFileURL(for: record, filename: filename) else {
             return nil
         }
         let manifest = await DownloadStore.shared.loadManifest(at: url)
-        guard loadedScope == expectedScope,
+        guard isLoaded(scope),
               let current = file.records[record.id],
-              current.mediaFileId == record.mediaFileId,
-              current.revision == record.revision,
+              Self.holdsSameLocalFile(current, as: record),
               current.manifestFilename == record.manifestFilename else {
             return nil
         }
@@ -1381,9 +1381,7 @@ final class DownloadManager {
             displaySubtitle: author,
             posterThumbhash: posterThumbhash
         )
-        guard let capturedScope,
-              loadedScope == capturedScope,
-              isLoaded(AccountScope.current) else { return }
+        guard let capturedScope, loadedScope == capturedScope else { return }
         seedLocalProgress(mediaItemId: contentId, position: resumePosition, duration: bookDuration)
         // A create that ended in a conflict or without an answer adopts the
         // registry's row, which knows nothing of the book; label it here so
@@ -3307,7 +3305,7 @@ final class DownloadManager {
     }
 
     /// Whether `file` holds the loaded store for `scope`.
-    private func isLoaded(_ scope: AccountScope?) -> Bool {
+    func isLoaded(_ scope: AccountScope?) -> Bool {
         guard let scope, let loaded = loadedScope else { return false }
         return loaded.serverId == scope.serverId
             && loaded.localAccountId == scope.localAccountId
@@ -4061,20 +4059,6 @@ final class DownloadManager {
 
     func progressOwner() -> ProgressOwner? {
         loadedScope.map(ProgressOwner.init)
-    }
-
-    /// The loaded scope's owner when it belongs to `auth`'s
-    /// `(server, account, profile)`, and nil for any other store or when `auth`
-    /// has no saved account or profile.
-    func progressOwner(for auth: CapturedOrdinaryRequestAuth?) -> ProgressOwner? {
-        guard let auth,
-              let localAccountId = auth.account.localAccountId,
-              let profileId = auth.profileId else { return nil }
-        return progressOwner(for: AccountScope(
-            serverId: auth.account.serverId,
-            localAccountId: localAccountId,
-            profileId: profileId
-        ))
     }
 
     /// The loaded scope's owner when it belongs to `scope`, and nil for any

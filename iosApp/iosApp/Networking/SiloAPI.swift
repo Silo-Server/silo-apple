@@ -303,7 +303,7 @@ actor SiloAPI {
     ) async throws -> ItemDetail {
         let auth: CapturedOrdinaryRequestAuth
         if let owner {
-            try await requireCurrentOwner(owner)
+            guard await isCurrentOwner(owner) else { throw HTTPError.requestIdentityChanged }
             auth = owner
         } else {
             auth = try await detailReadAuth()
@@ -315,6 +315,16 @@ actor SiloAPI {
         let detail = try ItemDetail(catalog: item)
         try await requireCurrentOwner(auth)
         return detail
+    }
+
+    /// Synchronous snapshot of the active credential owner on this API client's token store.
+    nonisolated var ownerSnapshot: CredentialOwnerSnapshot {
+        tokenStore.ownerSnapshot
+    }
+
+    /// Synchronous snapshot of the active temporary handoff owner on this API client's token store, if any.
+    nonisolated var temporaryOwnerSnapshot: CredentialOwnerSnapshot? {
+        tokenStore.temporaryOwnerSnapshot
     }
 
     /// Captures the current request auth snapshot from this API client's token store.
