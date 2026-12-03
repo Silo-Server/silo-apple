@@ -134,7 +134,9 @@ enum DetailVersionSelection {
     /// Whether the position in `userData` was saved in the edition of
     /// `file`, the file the page shows or Play starts. When it wasn't, Play
     /// starts at 0 (`pageStart`), so the page offers Play, not Resume. True
-    /// when either side is unknown.
+    /// when either side is unknown. An edition the listed versions don't
+    /// hold, as when the page lists one library's files and the title was
+    /// played from another library's copy of another cut, is not `file`'s.
     static func savedPositionIsInEdition(
         of file: FileVersion?,
         in versions: [FileVersion],
@@ -143,7 +145,7 @@ enum DetailVersionSelection {
         guard let file else { return true }
         let played = PlaybackEditions.edition(forFileId: userData?.lastFileId, in: versions)
             ?? PlaybackEditions.edition(forKey: userData?.lastEditionKey, in: versions)
-        guard let played else { return true }
+        guard let played else { return userData?.lastEditionKey == nil }
         return played.id == PlaybackEditions.edition(forFileId: file.fileId, in: versions)?.id
     }
 

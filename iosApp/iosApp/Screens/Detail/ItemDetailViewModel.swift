@@ -2130,6 +2130,19 @@ extension ItemDetail {
         type != "series" && type != "season" && type != "episode"
     }
 
+    /// The versions a detail page lists once `/watch` answers. `/watch`
+    /// answers every version the profile can play, while a catalog read
+    /// made with a library lists only that library's when the server scopes
+    /// versions to the library. The catalog decides which files are listed;
+    /// `/watch` supplies their fields. Without a catalog list, every `/watch`
+    /// version is listed.
+    func listedVersions(from watchVersions: [FileVersion]) -> [FileVersion] {
+        guard let versions, !versions.isEmpty else { return watchVersions }
+        let listed = Set(versions.map(\.fileId))
+        let scoped = watchVersions.filter { listed.contains($0.fileId) }
+        return scoped.isEmpty ? versions : scoped
+    }
+
     /// This catalog payload with the playback-only fields of `watchDetail`
     /// folded in, as a detail page shows it once `/watch` answers.
     func applyingPlaybackMetadata(_ watchDetail: WatchDetail) -> ItemDetail {
@@ -2189,7 +2202,7 @@ extension ItemDetail {
             episodeLabels: episodeLabels,
             isSpecials: isSpecials,
             userData: userData,
-            versions: watchDetail.versions,
+            versions: listedVersions(from: watchDetail.versions),
             playbackVariants: playbackVariants,
             subtitles: watchDetail.subtitles,
             intro: watchDetail.intro,

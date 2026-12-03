@@ -1260,7 +1260,7 @@ struct TVItemDetailView: View {
             episodeLabels: item.episodeLabels,
             isSpecials: item.isSpecials,
             userData: item.userData,
-            versions: watchDetail.versions,
+            versions: item.listedVersions(from: watchDetail.versions),
             playbackVariants: item.playbackVariants,
             subtitles: watchDetail.subtitles,
             intro: watchDetail.intro,
