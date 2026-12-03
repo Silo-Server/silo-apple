@@ -8,7 +8,12 @@ import AppKit
 struct ContentView: View {
     @State private var router = AppRouter()
     @State private var serverRegistry = ServerRegistry.shared
+    #if os(iOS)
+    /// The app's one audiobook player, shared with CarPlay.
+    @State private var audioStore = AudioPlaybackStore.shared
+    #else
     @State private var audioStore = AudioPlaybackStore()
+    #endif
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var deepLinkCoordinator = SiloDeepLinkCoordinator.shared
     @State private var isApplyingProfileReturnPolicy = false
@@ -522,7 +527,13 @@ struct ContentView: View {
                 LocalRouteController.shared.sceneDidBecomeActive()
                 BandwidthProbeScheduler.shared.setForeground(true)
             case .background:
+                #if os(iOS)
+                if !SessionBootstrap.shared.isCarPlayConnected {
+                    LocalRouteController.shared.sceneDidEnterBackground()
+                }
+                #else
                 LocalRouteController.shared.sceneDidEnterBackground()
+                #endif
                 BandwidthProbeScheduler.shared.setForeground(false)
             default: break
             }
@@ -687,12 +698,17 @@ struct ContentView: View {
         if let auth { await PlanSummaryJournal.shared.replay(as: auth) }
     }
 
-    /// Background audio and PiP are still active use of the selected profile,
-    /// so their running time does not count toward a profile-selection timeout.
+    /// Background audio, PiP, and an authenticated, non-expired CarPlay
+    /// session are still active use of the selected profile, so their running
+    /// time does not count toward a profile-selection timeout.
     private var keepsProfileActiveInBackground: Bool {
         if audioStore.player.isPlaying { return true }
         #if os(iOS)
         if pictureInPicture.isEngaged { return true }
+        if SessionBootstrap.shared.isCarPlayAuthenticated,
+           !launchPreferences.requiresSelectionAfterBackground() {
+            return true
+        }
         #endif
         return false
     }
@@ -701,7 +717,9 @@ struct ContentView: View {
         guard router.authState == .authenticated,
               AuthService.shared.profileId != nil else { return }
         if keepsProfileActiveInBackground {
-            launchPreferences.clearBackgroundedAt()
+            if !launchPreferences.requiresSelectionAfterBackground(at: date) {
+                launchPreferences.clearBackgroundedAt()
+            }
         } else {
             launchPreferences.markBackgrounded(at: date)
         }
@@ -1188,8 +1206,13 @@ struct ContentView: View {
     /// validation is cancelled and the local route stands, which keeps an
     /// offline launch from waiting on the network.
     private func checkInitialState() async {
+        #if os(iOS)
+        // Shared with CarPlay, which may have restored the session already.
+        let local = await SessionBootstrap.shared.localResolution()
+        #else
         await AccountSessions.removeServersWithoutAccounts()
         let local = await RestoredSessionAuthResolver.resolveLocal()
+        #endif
         guard !Task.isCancelled, router.authState == .loading else { return }
         commitInitialState(local.state)
 
