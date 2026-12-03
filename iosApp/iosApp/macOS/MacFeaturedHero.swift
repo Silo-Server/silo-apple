@@ -86,7 +86,7 @@ struct MacFeaturedHero: View {
                 translation.cardDidAppear(
                     contentId: item.contentId,
                     pendingLanguage: translatablePresentation(for: item)?.pendingLanguage,
-                    libraryId: nil
+                    libraryId: section.libraryId
                 )
             }
             .onChange(of: section.items.map(\.contentId)) { _, ids in
@@ -248,7 +248,7 @@ struct MacFeaturedHero: View {
                                 translation.translate(
                                     contentId: item.contentId,
                                     pendingLanguage: presentation.pendingLanguage,
-                                    libraryId: nil
+                                    libraryId: section.libraryId
                                 )
                             } label: {
                                 Label("Translate", systemImage: MachineTranslation.symbol)
@@ -433,6 +433,7 @@ struct MacFeaturedHero: View {
     private func play(_ item: SectionItem) {
         router.presentPlayer(
             contentId: item.contentId,
+            libraryId: section.libraryId,
             resumePosition: item.positionSeconds,
             // Resume sections reopen the version last watched, as their
             // cards do when the section is drawn as a row.
@@ -475,7 +476,8 @@ struct MacFeaturedHero: View {
     }
 
     private func openDetail(_ item: SectionItem) {
-        let route = Route.itemDetail(destinationContentId: item.contentId, sectionItem: item)
+        let route = Route.itemDetail(destinationContentId: item.contentId, sectionItem: item,
+                                     libraryId: section.libraryId)
         if case .itemDetail(let contentId, _, _, _) = route {
             DetailSeedStore.offer(.section(item), opening: contentId)
         }

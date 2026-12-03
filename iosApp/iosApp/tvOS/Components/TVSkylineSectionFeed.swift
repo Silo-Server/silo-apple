@@ -29,8 +29,9 @@ struct TVSkylineSectionFeed: View {
     var isTopMenuFocused: Bool = false
     /// Up at the first page hands focus to the top bar.
     let onTopMenuFocusRequest: (() -> Void)?
-    /// Open a content item (detail).
-    let onItemTap: (_ destinationContentId: String, _ item: SectionItem) -> Void
+    /// Open a content item (detail) in `libraryId`: the page's library, else
+    /// the one library the item's row names.
+    let onItemTap: (_ destinationContentId: String, _ item: SectionItem, _ libraryId: Int?) -> Void
     /// Opens a row's full page from its trailing Explore all card. Home and
     /// library feeds supply it; feeds of rows without a page leave it nil.
     var onExploreAll: ((ResolvedSection) -> Void)? = nil
@@ -71,7 +72,7 @@ struct TVSkylineSectionFeed: View {
         detailReturnFocusRequest: Int = 0,
         isTopMenuFocused: Bool = false,
         onTopMenuFocusRequest: (() -> Void)?,
-        onItemTap: @escaping (String, SectionItem) -> Void,
+        onItemTap: @escaping (String, SectionItem, Int?) -> Void,
         onExploreAll: ((ResolvedSection) -> Void)? = nil,
         onRemoveFromContinueWatching: ((SectionItem) -> Void)? = nil,
         onSetWatched: ((SectionItem, Bool) async -> Bool)? = nil
@@ -129,6 +130,8 @@ struct TVSkylineSectionFeed: View {
         }
         .onChange(of: sections.map(\.items)) { _, _ in refreshMarqueeSource() }
         .onChange(of: sections.map(\.collections)) { _, _ in refreshMarqueeSource() }
+        // A refresh can change only a row's library; the marquee warms in it.
+        .onChange(of: sections.map(\.libraryId)) { _, _ in refreshMarqueeSource() }
         // A collection preview names another profile's collection from the
         // profile list, which can arrive after the first preview is built.
         .task(id: sections.flatMap(\.collections).compactMap(\.creatorProfileId)) {
@@ -202,9 +205,10 @@ struct TVSkylineSectionFeed: View {
     @ViewBuilder
     private func featuredRow(_ section: ResolvedSection, index: Int) -> some View {
         let isFirstRow = index == 0
+        let rowLibraryId = libraryId(of: section)
         SectionRow(
             section: section,
-            onItemTap: onItemTap,
+            onItemTap: { destinationContentId, item in onItemTap(destinationContentId, item, rowLibraryId) },
             onExploreAll: onExploreAll.map { open in { open(section) } },
             onRemoveFromContinueWatching: onRemoveFromContinueWatching,
             onSetWatched: onSetWatched,
@@ -257,6 +261,14 @@ struct TVSkylineSectionFeed: View {
             )
         )
         .modifier(TVSkylineArtworkVisibility(onVisible: { warmRows(after: index) }))
+        // Play and the card menus open in the row's library too.
+        .environment(\.browseLibraryId, rowLibraryId)
+    }
+
+    /// The library a row's cards open in: the page's, else the one library
+    /// the row names, as on web.
+    private func libraryId(of section: ResolvedSection) -> Int? {
+        marqueeModel.libraryId ?? section.libraryId
     }
 
     /// Decode the leading cards of the rows below one that came into view,
@@ -356,7 +368,7 @@ struct TVSkylineSectionFeed: View {
     }
 
     private func marqueeContent(for item: SectionItem, in section: ResolvedSection) -> TVMarqueeContent {
-        TVMarqueeContent(
+        var content = TVMarqueeContent(
             item: item,
             rowId: section.id,
             rowTitle: section.displayTitle(in: locale),
@@ -364,6 +376,8 @@ struct TVSkylineSectionFeed: View {
             isFeatured: section.isFeatured,
             spoilers: EpisodeSpoilerPreferences.shared.settings
         )
+        content.libraryId = libraryId(of: section)
+        return content
     }
 
     /// A collection preview, built like the Requests page's previews: no
@@ -569,7 +583,7 @@ struct TVSkylineMarquee: View {
             CardDescriptionTranslation.shared.cardDidAppear(
                 contentId: trigger.contentId,
                 pendingLanguage: trigger.language,
-                libraryId: model.libraryId
+                libraryId: model.content?.libraryId
             )
         }
     }

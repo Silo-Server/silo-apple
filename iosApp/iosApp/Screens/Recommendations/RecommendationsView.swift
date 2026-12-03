@@ -156,7 +156,7 @@ struct RecommendationsView: View {
                 detailReturnFocusRequest: detailReturnFocusRequest,
                 isTopMenuFocused: isTopMenuFocused,
                 onTopMenuFocusRequest: onTopMenuFocusRequest,
-                onItemTap: { destinationContentId, item in
+                onItemTap: { destinationContentId, item, _ in
                     router.navigate(
                         to: .itemDetail(
                             destinationContentId: destinationContentId,
