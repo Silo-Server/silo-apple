@@ -141,6 +141,7 @@ struct SeriesDownloadSheet: View {
                 .animation(.easeInOut(duration: 0.2), value: kind)
                 .animation(.easeInOut(duration: 0.2), value: oneTime)
             }
+            .scrollIndicators(.visible)
             .safeAreaInset(edge: .bottom) { primaryButton }
             .navigationTitle(seriesTitle)
             #if os(iOS)
@@ -156,6 +157,7 @@ struct SeriesDownloadSheet: View {
         #if os(iOS)
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+        .presentationSizing(.page)
         #endif
         .onChange(of: manager.availableFormats) { _, _ in clampQualities() }
         .task {
@@ -220,7 +222,7 @@ struct SeriesDownloadSheet: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 10)
                     .contentShape(Rectangle())
                     .opacity(option.enabled ? 1 : 0.45)
                 }
@@ -349,24 +351,33 @@ struct SeriesDownloadSheet: View {
     }
 
     private var primaryButton: some View {
-        Button(action: kind == .oneTime ? downloadOnce : saveMonitor) {
-            Group {
-                if isWorking {
-                    ProgressView().tint(.black)
-                } else {
-                    Text(primaryTitle).fontWeight(.bold)
-                }
+        VStack(spacing: 8) {
+            if kind == .oneTime, let warning = episodeSizeWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundColor(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 4)
             }
-            .font(.system(size: 17))
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background(Color.siloOnSurface)
-            .foregroundColor(.black)
-            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            Button(action: kind == .oneTime ? downloadOnce : saveMonitor) {
+                Group {
+                    if isWorking {
+                        ProgressView().tint(.black)
+                    } else {
+                        Text(primaryTitle).fontWeight(.bold)
+                    }
+                }
+                .font(.system(size: 17))
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(Color.siloOnSurface)
+                .foregroundColor(.black)
+                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(isWorking || !primaryEnabled)
+            .opacity(primaryEnabled ? 1 : 0.5)
         }
-        .buttonStyle(.plain)
-        .disabled(isWorking || !primaryEnabled)
-        .opacity(primaryEnabled ? 1 : 0.5)
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 4)
@@ -474,11 +485,16 @@ struct SeriesDownloadSheet: View {
     }
 
     private var versionPickerSection: some View {
-        let rows = DownloadVersionOptions.rows(from: scopedVersions, locale: locale)
+        let includeSize = oneTime == .episode
+        let rows = DownloadVersionOptions.rows(
+            from: scopedVersions,
+            includeSize: includeSize,
+            locale: locale
+        )
         let autoDetail = DownloadVersionOptions.autoDetail(
             for: resolvedVersion(fileId: nil),
             in: effectiveVersions,
-            includeSize: oneTime == .episode,
+            includeSize: includeSize,
             locale: locale
         )
         var options: [Option] = [
@@ -502,12 +518,6 @@ struct SeriesDownloadSheet: View {
         return VStack(alignment: .leading, spacing: 6) {
             sectionHeader(.detailVersion)
             optionList(options)
-            if let warning = episodeSizeWarning {
-                Text(warning)
-                    .font(.footnote)
-                    .foregroundColor(.orange)
-                    .padding(.horizontal, 4)
-            }
         }
     }
 

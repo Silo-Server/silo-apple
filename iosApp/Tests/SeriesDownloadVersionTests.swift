@@ -53,6 +53,20 @@ final class SeriesDownloadVersionTests: XCTestCase {
         XCTAssertNotEqual(rows[0].detail, rows[1].detail)
         XCTAssertTrue(rows[0].detail?.contains("7.34") == true || rows[0].detail?.contains("7.3") == true)
         XCTAssertTrue(rows[1].detail?.contains("984") == true)
+        XCTAssertFalse(rows[0].detail?.contains("H.264") == true)
+    }
+
+    func testBatchRowsOmitSingleEpisodeFileSizesWhileKeepingDisambiguation() {
+        let remux = version(fileId: 176, fileName: "S01E01.Remux.mkv", codecAudio: "flac", fileSize: 7_342_499_891)
+        let encode = version(fileId: 113, fileName: "S01E01.Encode.mkv", codecAudio: "aac", fileSize: 984_332_049)
+
+        let rows = DownloadVersionOptions.rows(from: [remux, encode], includeSize: false, locale: locale)
+
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertFalse(rows[0].detail?.contains("GB") == true)
+        XCTAssertFalse(rows[1].detail?.contains("MB") == true)
+        XCTAssertEqual(rows[0].detail, "MKV")
+        XCTAssertEqual(rows[1].detail, "MKV")
     }
 
     func testRowsDisambiguateIdenticalFilesInsideSameNamedEdition() {

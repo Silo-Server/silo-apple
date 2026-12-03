@@ -44,13 +44,15 @@ enum DownloadVersionOptions {
 
     /// Version rows with a disambiguator appended when two distinct files
     /// would otherwise render identical primary/secondary text, so every row
-    /// stays tellable-apart even within the same named edition.
-    static func rows(from versions: [FileVersion], locale: Locale) -> [Row] {
+    /// stays tellable-apart even within the same named edition. Omit
+    /// `includeSize` for multi-episode batches where one episode's byte size
+    /// would read like a season total.
+    static func rows(from versions: [FileVersion], includeSize: Bool = true, locale: Locale) -> [Row] {
         var result = versions.map { version in
             Row(
                 version: version,
                 title: DetailPlaybackFormatting.versionPrimaryText(version),
-                detail: DetailPlaybackFormatting.versionSecondaryText(version)
+                detail: rowDetail(for: version, includeSize: includeSize)
             )
         }
         result = disambiguate(result) { editionLabel(for: $0) }
@@ -59,6 +61,19 @@ enum DownloadVersionOptions {
             AppLanguage.string(.downloadsOptionsFileFallback("\($0.fileId)"), locale: locale)
         }
         return result
+    }
+
+    /// Container and (when requested) file size, without repeating the video
+    /// codec already shown in `versionPrimaryText`.
+    private static func rowDetail(for version: FileVersion, includeSize: Bool) -> String? {
+        let container = version.container?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        let tokens = [
+            container?.isEmpty == false ? container : nil,
+            includeSize ? version.fileSize.map(DetailPlaybackFormatting.formatFileSize) : nil,
+        ].compactMap { $0 }
+        return tokens.isEmpty ? nil : tokens.joined(separator: " · ")
     }
 
     /// Names the version Auto resolves to, so choosing Auto never hides
