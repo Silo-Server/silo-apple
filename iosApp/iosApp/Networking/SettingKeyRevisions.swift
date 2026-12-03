@@ -67,6 +67,8 @@ extension SettingKey {
             return 27
         case .uiAppLanguage:
             return 28
+        case .playbackConnectionPath:
+            return 31
         case .playbackNextUpEnabled:
             return Self.nextUpEnabledRevision
         case .catalogMetadataLanguage, .downloadsDefaultQuality, .downloadsKeepWatched,
@@ -109,7 +111,7 @@ extension SettingKey {
 
     /// The manifest revision that added `playback.next_up_enabled` (Show Next
     /// Up Off).
-    static let nextUpEnabledRevision = 31
+    static let nextUpEnabledRevision = 32
 
     /// Whether sending this key depends on the server's manifest revision
     /// because the key is newer than ``minimumServerRevision``: an older
