@@ -132,5 +132,113 @@ final class PlayerTabletopLayoutTests: XCTestCase {
             verticalSizeClass: .regular
         ))
     }
+
+    func testAudioInspectorTabFallbacksWhenChaptersDisappear() {
+        XCTAssertEqual(
+            AudioFullPlayerLayout.resolvedInspectorTab(.chapters, hasChapters: true),
+            .chapters
+        )
+        let afterChaptersRemoved = AudioFullPlayerLayout.resolvedInspectorTab(.chapters, hasChapters: false)
+        XCTAssertEqual(afterChaptersRemoved, .sleep)
+        // Once persisted as `.sleep`, reloading chapters keeps the user on `.sleep`.
+        XCTAssertEqual(
+            AudioFullPlayerLayout.resolvedInspectorTab(afterChaptersRemoved, hasChapters: true),
+            .sleep
+        )
+    }
+
+    @MainActor
+    func testTabletopControlsPinSurvivesTransportAndResumesOnUnpin() async throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        model.controlsTapGrace = .zero
+        model.isPlaying = true
+        model.autoHideDelay = .milliseconds(25)
+
+        // Pin controls for tabletop playback: transport interactions must keep
+        // `showControls` true instead of re-arming auto-hide.
+        model.keepsControlsPinned = true
+        model.pinControlsVisible()
+        model.revealControls()
+        model.toggleControls()
+        try await Task.sleep(for: .milliseconds(70))
+        XCTAssertTrue(model.showControls)
+
+        // Leaving tabletop clears the pin and restores normal auto-hide.
+        model.keepsControlsPinned = false
+        model.resumeAutoHide()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while model.showControls, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(model.showControls)
+    }
+
+    func testSearchQuickPreviewMediaTypesSpoilersAndLocaleFormatting() throws {
+        XCTAssertTrue(SearchMasterDetailLayout.isDirectlyPlayable("movie"))
+        XCTAssertTrue(SearchMasterDetailLayout.isDirectlyPlayable(" movies "))
+        XCTAssertTrue(SearchMasterDetailLayout.isDirectlyPlayable("episode"))
+        XCTAssertTrue(SearchMasterDetailLayout.isDirectlyPlayable("Episodes"))
+        XCTAssertFalse(SearchMasterDetailLayout.isDirectlyPlayable("series"))
+        XCTAssertFalse(SearchMasterDetailLayout.isDirectlyPlayable("audiobook"))
+
+        let unwatchedEpisode = try JSONDecoder().decode(BrowseItem.self, from: Data(
+            """
+            {
+              "contentId": "ep-1",
+              "type": "episodes",
+              "title": "The Reveal",
+              "year": 2026,
+              "runtime": 102,
+              "contentRating": "TV-MA",
+              "ratingImdb": 8.4,
+              "overview": "Plot twist spoiler.",
+              "posterUrl": "https://example.com/still.jpg",
+              "posterIsEpisodeStill": true,
+              "backdropUrl": "https://example.com/backdrop-still.jpg",
+              "backdropIsEpisodeStill": true,
+              "seriesPosterUrl": "https://example.com/series-poster.jpg",
+              "seriesBackdropUrl": "https://example.com/series-backdrop.jpg"
+            }
+            """.utf8
+        ))
+
+        let strictSpoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+        let rowArt = SearchMasterDetailLayout.rowArtwork(for: unwatchedEpisode, spoilers: strictSpoilers)
+        XCTAssertEqual(rowArt.url, "https://example.com/series-poster.jpg")
+        XCTAssertFalse(rowArt.shouldBlur)
+
+        let heroArt = SearchMasterDetailLayout.previewHeroArtwork(for: unwatchedEpisode, spoilers: strictSpoilers)
+        XCTAssertEqual(heroArt.url, "https://example.com/series-backdrop.jpg")
+        XCTAssertFalse(heroArt.shouldBlur)
+
+        XCTAssertNil(SearchMasterDetailLayout.previewOverview(for: unwatchedEpisode, spoilers: strictSpoilers))
+        XCTAssertEqual(
+            SearchMasterDetailLayout.previewOverview(for: unwatchedEpisode, spoilers: .off),
+            "Plot twist spoiler."
+        )
+
+        let safeHints = SearchMasterDetailLayout.playerArtworkHints(for: unwatchedEpisode, spoilers: strictSpoilers)
+        XCTAssertEqual(safeHints.posterURL, "https://example.com/series-poster.jpg")
+        XCTAssertEqual(safeHints.backdropURL, "https://example.com/series-backdrop.jpg")
+
+        // Without parent series artwork, hidden episode stills fall back to blur and nil hints.
+        var noSeriesArtEpisode = unwatchedEpisode
+        noSeriesArtEpisode.seriesPosterUrl = nil
+        noSeriesArtEpisode.seriesBackdropUrl = nil
+        let blurredHero = SearchMasterDetailLayout.previewHeroArtwork(for: noSeriesArtEpisode, spoilers: strictSpoilers)
+        XCTAssertTrue(blurredHero.shouldBlur)
+        let nilHints = SearchMasterDetailLayout.playerArtworkHints(for: noSeriesArtEpisode, spoilers: strictSpoilers)
+        XCTAssertNil(nilHints.posterURL)
+        XCTAssertNil(nilHints.backdropURL)
+
+        // Locale-aware formatting respects German decimal separator and duration units.
+        let germanFacts = SearchMasterDetailLayout.formattedFacts(
+            for: unwatchedEpisode,
+            locale: Locale(identifier: "de_DE")
+        )
+        XCTAssertTrue(germanFacts.contains("8,4"), "Expected German decimal rating in '\(germanFacts)'")
+        XCTAssertFalse(germanFacts.contains("8.4"), "Did not expect US decimal dot in '\(germanFacts)'")
+    }
 }
 #endif

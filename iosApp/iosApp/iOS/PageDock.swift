@@ -178,7 +178,9 @@ private struct FloatingPageDock<Model: PageDockModel>: ViewModifier {
                             .onGeometryChange(for: CGFloat.self) { proxy in
                                 proxy.size.height
                             } action: { height in
-                                dockHeight = height
+                                if dockHeight != height {
+                                    dockHeight = height
+                                }
                             }
                     }
                 }

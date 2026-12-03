@@ -5,6 +5,12 @@ import SwiftUI
 /// (`951 x 669` collapsed, `~693 x 669` beside the open sidebar) and wide
 /// landscape iPads.
 enum SearchMasterDetailLayout {
+    struct ResolvedArtwork: Equatable {
+        let url: String
+        let thumbhash: String?
+        let shouldBlur: Bool
+    }
+
     static let minimumWidth: CGFloat = 620
 
     static func usesSplitLayout(
@@ -17,6 +23,129 @@ enum SearchMasterDetailLayout {
             && containerSize.width >= minimumWidth
             && containerSize.width > containerSize.height
     }
+
+    /// Directly playable video types in the Search Quick Preview pane,
+    /// using shared media-type normalization and alias handling.
+    static func isDirectlyPlayable(_ mediaType: String) -> Bool {
+        SiloMediaType.isMovieLibrary(mediaType) || SiloMediaType.isEpisode(mediaType)
+    }
+
+    /// Resolves thumbnail artwork for a search result row, preferring safe
+    /// series artwork or applying spoiler blur for hidden unwatched episodes.
+    static func rowArtwork(for item: BrowseItem, spoilers: EpisodeSpoilerSettings) -> ResolvedArtwork {
+        if item.isEpisodeItem {
+            let state = EpisodeWatchState(browseItem: item)
+            if spoilers.hidesImage(for: state, isEpisodeStill: item.posterIsEpisodeStill) {
+                if let safeSeries = item.seriesPosterUrl, !safeSeries.isEmpty {
+                    return ResolvedArtwork(url: safeSeries, thumbhash: item.seriesPosterThumbhash, shouldBlur: false)
+                }
+                return ResolvedArtwork(url: item.posterUrl ?? "", thumbhash: item.posterThumbhash, shouldBlur: true)
+            }
+        }
+        return ResolvedArtwork(
+            url: item.posterUrl ?? item.seriesPosterUrl ?? "",
+            thumbhash: item.posterThumbhash ?? item.seriesPosterThumbhash,
+            shouldBlur: false
+        )
+    }
+
+    /// Resolves hero artwork for the Search Quick Preview card while respecting
+    /// per-slot episode still provenance and active spoiler preferences.
+    static func previewHeroArtwork(for item: BrowseItem, spoilers: EpisodeSpoilerSettings) -> ResolvedArtwork {
+        if SiloMediaType.isAudiobook(item.type) {
+            return ResolvedArtwork(
+                url: item.posterUrl ?? item.backdropUrl ?? "",
+                thumbhash: item.posterThumbhash ?? item.backdropThumbhash,
+                shouldBlur: false
+            )
+        }
+        if item.isEpisodeItem {
+            let state = EpisodeWatchState(browseItem: item)
+            let candidateURL: String
+            let candidateThumbhash: String?
+            let candidateIsStill: Bool?
+            if let backdrop = item.backdropUrl, !backdrop.isEmpty {
+                candidateURL = backdrop
+                candidateThumbhash = item.backdropThumbhash
+                candidateIsStill = item.backdropIsEpisodeStill
+            } else if let seriesBackdrop = item.seriesBackdropUrl, !seriesBackdrop.isEmpty {
+                candidateURL = seriesBackdrop
+                candidateThumbhash = item.seriesBackdropThumbhash
+                candidateIsStill = false
+            } else {
+                candidateURL = item.posterUrl ?? ""
+                candidateThumbhash = item.posterThumbhash
+                candidateIsStill = item.posterIsEpisodeStill
+            }
+            if spoilers.hidesImage(for: state, isEpisodeStill: candidateIsStill) {
+                if let safeBackdrop = item.seriesBackdropUrl, !safeBackdrop.isEmpty {
+                    return ResolvedArtwork(url: safeBackdrop, thumbhash: item.seriesBackdropThumbhash, shouldBlur: false)
+                }
+                if let safePoster = item.seriesPosterUrl, !safePoster.isEmpty {
+                    return ResolvedArtwork(url: safePoster, thumbhash: item.seriesPosterThumbhash, shouldBlur: false)
+                }
+                return ResolvedArtwork(url: candidateURL, thumbhash: candidateThumbhash, shouldBlur: true)
+            }
+            return ResolvedArtwork(url: candidateURL, thumbhash: candidateThumbhash, shouldBlur: false)
+        }
+        return ResolvedArtwork(
+            url: item.backdropUrl ?? item.seriesBackdropUrl ?? item.posterUrl ?? "",
+            thumbhash: item.backdropThumbhash ?? item.seriesBackdropThumbhash ?? item.posterThumbhash,
+            shouldBlur: false
+        )
+    }
+
+    /// Returns the preview synopsis unless spoiler settings hide unwatched
+    /// episode overviews.
+    static func previewOverview(for item: BrowseItem, spoilers: EpisodeSpoilerSettings) -> String? {
+        guard let overview = item.overview, !overview.isEmpty else { return nil }
+        if item.isEpisodeItem && spoilers.hidesOverview(for: EpisodeWatchState(browseItem: item)) {
+            return nil
+        }
+        return overview
+    }
+
+    /// Returns spoiler-safe Now Playing artwork hints for quick-play launch:
+    /// hidden unwatched episode stills substitute parent series art (or nil)
+    /// instead of passing raw still URLs.
+    static func playerArtworkHints(
+        for item: BrowseItem,
+        spoilers: EpisodeSpoilerSettings
+    ) -> (posterURL: String?, backdropURL: String?) {
+        guard item.isEpisodeItem else {
+            return (item.posterUrl, item.backdropUrl)
+        }
+        let state = EpisodeWatchState(browseItem: item)
+        let posterURL: String? = if spoilers.hidesImage(for: state, isEpisodeStill: item.posterIsEpisodeStill) {
+            item.seriesPosterUrl
+        } else {
+            item.posterUrl ?? item.seriesPosterUrl
+        }
+        let backdropURL: String? = if spoilers.hidesImage(for: state, isEpisodeStill: item.backdropIsEpisodeStill) {
+            item.seriesBackdropUrl
+        } else {
+            item.backdropUrl ?? item.seriesBackdropUrl
+        }
+        return (posterURL, backdropURL)
+    }
+
+    /// Locale-aware metadata facts line for the Quick Preview card.
+    static func formattedFacts(for item: BrowseItem, locale: Locale) -> String {
+        var parts: [String] = []
+        if let year = item.year {
+            parts.append(LocaleFormat.integer(year, locale: locale))
+        }
+        if let runtime = item.runtime, runtime > 0 {
+            parts.append(LocaleFormat.duration(minutes: runtime, showZeroMinutes: false, locale: locale))
+        }
+        if let rating = item.contentRating, !rating.isEmpty {
+            parts.append(rating)
+        }
+        if let imdb = item.ratingImdb, imdb > 0 {
+            parts.append("★ \(LocaleFormat.decimal(imdb, fractionDigits: 1, locale: locale))")
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 #endif
 
@@ -28,11 +157,21 @@ struct SearchView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
     #if os(iOS)
+    private struct QuickPlayOfflineChoice {
+        let downloadId: String
+        let leafContentId: String
+        let downloadedLabel: String
+        let item: BrowseItem
+    }
+
     @FocusState private var isSearchFieldFocused: Bool
+    @Environment(SiloControlClient.self) private var siloControl
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var canUseMasterDetailSplit = false
     @State private var selectedPreviewItemID: String?
+    @State private var offlinePlayChoice: QuickPlayOfflineChoice?
+    @State private var unreachablePlayItem: BrowseItem?
     #endif
     private let usesTVTopMenuInset: Bool
     /// A query handed over by Siri. Search replaces whatever the field held
@@ -126,6 +265,47 @@ struct SearchView: View {
             // stays first responder under it and its keyboard returns over
             // the sheet (on menus, and again when the sheet closes).
             if isPresented { isSearchFieldFocused = false }
+        }
+        .alert(
+            Text(.detailOfflineChoiceTitle),
+            isPresented: Binding(
+                get: { offlinePlayChoice != nil },
+                set: { if !$0 { offlinePlayChoice = nil } }
+            ),
+            presenting: offlinePlayChoice
+        ) { choice in
+            Button(choice.downloadedLabel) {
+                router.presentOfflinePlayer(
+                    downloadId: choice.downloadId,
+                    contentId: choice.leafContentId,
+                    startFromBeginning: false,
+                    resumePosition: choice.item.positionSeconds
+                )
+            }
+            Button(.detailOfflineChoiceStream) {
+                presentQuickPlayStream(for: choice.item)
+            }
+            Button(.commonCancel, role: .cancel) {}
+        } message: { _ in
+            Text(.detailOfflineChoiceBody)
+        }
+        .alert(
+            Text(.detailUnreachableTitle),
+            isPresented: Binding(
+                get: { unreachablePlayItem != nil },
+                set: { if !$0 { unreachablePlayItem = nil } }
+            ),
+            presenting: unreachablePlayItem
+        ) { item in
+            Button(.detailUnreachableTryAnyway) {
+                Task { await ConnectionMonitor.shared.probeServer() }
+                presentQuickPlayStream(for: item)
+            }
+            Button(.commonCancel, role: .cancel) {}
+        } message: { _ in
+            Text(ConnectionMonitor.shared.isDeviceOnline
+                ? LocalizedStringResource.detailUnreachableServerDown
+                : .detailUnreachableOffline)
         }
         #endif
         .onChange(of: viewModel.query) { _, _ in
@@ -256,12 +436,7 @@ struct SearchView: View {
                     locale: locale,
                     onPlay: {
                         isSearchFieldFocused = false
-                        router.presentPlayer(
-                            contentId: previewItem.contentId,
-                            resumePosition: previewItem.positionSeconds,
-                            posterURL: previewItem.posterUrl,
-                            backdropURL: previewItem.backdropUrl
-                        )
+                        presentQuickPlay(for: previewItem)
                     },
                     onOpenDetails: {
                         isSearchFieldFocused = false
@@ -274,6 +449,72 @@ struct SearchView: View {
             }
         }
         .padding(.horizontal, SiloTheme.padding)
+    }
+
+    private func presentQuickPlay(for item: BrowseItem) {
+        // An engaged TV takes playback through the router's interceptor; skip
+        // local download source choice and reachability prompts.
+        if siloControl.remotePlaybackEngaged {
+            presentQuickPlayStream(for: item)
+            return
+        }
+
+        if let record = DownloadManager.shared.record(forContentId: item.contentId),
+           record.isPlayableOffline {
+            guard ConnectionMonitor.shared.isServerReachable else {
+                router.presentOfflinePlayer(
+                    downloadId: record.id,
+                    contentId: record.leafMediaItemId,
+                    startFromBeginning: false,
+                    resumePosition: item.positionSeconds
+                )
+                return
+            }
+            offlinePlayChoice = QuickPlayOfflineChoice(
+                downloadId: record.id,
+                leafContentId: record.leafMediaItemId,
+                downloadedLabel: Self.downloadedOptionLabel(for: record, locale: locale),
+                item: item
+            )
+            return
+        }
+
+        guard ConnectionMonitor.shared.isServerReachable else {
+            unreachablePlayItem = item
+            return
+        }
+
+        presentQuickPlayStream(for: item)
+    }
+
+    private func presentQuickPlayStream(for item: BrowseItem) {
+        let hints = SearchMasterDetailLayout.playerArtworkHints(
+            for: item,
+            spoilers: EpisodeSpoilerPreferences.shared.settings
+        )
+        router.presentPlayer(
+            contentId: item.contentId,
+            resumePosition: item.positionSeconds,
+            posterURL: hints.posterURL,
+            backdropURL: hints.backdropURL
+        )
+    }
+
+    private static func downloadedOptionLabel(for record: DownloadRecord, locale: Locale) -> String {
+        var parts: [String] = []
+        let quality = record.effectiveQuality ?? record.format
+        if !quality.isEmpty {
+            parts.append(DownloadFormat(rawValue: quality)?.displayName ?? quality.capitalized)
+        }
+        if record.fileSize > 0 {
+            parts.append(LocaleFormat.bytes(record.fileSize, locale: locale))
+        }
+        return AppLanguage.string(
+            parts.isEmpty
+                ? .detailPlayDownloaded
+                : .detailPlayDownloadedDetails(parts.joined(separator: " · ")),
+            locale: locale
+        )
     }
     #endif
 
@@ -539,7 +780,7 @@ private struct SearchMasterResultRow: View {
     let onTap: () -> Void
 
     private var isSquareCover: Bool {
-        item.type.lowercased() == "audiobook"
+        SiloMediaType.isAudiobook(item.type)
     }
 
     private var metadataLine: String {
@@ -548,7 +789,7 @@ private struct SearchMasterResultRow: View {
             parts.append(seriesTitle)
         }
         if let year = item.year {
-            parts.append(String(year))
+            parts.append(LocaleFormat.integer(year, locale: locale))
         }
         if let rating = item.contentRating, !rating.isEmpty {
             parts.append(rating)
@@ -557,15 +798,20 @@ private struct SearchMasterResultRow: View {
     }
 
     var body: some View {
+        let artwork = SearchMasterDetailLayout.rowArtwork(
+            for: item,
+            spoilers: EpisodeSpoilerPreferences.shared.settings
+        )
         Button(action: onTap) {
             HStack(spacing: 12) {
                 AsyncImageView(
-                    url: item.posterUrl ?? item.seriesPosterUrl ?? "",
-                    thumbhash: item.posterThumbhash ?? item.seriesPosterThumbhash,
+                    url: artwork.url,
+                    thumbhash: artwork.thumbhash,
                     targetSize: CGSize(width: 44, height: isSquareCover ? 44 : 64),
                     contentMode: .fill,
                     placeholderStyle: .artwork
                 )
+                .episodeSpoilerBlur(artwork.shouldBlur)
                 .frame(width: 44, height: isSquareCover ? 44 : 64)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
@@ -602,6 +848,8 @@ private struct SearchMasterResultRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityHint(isSelected ? Text(.detailDetails) : Text(verbatim: ""))
     }
 }
 
@@ -612,45 +860,29 @@ private struct SearchQuickPreviewPane: View {
     let onOpenDetails: () -> Void
 
     private var isDirectlyPlayable: Bool {
-        let type = item.type.lowercased()
-        return type == "movie" || type == "episode"
+        SearchMasterDetailLayout.isDirectlyPlayable(item.type)
     }
 
     private var isAudiobook: Bool {
-        item.type.lowercased() == "audiobook"
+        SiloMediaType.isAudiobook(item.type)
     }
 
-    private var heroImageURL: String {
-        if isAudiobook {
-            return item.posterUrl ?? item.backdropUrl ?? ""
-        }
-        return item.backdropUrl ?? item.seriesBackdropUrl ?? item.posterUrl ?? ""
-    }
-
-    private var heroThumbhash: String? {
-        if isAudiobook {
-            return item.posterThumbhash ?? item.backdropThumbhash
-        }
-        return item.backdropThumbhash ?? item.seriesBackdropThumbhash ?? item.posterThumbhash
+    private var resolvedHeroArtwork: SearchMasterDetailLayout.ResolvedArtwork {
+        SearchMasterDetailLayout.previewHeroArtwork(
+            for: item,
+            spoilers: EpisodeSpoilerPreferences.shared.settings
+        )
     }
 
     private var factsLine: String {
-        var parts: [String] = []
-        if let year = item.year {
-            parts.append(String(year))
-        }
-        if let runtime = item.runtime, runtime > 0 {
-            let hours = runtime / 60
-            let mins = runtime % 60
-            parts.append(hours > 0 ? "\(hours)h \(mins)m" : "\(mins)m")
-        }
-        if let rating = item.contentRating, !rating.isEmpty {
-            parts.append(rating)
-        }
-        if let imdb = item.ratingImdb, imdb > 0 {
-            parts.append(String(format: "★ %.1f", imdb))
-        }
-        return parts.joined(separator: " · ")
+        SearchMasterDetailLayout.formattedFacts(for: item, locale: locale)
+    }
+
+    private var visibleOverview: String? {
+        SearchMasterDetailLayout.previewOverview(
+            for: item,
+            spoilers: EpisodeSpoilerPreferences.shared.settings
+        )
     }
 
     var body: some View {
@@ -687,7 +919,7 @@ private struct SearchQuickPreviewPane: View {
                     actionButtons
                         .padding(.top, 2)
 
-                    if let overview = item.overview, !overview.isEmpty {
+                    if let overview = visibleOverview {
                         Text(overview)
                             .font(.subheadline)
                             .foregroundStyle(Color.siloOnSurface.opacity(0.82))
@@ -714,11 +946,12 @@ private struct SearchQuickPreviewPane: View {
 
     @ViewBuilder
     private var heroArtwork: some View {
+        let artwork = resolvedHeroArtwork
         if isAudiobook {
             ZStack {
                 AsyncImageView(
-                    url: heroImageURL,
-                    thumbhash: heroThumbhash,
+                    url: artwork.url,
+                    thumbhash: artwork.thumbhash,
                     targetSize: CGSize(width: 320, height: 200),
                     contentMode: .fill
                 )
@@ -727,8 +960,8 @@ private struct SearchQuickPreviewPane: View {
                 .overlay(Color.black.opacity(0.32))
 
                 AsyncImageView(
-                    url: heroImageURL,
-                    thumbhash: heroThumbhash,
+                    url: artwork.url,
+                    thumbhash: artwork.thumbhash,
                     targetSize: CGSize(width: 140, height: 140),
                     contentMode: .fill,
                     placeholderStyle: .artwork
@@ -742,12 +975,13 @@ private struct SearchQuickPreviewPane: View {
             .clipped()
         } else {
             AsyncImageView(
-                url: heroImageURL,
-                thumbhash: heroThumbhash,
+                url: artwork.url,
+                thumbhash: artwork.thumbhash,
                 targetSize: CGSize(width: 420, height: 220),
                 contentMode: .fill,
                 placeholderStyle: .artwork
             )
+            .episodeSpoilerBlur(artwork.shouldBlur)
             .frame(maxWidth: .infinity)
             .frame(height: 184)
             .clipped()

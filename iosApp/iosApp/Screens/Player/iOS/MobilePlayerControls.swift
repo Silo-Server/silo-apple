@@ -216,6 +216,7 @@ struct MobilePlayerControls: View {
         .onChange(of: activeSheet) { _, newValue in
             // Keep controls pinned while a sheet or drawer is up, and restart
             // auto-hide once it closes (unless tabletop keeps the deck pinned).
+            viewModel.keepsControlsPinned = newValue != nil || tabletopLayout != nil
             if newValue != nil {
                 viewModel.pinControlsVisible()
             } else {
@@ -226,10 +227,11 @@ struct MobilePlayerControls: View {
                 tracksNestedSheetCovers = false
             }
         }
-        .onChange(of: tabletopLayout != nil, initial: true) { _, isTabletop in
+        .onChange(of: tabletopLayout != nil, initial: true) { wasTabletop, isTabletop in
+            viewModel.keepsControlsPinned = isTabletop || activeSheet != nil
             if isTabletop {
                 viewModel.pinControlsVisible()
-            } else if activeSheet == nil {
+            } else if wasTabletop, activeSheet == nil {
                 viewModel.resumeAutoHide()
             }
         }
@@ -813,21 +815,22 @@ struct MobilePlayerControls: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, 24)
             // Clear the bottom stack, time row included, while the controls
-            // are up; hug the bottom edge when the pill is floating alone.
-            .padding(.bottom, viewModel.showControls ? skipPillBottomInsetWithControls : 24)
+            // are up (including tabletop mode); hug the bottom edge when the
+            // pill is floating alone.
+            .padding(.bottom, controlsAreVisible ? skipPillBottomInsetWithControls : 24)
             .opacity(hidesForScrub ? 0 : 1)
             .accessibilityHidden(hidesForScrub)
-            .animation(.easeOut(duration: 0.2), value: viewModel.showControls)
+            .animation(.easeOut(duration: 0.2), value: controlsAreVisible)
             .transition(.opacity)
         }
     }
 
-    /// Above the measured bottom stack, which sits 2 pt off the bottom edge
-    /// (see `body`), with a gap so the pill never touches the remaining-time
-    /// label at the right end of the time row. The old fixed inset stands in
-    /// until the stack has been measured.
+    /// Above the measured bottom stack, which sits 2 pt (or 10 pt in tabletop
+    /// mode) off the bottom edge (see `body`), with a gap so the pill never
+    /// touches the remaining-time label at the right end of the time row.
     private var skipPillBottomInsetWithControls: CGFloat {
-        bottomStackHeight > 0 ? bottomStackHeight + 2 + 12 : 88
+        let baseBottomPadding: CGFloat = tabletopLayout != nil ? 10 : 2
+        return bottomStackHeight > 0 ? bottomStackHeight + baseBottomPadding + 12 : 88
     }
 
     // MARK: - Helpers

@@ -24,6 +24,23 @@ enum OpenDuoSidebarLayout {
     static func defaultExpanded(for mode: Mode) -> Bool {
         mode == .sideBySide
     }
+
+    static let revealSwipeThreshold: CGFloat = 42
+    static let dismissSwipeThreshold: CGFloat = 48
+
+    /// Whether a drag translation moves inward from the leading edge enough
+    /// to reveal the collapsed sidebar (rightward in LTR, leftward in RTL).
+    static func triggersReveal(translation: CGSize, layoutDirection: LayoutDirection) -> Bool {
+        let inward = layoutDirection == .rightToLeft ? -translation.width : translation.width
+        return inward > revealSwipeThreshold && abs(translation.width) > abs(translation.height)
+    }
+
+    /// Whether a drag translation moves back toward the leading edge enough
+    /// to dismiss the expanded overlay drawer (leftward in LTR, rightward in RTL).
+    static func triggersDismiss(translation: CGSize, layoutDirection: LayoutDirection) -> Bool {
+        let inward = layoutDirection == .rightToLeft ? -translation.width : translation.width
+        return inward < -dismissSwipeThreshold && abs(translation.width) > abs(translation.height)
+    }
 }
 
 /// Hosts the Open iPhone Duo collapsible Liquid Glass left sidebar beside (in
@@ -39,9 +56,11 @@ struct OpenDuoSidebarShell<Detail: View>: View {
     let onSignOut: () -> Void
     @ViewBuilder let detail: () -> Detail
 
+    @Environment(AppRouter.self) private var router
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
 
     @State private var mode: OpenDuoSidebarLayout.Mode = .sideBySide
     @State private var isExpanded = true
@@ -159,6 +178,10 @@ struct OpenDuoSidebarShell<Detail: View>: View {
                 if dismissAfterSelection { dismissSidebar() }
                 onOpenRequests()
             },
+            onOpenWatchParty: {
+                if dismissAfterSelection { dismissSidebar() }
+                router.navigate(to: .watchParty)
+            },
             onSwitchProfile: {
                 if dismissAfterSelection { dismissSidebar() }
                 onSwitchProfile()
@@ -186,8 +209,10 @@ struct OpenDuoSidebarShell<Detail: View>: View {
     private var revealEdgeSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 16, coordinateSpace: .local)
             .onEnded { value in
-                guard value.translation.width > 42,
-                      abs(value.translation.width) > abs(value.translation.height) else { return }
+                guard OpenDuoSidebarLayout.triggersReveal(
+                    translation: value.translation,
+                    layoutDirection: layoutDirection
+                ) else { return }
                 withAnimation(sidebarAnimation) {
                     isExpanded = true
                 }
@@ -197,8 +222,10 @@ struct OpenDuoSidebarShell<Detail: View>: View {
     private var dismissSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 16, coordinateSpace: .local)
             .onEnded { value in
-                guard value.translation.width < -48,
-                      abs(value.translation.width) > abs(value.translation.height) else { return }
+                guard OpenDuoSidebarLayout.triggersDismiss(
+                    translation: value.translation,
+                    layoutDirection: layoutDirection
+                ) else { return }
                 dismissSidebar()
             }
     }
@@ -213,6 +240,7 @@ private struct OpenDuoSidebarPanel: View {
     let onOpenControlPicker: () -> Void
     let onOpenSettings: () -> Void
     let onOpenRequests: () -> Void
+    let onOpenWatchParty: () -> Void
     let onSwitchProfile: () -> Void
     let onSignOut: () -> Void
 
@@ -220,6 +248,7 @@ private struct OpenDuoSidebarPanel: View {
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var coreDestinations: [MainTabDestination] {
         var result: [MainTabDestination] = []
@@ -236,50 +265,37 @@ private struct OpenDuoSidebarPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            searchPill
-                .padding(.horizontal, 12)
-                .padding(.bottom, 10)
-
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(coreDestinations) { destination in
-                        sidebarRow(destination)
-                    }
-
-                    if !libraryDestinations.isEmpty {
-                        Text(.shellSidebarSectionLibraries)
-                            .font(.caption.weight(.semibold))
-                            .textCase(.uppercase)
-                            .tracking(0.6)
-                            .foregroundStyle(Color.siloSecondaryText.opacity(0.85))
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                // At accessibility text sizes, scroll the entire sidebar so
+                // Search, destinations, Now Playing, and footer actions all
+                // stay reachable even in short windows or the portrait overlay.
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        searchPill
                             .padding(.horizontal, 12)
-                            .padding(.top, 14)
-                            .padding(.bottom, 4)
-
-                        ForEach(libraryDestinations) { destination in
-                            sidebarRow(destination)
-                        }
+                            .padding(.bottom, 10)
+                        destinationsList
+                        footerSection
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
+                .scrollBounceBehavior(.basedOnSize)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    searchPill
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 10)
+
+                    ScrollView(.vertical, showsIndicators: false) {
+                        destinationsList
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+
+                    footerSection
+                }
             }
-            .scrollBounceBehavior(.basedOnSize)
-
-            if NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore) {
-                sidebarNowPlayingCard
-                    .padding(.horizontal, 10)
-                    .padding(.top, 8)
-            }
-
-            Divider()
-                .overlay(Color.white.opacity(0.08))
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-
-            footer
         }
         .siloGlass(in: RoundedRectangle(cornerRadius: OpenDuoSidebarLayout.panelCornerRadius, style: .continuous))
         .overlay(
@@ -288,6 +304,47 @@ private struct OpenDuoSidebarPanel: View {
                 .allowsHitTesting(false)
         )
         .task { await profileStore.refresh() }
+    }
+
+    private var destinationsList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(coreDestinations) { destination in
+                sidebarRow(destination)
+            }
+
+            if !libraryDestinations.isEmpty {
+                Text(.shellSidebarSectionLibraries)
+                    .font(.caption.weight(.semibold))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(Color.siloSecondaryText.opacity(0.85))
+                    .padding(.horizontal, 12)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
+
+                ForEach(libraryDestinations) { destination in
+                    sidebarRow(destination)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+    }
+
+    @ViewBuilder
+    private var footerSection: some View {
+        if NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore) {
+            sidebarNowPlayingCard
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+        }
+
+        Divider()
+            .overlay(Color.white.opacity(0.08))
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+
+        footer
     }
 
     private var header: some View {
@@ -485,6 +542,7 @@ private struct OpenDuoSidebarPanel: View {
                 showsName: true,
                 onOpenSettings: onOpenSettings,
                 onOpenRequests: onOpenRequests,
+                onOpenWatchParty: onOpenWatchParty,
                 onSwitchProfile: onSwitchProfile,
                 onSignOut: onSignOut
             )

@@ -138,6 +138,9 @@ struct ProfileAvatarMenu: View {
     var showsName = false
     let onOpenSettings: () -> Void
     let onOpenRequests: () -> Void
+    /// Optional override for opening Watch Party (e.g. dismissing an overlay
+    /// sidebar drawer before navigating). Defaults to `router.navigate(to: .watchParty)`.
+    var onOpenWatchParty: (() -> Void)? = nil
     let onSwitchProfile: () -> Void
     let onSignOut: () -> Void
     private let directory = AccountDirectory.shared
@@ -175,7 +178,13 @@ struct ProfileAvatarMenu: View {
         }
         #if os(tvOS)
         if showsWatchParty {
-            Button(WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen, systemImage: "person.3") { router.navigate(to: .watchParty) }
+            Button(WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen, systemImage: "person.3") {
+                if let onOpenWatchParty {
+                    onOpenWatchParty()
+                } else {
+                    router.navigate(to: .watchParty)
+                }
+            }
         }
         #endif
     }
@@ -370,7 +379,13 @@ struct ProfileAvatarMenu: View {
                 title: WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen,
                 systemImage: "person.3",
                 pushesScreen: true
-            ) { router.navigate(to: .watchParty) })
+            ) {
+                if let onOpenWatchParty {
+                    onOpenWatchParty()
+                } else {
+                    router.navigate(to: .watchParty)
+                }
+            })
         }
         var account: [ProfileMenuPanel.Row] = [
             .init(title: .menuSettings, systemImage: "gearshape", pushesScreen: true, action: onOpenSettings),

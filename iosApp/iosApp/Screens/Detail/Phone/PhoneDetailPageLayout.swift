@@ -199,8 +199,8 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
             ScrollView(.vertical, showsIndicators: false) {
                 paneSidebar()
                     .padding(.horizontal, 18)
-                    // Clears Close + Remote, which sit inside the top of the sidebar.
-                    .padding(.top, paneTop)
+                    // Clears Close + Remote, which sit 10pt inside the top of the sidebar.
+                    .padding(.top, Self.contentPaneTopInset)
                     .padding(.bottom, 20)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -209,7 +209,9 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
             .frame(width: page.sidebarWidth)
             .clipShape(.rect(cornerRadius: 32, style: .continuous))
             .siloGlass(in: .rect(cornerRadius: 32, style: .continuous), tint: .black.opacity(0.32))
-            .padding(PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.horizontal, PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.bottom, PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.top, topSafeArea + PhoneDetailHeroLayout.splitSidebarMargin)
 
             ScrollView(.vertical, showsIndicators: false) {
                 paneContent()

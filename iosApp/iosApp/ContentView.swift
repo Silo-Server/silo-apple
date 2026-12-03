@@ -3471,15 +3471,14 @@ private struct ItemDetailPresentationModifier: ViewModifier {
             }
     }
 
-    /// The open detail, routed to its presentation. An iPhone covers the
-    /// window, so the system's zoom transition owns the drag that closes
-    /// the detail; a sheet has its own pull-down, which competes with it.
-    /// Request details keep the sheet there: their one-column page would
-    /// stretch across the iPhone Duo's open display. iPad keeps the sheet,
-    /// which can fill its window.
+    /// The open detail, routed to its presentation. Catalog details cover the
+    /// full window on both iPhone and iPad, so the system's zoom transition
+    /// owns the drag that closes the detail and iPad portrait never leaves the
+    /// underlying poster grid peeking around a centered card. Request details
+    /// keep the sheet: their one-column page would stretch across wide displays.
     private func itemDetailBinding(coversWindow: Bool) -> Binding<AppRouter.ItemDetailPresentation?> {
         func belongsHere(_ presentation: AppRouter.ItemDetailPresentation) -> Bool {
-            (UIDevice.current.userInterfaceIdiom == .phone && presentation.request == nil) == coversWindow
+            (presentation.request == nil) == coversWindow
         }
         return Binding(
             get: { router.presentedItemDetail.flatMap { belongsHere($0) ? $0 : nil } },
@@ -3505,10 +3504,10 @@ private struct ItemDetailPresentationModifier: ViewModifier {
 #endif
 
 #if os(iOS)
-/// The catalog detail: a full-screen cover on iPhone, a sheet on iPad. It
-/// owns a small nested navigation stack for episode and Cast & Crew hops,
-/// while the tab/sidebar navigation underneath remains exactly where the
-/// user left it.
+/// The catalog detail: a full-screen cover on iPhone and iPad (Request
+/// details stay a sheet). It owns a small nested navigation stack for episode
+/// and Cast & Crew hops, while the tab/sidebar navigation underneath remains
+/// exactly where the user left it.
 private struct ItemDetailSheet: View {
     let presentation: AppRouter.ItemDetailPresentation
     @Bindable var router: AppRouter

@@ -56,6 +56,44 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         XCTAssertFalse(OpenDuoSidebarLayout.defaultExpanded(for: portraitMode))
     }
 
+    func testOpenDuoSidebarSwipesRespectLayoutDirection() {
+        // LTR: rightward drag reveals from left edge; leftward drag dismisses.
+        XCTAssertTrue(OpenDuoSidebarLayout.triggersReveal(
+            translation: CGSize(width: 60, height: 8),
+            layoutDirection: .leftToRight
+        ))
+        XCTAssertFalse(OpenDuoSidebarLayout.triggersReveal(
+            translation: CGSize(width: -60, height: 8),
+            layoutDirection: .leftToRight
+        ))
+        XCTAssertTrue(OpenDuoSidebarLayout.triggersDismiss(
+            translation: CGSize(width: -60, height: 8),
+            layoutDirection: .leftToRight
+        ))
+        XCTAssertFalse(OpenDuoSidebarLayout.triggersDismiss(
+            translation: CGSize(width: 60, height: 8),
+            layoutDirection: .leftToRight
+        ))
+
+        // RTL: leading edge sits on the right, so leftward reveals and rightward dismisses.
+        XCTAssertTrue(OpenDuoSidebarLayout.triggersReveal(
+            translation: CGSize(width: -60, height: 8),
+            layoutDirection: .rightToLeft
+        ))
+        XCTAssertFalse(OpenDuoSidebarLayout.triggersReveal(
+            translation: CGSize(width: 60, height: 8),
+            layoutDirection: .rightToLeft
+        ))
+        XCTAssertTrue(OpenDuoSidebarLayout.triggersDismiss(
+            translation: CGSize(width: 60, height: 8),
+            layoutDirection: .rightToLeft
+        ))
+        XCTAssertFalse(OpenDuoSidebarLayout.triggersDismiss(
+            translation: CGSize(width: -60, height: 8),
+            layoutDirection: .rightToLeft
+        ))
+    }
+
     func testIOSAppOnMacAlwaysUsesSidebar() {
         XCTAssertTrue(MainTabView.prefersSidebarLayout(
             isPad: true, isiOSAppOnMac: true, windowFillsScreen: false

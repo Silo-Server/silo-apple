@@ -12,6 +12,23 @@ enum AudioFullPlayerLayout {
         case tabletop
     }
 
+    enum InspectorTab: Hashable {
+        case chapters
+        case sleep
+        case speed
+    }
+
+    static func availableInspectorTabs(hasChapters: Bool) -> [InspectorTab] {
+        hasChapters ? [.chapters, .sleep, .speed] : [.sleep, .speed]
+    }
+
+    /// Resolves `selected` against current chapter availability so callers can
+    /// persist the fallback tab and avoid snapping back if chapters later load.
+    static func resolvedInspectorTab(_ selected: InspectorTab, hasChapters: Bool) -> InspectorTab {
+        let available = availableInspectorTabs(hasChapters: hasChapters)
+        return available.contains(selected) ? selected : (available.first ?? .sleep)
+    }
+
     static let splitMinimumWidth: CGFloat = 760
 
     #if os(iOS)
@@ -506,11 +523,7 @@ private struct AudioOptionsRow: View {
 /// (`951 x 669pt`): left pane holds cover, title, chapter-ticked scrubber, and
 /// transport; right glass inspector holds live Chapters, Sleep Timer, and Speed.
 private struct SplitAudioPlayerLayout: View {
-    enum InspectorTab: Hashable {
-        case chapters
-        case sleep
-        case speed
-    }
+    typealias InspectorTab = AudioFullPlayerLayout.InspectorTab
 
     let player: AudioPlayerViewModel
     var isPreparing = false
@@ -519,19 +532,24 @@ private struct SplitAudioPlayerLayout: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedTab: InspectorTab = .chapters
 
+    private var hasChapters: Bool {
+        !player.chapters.isEmpty
+    }
+
     private var availableTabs: [InspectorTab] {
-        player.chapters.isEmpty ? [.sleep, .speed] : [.chapters, .sleep, .speed]
+        AudioFullPlayerLayout.availableInspectorTabs(hasChapters: hasChapters)
     }
 
     private var activeTab: InspectorTab {
-        availableTabs.contains(selectedTab) ? selectedTab : (availableTabs.first ?? .sleep)
+        AudioFullPlayerLayout.resolvedInspectorTab(selectedTab, hasChapters: hasChapters)
     }
 
     var body: some View {
         HStack(spacing: 24) {
-            leftPane
+            leftPaneContainer
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             rightInspectorPane
@@ -539,10 +557,26 @@ private struct SplitAudioPlayerLayout: View {
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
-        .onAppear {
-            if player.chapters.isEmpty {
-                selectedTab = .sleep
+        .onChange(of: hasChapters, initial: true) { _, currentHasChapters in
+            let resolved = AudioFullPlayerLayout.resolvedInspectorTab(
+                selectedTab,
+                hasChapters: currentHasChapters
+            )
+            if selectedTab != resolved {
+                selectedTab = resolved
             }
+        }
+    }
+
+    @ViewBuilder
+    private var leftPaneContainer: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            ScrollView(.vertical, showsIndicators: false) {
+                leftPane
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        } else {
+            leftPane
         }
     }
 
@@ -779,38 +813,39 @@ private struct SplitAudioPlayerLayout: View {
     }
 
     private var sleepTimerPanel: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 8)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 18) {
+                Image(systemName: player.sleepTimer.isActive ? "moon.fill" : "moon")
+                    .font(.system(size: 36, weight: .semibold))
+                    .foregroundStyle(player.sleepTimer.isActive ? player.palette.accent : Color.siloSecondaryText)
 
-            Image(systemName: player.sleepTimer.isActive ? "moon.fill" : "moon")
-                .font(.system(size: 36, weight: .semibold))
-                .foregroundStyle(player.sleepTimer.isActive ? player.palette.accent : Color.siloSecondaryText)
-
-            if player.sleepTimer.isActive {
-                Text(verbatim: PlayerTimeFormatter.formatCountdown(player.sleepTimer.remainingSeconds))
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(player.palette.accent)
-            } else {
-                Text(.audiobookSleepTimerOff)
-                    .font(.headline)
-                    .foregroundStyle(Color.siloSecondaryText)
-            }
-
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                sleepPresetButton(title: Text(.audiobookSleepTimerOff), isActive: !player.sleepTimer.isActive) {
-                    player.sleepTimer.cancel()
+                if player.sleepTimer.isActive {
+                    Text(verbatim: PlayerTimeFormatter.formatCountdown(player.sleepTimer.remainingSeconds))
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(player.palette.accent)
+                } else {
+                    Text(.audiobookSleepTimerOff)
+                        .font(.headline)
+                        .foregroundStyle(Color.siloSecondaryText)
                 }
-                ForEach([15, 30, 60], id: \.self) { minutes in
-                    sleepPresetButton(title: Text(.audiobookSleepTimerMinutesShort(minutes)), isActive: false) {
-                        player.sleepTimer.start(minutes: minutes)
+
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    sleepPresetButton(title: Text(.audiobookSleepTimerOff), isActive: !player.sleepTimer.isActive) {
+                        player.sleepTimer.cancel()
+                    }
+                    ForEach([15, 30, 60], id: \.self) { minutes in
+                        sleepPresetButton(title: Text(.audiobookSleepTimerMinutesShort(minutes)), isActive: false) {
+                            player.sleepTimer.start(minutes: minutes)
+                        }
                     }
                 }
+                .padding(.horizontal, 20)
             }
-            .padding(.horizontal, 20)
-
-            Spacer(minLength: 8)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func sleepPresetButton(title: Text, isActive: Bool, action: @escaping () -> Void) -> some View {
@@ -829,38 +864,39 @@ private struct SplitAudioPlayerLayout: View {
     }
 
     private var speedPanel: some View {
-        VStack(spacing: 18) {
-            Spacer(minLength: 8)
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 18) {
+                Text(verbatim: AudioFullPlayerView.rateLabel(player.playbackRate))
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(player.palette.accent)
 
-            Text(verbatim: AudioFullPlayerView.rateLabel(player.playbackRate))
-                .font(.system(size: 40, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(player.palette.accent)
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 10) {
-                ForEach(AudioPlayerViewModel.availableRates, id: \.self) { rate in
-                    let isSelected = abs(player.playbackRate - rate) < 0.001
-                    Button {
-                        player.setPlaybackRate(rate)
-                    } label: {
-                        Text(verbatim: AudioFullPlayerView.rateLabel(rate))
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(isSelected ? Color.black : Color.siloOnSurface)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(isSelected ? player.palette.accent : Color.white.opacity(0.08))
-                            )
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 10) {
+                    ForEach(AudioPlayerViewModel.availableRates, id: \.self) { rate in
+                        let isSelected = abs(player.playbackRate - rate) < 0.001
+                        Button {
+                            player.setPlaybackRate(rate)
+                        } label: {
+                            Text(verbatim: AudioFullPlayerView.rateLabel(rate))
+                                .font(.subheadline.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(isSelected ? Color.black : Color.siloOnSurface)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(isSelected ? player.palette.accent : Color.white.opacity(0.08))
+                                )
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 20)
             }
-            .padding(.horizontal, 20)
-
-            Spacer(minLength: 8)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity)
         }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private var quickStatusFooter: some View {
@@ -911,6 +947,7 @@ private struct TabletopAudioPlayerLayout: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         GeometryReader { proxy in
@@ -926,8 +963,17 @@ private struct TabletopAudioPlayerLayout: View {
                 Spacer()
                     .frame(height: creaseGap)
 
-                lowerDeck
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            lowerDeck
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                    } else {
+                        lowerDeck
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
