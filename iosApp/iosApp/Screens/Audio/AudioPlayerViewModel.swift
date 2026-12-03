@@ -244,10 +244,16 @@ final class AudioPlayerViewModel {
                     }
                 }
             }
+            let resolvedOwner = expectedOwner ?? auth.map {
+                CredentialOwnerSnapshot(
+                    credentialGenerationID: $0.account.credentialGenerationID,
+                    profileId: $0.profileId
+                )
+            }
             let lookupScope = expectedOwner == nil
                 ? Self.downloadScope(expectedScope: expectedScope, auth: auth)
                 : nil
-            guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: expectedOwner) else {
+            guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: resolvedOwner) else {
                 resetSessionState()
                 return .superseded
             }
@@ -258,7 +264,7 @@ final class AudioPlayerViewModel {
                 // starts. The book keeps it from then on.
                 if let cover = await resolvedURL(loadingPreview.posterUrl) {
                     guard generation == startGeneration else { return .superseded }
-                    guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: expectedOwner) else {
+                    guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: resolvedOwner) else {
                         resetSessionState()
                         return .superseded
                     }
@@ -286,7 +292,7 @@ final class AudioPlayerViewModel {
                 } catch {
                     guard generation == startGeneration,
                           !Task.isCancelled, !Self.isCancellation(error) else { throw error }
-                    guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: expectedOwner) else {
+                    guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: resolvedOwner) else {
                         resetSessionState()
                         return .superseded
                     }
@@ -301,7 +307,7 @@ final class AudioPlayerViewModel {
                 // overwrite the newer book's context.
                 return .superseded
             }
-            guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: expectedOwner) else {
+            guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: resolvedOwner) else {
                 resetSessionState()
                 return .superseded
             }
@@ -317,7 +323,7 @@ final class AudioPlayerViewModel {
             loadPalette(posterUrl: context.posterUrl)
             let artwork = await resolvedURL(context.posterUrl)
             guard generation == startGeneration else { return .superseded }
-            guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: expectedOwner) else {
+            guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: resolvedOwner) else {
                 await abortStartedPlaybackWithoutSavingProgress()
                 return .superseded
             }
@@ -338,7 +344,7 @@ final class AudioPlayerViewModel {
                 try await loadTrack(at: currentTime)
             }
             guard generation == startGeneration else { return .superseded }
-            guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: expectedOwner) else {
+            guard isPlaybackScopeStillCurrent(lookupScope: lookupScope, expectedOwner: resolvedOwner) else {
                 await abortStartedPlaybackWithoutSavingProgress()
                 return .superseded
             }
@@ -1267,8 +1273,13 @@ final class AudioPlayerViewModel {
         lookupScope: AccountScope?,
         expectedOwner: CredentialOwnerSnapshot?
     ) -> Bool {
-        if let lookupScope, AccountScope.current != lookupScope {
-            return false
+        if let lookupScope {
+            if AccountScope.current != lookupScope {
+                return false
+            }
+            if expectedOwner == nil, api.temporaryOwnerSnapshot != nil {
+                return false
+            }
         }
         if let expectedOwner, api.ownerSnapshot != expectedOwner {
             return false

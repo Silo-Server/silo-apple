@@ -72,6 +72,8 @@ final class DownloadScopeLookupTests: XCTestCase {
 
     private func withLoadedScope(
         revision: Int? = nil,
+        serverId overrideServerId: String? = nil,
+        localAccountId overrideAccountId: String? = nil,
         _ body: (_ serverId: String, _ record: DownloadRecord) async throws -> Void
     ) async throws {
         #if os(iOS)
@@ -87,7 +89,8 @@ final class DownloadScopeLookupTests: XCTestCase {
         let priorProfileId = defaults.string(forKey: SharedStorage.profileIdKey)
         let priorRegistryActive = ServerRegistry.shared.activeServerId
 
-        let serverId = "scope-test-\(UUID().uuidString.lowercased())"
+        let serverId = overrideServerId ?? "scope-test-\(UUID().uuidString.lowercased())"
+        let scopeAccountId = overrideAccountId ?? accountA
         let record = makeAudiobookRecord(revision: revision)
         var caughtError: Error?
         do {
@@ -112,7 +115,7 @@ final class DownloadScopeLookupTests: XCTestCase {
             await DownloadStore.shared.save(
                 storeFile,
                 serverId: serverId,
-                localAccountId: accountA,
+                localAccountId: scopeAccountId,
                 profileId: profileOne
             )
             let manifestJSON = Data("""
@@ -120,7 +123,7 @@ final class DownloadScopeLookupTests: XCTestCase {
             """.utf8)
             let manifestURL = DownloadFilePaths.fileURLForWriting(
                 serverId: serverId,
-                localAccountId: accountA,
+                localAccountId: scopeAccountId,
                 profileId: profileOne,
                 downloadId: record.id,
                 filename: "manifest.json"
@@ -128,14 +131,14 @@ final class DownloadScopeLookupTests: XCTestCase {
             try manifestJSON.write(to: manifestURL)
             let posterURL = DownloadFilePaths.fileURLForWriting(
                 serverId: serverId,
-                localAccountId: accountA,
+                localAccountId: scopeAccountId,
                 profileId: profileOne,
                 downloadId: record.id,
                 filename: "poster.jpg"
             )
             try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: posterURL)
 
-            try setSelection(serverId: serverId, localAccountId: accountA, profileId: profileOne)
+            try setSelection(serverId: serverId, localAccountId: scopeAccountId, profileId: profileOne)
             let activated = await DownloadManager.shared.activateScopeIfNeeded()
             XCTAssertTrue(activated)
             try await body(serverId, record)
@@ -150,11 +153,11 @@ final class DownloadScopeLookupTests: XCTestCase {
         _ = await ServerRegistry.shared.remove(serverId: serverId)
         DownloadFilePaths.removeDownloadDirectory(
             serverId: serverId,
-            localAccountId: accountA,
+            localAccountId: scopeAccountId,
             profileId: profileOne,
             downloadId: record.id
         )
-        await DownloadStore.shared.removeAccount(serverId: serverId, localAccountId: accountA)
+        await DownloadStore.shared.removeAccount(serverId: serverId, localAccountId: scopeAccountId)
         try? FileManager.default.removeItem(
             at: DownloadFilePaths.serverPath(serverId: serverId, root: DownloadFilePaths.rootDirectory())
         )
@@ -419,6 +422,68 @@ final class DownloadScopeLookupTests: XCTestCase {
             }
             XCTAssertFalse(store.hasActiveOrPendingPlayback)
             XCTAssertFalse(store.isShowingFullPlayer, "A superseded play() must dismiss the empty full player sheet")
+        }
+    }
+
+    func testOfflineFallbackRejectsTemporaryHandoffOverlayWhenExpectedOwnerIsNil() async throws {
+        let name = "DownloadScopeLookupTests.ownerFence.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+
+        let testServerId = "scope-test-\(UUID().uuidString.lowercased())"
+        let tokens = TokenStore(
+            keychain: SharedKeychain(service: name, accessGroup: nil),
+            defaults: SharedDefaults(suite: suite, standard: suite)
+        )
+        await tokens.switchActiveServer(serverId: testServerId)
+        await tokens.setServerUrl("https://\(testServerId).example")
+        let signIn = try await tokens.installAccountSession(
+            accessToken: "persistent-access",
+            refreshToken: "persistent-refresh",
+            accountID: "user-1",
+            username: "reader"
+        )
+        await tokens.setProfileId(profileOne)
+        let savedAccountId = signIn.account.localAccountId
+
+        try await withLoadedScope(serverId: testServerId, localAccountId: savedAccountId) { serverId, _ in
+            let stub = APIv2TestStub()
+            stub.fail(.cannotConnectToHost)
+            let detailPath = "/api/v2/catalog/items/\(contentId)"
+            stub.hold(path: detailPath)
+
+            let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+            ConnectionMonitor.shared.noteServerResponded()
+            let player = AudioPlayerViewModel(api: api)
+            let matching = AccountScope(serverId: serverId, localAccountId: savedAccountId, profileId: profileOne)
+
+            let startTask = Task {
+                await player.start(contentId: contentId, expectedScope: matching)
+            }
+            await stub.waitUntilHeld()
+
+            // Activating a temporary handoff leaves SharedDefaults AccountScope.current
+            // unchanged while replacing TokenStore's active credential owner.
+            let tempScope = TemporaryAuthScope(
+                credentialGenerationID: UUID(),
+                serverId: "handoff-server",
+                serverURL: "https://handoff.example",
+                accessToken: "guest-access",
+                refreshToken: "guest-refresh",
+                profileId: "guest-profile",
+                profileToken: "guest-token",
+                controllerDeviceId: "controller-1",
+                expiresAt: Date().addingTimeInterval(3600)
+            )
+            _ = await tokens.beginTemporaryScope(tempScope)
+            stub.release()
+
+            let outcome = await startTask.value
+            XCTAssertEqual(
+                outcome,
+                .superseded,
+                "Activating a temporary handoff during a failing online detail load must supersede offline fallback instead of opening the persistent download"
+            )
         }
     }
 }
