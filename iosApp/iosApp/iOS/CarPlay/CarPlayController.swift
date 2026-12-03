@@ -456,7 +456,8 @@ final class CarPlayController: NSObject {
                 title: row.title,
                 subtitle: nil,
                 posterUrl: row.artworkURL?.absoluteString
-            )
+            ),
+            expectedScope: expectedScope
         )
         // A start that finished after an account or profile switch is closed
         // only if the player still belongs to the outgoing scope; a plain

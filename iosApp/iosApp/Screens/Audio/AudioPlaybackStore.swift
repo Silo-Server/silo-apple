@@ -51,7 +51,8 @@ final class AudioPlaybackStore {
             restart: restart,
             startPosition: startPosition,
             libraryId: libraryId,
-            preview: preview
+            preview: preview,
+            expectedScope: nil
         )
         lastRequest = request
         isShowingFullPlayer = true
@@ -64,14 +65,16 @@ final class AudioPlaybackStore {
         contentId: String,
         restart: Bool = false,
         libraryId: Int? = nil,
-        preview: AudioPlaybackPreview? = nil
+        preview: AudioPlaybackPreview? = nil,
+        expectedScope: AccountScope? = nil
     ) async -> AudioStartOutcome {
         let request = AudioPlaybackRequest(
             contentId: contentId,
             restart: restart,
             startPosition: nil,
             libraryId: libraryId,
-            preview: preview
+            preview: preview,
+            expectedScope: expectedScope
         )
         lastRequest = request
         let task = startRequest(request)
@@ -79,7 +82,7 @@ final class AudioPlaybackStore {
     }
 
     /// Restarts `contentId` from the beginning while preserving the active
-    /// request's library scope and preview artwork when available.
+    /// request's library scope, owner scope, and preview artwork when available.
     func restart(contentId: String) async -> AudioStartOutcome {
         let matching = lastRequest?.contentId == contentId ? lastRequest : nil
         let preview = matching?.preview ?? player.context.flatMap { context in
@@ -92,11 +95,20 @@ final class AudioPlaybackStore {
                 )
                 : nil
         }
+        let ownerScope = matching?.expectedScope ?? player.activePlaybackAuth.flatMap { auth -> AccountScope? in
+            guard let localAccountId = auth.account.localAccountId else { return nil }
+            return AccountScope(
+                serverId: auth.account.serverId,
+                localAccountId: localAccountId,
+                profileId: auth.profileId
+            )
+        }
         return await start(
             contentId: contentId,
             restart: true,
             libraryId: matching?.libraryId,
-            preview: preview
+            preview: preview,
+            expectedScope: ownerScope
         )
     }
 
@@ -124,7 +136,8 @@ final class AudioPlaybackStore {
                 restart: request.restart,
                 startPosition: request.startPosition,
                 libraryId: request.libraryId,
-                preview: request.preview
+                preview: request.preview,
+                expectedScope: request.expectedScope
             )
         }
         playbackTask = task
@@ -184,6 +197,7 @@ private struct AudioPlaybackRequest {
     let startPosition: Double?
     let libraryId: Int?
     let preview: AudioPlaybackPreview?
+    let expectedScope: AccountScope?
 }
 
 /// Book metadata a caller already has on screen, shown by the full player

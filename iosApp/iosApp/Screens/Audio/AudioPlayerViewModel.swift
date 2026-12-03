@@ -156,7 +156,8 @@ final class AudioPlayerViewModel {
         restart: Bool = false,
         startPosition: Double? = nil,
         libraryId: Int? = nil,
-        preview: AudioPlaybackPreview? = nil
+        preview: AudioPlaybackPreview? = nil,
+        expectedScope: AccountScope? = nil
     ) async -> AudioStartOutcome {
         // A start cancelled before it ran must not take over the player.
         guard !Task.isCancelled else { return .superseded }
@@ -166,6 +167,12 @@ final class AudioPlayerViewModel {
         loadingPreview = preview?.contentId == contentId ? preview : nil
         error = nil
         pendingSeekTarget = nil
+        defer {
+            if generation == startGeneration {
+                isLoading = false
+                loadingPreview = nil
+            }
+        }
         Task { await seekIntervalPreferences.refresh() }
         var outcome = AudioStartOutcome.superseded
         var contextLoadGeneration: Int?
@@ -182,6 +189,19 @@ final class AudioPlayerViewModel {
                 nowPlaying.setArtworkURL(nil)
             }
             guard generation == startGeneration else { return .superseded }
+            let downloads = DownloadManager.shared
+            let auth = await TokenStore.shared.captureOrdinaryRequestAuth()
+            guard generation == startGeneration else { return .superseded }
+            if let expectedScope {
+                guard AccountScope.current == expectedScope,
+                      let auth,
+                      auth.account.serverId == expectedScope.serverId,
+                      auth.account.localAccountId == expectedScope.localAccountId,
+                      auth.profileId == expectedScope.profileId else {
+                    resetSessionState()
+                    return .superseded
+                }
+            }
             if let loadingPreview {
                 loadPreviewPalette(posterUrl: loadingPreview.posterUrl, generation: generation)
                 // Fetch the cover the caller already showed while the book's
@@ -192,10 +212,7 @@ final class AudioPlayerViewModel {
                     nowPlaying.setArtworkURL(cover)
                 }
             }
-            let downloads = DownloadManager.shared
             let download = Self.playableDownload(contentId: contentId, in: downloads)
-            let auth = await TokenStore.shared.captureOrdinaryRequestAuth()
-            guard generation == startGeneration else { return .superseded }
             let progressOwner = downloads.progressOwner(forProfile: auth?.profileId)
             let context: AudiobookPlaybackContext
             var opensOffline = false
@@ -219,6 +236,10 @@ final class AudioPlayerViewModel {
                 // A newer start() superseded this request while the context
                 // loaded; abandon it so the older, slower result cannot
                 // overwrite the newer book's context.
+                return .superseded
+            }
+            if let expectedScope, AccountScope.current != expectedScope {
+                resetSessionState()
                 return .superseded
             }
             self.context = context
@@ -268,10 +289,6 @@ final class AudioPlayerViewModel {
                 outcome = .failed(self.error ?? ErrorState(error))
                 resetSessionState()
             }
-        }
-        if generation == startGeneration {
-            isLoading = false
-            loadingPreview = nil
         }
         return outcome
     }
@@ -858,7 +875,6 @@ final class AudioPlayerViewModel {
             // The advance replaces any in-flight seek load, so that seek's
             // target no longer describes where playback is heading.
             pendingSeekTarget = nil
-            requestedPlayback = true
             do {
                 try await loadTrack(at: nextStart)
             } catch is CancellationError {
