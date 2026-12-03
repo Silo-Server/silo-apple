@@ -88,13 +88,40 @@ struct StatusColumnBar: View {
 
     @Namespace private var selectionNamespace
 
-    /// Clears the system time and connection indicators at the top of the
-    /// column when no Live Activity sits above them. iOS 27.1 starts its
-    /// vertical toolbar at the same height.
-    static let actionsTop: CGFloat = 168
+    /// Top zone of the folded iPhone Duo status column reserved for the
+    /// Dynamic Island (including active or stacked Live Activities), silent/
+    /// focus indicators, clock, battery, Wi-Fi, and cellular status. Measured
+    /// at ~232pt on hardware with a single active Live Activity, leaving
+    /// margin for taller or stacked Live Activities while remaining well
+    /// below a `.medium` sheet detent (~339pt on the 678pt cover screen).
+    ///
+    /// Custom status-column controls must anchor to the bottom using
+    /// `bottomMargin` instead of pinning below a fixed top offset, and sheets
+    /// only widen across the column once their top clears this zone.
+    static let systemStatusClearanceTop: CGFloat = 290
     static let bottomMargin: CGFloat = 26
-    private let pillWidth: CGFloat = 52
-    private let itemHeight: CGFloat = 50
+    static let pillWidth: CGFloat = 52
+    static let itemHeight: CGFloat = 50
+    static let pillVerticalPadding: CGFloat = 4
+
+    /// Maximum height of the bottom-anchored destinations capsule (5 slots).
+    static var maxDestinationsHeight: CGFloat {
+        CGFloat(StatusColumnLayout.maximumSlots) * itemHeight + pillVerticalPadding * 2
+    }
+
+    /// Total vertical footprint measured up from the bottom screen edge
+    /// (`284pt` on the `678pt` folded cover screen -> top at `y = 394pt`),
+    /// leaving the upper half open for the clock and Live Activities.
+    static var maxOccupiedBottomHeight: CGFloat {
+        maxDestinationsHeight + bottomMargin
+    }
+
+    /// Whether a presented sheet positioned at `sheetTop` (in window
+    /// coordinates) sits completely below the folded status column's system
+    /// status and Live Activity zone and may widen across the column.
+    static func sheetClearsSystemStatus(windowTopInset: CGFloat, sheetTop: CGFloat) -> Bool {
+        windowTopInset < 1 && sheetTop >= systemStatusClearanceTop
+    }
 
     var body: some View {
         let (primary, overflow) = StatusColumnLayout.split(destinations)
@@ -114,8 +141,8 @@ struct StatusColumnBar: View {
                         moreMenu(overflow)
                     }
                 }
-                .padding(.vertical, 4)
-                .frame(width: pillWidth)
+                .padding(.vertical, Self.pillVerticalPadding)
+                .frame(width: Self.pillWidth)
                 .siloGlass(in: Capsule())
                 .animation(.snappy(duration: 0.25), value: selection)
             }
@@ -185,7 +212,7 @@ struct StatusColumnBar: View {
         Image(systemName: systemImage)
             .font(.system(size: 19, weight: .semibold))
             .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloOnSurface.opacity(0.72))
-            .frame(width: pillWidth - 8, height: itemHeight - 6)
+            .frame(width: Self.pillWidth - 8, height: Self.itemHeight - 6)
             .background {
                 if isSelected {
                     Capsule()
@@ -193,7 +220,7 @@ struct StatusColumnBar: View {
                         .matchedGeometryEffect(id: "selection", in: selectionNamespace)
                 }
             }
-            .frame(height: itemHeight)
+            .frame(height: Self.itemHeight)
             .contentShape(Rectangle())
     }
 }
@@ -280,7 +307,10 @@ private struct StatusColumnSheetWidth: UIViewRepresentable {
             guard let window, let controllers = controllersUpToSheet, let sheet = controllers.last else { return }
             let windowInsets = window.safeAreaInsets
             let sheetTop = sheet.view.convert(sheet.view.bounds, to: window).minY
-            let clearsStatus = windowInsets.top < 1 && sheetTop >= StatusColumnBar.actionsTop
+            let clearsStatus = StatusColumnBar.sheetClearsSystemStatus(
+                windowTopInset: windowInsets.top,
+                sheetTop: sheetTop
+            )
             let cancelsLeft = clearsStatus && windowInsets.left >= StatusColumnLayout.minimumWidth
             let cancelsRight = clearsStatus && windowInsets.right >= StatusColumnLayout.minimumWidth
             for controller in controllers.reversed() {

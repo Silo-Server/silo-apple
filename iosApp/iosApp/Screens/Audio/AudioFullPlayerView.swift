@@ -14,6 +14,22 @@ enum AudioFullPlayerLayout {
 
     static let splitMinimumWidth: CGFloat = 760
 
+    #if os(iOS)
+    static let foldedControlsButtonSize: CGFloat = 44
+    static let foldedControlsSpacing: CGFloat = 4
+    static let foldedControlsVerticalPadding: CGFloat = 4
+
+    /// Vertical footprint measured up from the bottom edge of the folded
+    /// iPhone Duo status column (`126pt`), keeping Minimize and Stop well
+    /// below any active Now Playing Live Activity in the Dynamic Island.
+    static var foldedControlsOccupiedBottomHeight: CGFloat {
+        foldedControlsButtonSize * 2
+            + foldedControlsSpacing
+            + foldedControlsVerticalPadding * 2
+            + StatusColumnBar.bottomMargin
+    }
+    #endif
+
     static func mode(
         size: CGSize,
         horizontalSizeClass: UserInterfaceSizeClass?,
@@ -278,38 +294,51 @@ private struct PortraitPlayerLayout: View {
     }
 
     #if os(iOS)
+    /// Bottom-anchored inside the folded status column (matching
+    /// `StatusColumnBar.bottomMargin`) so Minimize and Stop never collide with
+    /// the Now Playing Live Activity or system status indicators at the top.
     private func foldedStatusColumnControls(_ layout: StatusColumnLayout) -> some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 4) {
-                Button(action: onMinimize) {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Color.siloOnSurface)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text(.audiobookPlayerMinimize))
+        HStack(spacing: 0) {
+            if layout.edge == .trailing { Spacer(minLength: 0) }
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
 
-                Button(action: onStop) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(Color.siloOnSurface.opacity(0.85))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                VStack(spacing: AudioFullPlayerLayout.foldedControlsSpacing) {
+                    Button(action: onMinimize) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Color.siloOnSurface)
+                            .frame(
+                                width: AudioFullPlayerLayout.foldedControlsButtonSize,
+                                height: AudioFullPlayerLayout.foldedControlsButtonSize
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Text(.audiobookPlayerMinimize))
+
+                    Button(action: onStop) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color.siloOnSurface.opacity(0.85))
+                            .frame(
+                                width: AudioFullPlayerLayout.foldedControlsButtonSize,
+                                height: AudioFullPlayerLayout.foldedControlsButtonSize
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(Text(.audiobookPlayerStopListening))
                 }
-                .accessibilityLabel(Text(.audiobookPlayerStopListening))
+                .buttonStyle(.plain)
+                .padding(.vertical, AudioFullPlayerLayout.foldedControlsVerticalPadding)
+                .frame(width: StatusColumnBar.pillWidth)
+                .siloGlass(in: Capsule())
+                .padding(.bottom, StatusColumnBar.bottomMargin)
             }
-            .buttonStyle(.plain)
-            .padding(.vertical, 4)
-            .frame(width: 52)
-            .siloGlass(in: Capsule())
-            .padding(.top, StatusColumnBar.actionsTop)
-
-            Spacer(minLength: 0)
+            .statusColumnCentered(layout)
+            .frame(maxHeight: .infinity)
+            if layout.edge == .leading { Spacer(minLength: 0) }
         }
-        .statusColumnCentered(layout)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: layout.edge == .leading ? .topLeading : .topTrailing)
-        .ignoresSafeArea(edges: [layout.edgeSet, .top])
+        .ignoresSafeArea(edges: [layout.edgeSet, .bottom])
     }
     #endif
 
