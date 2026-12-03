@@ -185,7 +185,8 @@ final class AudioPlaybackStore {
 
 /// How a request to start a book ended.
 enum AudioStartOutcome: Equatable {
-    case playing
+    /// Playback started under the player's `sessionGeneration`.
+    case playing(sessionGeneration: Int)
     case failed(ErrorState)
     /// A newer start or a close took the player over first.
     case superseded

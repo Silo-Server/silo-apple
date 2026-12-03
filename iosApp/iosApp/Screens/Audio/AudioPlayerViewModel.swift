@@ -159,8 +159,12 @@ final class AudioPlayerViewModel {
         preview: AudioPlaybackPreview? = nil,
         expectedScope: AccountScope? = nil
     ) async -> AudioStartOutcome {
-        // A start cancelled before it ran must not take over the player.
+        // A start cancelled before it ran, or already belonging to an outgoing
+        // account/profile scope, must not interrupt or mutate the player.
         guard !Task.isCancelled else { return .superseded }
+        if let expectedScope, AccountScope.current != expectedScope {
+            return .superseded
+        }
         startGeneration += 1
         let generation = startGeneration
         isLoading = true
@@ -253,6 +257,10 @@ final class AudioPlayerViewModel {
             loadPalette(posterUrl: context.posterUrl)
             let artwork = await resolvedURL(context.posterUrl)
             guard generation == startGeneration else { return .superseded }
+            if let expectedScope, AccountScope.current != expectedScope {
+                resetSessionState()
+                return .superseded
+            }
             if let artwork {
                 if opensOffline || artwork.isFileURL {
                     // Prefer a local download cover immediately so an unreachable
@@ -270,8 +278,12 @@ final class AudioPlayerViewModel {
                 try await loadTrack(at: currentTime)
             }
             guard generation == startGeneration else { return .superseded }
+            if let expectedScope, AccountScope.current != expectedScope {
+                await closePlayback()
+                return .superseded
+            }
             startSyncLoop()
-            outcome = .playing
+            outcome = .playing(sessionGeneration: generation)
             onStarted?(context, auth)
         } catch where error is CancellationError || Self.isCancellation(error) {
             // A newer start/seek/close owns the player now, or an identity
@@ -633,8 +645,16 @@ final class AudioPlayerViewModel {
         for track: AudioPlaybackTrack,
         localTime: Double
     ) async throws -> StartedAudioSession {
-        // Every request of this session runs for the owner captured here.
-        guard let owner = await TokenStore.shared.captureOrdinaryRequestAuth(),
+        // Bind stream sessions to the owner captured when this book started
+        // (never silently recapturing a replacement profile's credentials after
+        // an async suspension) and confirm that owner is still current.
+        let capturedOwner: CapturedOrdinaryRequestAuth?
+        if let playbackAuth {
+            capturedOwner = playbackAuth
+        } else {
+            capturedOwner = await TokenStore.shared.captureOrdinaryRequestAuth()
+        }
+        guard let owner = capturedOwner,
               let profileId = owner.profileId,
               !profileId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw PlaybackV3TerminalFailure(
@@ -643,6 +663,9 @@ final class AudioPlayerViewModel {
                 retryable: false,
                 displayMessage: AppLanguage.string(.playerErrorSelectProfile)
             )
+        }
+        guard await SiloAPI.shared.isCurrentOwner(owner) else {
+            throw HTTPError.authorityChanged
         }
 
         // A running bandwidth probe stops so it cannot slow the start.
@@ -1264,10 +1287,17 @@ final class AudioPlayerViewModel {
 
     /// A request cancelled because a newer start, seek or close took over.
     private static func isCancellation(_ error: Error) -> Bool {
-        if error is CancellationError { return true }
-        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
-        if case HTTPError.network(let underlying as URLError) = error, underlying.code == .cancelled { return true }
-        return false
+        switch error {
+        case is CancellationError, is APIv2OwnerChangedBeforeDispatch,
+             HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
+            return true
+        case let urlError as URLError where urlError.code == .cancelled:
+            return true
+        case HTTPError.network(let underlying as URLError) where underlying.code == .cancelled:
+            return true
+        default:
+            return false
+        }
     }
 
     private func clampGlobal(_ value: Double) -> Double {

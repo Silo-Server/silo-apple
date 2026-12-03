@@ -460,14 +460,11 @@ final class CarPlayController: NSObject {
             expectedScope: expectedScope
         )
         // A start that finished after an account or profile switch is closed
-        // only if the player still belongs to the outgoing scope; a plain
-        // CarPlay disconnect leaves the driver's book playing without pushing UI.
+        // only if the player still owns this exact start's session generation;
+        // a plain CarPlay disconnect leaves the driver's book playing.
         guard AccountScope.current == expectedScope else {
-            if case .playing = outcome,
-               let activeAuth = player.activePlaybackAuth,
-               activeAuth.account.serverId == expectedScope.serverId,
-               activeAuth.account.localAccountId == expectedScope.localAccountId,
-               activeAuth.profileId == expectedScope.profileId {
+            if case .playing(let startedGeneration) = outcome,
+               player.activeSessionGeneration == startedGeneration {
                 await store.close()
             }
             return
