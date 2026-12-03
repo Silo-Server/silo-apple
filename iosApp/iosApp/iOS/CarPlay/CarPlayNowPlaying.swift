@@ -145,7 +145,9 @@ final class CarPlayNowPlaying: NSObject {
         guard let contentId = player.context?.contentId else { return }
         let generation = player.activeSessionGeneration
         let capturedOwner = player.activePlaybackAuth
-        let capturedIdentity = HTTPRequestIdentity.activeProfile()
+        let capturedIdentity = capturedOwner != nil
+            ? capturedOwner.flatMap(Self.requestIdentity(for:))
+            : HTTPRequestIdentity.activeProfile()
 
         let finished = CPListItem(
             text: AppLanguage.string(.detailAudiobookMarkFinished),
@@ -212,18 +214,29 @@ final class CarPlayNowPlaying: NSObject {
             if let owner {
                 mutationOwner = owner
             } else {
-                mutationOwner = await TokenStore.shared.captureOrdinaryRequestAuth()
+                let captured = await TokenStore.shared.captureOrdinaryRequestAuth()
+                if let captured {
+                    guard let identity,
+                          let capturedIdentity = Self.requestIdentity(for: captured),
+                          Self.sameProfile(capturedIdentity, identity) else {
+                        return
+                    }
+                }
+                mutationOwner = captured
             }
             guard let self,
                   self.player.activeSessionGeneration == generation,
                   self.player.context?.contentId == contentId else {
                 return
             }
-            let finishedBefore = LastPlayedAudiobookStore.book(for: identity)?.startedAt ?? Date()
+            let targetIdentity = mutationOwner != nil
+                ? mutationOwner.flatMap(Self.requestIdentity(for:))
+                : identity
+            let finishedBefore = LastPlayedAudiobookStore.book(for: targetIdentity)?.startedAt ?? Date()
             await AudioPlaybackStore.shared.close()
             guard let mutationOwner else {
                 guard self.observation != nil,
-                      HTTPRequestIdentity.activeProfile() == identity else { return }
+                      Self.matchesActiveProfile(targetIdentity) else { return }
                 CarPlayTemplates.showAlert(
                     AppLanguage.string(.settingsProfilePrefsUnreachable),
                     on: self.interfaceController
@@ -237,16 +250,16 @@ final class CarPlayNowPlaying: NSObject {
             case .applied:
                 LastPlayedAudiobookStore.clear(
                     contentId: contentId,
-                    for: identity,
+                    for: targetIdentity,
                     notNewerThan: finishedBefore
                 )
-                if HTTPRequestIdentity.activeProfile() == identity {
+                if Self.matchesActiveProfile(targetIdentity) {
                     PersonalStateSync.invalidateItemState(contentId: contentId)
                     self.onHomeContentChanged?()
                 }
             case .failed, .held:
                 guard self.observation != nil,
-                      HTTPRequestIdentity.activeProfile() == identity else { return }
+                      Self.matchesActiveProfile(targetIdentity) else { return }
                 let message = PersonalStateNotice(outcome)?.title
                     ?? AppLanguage.string(.settingsProfilePrefsUnreachable)
                 CarPlayTemplates.showAlert(message, on: self.interfaceController)
@@ -359,6 +372,33 @@ final class CarPlayNowPlaying: NSObject {
             })
         }
         return CPListSection(items: items)
+    }
+
+    private static func requestIdentity(for auth: CapturedOrdinaryRequestAuth) -> HTTPRequestIdentity? {
+        guard let profileId = auth.profileId, !profileId.isEmpty,
+              let localAccountId = auth.account.localAccountId, !localAccountId.isEmpty else {
+            return nil
+        }
+        return HTTPRequestIdentity(
+            serverId: auth.account.serverId,
+            serverURL: auth.account.serverURL,
+            profileId: profileId,
+            clientFamily: AppleDeviceIdentity.current.clientFamily,
+            localAccountId: localAccountId
+        )
+    }
+
+    private static func sameProfile(_ lhs: HTTPRequestIdentity, _ rhs: HTTPRequestIdentity) -> Bool {
+        lhs.serverId == rhs.serverId
+            && lhs.localAccountId == rhs.localAccountId
+            && lhs.profileId == rhs.profileId
+    }
+
+    private static func matchesActiveProfile(_ identity: HTTPRequestIdentity?) -> Bool {
+        guard let identity, let active = HTTPRequestIdentity.activeProfile() else {
+            return false
+        }
+        return sameProfile(active, identity)
     }
 
     private static func symbol(_ name: String) -> UIImage {

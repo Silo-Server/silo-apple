@@ -86,6 +86,8 @@ final class AudioPlayerViewModel {
     /// can never land after `close()` or a subsequent Mark as Finished.
     private var latestDispatchedSample: [String: Date] = [:]
     private var inFlightPositionSaves: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var pendingCloseTask: Task<Void, Never>?
+    @ObservationIgnored private var closeTaskSequence = 0
     private(set) var isLoading = false
     private(set) var error: ErrorState?
     /// The playhead, updated on every ~10 Hz clock tick. Read it only in
@@ -114,6 +116,9 @@ final class AudioPlayerViewModel {
     let sleepTimer = SleepTimer()
 
     var hasActiveSession: Bool { context != nil }
+    /// True while an asynchronous `closePlayback()` teardown (final progress
+    /// save and server session stop) is still running after `resetSessionState()`.
+    var hasPendingClose: Bool { pendingCloseTask != nil }
     /// The request identity that owns the active playback session, if any.
     var activePlaybackAuth: CapturedOrdinaryRequestAuth? { playbackAuth }
     /// Monotonic token incremented on every `start` or `close`, so callers
@@ -429,20 +434,36 @@ final class AudioPlayerViewModel {
         let auth = playbackAuth
         let sampledAt = Date()
         resetSessionState()
-        if let closedContext {
-            await saveBookPosition(
-                contentId: closedContext.contentId,
-                position: position,
-                duration: total,
-                sampledAt: sampledAt,
-                scopeOwner: scopeOwner,
-                auth: auth,
-                label: "final audiobook sync" // i18n-ignore: log label
-            )
+        let priorClose = pendingCloseTask
+        guard closedContext != nil || (closedSession != nil && closedAuthority != nil) else {
+            await priorClose?.value
+            return
         }
-        if let closedSession, let closedAuthority {
-            await stopPlaybackSession(closedSession, authority: closedAuthority, reason: "audio player closed")
+        closeTaskSequence += 1
+        let sequence = closeTaskSequence
+        let closeTask = Task { @MainActor [weak self] in
+            await priorClose?.value
+            guard let self else { return }
+            if let closedContext {
+                await self.saveBookPosition(
+                    contentId: closedContext.contentId,
+                    position: position,
+                    duration: total,
+                    sampledAt: sampledAt,
+                    scopeOwner: scopeOwner,
+                    auth: auth,
+                    label: "final audiobook sync" // i18n-ignore: log label
+                )
+            }
+            if let closedSession, let closedAuthority {
+                await self.stopPlaybackSession(closedSession, authority: closedAuthority, reason: "audio player closed")
+            }
+            if self.closeTaskSequence == sequence {
+                self.pendingCloseTask = nil
+            }
         }
+        pendingCloseTask = closeTask
+        await closeTask.value
     }
 
     /// Stops the engine and returns every piece of session state to idle.

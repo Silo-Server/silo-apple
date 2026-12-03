@@ -18,6 +18,7 @@ final class AudioPlaybackStore {
     var isShowingFullPlayer = false
     private var lastRequest: AudioPlaybackRequest?
     private var playbackTask: Task<AudioStartOutcome, Never>?
+    private var playbackTaskSequence = 0
     #if os(iOS)
     @ObservationIgnored private var wasPlayingForAwayTracking = false
     #endif
@@ -112,10 +113,17 @@ final class AudioPlaybackStore {
         )
     }
 
+    /// True while playback is active, starting, queued to start, or finishing
+    /// an asynchronous close teardown (`saveBookPosition` / `stopPlaybackSession`).
+    var hasActiveOrPendingPlayback: Bool {
+        playbackTask != nil || player.hasActiveSession || player.isLoading || player.hasPendingClose
+    }
+
     /// Dismisses any presented phone full player and closes the active
     /// playback session. Cancels any queued start task first so it cannot
     /// begin playback after `close()`.
     func close() async {
+        playbackTaskSequence += 1
         playbackTask?.cancel()
         playbackTask = nil
         dismissFullPlayer()
@@ -130,8 +138,16 @@ final class AudioPlaybackStore {
     @discardableResult
     private func startRequest(_ request: AudioPlaybackRequest) -> Task<AudioStartOutcome, Never> {
         playbackTask?.cancel()
-        let task = Task {
-            await player.start(
+        playbackTaskSequence += 1
+        let sequence = playbackTaskSequence
+        let task = Task { [weak self] () -> AudioStartOutcome in
+            guard let self else { return .superseded }
+            defer {
+                if self.playbackTaskSequence == sequence {
+                    self.playbackTask = nil
+                }
+            }
+            return await self.player.start(
                 contentId: request.contentId,
                 restart: request.restart,
                 startPosition: request.startPosition,

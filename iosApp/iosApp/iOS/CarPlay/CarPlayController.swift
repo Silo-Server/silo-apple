@@ -174,15 +174,16 @@ final class CarPlayController: NSObject {
             guard isConnected, !Task.isCancelled, AccountScope.current == currentScope else { return }
             showTabs()
         case .needsProfile:
-            // Close any paused book from the locked-out profile so remote or
-            // steering-wheel Play cannot resume it and bypass the profile lock.
-            if player.hasActiveSession { await store.close() }
+            // Close any paused, starting, or still-closing book from the
+            // locked-out profile so remote or steering-wheel Play cannot resume
+            // it and bypass the profile lock.
+            if store.hasActiveOrPendingPlayback { await store.close() }
             guard isConnected, !Task.isCancelled else { return }
             showMessage(AppLanguage.string(.settingsProfilePrefsChooseProfile), for: state)
         default:
             // Signed out, or the server or account is gone: the book that was
             // playing belonged to it.
-            if player.hasActiveSession { await store.close() }
+            if store.hasActiveOrPendingPlayback { await store.close() }
             guard isConnected, !Task.isCancelled else { return }
             showMessage(AppLanguage.string(.errorAuthenticationRequired), for: state)
         }

@@ -35,10 +35,11 @@ final class SessionBootstrap {
             _ = await launchRestore.value
             guard !Task.isCancelled else { return await RestoredSessionAuthResolver.currentLocal() }
             if applyingAwayTimeout, Self.awayTimeoutExpired {
-                // Close any paused CarPlay session under the outgoing profile's
-                // identity before `resolveLocal()` deactivates the profile and
-                // clears profile-scoped caches, matching `ContentView.applyProfileReturnPolicy()`.
-                if AudioPlaybackStore.shared.player.hasActiveSession {
+                // Close any paused, starting, or still-closing CarPlay session
+                // under the outgoing profile's identity before `resolveLocal()`
+                // deactivates the profile and clears profile-scoped caches,
+                // matching `ContentView.applyProfileReturnPolicy()`.
+                if AudioPlaybackStore.shared.hasActiveOrPendingPlayback {
                     await AudioPlaybackStore.shared.close()
                 }
                 guard !Task.isCancelled else { return await RestoredSessionAuthResolver.currentLocal() }
