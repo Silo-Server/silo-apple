@@ -296,8 +296,18 @@ actor SiloAPI {
         return letters
     }
 
-    func itemDetail(contentId: String, libraryId: Int? = nil) async throws -> ItemDetail {
-        let auth = try await detailReadAuth()
+    func itemDetail(
+        contentId: String,
+        libraryId: Int? = nil,
+        owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws -> ItemDetail {
+        let auth: CapturedOrdinaryRequestAuth
+        if let owner {
+            try await requireCurrentOwner(owner)
+            auth = owner
+        } else {
+            auth = try await detailReadAuth()
+        }
         let item = try await apiV2Client.catalogItem(
             id: contentId, libraryId: libraryId.map(String.init),
             artwork: await artworkQuery(.detail), auth: auth
@@ -305,6 +315,11 @@ actor SiloAPI {
         let detail = try ItemDetail(catalog: item)
         try await requireCurrentOwner(auth)
         return detail
+    }
+
+    /// Captures the current request auth snapshot from this API client's token store.
+    func captureOrdinaryRequestAuth() async -> CapturedOrdinaryRequestAuth? {
+        await tokenStore.captureOrdinaryRequestAuth()
     }
 
     /// The owner a write is sent for. Without one nothing is sent, which the

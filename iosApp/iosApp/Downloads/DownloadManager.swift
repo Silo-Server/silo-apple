@@ -513,10 +513,10 @@ final class DownloadManager {
     }
 
     /// On-disk poster image for a record when the loaded store belongs to
-    /// `scope`, and nil otherwise.
+    /// `scope` and the poster file exists on disk, and nil otherwise.
     func posterImageURL(for record: DownloadRecord, in scope: AccountScope?) -> URL? {
         guard isLoaded(scope), file.records[record.id] != nil else { return nil }
-        return posterImageURL(for: record)
+        return existingFileURL(for: record, filename: record.posterFilename)
     }
 
     /// On-disk backdrop, fetched by the same asset pass as the poster; nil
@@ -4046,6 +4046,13 @@ final class DownloadManager {
     /// only in that scope's store, never in a profile switched to meanwhile.
     struct ProgressOwner: Sendable {
         fileprivate let scope: ScopeKey
+        var accountScope: AccountScope {
+            AccountScope(
+                serverId: scope.serverId,
+                localAccountId: scope.localAccountId,
+                profileId: scope.profileId
+            )
+        }
     }
 
     func progressOwner() -> ProgressOwner? {

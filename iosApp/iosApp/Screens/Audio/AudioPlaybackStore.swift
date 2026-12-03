@@ -47,13 +47,20 @@ final class AudioPlaybackStore {
         libraryId: Int? = nil,
         preview: AudioPlaybackPreview? = nil
     ) {
+        #if os(tvOS)
+        let expectedScope: AccountScope? = RemotePlaybackIdentityManager.shared.activeIdentity == nil
+            ? AccountScope.current
+            : nil
+        #else
+        let expectedScope = AccountScope.current
+        #endif
         let request = AudioPlaybackRequest(
             contentId: contentId,
             restart: restart,
             startPosition: startPosition,
             libraryId: libraryId,
             preview: preview,
-            expectedScope: nil
+            expectedScope: expectedScope
         )
         lastRequest = request
         isShowingFullPlayer = true

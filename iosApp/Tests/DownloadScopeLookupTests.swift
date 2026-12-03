@@ -28,7 +28,7 @@ final class DownloadScopeLookupTests: XCTestCase {
             bytesDownloaded: 1_000,
             mediaFilename: "book.m4b",
             manifestFilename: "manifest.json",
-            posterFilename: nil,
+            posterFilename: "poster.jpg",
             backdropFilename: nil,
             logoFilename: nil,
             subtitleFilenames: [:],
@@ -105,6 +105,25 @@ final class DownloadScopeLookupTests: XCTestCase {
             localAccountId: accountA,
             profileId: profileOne
         )
+        let manifestJSON = Data("""
+        {"downloadId":"\(record.id)","contentId":"\(contentId)","type":"audiobook","quality":"original","mediaFileId":"42","title":"Test Book"}
+        """.utf8)
+        let manifestURL = DownloadFilePaths.fileURLForWriting(
+            serverId: serverId,
+            localAccountId: accountA,
+            profileId: profileOne,
+            downloadId: record.id,
+            filename: "manifest.json"
+        )
+        try manifestJSON.write(to: manifestURL)
+        let posterURL = DownloadFilePaths.fileURLForWriting(
+            serverId: serverId,
+            localAccountId: accountA,
+            profileId: profileOne,
+            downloadId: record.id,
+            filename: "poster.jpg"
+        )
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: posterURL)
 
         var caughtError: Error?
         do {
@@ -120,6 +139,12 @@ final class DownloadScopeLookupTests: XCTestCase {
             _ = await ServerRegistry.shared.switchTo(serverId: priorRegistryActive)
         }
         _ = await ServerRegistry.shared.remove(serverId: serverId)
+        DownloadFilePaths.removeDownloadDirectory(
+            serverId: serverId,
+            localAccountId: accountA,
+            profileId: profileOne,
+            downloadId: record.id
+        )
         await DownloadStore.shared.removeAccount(serverId: serverId, localAccountId: accountA)
         if let priorServerId {
             defaults.set(priorServerId, forKey: SharedStorage.activeServerIdKey)
@@ -211,8 +236,20 @@ final class DownloadScopeLookupTests: XCTestCase {
                     credentialGenerationID: UUID(),
                     localAccountId: nil
                 ),
-                credentialOwner: .persistentServer(serverId: serverId),
+                credentialOwner: .temporary,
                 accessToken: "token",
+                profileId: profileOne,
+                profileToken: nil
+            )
+            let awaitingSignInAuth = CapturedOrdinaryRequestAuth(
+                account: RefreshAccountIdentity(
+                    serverId: serverId,
+                    serverURL: "https://\(serverId).example",
+                    credentialGenerationID: UUID(),
+                    localAccountId: nil
+                ),
+                credentialOwner: .persistentServer(serverId: serverId),
+                accessToken: nil,
                 profileId: profileOne,
                 profileToken: nil
             )
@@ -221,6 +258,11 @@ final class DownloadScopeLookupTests: XCTestCase {
             XCTAssertNil(downloads.progressOwner(for: otherAccountAuth))
             XCTAssertNil(downloads.progressOwner(for: handoffAuth))
             XCTAssertNil(downloads.progressOwner(for: nil as CapturedOrdinaryRequestAuth?))
+
+            // Persistent accounts awaiting sign-in retain their local download scope;
+            // temporary handoff credentials never inherit local downloads.
+            XCTAssertEqual(AudioPlayerViewModel.downloadScope(auth: awaitingSignInAuth), matching)
+            XCTAssertNil(AudioPlayerViewModel.downloadScope(auth: handoffAuth))
 
             XCTAssertEqual(downloads.localProgress(forMediaItemId: contentId, in: matching)?.position, 120)
             XCTAssertNil(downloads.localProgress(forMediaItemId: contentId, in: otherAccount))
@@ -237,10 +279,28 @@ final class DownloadScopeLookupTests: XCTestCase {
             downloads.noteAudiobookAuthor(contentId: contentId, author: "Updated Author", in: matching)
             XCTAssertEqual(downloads.record(forContentId: contentId, in: matching)?.subtitle, "Updated Author")
 
-            // Scoped manifest load and poster lookup reject mismatched scopes.
-            let mismatchedManifest = await downloads.loadManifest(for: loadedRecord, in: otherAccount)
-            XCTAssertNil(mismatchedManifest)
+            // Scoped manifest load and poster lookup succeed for the matching scope
+            // and reject mismatched or nil scopes (and nonexistent poster files).
+            let matchedManifest = await downloads.loadManifest(for: loadedRecord, in: matching)
+            XCTAssertEqual(matchedManifest?.downloadId, loadedRecord.id)
+            let mismatchedAccountManifest = await downloads.loadManifest(for: loadedRecord, in: otherAccount)
+            XCTAssertNil(mismatchedAccountManifest)
+            let mismatchedServerManifest = await downloads.loadManifest(for: loadedRecord, in: otherServer)
+            XCTAssertNil(mismatchedServerManifest)
+            let mismatchedProfileManifest = await downloads.loadManifest(for: loadedRecord, in: otherProfile)
+            XCTAssertNil(mismatchedProfileManifest)
+            let nilScopeManifest = await downloads.loadManifest(for: loadedRecord, in: nil)
+            XCTAssertNil(nilScopeManifest)
+
+            XCTAssertNotNil(downloads.posterImageURL(for: loadedRecord, in: matching))
             XCTAssertNil(downloads.posterImageURL(for: loadedRecord, in: otherAccount))
+            XCTAssertNil(downloads.posterImageURL(for: loadedRecord, in: otherServer))
+            XCTAssertNil(downloads.posterImageURL(for: loadedRecord, in: otherProfile))
+            XCTAssertNil(downloads.posterImageURL(for: loadedRecord, in: nil))
+
+            var missingPosterRecord = loadedRecord
+            missingPosterRecord.posterFilename = "missing.jpg"
+            XCTAssertNil(downloads.posterImageURL(for: missingPosterRecord, in: matching))
         }
     }
 }
