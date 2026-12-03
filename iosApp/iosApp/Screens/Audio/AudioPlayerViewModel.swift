@@ -1344,6 +1344,11 @@ final class AudioPlayerViewModel {
               verifiedRecord.id == currentRecord.id else {
             throw CancellationError()
         }
+        guard verifiedRecord.mediaFileId == currentRecord.mediaFileId,
+              verifiedRecord.revision == currentRecord.revision,
+              verifiedRecord.manifestFilename == currentRecord.manifestFilename else {
+            throw OfflinePlaybackError.manifestUnavailable
+        }
         let stored = downloads.localProgress(forMediaItemId: verifiedRecord.contentId, in: scope)?.position ?? 0
         guard let context = AudiobookPlaybackContext(
             download: verifiedRecord,

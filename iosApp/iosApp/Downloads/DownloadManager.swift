@@ -591,7 +591,11 @@ final class DownloadManager {
             return nil
         }
         let manifest = await DownloadStore.shared.loadManifest(at: url)
-        guard loadedScope == expectedScope, file.records[record.id] != nil else {
+        guard loadedScope == expectedScope,
+              let current = file.records[record.id],
+              current.mediaFileId == record.mediaFileId,
+              current.revision == record.revision,
+              current.manifestFilename == record.manifestFilename else {
             return nil
         }
         return manifest
