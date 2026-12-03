@@ -658,8 +658,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     }
 
     private var matchingNextUpSelectedFileId: Int? {
-        guard matchingNextUpWatchDetail != nil, let episode = nextUpEpisode else { return nil }
-        return playbackFileId(for: episode)
+        guard let episode = nextUpEpisode else { return nil }
+        return DownloadVersionOptions.validatedEpisodeFileId(
+            selectedNextUpFileId,
+            watchDetailVersions: matchingNextUpWatchDetail?.versions,
+            episodeFiles: episode.files
+        )
     }
 
     private var downloadEpisodeFileId: Int? {

@@ -68,25 +68,32 @@ enum DownloadVersionOptions {
     /// Container and (when requested and known) file size, without repeating
     /// the video codec already shown in `versionPrimaryText`.
     private static func rowDetail(for version: FileVersion, includeSize: Bool, locale: Locale) -> String? {
-        let container = version.container?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .uppercased()
-        let sizeText: String? = if includeSize, let size = version.fileSize, size > 0 {
-            LocaleFormat.bytes(size, locale: locale)
-        } else {
-            nil
-        }
         let tokens = [
-            container?.isEmpty == false ? container : nil,
-            sizeText,
+            normalizedContainer(for: version),
+            formattedSize(for: version, includeSize: includeSize, locale: locale),
         ].compactMap { $0 }
         return tokens.isEmpty ? nil : tokens.joined(separator: " · ")
     }
 
+    private static func normalizedContainer(for version: FileVersion) -> String? {
+        guard let container = version.container?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased(),
+            !container.isEmpty else {
+            return nil
+        }
+        return container
+    }
+
+    private static func formattedSize(for version: FileVersion, includeSize: Bool, locale: Locale) -> String? {
+        guard includeSize, let size = version.fileSize, size > 0 else { return nil }
+        return LocaleFormat.bytes(size, locale: locale)
+    }
+
     /// Names the version Auto resolves to, so choosing Auto never hides
-    /// which file will be saved. Includes any disambiguator needed when
-    /// multiple versions share the same summary, and omits single-episode
-    /// byte sizes for multi-episode batches.
+    /// which file will be saved. Includes container or a further disambiguator
+    /// when multiple versions would otherwise share the same summary, and omits
+    /// single-episode byte sizes for multi-episode batches.
     static func autoDetail(
         for autoVersion: FileVersion?,
         in versions: [FileVersion],
@@ -100,14 +107,36 @@ enum DownloadVersionOptions {
         let disambiguator = rows(from: versions, includeSize: includeSize, locale: locale)
             .first { $0.version.fileId == autoVersion.fileId }?
             .disambiguator
-        let sizeText: String? = if includeSize, let size = autoVersion.fileSize, size > 0 {
-            LocaleFormat.bytes(size, locale: locale)
-        } else {
-            nil
+        let sizeText = formattedSize(for: autoVersion, includeSize: includeSize, locale: locale)
+        let autoContainer = normalizedContainer(for: autoVersion)
+        let needsContainer = autoContainer != nil && versions.contains { other in
+            other.fileId != autoVersion.fileId
+                && DetailPlaybackFormatting.versionPrimaryText(other) == label
+                && formattedSize(for: other, includeSize: includeSize, locale: locale) == sizeText
+                && normalizedContainer(for: other) != autoContainer
         }
-        return [label, disambiguator, sizeText]
+        return [label, needsContainer ? autoContainer : nil, disambiguator, sizeText]
             .compactMap { $0 }
             .joined(separator: " · ")
+    }
+
+    /// Validates a pinned episode file ID against loaded watch detail when
+    /// available, or falls back to the episode's summary files while watch
+    /// detail is still loading so a pinned choice is never discarded.
+    static func validatedEpisodeFileId(
+        _ selectedFileId: Int?,
+        watchDetailVersions: [FileVersion]?,
+        episodeFiles: [EpisodeFile]?
+    ) -> Int? {
+        guard let selectedFileId else { return nil }
+        if let versions = watchDetailVersions, !versions.isEmpty {
+            return versions.contains(where: { $0.fileId == selectedFileId })
+                ? selectedFileId
+                : nil
+        }
+        return (episodeFiles ?? []).contains(where: { $0.fileId == selectedFileId })
+            ? selectedFileId
+            : nil
     }
 
     private static func disambiguate(_ rows: [Row], suffix: (FileVersion) -> String?) -> [Row] {

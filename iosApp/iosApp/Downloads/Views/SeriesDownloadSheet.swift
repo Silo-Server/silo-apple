@@ -61,6 +61,9 @@ struct SeriesDownloadSheet: View {
     /// The edition picked here or on the page; Auto stays within it.
     @State private var editionId: String?
     @State private var loadedWatchDetail: WatchDetail?
+    @State private var loadedWatchDetailLibraryId: Int?
+    @State private var loadedWatchDetailOwner: SessionOwner?
+    @State private var watchDetailRequestGeneration: UInt64 = 0
     @State private var availableBytes: Int64 = 0
     @State private var loadedSeasons: [Season] = []
     @State private var prefilled = false
@@ -160,20 +163,29 @@ struct SeriesDownloadSheet: View {
         .presentationSizing(.page)
         #endif
         .onChange(of: manager.availableFormats) { _, _ in clampQualities() }
-        .onChange(of: versions.map(\.fileId)) { _, _ in seedOpeningEditionIfNeeded() }
+        .onChange(of: versions.map(\.fileId)) { _, _ in syncVersionSelection() }
         .onChange(of: episode?.contentId) { _, _ in
             loadedWatchDetail = nil
+            loadedWatchDetailLibraryId = nil
+            loadedWatchDetailOwner = nil
             fileId = selectedVersionFileId
             editionId = selectedEditionId
-            seedOpeningEditionIfNeeded()
+            syncVersionSelection()
+        }
+        .onChange(of: libraryId) { _, _ in
+            loadedWatchDetail = nil
+            loadedWatchDetailLibraryId = nil
+            loadedWatchDetailOwner = nil
+        }
+        .task(id: episodeVersionLoadKey) {
+            await loadEpisodeVersionsIfNeeded()
         }
         .task {
             prefill()
             availableBytes = DownloadFilePaths.availableCapacity()
-            async let versionsLoad: Void = loadEpisodeVersionsIfNeeded()
             async let capabilityLoad: Void = manager.refreshCapability()
             async let seasonsLoad: Void = loadSeasonsIfNeeded()
-            _ = await (versionsLoad, capabilityLoad, seasonsLoad)
+            _ = await (capabilityLoad, seasonsLoad)
             guard !Task.isCancelled else { return }
             clampQualities()
             clampOneTimeScope()
@@ -396,8 +408,111 @@ struct SeriesDownloadSheet: View {
 
     // MARK: - Version & Edition
 
+    struct EpisodeVersionLoadFence: Equatable {
+        let generation: UInt64
+        let episodeId: String
+        let libraryId: Int?
+        let owner: SessionOwner?
+        let writeToken: UInt64
+
+        func matches(
+            generation: UInt64,
+            episodeId: String?,
+            libraryId: Int?,
+            owner: SessionOwner?,
+            wasInvalidated: Bool
+        ) -> Bool {
+            self.generation == generation
+                && episodeId == self.episodeId
+                && libraryId == self.libraryId
+                && owner == self.owner
+                && !wasInvalidated
+        }
+    }
+
+    private struct EpisodeVersionLoadKey: Equatable {
+        let episodeId: String?
+        let libraryId: Int?
+        let owner: SessionOwner?
+        let needsFallback: Bool
+    }
+
+    /// Drops a pinned file ID once a non-empty version list no longer contains
+    /// it, so Auto stays checked instead of leaving no version row selected.
+    static func sanitizedFileId(_ fileId: Int?, in versions: [FileVersion]) -> Int? {
+        guard let fileId else { return nil }
+        guard !versions.isEmpty else { return fileId }
+        return versions.contains(where: { $0.fileId == fileId }) ? fileId : nil
+    }
+
+    /// Locks the opening edition so Auto never re-ranks across cuts while the
+    /// sheet stays open.
+    static func openingEditionId(
+        currentEditionId: String?,
+        versions: [FileVersion],
+        selectedFileId: Int?,
+        lastFileId: Int?,
+        lastFileInProgress: Bool,
+        preferredQualityId: String?,
+        lastEditionKey: String?,
+        variants: [PlaybackVariant]?
+    ) -> String? {
+        guard currentEditionId == nil, !versions.isEmpty else { return currentEditionId }
+        let opening = DetailVersionSelection.displayVersion(
+            versions: versions,
+            selectedFileId: sanitizedFileId(selectedFileId, in: versions),
+            lastFileId: lastFileId,
+            lastFileInProgress: lastFileInProgress,
+            preferredQualityId: preferredQualityId,
+            editionId: nil,
+            lastEditionKey: lastEditionKey,
+            variants: variants
+        )
+        return PlaybackEditions.edition(forFileId: opening?.fileId, in: versions)?.id
+    }
+
+    /// Resolves the file ID sent with one-time episode, season, and series
+    /// requests, falling back to a pre-loaded pin or `fallbackEpisodeFileId`
+    /// while version metadata is still loading.
+    static func resolvedRequestFileId(
+        versions: [FileVersion],
+        selectedFileId: Int?,
+        fallbackEpisodeFileId: Int?,
+        lastFileId: Int?,
+        lastFileInProgress: Bool,
+        preferredQualityId: String?,
+        editionId: String?,
+        lastEditionKey: String?,
+        variants: [PlaybackVariant]?
+    ) -> Int? {
+        let effectiveFileId = sanitizedFileId(selectedFileId, in: versions)
+        let resolved = DetailVersionSelection.displayVersion(
+            versions: versions,
+            selectedFileId: effectiveFileId,
+            lastFileId: lastFileId,
+            lastFileInProgress: lastFileInProgress,
+            preferredQualityId: preferredQualityId,
+            editionId: editionId,
+            lastEditionKey: lastEditionKey,
+            variants: variants
+        )
+        return resolved?.fileId ?? effectiveFileId ?? fallbackEpisodeFileId
+    }
+
+    private var episodeVersionLoadKey: EpisodeVersionLoadKey {
+        EpisodeVersionLoadKey(
+            episodeId: episode?.contentId,
+            libraryId: libraryId,
+            owner: SessionOwner.current(),
+            needsFallback: episode != nil && versions.isEmpty
+        )
+    }
+
     private var fallbackWatchDetail: WatchDetail? {
-        guard let episode, loadedWatchDetail?.contentId == episode.contentId else { return nil }
+        guard let episode,
+              loadedWatchDetail?.contentId == episode.contentId,
+              loadedWatchDetailLibraryId == libraryId,
+              loadedWatchDetailOwner == SessionOwner.current() else { return nil }
         return loadedWatchDetail
     }
 
@@ -469,7 +584,17 @@ struct SeriesDownloadSheet: View {
     }
 
     private var effectiveRequestFileId: Int? {
-        effectiveVersion?.fileId ?? episodeFileId
+        Self.resolvedRequestFileId(
+            versions: effectiveVersions,
+            selectedFileId: fileId,
+            fallbackEpisodeFileId: episodeFileId,
+            lastFileId: effectiveLastVersionFileId,
+            lastFileInProgress: effectiveLastFileInProgress,
+            preferredQualityId: PlayerSettings.shared.connectionPreferredQuality,
+            editionId: editionId,
+            lastEditionKey: effectiveLastEditionKey,
+            variants: effectiveVariants
+        )
     }
 
     private var episodeSizeWarning: String? {
@@ -512,12 +637,13 @@ struct SeriesDownloadSheet: View {
             includeSize: includeSize,
             locale: locale
         )
+        let checkedFileId = Self.sanitizedFileId(fileId, in: scopedVersions)
         var options: [Option] = [
             Option(
                 id: AnyHashable("version-auto"),
                 title: text(.playerVersionsAuto),
                 detail: autoDetail,
-                selected: fileId == nil,
+                selected: checkedFileId == nil,
                 enabled: true
             ) { fileId = nil },
         ]
@@ -526,7 +652,7 @@ struct SeriesDownloadSheet: View {
                 id: AnyHashable("version-\(row.version.fileId)"),
                 title: row.title,
                 detail: row.detail ?? "",
-                selected: fileId == row.version.fileId,
+                selected: checkedFileId == row.version.fileId,
                 enabled: true
             ) { fileId = row.version.fileId }
         })
@@ -854,7 +980,7 @@ struct SeriesDownloadSheet: View {
         prefilled = true
         fileId = selectedVersionFileId
         editionId = selectedEditionId
-        seedOpeningEditionIfNeeded()
+        syncVersionSelection()
         let preferred = DownloadSettings.shared.resolvedFormat(allowedFormats: manager.capability?.qualityPresets ?? [])
         oneTimeQuality = preferred
         monitorQuality = preferred
@@ -875,23 +1001,47 @@ struct SeriesDownloadSheet: View {
         }
     }
 
-    private func seedOpeningEditionIfNeeded() {
-        guard editionId == nil, !effectiveVersions.isEmpty else { return }
-        // Lock the opening edition so Auto never re-ranks across cuts while the sheet is open.
-        let opening = resolvedVersion(fileId: fileId)
-        editionId = PlaybackEditions.edition(forFileId: opening?.fileId, in: effectiveVersions)?.id
+    private func syncVersionSelection() {
+        fileId = Self.sanitizedFileId(fileId, in: effectiveVersions)
+        editionId = Self.openingEditionId(
+            currentEditionId: editionId,
+            versions: effectiveVersions,
+            selectedFileId: fileId,
+            lastFileId: effectiveLastVersionFileId,
+            lastFileInProgress: effectiveLastFileInProgress,
+            preferredQualityId: PlayerSettings.shared.connectionPreferredQuality,
+            lastEditionKey: effectiveLastEditionKey,
+            variants: effectiveVariants
+        )
     }
 
     private func loadEpisodeVersionsIfNeeded() async {
+        watchDetailRequestGeneration &+= 1
         guard let episode, versions.isEmpty, fallbackWatchDetail == nil else { return }
-        let requestedEpisodeId = episode.contentId
+        let fence = EpisodeVersionLoadFence(
+            generation: watchDetailRequestGeneration,
+            episodeId: episode.contentId,
+            libraryId: libraryId,
+            owner: SessionOwner.current(),
+            writeToken: ResponseCache.shared.writeToken
+        )
+        let cacheKey = CacheKey.itemWatchDetail(fence.episodeId, libraryId: fence.libraryId)
         if let detail = try? await MetadataRequestPool.shared.watchDetail(
-            contentId: requestedEpisodeId,
-            libraryId: libraryId
+            contentId: fence.episodeId,
+            libraryId: fence.libraryId
         ) {
-            guard !Task.isCancelled, self.episode?.contentId == requestedEpisodeId else { return }
+            guard !Task.isCancelled,
+                  fence.matches(
+                      generation: watchDetailRequestGeneration,
+                      episodeId: self.episode?.contentId,
+                      libraryId: self.libraryId,
+                      owner: SessionOwner.current(),
+                      wasInvalidated: ResponseCache.shared.wasInvalidated(cacheKey, after: fence.writeToken)
+                  ) else { return }
             loadedWatchDetail = detail
-            seedOpeningEditionIfNeeded()
+            loadedWatchDetailLibraryId = fence.libraryId
+            loadedWatchDetailOwner = fence.owner
+            syncVersionSelection()
         }
     }
 
