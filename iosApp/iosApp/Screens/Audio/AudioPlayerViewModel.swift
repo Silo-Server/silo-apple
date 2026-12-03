@@ -40,6 +40,10 @@ final class AudioPlayerViewModel {
     /// context of a newer book that superseded it. Kept separate from
     /// `loadGeneration`, which fences seeks and per-file session loads.
     private var startGeneration = 0
+    /// Explicit play/pause intent across startup and replacement track loads so
+    /// seeks during loading preserve startup autoplay while honoring any pause
+    /// or play tapped while a load is in flight.
+    private var requestedPlayback = false
     /// Where the latest requested seek will land while its load is still in
     /// flight. Relative skips build on it so quick repeated presses add up.
     private var pendingSeekTarget: Double?
@@ -219,6 +223,7 @@ final class AudioPlayerViewModel {
             }
             self.context = context
             contextLoadGeneration = loadGeneration
+            requestedPlayback = true
             isOfflineSession = opensOffline
             progressScopeOwner = progressOwner
             playbackAuth = auth
@@ -241,7 +246,7 @@ final class AudioPlayerViewModel {
             }
             if loadGeneration == contextLoadGeneration {
                 startOwnedLoadGeneration = loadGeneration + 1
-                try await loadTrack(at: currentTime, autoplay: true)
+                try await loadTrack(at: currentTime)
             }
             guard generation == startGeneration else { return .superseded }
             startSyncLoop()
@@ -278,6 +283,7 @@ final class AudioPlayerViewModel {
 
     func play() {
         guard context != nil else { return }
+        requestedPlayback = true
         // Resuming is media starting again: a running speed test stops.
         BandwidthProbeScheduler.shared.playbackStarting()
         engine.setRate(playbackRate, shouldResume: true)
@@ -286,6 +292,7 @@ final class AudioPlayerViewModel {
 
     func pause() {
         guard context != nil else { return }
+        requestedPlayback = false
         engine.pause()
         pushNowPlaying()
         Task { await syncNow() }
@@ -298,13 +305,16 @@ final class AudioPlayerViewModel {
     func seek(to globalTime: Double) {
         guard context != nil else { return }
         let target = clampGlobal(globalTime)
-        let shouldAutoplay = isPlaying || isLoading
+        let isMidLoad = isLoading || loadingEngineEpoch != nil || pendingSeekTarget != nil
+        if !isMidLoad {
+            requestedPlayback = isPlaying
+        }
         seekSequence += 1
         let sequence = seekSequence
         pendingSeekTarget = target
         Task {
             do {
-                try await loadTrack(at: target, autoplay: shouldAutoplay)
+                try await loadTrack(at: target)
                 releasePendingSeek(sequence)
                 await syncNow()
             } catch is CancellationError {
@@ -409,6 +419,7 @@ final class AudioPlayerViewModel {
         syncTask?.cancel()
         syncTask = nil
         loadGeneration += 1
+        requestedPlayback = false
         pendingSeekTarget = nil
         loadingEngineEpoch = nil
         activeEngineEpoch = nil
@@ -431,7 +442,7 @@ final class AudioPlayerViewModel {
         palette = .fallback
     }
 
-    private func loadTrack(at globalTime: Double, autoplay: Bool) async throws {
+    private func loadTrack(at globalTime: Double) async throws {
         guard let context,
               let index = AudioPlaybackTimeline.trackIndex(at: globalTime, tracks: context.tracks),
               let track = context.tracks.first(where: { $0.index == index }) else {
@@ -583,7 +594,7 @@ final class AudioPlayerViewModel {
         if didLoadNewTrack {
             attachNowPlaying()
         }
-        if autoplay {
+        if requestedPlayback {
             engine.setRate(playbackRate, shouldResume: true)
         }
         pushNowPlaying()
@@ -847,8 +858,9 @@ final class AudioPlayerViewModel {
             // The advance replaces any in-flight seek load, so that seek's
             // target no longer describes where playback is heading.
             pendingSeekTarget = nil
+            requestedPlayback = true
             do {
-                try await loadTrack(at: nextStart, autoplay: true)
+                try await loadTrack(at: nextStart)
             } catch is CancellationError {
                 return
             } catch {
