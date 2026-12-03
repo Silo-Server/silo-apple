@@ -1,5 +1,25 @@
 import SwiftUI
 
+#if os(iOS)
+/// Pure layout selector for Search master-detail on Open iPhone Duo landscape
+/// (`951 x 669` collapsed, `~693 x 669` beside the open sidebar) and wide
+/// landscape iPads.
+enum SearchMasterDetailLayout {
+    static let minimumWidth: CGFloat = 620
+
+    static func usesSplitLayout(
+        containerSize: CGSize,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) -> Bool {
+        horizontalSizeClass == .regular
+            && verticalSizeClass == .regular
+            && containerSize.width >= minimumWidth
+            && containerSize.width > containerSize.height
+    }
+}
+#endif
+
 /// Full-screen search with debounced query and grid results — Plezy style.
 struct SearchView: View {
     @State private var viewModel = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
@@ -9,6 +29,10 @@ struct SearchView: View {
     @Environment(\.locale) private var locale
     #if os(iOS)
     @FocusState private var isSearchFieldFocused: Bool
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @State private var canUseMasterDetailSplit = false
+    @State private var selectedPreviewItemID: String?
     #endif
     private let usesTVTopMenuInset: Bool
     /// A query handed over by Siri. Search replaces whatever the field held
@@ -23,42 +47,51 @@ struct SearchView: View {
         self._seededQuery = seededQuery
     }
 
-    var body: some View {
-        ScrollView {
-            VStack(spacing: SiloTheme.padding) {
-                if shouldShowFilters {
-                    mediaTypeFilter
-                    #if os(tvOS)
-                        .padding(.horizontal, SiloTheme.padding)
-                        // The picker is a centered 760pt pill inside a
-                        // 1600pt column. Stretch its focus section across
-                        // the full row so up-moves from the grid's outer
-                        // columns land here instead of skipping straight
-                        // to the search field above.
-                        .frame(maxWidth: .infinity)
-                        .focusSection()
-                    #elseif os(macOS)
-                        .padding(.horizontal, SiloTheme.padding)
-                    #endif
-                }
+    #if os(iOS)
+    private var usesMasterDetailResults: Bool {
+        canUseMasterDetailSplit && !viewModel.results.isEmpty && viewModel.contentState == .results
+    }
 
-                content
-
-                // TMDB titles the library can't answer — the request
-                // system's organic entry point. Renders nothing when the
-                // server has requests disabled.
-                RequestSearchSectionView(viewModel: requestsViewModel)
-            }
-            .padding(.horizontal, SiloTheme.padding)
-            #if os(tvOS)
-            .padding(.top, usesTVTopMenuInset ? TVTopMenuLayout.contentTopInset : SiloTheme.padding)
-            #else
-            .padding(.top, SiloTheme.smallPadding)
-            #endif
-#if os(tvOS)
-            .siloFormWidth(tvSearchContentWidth)
-#endif
+    private var activePreviewItem: BrowseItem? {
+        if let selectedPreviewItemID,
+           let matched = viewModel.results.first(where: { $0.id == selectedPreviewItemID }) {
+            return matched
         }
+        return viewModel.results.first
+    }
+    #endif
+
+    var body: some View {
+        Group {
+            #if os(iOS)
+            if usesMasterDetailResults {
+                masterDetailBody
+            } else {
+                standardScrollBody
+            }
+            #else
+            standardScrollBody
+            #endif
+        }
+        #if os(iOS)
+        // Track only the boolean split decision so animated sidebar width
+        // changes never trigger frame-by-frame SearchView body rebuilds.
+        .onGeometryChange(for: Bool.self) { proxy in
+            SearchMasterDetailLayout.usesSplitLayout(
+                containerSize: proxy.size,
+                horizontalSizeClass: horizontalSizeClass,
+                verticalSizeClass: verticalSizeClass
+            )
+        } action: { canSplit in
+            if canSplit != canUseMasterDetailSplit {
+                canUseMasterDetailSplit = canSplit
+            }
+        }
+        .onChange(of: viewModel.results.map(\.id)) { _, newIDs in
+            if let current = selectedPreviewItemID, newIDs.contains(current) { return }
+            selectedPreviewItemID = newIDs.first
+        }
+        #endif
         #if os(tvOS)
         .tvCatalogGridWidthFitting()
         .safeAreaPadding(.horizontal, tvSearchSafeHorizontalPadding)
@@ -117,6 +150,132 @@ struct SearchView: View {
             refreshAudiobookAvailability(applySearch: true)
         }
     }
+
+    private var standardScrollBody: some View {
+        ScrollView {
+            VStack(spacing: SiloTheme.padding) {
+                if shouldShowFilters {
+                    mediaTypeFilter
+                    #if os(tvOS)
+                        .padding(.horizontal, SiloTheme.padding)
+                        // The picker is a centered 760pt pill inside a
+                        // 1600pt column. Stretch its focus section across
+                        // the full row so up-moves from the grid's outer
+                        // columns land here instead of skipping straight
+                        // to the search field above.
+                        .frame(maxWidth: .infinity)
+                        .focusSection()
+                    #elseif os(macOS)
+                        .padding(.horizontal, SiloTheme.padding)
+                    #endif
+                }
+
+                content
+
+                // TMDB titles the library can't answer — the request
+                // system's organic entry point. Renders nothing when the
+                // server has requests disabled.
+                RequestSearchSectionView(viewModel: requestsViewModel)
+            }
+            .padding(.horizontal, SiloTheme.padding)
+            #if os(tvOS)
+            .padding(.top, usesTVTopMenuInset ? TVTopMenuLayout.contentTopInset : SiloTheme.padding)
+            #else
+            .padding(.top, SiloTheme.smallPadding)
+            #endif
+#if os(tvOS)
+            .siloFormWidth(tvSearchContentWidth)
+#endif
+        }
+    }
+
+    #if os(iOS)
+    /// Split master-detail search layout for Open iPhone Duo landscape:
+    /// scrollable results list on the left, live Liquid Glass quick-preview
+    /// card on the right.
+    private var masterDetailBody: some View {
+        HStack(alignment: .top, spacing: 16) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: SiloTheme.padding) {
+                    if shouldShowFilters {
+                        mediaTypeFilter
+                    }
+
+                    if !viewModel.boxSets.isEmpty {
+                        boxSetSection
+                    }
+
+                    if !viewModel.people.isEmpty {
+                        peopleSection
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(.searchResultCount(count: viewModel.total, LocaleFormat.integer(viewModel.total)))
+                            .font(.siloCaption)
+                            .foregroundColor(.siloSecondaryText)
+
+                        LazyVStack(spacing: 6) {
+                            ForEach(viewModel.results) { item in
+                                let isSelected = activePreviewItem?.id == item.id
+                                SearchMasterResultRow(
+                                    item: item,
+                                    isSelected: isSelected,
+                                    locale: locale
+                                ) {
+                                    if isSelected {
+                                        router.navigate(to: .itemDetail(browseItem: item))
+                                    } else {
+                                        isSearchFieldFocused = false
+                                        selectedPreviewItemID = item.id
+                                    }
+                                }
+                                .onAppear {
+                                    if item.id == viewModel.results.last?.id, viewModel.hasMore {
+                                        Task { await viewModel.loadMore() }
+                                    }
+                                }
+                            }
+                            if viewModel.isSearching {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                            }
+                        }
+                    }
+
+                    RequestSearchSectionView(viewModel: requestsViewModel)
+                }
+                .padding(.top, SiloTheme.smallPadding)
+                .padding(.bottom, SiloTheme.largePadding)
+            }
+            .frame(maxWidth: .infinity)
+
+            if let previewItem = activePreviewItem {
+                SearchQuickPreviewPane(
+                    item: previewItem,
+                    locale: locale,
+                    onPlay: {
+                        isSearchFieldFocused = false
+                        router.presentPlayer(
+                            contentId: previewItem.contentId,
+                            resumePosition: previewItem.positionSeconds,
+                            posterURL: previewItem.posterUrl,
+                            backdropURL: previewItem.backdropUrl
+                        )
+                    },
+                    onOpenDetails: {
+                        isSearchFieldFocused = false
+                        router.navigate(to: .itemDetail(browseItem: previewItem))
+                    }
+                )
+                .frame(width: 360)
+                .padding(.top, SiloTheme.smallPadding)
+                .padding(.bottom, SiloTheme.padding)
+            }
+        }
+        .padding(.horizontal, SiloTheme.padding)
+    }
+    #endif
 
     /// Whether audiobooks take part in search. On tvOS this mirrors the
     /// Audiobooks tab — an audiobook library exists and the user has opted to
@@ -371,3 +530,276 @@ private extension CastMember {
         )
     }
 }
+
+#if os(iOS)
+private struct SearchMasterResultRow: View {
+    let item: BrowseItem
+    let isSelected: Bool
+    let locale: Locale
+    let onTap: () -> Void
+
+    private var isSquareCover: Bool {
+        item.type.lowercased() == "audiobook"
+    }
+
+    private var metadataLine: String {
+        var parts: [String] = []
+        if let seriesTitle = item.seriesTitle, !seriesTitle.isEmpty {
+            parts.append(seriesTitle)
+        }
+        if let year = item.year {
+            parts.append(String(year))
+        }
+        if let rating = item.contentRating, !rating.isEmpty {
+            parts.append(rating)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                AsyncImageView(
+                    url: item.posterUrl ?? item.seriesPosterUrl ?? "",
+                    thumbhash: item.posterThumbhash ?? item.seriesPosterThumbhash,
+                    targetSize: CGSize(width: 44, height: isSquareCover ? 44 : 64),
+                    contentMode: .fill,
+                    placeholderStyle: .artwork
+                )
+                .frame(width: 44, height: isSquareCover ? 44 : 64)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.siloOnSurface)
+                        .lineLimit(2)
+
+                    if !metadataLine.isEmpty {
+                        Text(metadataLine)
+                            .font(.caption)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloSecondaryText.opacity(0.6))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(isSelected ? 0.14 : 0.04))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(isSelected ? 0.16 : 0.0), lineWidth: 0.75)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct SearchQuickPreviewPane: View {
+    let item: BrowseItem
+    let locale: Locale
+    let onPlay: () -> Void
+    let onOpenDetails: () -> Void
+
+    private var isDirectlyPlayable: Bool {
+        let type = item.type.lowercased()
+        return type == "movie" || type == "episode"
+    }
+
+    private var isAudiobook: Bool {
+        item.type.lowercased() == "audiobook"
+    }
+
+    private var heroImageURL: String {
+        if isAudiobook {
+            return item.posterUrl ?? item.backdropUrl ?? ""
+        }
+        return item.backdropUrl ?? item.seriesBackdropUrl ?? item.posterUrl ?? ""
+    }
+
+    private var heroThumbhash: String? {
+        if isAudiobook {
+            return item.posterThumbhash ?? item.backdropThumbhash
+        }
+        return item.backdropThumbhash ?? item.seriesBackdropThumbhash ?? item.posterThumbhash
+    }
+
+    private var factsLine: String {
+        var parts: [String] = []
+        if let year = item.year {
+            parts.append(String(year))
+        }
+        if let runtime = item.runtime, runtime > 0 {
+            let hours = runtime / 60
+            let mins = runtime % 60
+            parts.append(hours > 0 ? "\(hours)h \(mins)m" : "\(mins)m")
+        }
+        if let rating = item.contentRating, !rating.isEmpty {
+            parts.append(rating)
+        }
+        if let imdb = item.ratingImdb, imdb > 0 {
+            parts.append(String(format: "★ %.1f", imdb))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                heroArtwork
+
+                VStack(alignment: .leading, spacing: 10) {
+                    if let seriesTitle = item.seriesTitle, !seriesTitle.isEmpty {
+                        Text(seriesTitle.uppercased())
+                            .font(.caption2.weight(.bold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color.siloSecondaryText)
+                    }
+
+                    Text(item.title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(Color.siloOnSurface)
+                        .lineLimit(2)
+
+                    if !factsLine.isEmpty {
+                        Text(factsLine)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.siloSecondaryText)
+                    }
+
+                    if let genres = item.genres, !genres.isEmpty {
+                        Text(genres.prefix(3).joined(separator: " · "))
+                            .font(.caption2)
+                            .foregroundStyle(Color.siloSecondaryText.opacity(0.85))
+                            .lineLimit(1)
+                    }
+
+                    actionButtons
+                        .padding(.top, 2)
+
+                    if let overview = item.overview, !overview.isEmpty {
+                        Text(overview)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.siloOnSurface.opacity(0.82))
+                            .lineSpacing(3)
+                            .padding(.top, 2)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 18)
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // Prevent UIKit from re-applying the window's trailing status-column
+        // safe-area inset inside the already-inset preview card scroll view.
+        .ignoresSafeArea(.container, edges: .horizontal)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .siloGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), tint: .black.opacity(0.24))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                .allowsHitTesting(false)
+        )
+    }
+
+    @ViewBuilder
+    private var heroArtwork: some View {
+        if isAudiobook {
+            ZStack {
+                AsyncImageView(
+                    url: heroImageURL,
+                    thumbhash: heroThumbhash,
+                    targetSize: CGSize(width: 320, height: 200),
+                    contentMode: .fill
+                )
+                .scaleEffect(1.25)
+                .blur(radius: 28, opaque: true)
+                .overlay(Color.black.opacity(0.32))
+
+                AsyncImageView(
+                    url: heroImageURL,
+                    thumbhash: heroThumbhash,
+                    targetSize: CGSize(width: 140, height: 140),
+                    contentMode: .fill,
+                    placeholderStyle: .artwork
+                )
+                .frame(width: 140, height: 140)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 184)
+            .clipped()
+        } else {
+            AsyncImageView(
+                url: heroImageURL,
+                thumbhash: heroThumbhash,
+                targetSize: CGSize(width: 420, height: 220),
+                contentMode: .fill,
+                placeholderStyle: .artwork
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 184)
+            .clipped()
+            .overlay(alignment: .bottom) {
+                LinearGradient(
+                    colors: [.clear, Color.black.opacity(0.55)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 64)
+            }
+        }
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: 10) {
+            if isDirectlyPlayable {
+                Button(action: onPlay) {
+                    Label(.commonPlay, systemImage: "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(Capsule().fill(Color.white))
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onOpenDetails) {
+                    Text(.detailDetails)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.siloOnSurface)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(
+                            Capsule()
+                                .fill(Color.white.opacity(0.12))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
+                        )
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button(action: onOpenDetails) {
+                    Label(.detailDetails, systemImage: "info.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 40)
+                        .background(Capsule().fill(Color.white))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
+#endif

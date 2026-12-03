@@ -109,12 +109,23 @@ final class AdaptivePosterGridTests: XCTestCase {
         XCTAssertTrue(PhoneDetailHeroLayout.usesExpandedLayout(
             availableWidth: 834, horizontalSizeClass: .regular, verticalSizeClass: .regular
         ))
+        // Open iPhone Duo portrait (`669pt`) uses the expanded layout so it
+        // does not stretch the compact 540pt phone hero.
+        XCTAssertTrue(PhoneDetailHeroLayout.usesExpandedLayout(
+            availableWidth: 669, horizontalSizeClass: .regular, verticalSizeClass: .regular
+        ))
         XCTAssertFalse(PhoneDetailHeroLayout.usesExpandedLayout(
-            availableWidth: 640, horizontalSizeClass: .regular, verticalSizeClass: .regular
+            availableWidth: 600, horizontalSizeClass: .regular, verticalSizeClass: .regular
         ))
         XCTAssertTrue(PhoneDetailHeroLayout.usesExpandedLayout(
             availableWidth: 0, horizontalSizeClass: .regular, verticalSizeClass: .regular
         ))
+    }
+
+    func testSplitSidebarWidthClampsBetweenBounds() {
+        XCTAssertEqual(PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: 800), 340)
+        XCTAssertEqual(PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: 951), 951 * 0.37, accuracy: 0.01)
+        XCTAssertEqual(PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: 1_366), 400)
     }
 
     /// A detail page splits into hero and content panes only where a single

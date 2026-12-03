@@ -16,12 +16,44 @@ final class MainTabLayoutSelectionTests: XCTestCase {
     }
 
     /// Plus/Max iPhones become regular-width while the player is rotated to
-    /// landscape. The tab tree must survive that so the Search tab is not
-    /// rebuilt (and refocused) underneath the player.
-    func testIPhoneAlwaysUsesTabs() {
+    /// landscape, but keep a compact vertical size class. The tab tree must
+    /// survive that so Search is not rebuilt underneath the player.
+    func testStandardAndPlusMaxIPhonesKeepTabs() {
+        XCTAssertFalse(MainTabView.prefersSidebarLayout(
+            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
+            horizontalSizeClass: .compact, verticalSizeClass: .regular
+        ))
+        XCTAssertFalse(MainTabView.prefersSidebarLayout(
+            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
+            horizontalSizeClass: .regular, verticalSizeClass: .compact
+        ))
+        // Default nil size classes (e.g. pre-layout) stay in tab layout.
         XCTAssertFalse(MainTabView.prefersSidebarLayout(
             isPad: false, isiOSAppOnMac: false, windowFillsScreen: true
         ))
+    }
+
+    /// Open iPhone Duo reports regular in both dimensions (`951 x 669` and
+    /// `669 x 951`) and enters the collapsible left-sidebar layout.
+    func testOpenIPhoneDuoUsesSidebarLayout() {
+        XCTAssertTrue(MainTabView.prefersSidebarLayout(
+            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
+            horizontalSizeClass: .regular, verticalSizeClass: .regular
+        ))
+        XCTAssertFalse(MainTabView.prefersSidebarLayout(
+            isPad: false, isiOSAppOnMac: false, windowFillsScreen: false,
+            horizontalSizeClass: .regular, verticalSizeClass: .regular
+        ))
+    }
+
+    func testOpenDuoSidebarModeFollowsOrientation() {
+        let landscapeMode = OpenDuoSidebarLayout.mode(for: CGSize(width: 951, height: 669))
+        XCTAssertEqual(landscapeMode, .sideBySide)
+        XCTAssertTrue(OpenDuoSidebarLayout.defaultExpanded(for: landscapeMode))
+
+        let portraitMode = OpenDuoSidebarLayout.mode(for: CGSize(width: 669, height: 951))
+        XCTAssertEqual(portraitMode, .overlay)
+        XCTAssertFalse(OpenDuoSidebarLayout.defaultExpanded(for: portraitMode))
     }
 
     func testIOSAppOnMacAlwaysUsesSidebar() {

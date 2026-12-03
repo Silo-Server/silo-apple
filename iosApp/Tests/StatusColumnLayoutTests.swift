@@ -58,5 +58,24 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(split.primary, [1, 2, 3, 4])
         XCTAssertEqual(split.overflow, [5, 6, 7, 8, 9])
     }
+
+    /// Horizontal rails bleed underneath the status column while expanding the
+    /// column-side scroll margin by the column width so trailing cards remain
+    /// reachable clear of the glass pill.
+    func testRailBleedMarginsExpandColumnSide() throws {
+        let trailing = try XCTUnwrap(StatusColumnLayout(
+            safeArea: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84)
+        ))
+        let trailingMargins = trailing.railContentMargins(gutter: 16)
+        XCTAssertEqual(trailingMargins.leading, 16)
+        XCTAssertEqual(trailingMargins.trailing, 100)
+
+        let leading = try XCTUnwrap(StatusColumnLayout(
+            safeArea: EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0)
+        ))
+        let leadingMargins = leading.railContentMargins(gutter: 16)
+        XCTAssertEqual(leadingMargins.leading, 100)
+        XCTAssertEqual(leadingMargins.trailing, 16)
+    }
 }
 #endif

@@ -37,6 +37,18 @@ struct StatusColumnLayout: Equatable {
     /// The page side the column sits on.
     var edgeSet: Edge.Set { edge == .leading ? .leading : .trailing }
 
+    /// Content margins for a horizontal rail that bleeds under the status
+    /// column: the page side keeps `gutter`, while the column side adds the
+    /// column's width so the last card can still scroll clear of the glass rail.
+    func railContentMargins(gutter: CGFloat) -> (leading: CGFloat, trailing: CGFloat) {
+        switch edge {
+        case .leading:
+            (leading: gutter + width, trailing: gutter)
+        case .trailing:
+            (leading: gutter, trailing: gutter + width)
+        }
+    }
+
     /// The system centers the time, connection status, and its own vertical
     /// bar this far from the column's page-side edge, under the front
     /// camera rather than mid-column: 6pt toward the page in the folded
@@ -52,26 +64,27 @@ struct StatusColumnLayout: Equatable {
 }
 
 extension EnvironmentValues {
-    /// The status column beside the page, when there is one. Tab-root
-    /// headers leave out Search, Remote, and Profile, which the column
-    /// carries, and detail pages keep their controls clear of it.
+    /// The status column beside the page, when there is one. Horizontal rails
+    /// bleed underneath it, and detail pages keep their controls aligned with it.
     @Entry var statusColumn: StatusColumnLayout? = nil
+    /// Set by an expanded sidebar shell (Open iPhone Duo landscape) that
+    /// already hosts Search, Remote, and Profile in the sidebar itself, so
+    /// root headers don't duplicate them while the sidebar is open.
+    @Entry var hidesHeaderTopBarActions: Bool = false
 }
 
-/// Navigation for the status column: page actions in a pill stacked on the
-/// destinations pill, both along the bottom. The system's own vertical tab
-/// bar lists up to seven destinations and leaves no room for the page
-/// actions.
+/// Navigation for the status column: one clean bottom-anchored Liquid Glass
+/// capsule holding up to five destinations (or four plus a More menu), backed
+/// by a soft trailing gradient scrim so horizontal rails can bleed edge-to-edge
+/// underneath without fighting the icons or the system clock.
 ///
-/// The top of the column belongs to the system, and its height varies: a
-/// Live Activity such as Now Playing sits above the time and pushes the time
-/// and connection status well past where they usually end. Anchoring both
-/// pills to the bottom keeps them clear of it.
+/// Page actions (Search, Remote, Profile) stay in the page's top header beside
+/// the wordmark/title, keeping the column uncluttered and leaving the entire
+/// upper half open for the system clock and Live Activities.
 struct StatusColumnBar: View {
     let layout: StatusColumnLayout
     let destinations: [MainTabDestination]
     @Binding var selection: MainTabDestinationID
-    let topBarActions: TabTopBarActions
 
     @Namespace private var selectionNamespace
 
@@ -80,38 +93,52 @@ struct StatusColumnBar: View {
     /// vertical toolbar at the same height.
     static let actionsTop: CGFloat = 168
     static let bottomMargin: CGFloat = 26
-    static let pillSpacing: CGFloat = 12
     private let pillWidth: CGFloat = 52
     private let itemHeight: CGFloat = 50
 
     var body: some View {
         let (primary, overflow) = StatusColumnLayout.split(destinations)
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
+        ZStack(alignment: .bottom) {
+            edgeScrim
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
-            topBarActions
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+
+                VStack(spacing: 0) {
+                    ForEach(primary) { destination in
+                        destinationButton(destination)
+                    }
+                    if !overflow.isEmpty {
+                        moreMenu(overflow)
+                    }
+                }
                 .padding(.vertical, 4)
                 .frame(width: pillWidth)
                 .siloGlass(in: Capsule())
-
-            Spacer().frame(height: Self.pillSpacing)
-
-            VStack(spacing: 0) {
-                ForEach(primary) { destination in
-                    destinationButton(destination)
-                }
-                if !overflow.isEmpty {
-                    moreMenu(overflow)
-                }
+                .animation(.snappy(duration: 0.25), value: selection)
             }
-            .padding(.vertical, 4)
-            .frame(width: pillWidth)
-            .siloGlass(in: Capsule())
-            .animation(.snappy(duration: 0.25), value: selection)
+            .padding(.bottom, Self.bottomMargin)
+            .statusColumnCentered(layout)
+            .frame(maxHeight: .infinity)
         }
-        .padding(.bottom, Self.bottomMargin)
-        .statusColumnCentered(layout)
+        .frame(width: layout.width)
         .frame(maxHeight: .infinity)
+    }
+
+    /// Soft edge gradient beneath the translucent rail so cards bleeding past
+    /// the safe area glide behind the column with crisp icon legibility.
+    private var edgeScrim: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Color.siloPageCanvas.opacity(0.0), location: 0.0),
+                .init(color: Color.siloPageCanvas.opacity(0.42), location: 0.45),
+                .init(color: Color.siloPageCanvas.opacity(0.78), location: 1.0)
+            ],
+            startPoint: layout.edge == .trailing ? .leading : .trailing,
+            endPoint: layout.edge == .trailing ? .trailing : .leading
+        )
     }
 
     private func destinationButton(_ destination: MainTabDestination) -> some View {
@@ -183,6 +210,31 @@ extension View {
     /// keeps the whole column clear, though only its top holds anything.
     func statusColumnSheetWidth() -> some View {
         modifier(StatusColumnSheetWidthModifier())
+    }
+
+    /// Lets a horizontal rail extend under the iPhone Duo's folded status
+    /// column while adding the column width to that side's scroll margin so
+    /// trailing cards can still scroll clear of the glass rail.
+    func statusColumnRailBleed(gutter: CGFloat) -> some View {
+        modifier(StatusColumnRailBleedModifier(gutter: gutter))
+    }
+}
+
+private struct StatusColumnRailBleedModifier: ViewModifier {
+    let gutter: CGFloat
+    @Environment(\.statusColumn) private var statusColumn
+
+    func body(content: Content) -> some View {
+        if let statusColumn {
+            let margins = statusColumn.railContentMargins(gutter: gutter)
+            content
+                .contentMargins(.leading, margins.leading, for: .scrollContent)
+                .contentMargins(.trailing, margins.trailing, for: .scrollContent)
+                .padding(statusColumn.edgeSet, -statusColumn.width)
+        } else {
+            content
+                .contentMargins(.horizontal, gutter, for: .scrollContent)
+        }
     }
 }
 

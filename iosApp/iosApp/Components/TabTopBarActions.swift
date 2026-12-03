@@ -29,7 +29,7 @@ struct TabTopBarActions: View {
     #if os(iOS)
     @Environment(SiloControlClient.self) private var siloControl
     @State private var isShowingControlPicker = false
-    @Environment(\.statusColumn) private var statusColumn
+    @Environment(\.hidesHeaderTopBarActions) private var hidesHeaderTopBarActions
     #endif
 
     var body: some View {
@@ -50,11 +50,13 @@ struct TabTopBarActions: View {
     }
 
     #if !os(macOS)
-    /// The header copy steps aside while the iPhone Duo's status column
-    /// shows the same actions.
+    /// The header copy steps aside while an expanded sidebar (such as Open
+    /// iPhone Duo landscape) already presents Search, Remote, and Profile.
+    /// On the folded iPhone Duo cover screen, actions stay in the top header
+    /// so the trailing status column holds only the destinations pill.
     private var showsActions: Bool {
         #if os(iOS)
-        axis == .vertical || statusColumn == nil
+        axis == .vertical || !hidesHeaderTopBarActions
         #else
         true
         #endif
@@ -266,7 +268,7 @@ struct ProfileAvatarMenu: View {
             avatarLabel
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $isPanelPresented, arrowEdge: .top) {
+        .popover(isPresented: $isPanelPresented, arrowEdge: showsName ? .bottom : .top) {
             ProfileMenuPanel(
                 profile: profile,
                 serverName: serverLine,

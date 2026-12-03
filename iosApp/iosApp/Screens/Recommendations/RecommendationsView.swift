@@ -27,12 +27,13 @@ struct RecommendationsView: View {
     @Environment(\.locale) private var locale
     #if os(iOS)
     @Environment(\.statusColumn) private var statusColumn
+    @Environment(\.isSidebarLayout) private var isSidebarLayout
 
-    /// iPhone, outside the iPhone Duo's cover screen, shows recommendations,
-    /// the watchlist and favorites as pages switched from a dock, as the
-    /// Libraries tab does. iPad and Mac keep the shortcut row.
+    /// iPhone in tab layout (including the folded iPhone Duo cover screen)
+    /// shows recommendations, watchlist and favorites as pages switched from
+    /// the dock. Open iPhone Duo sidebar, iPad, and Mac keep the shortcut row.
     private var usesDockLayout: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && statusColumn == nil
+        UIDevice.current.userInterfaceIdiom == .phone && !isSidebarLayout
     }
     #endif
 
