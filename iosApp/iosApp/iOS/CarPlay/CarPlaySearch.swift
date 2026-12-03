@@ -9,11 +9,14 @@ import CarPlay
 final class CarPlaySearch: NSObject {
     let template = CPSearchTemplate()
     private weak var controller: CarPlayController?
+    private let expectedScope: AccountScope?
+    private let expectedGeneration: Int
     private let libraryId: Int?
     private var searchTask: Task<Void, Never>?
-    /// The completion of the search in flight. A newer search answers it
-    /// (empty) before starting, so results always arrive in typing order.
-    private var pendingCompletion: (([CPListItem]) -> Void)?
+    private var searchGeneration = 0
+    /// The completion of the search in flight. A newer search or deallocation
+    /// answers it (empty) so CarPlay's callback is never dropped uncalled.
+    private var pendingCompletion: PendingSearchCompletion?
     /// The latest results, for the keyboard's Search button.
     private var results: [CarPlayBookRow] = []
 
@@ -23,34 +26,46 @@ final class CarPlaySearch: NSObject {
     init(libraryId: Int?, controller: CarPlayController) {
         self.libraryId = libraryId
         self.controller = controller
+        self.expectedScope = controller.activeScope
+        self.expectedGeneration = controller.activeScopeGeneration
         super.init()
         template.delegate = self
     }
 
     private func search(_ text: String, completion: @escaping ([CPListItem]) -> Void) {
         searchTask?.cancel()
-        pendingCompletion?([])
+        pendingCompletion?.finish(with: [])
         pendingCompletion = nil
+        results = []
+        searchGeneration += 1
+        let generation = searchGeneration
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            results = []
+        guard !trimmed.isEmpty,
+              controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
             return completion([])
         }
-        pendingCompletion = completion
+        let pending = PendingSearchCompletion(completion)
+        pendingCompletion = pending
         var query = APIv2CatalogQuery.search(trimmed, type: nil, limit: max(1, min(50, CPListTemplate.maximumItemCount)))
         query.libraryId = libraryId.map(String.init)
         searchTask = Task { [weak self] in
+            defer { pending.finish(with: []) }
             try? await Task.sleep(for: Self.debounce)
             guard !Task.isCancelled else { return }
             let page = try? await SiloAPI.shared.catalogPage(query)
-            guard let self, !Task.isCancelled, let completion = self.pendingCompletion else { return }
+            guard let self,
+                  !Task.isCancelled,
+                  self.searchGeneration == generation,
+                  self.controller?.isActiveScope(self.expectedScope, generation: self.expectedGeneration) == true else {
+                return
+            }
             self.pendingCompletion = nil
             self.results = CarPlayLibraryModel.libraryRows(
                 page?.response.items ?? [],
                 libraryId: self.libraryId,
                 locale: AppLanguage.formattingLocale
             )
-            completion(self.results.map(self.resultItem))
+            pending.finish(with: self.results.map(self.resultItem))
         }
     }
 
@@ -58,7 +73,7 @@ final class CarPlaySearch: NSObject {
     /// when a newer search has replaced the results since.
     private func resultItem(_ row: CarPlayBookRow) -> CPListItem {
         let item = CPListItem(text: row.title, detailText: row.detail)
-        item.userInfo = SearchResult(row: row)
+        item.userInfo = row
         if let progress = row.progress { item.playbackProgress = CGFloat(progress) }
         controller?.loadArtwork(row.artworkURL, into: item)
         return item
@@ -67,21 +82,95 @@ final class CarPlaySearch: NSObject {
     /// The keyboard's Search button: the results as a list, the way Apple
     /// asks for, which also stays readable once the car hides the keyboard.
     private func showResultsList() {
-        guard let controller, !results.isEmpty else { return }
+        guard let controller,
+              controller.isActiveScope(expectedScope, generation: expectedGeneration),
+              !results.isEmpty else { return }
         let list = CPListTemplate(title: AppLanguage.string(.tabSearch), sections: [])
-        CarPlayTemplates.show(
-            [CPListSection(items: results.map(controller.bookItem))],
-            in: list,
-            emptyTitle: AppLanguage.string(.rowPageEmpty)
+        let pager = CarPlaySearchResultsPager(
+            template: list,
+            rows: results,
+            controller: controller,
+            expectedScope: expectedScope,
+            expectedGeneration: expectedGeneration
         )
+        pager.show(offset: 0)
         CarPlayTemplates.push(list, on: controller.interfaceController)
     }
 }
 
-/// Boxes a result's book for `CPListItem.userInfo`.
-private final class SearchResult {
-    let row: CarPlayBookRow
-    init(row: CarPlayBookRow) { self.row = row }
+/// Ensures CarPlay's search completion handler is invoked exactly once, even
+/// if the task cancels or `CarPlaySearch` is deallocated mid-flight.
+private final class PendingSearchCompletion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completion: (([CPListItem]) -> Void)?
+
+    init(_ completion: @escaping ([CPListItem]) -> Void) {
+        self.completion = completion
+    }
+
+    func finish(with items: [CPListItem]) {
+        let handler: (([CPListItem]) -> Void)?
+        lock.lock()
+        handler = completion
+        completion = nil
+        lock.unlock()
+        handler?(items)
+    }
+
+    deinit {
+        let handler: (([CPListItem]) -> Void)?
+        lock.lock()
+        handler = completion
+        completion = nil
+        lock.unlock()
+        if let handler {
+            DispatchQueue.main.async { handler([]) }
+        }
+    }
+}
+
+/// Pages search results locally when the car's driving row limit is smaller
+/// than the captured result list.
+@MainActor
+private final class CarPlaySearchResultsPager {
+    private weak var template: CPListTemplate?
+    private weak var controller: CarPlayController?
+    private let expectedScope: AccountScope?
+    private let expectedGeneration: Int
+    private let rows: [CarPlayBookRow]
+
+    init(
+        template: CPListTemplate,
+        rows: [CarPlayBookRow],
+        controller: CarPlayController,
+        expectedScope: AccountScope?,
+        expectedGeneration: Int
+    ) {
+        self.template = template
+        self.rows = rows
+        self.controller = controller
+        self.expectedScope = expectedScope
+        self.expectedGeneration = expectedGeneration
+        template.userInfo = self
+    }
+
+    func show(offset: Int) {
+        guard let template, let controller,
+              controller.isActiveScope(expectedScope, generation: expectedGeneration) else { return }
+        let window = CarPlayLibraryModel.window(
+            count: rows.count,
+            offset: offset,
+            maximumItemCount: CPListTemplate.maximumItemCount
+        )
+        var items = rows[window.range].map(controller.bookItem)
+        if let next = window.nextOffset {
+            items.append(CarPlayTemplates.moreItem { [weak self] completion in
+                self?.show(offset: next)
+                completion()
+            })
+        }
+        CarPlayTemplates.show([CPListSection(items: items)], in: template, emptyTitle: AppLanguage.string(.rowPageEmpty))
+    }
 }
 
 extension CarPlaySearch: CPSearchTemplateDelegate {
@@ -99,8 +188,13 @@ extension CarPlaySearch: CPSearchTemplateDelegate {
         completionHandler: @escaping () -> Void
     ) {
         MainActor.assumeIsolated {
-            guard let row = (item.userInfo as? SearchResult)?.row, let controller else { return completionHandler() }
-            controller.play(row, completion: completionHandler)
+            guard let row = item.userInfo as? CarPlayBookRow, let controller else { return completionHandler() }
+            controller.play(
+                row,
+                expectedScope: expectedScope,
+                expectedGeneration: expectedGeneration,
+                completion: completionHandler
+            )
         }
     }
 

@@ -61,12 +61,14 @@ enum CarPlayTemplates {
         controller.dismissTemplate(animated: false) { _, error in
             log(error, "dismiss")
             MainActor.assumeIsolated {
+                guard controller.presentedTemplate == nil else { return }
                 controller.presentTemplate(template, animated: true) { _, error in log(error, "present") }
             }
         }
     }
 
     static func dismiss(on controller: CPInterfaceController) {
+        guard controller.presentedTemplate != nil else { return }
         controller.dismissTemplate(animated: true) { _, error in log(error, "dismiss") }
     }
 
@@ -107,6 +109,36 @@ enum CarPlayTemplates {
             completion()
         }
         template.updateSections([CPListSection(items: [item])])
+    }
+
+    /// Standard pagination row shared across paged CarPlay lists.
+    static func moreItem(action: @escaping @MainActor (@escaping () -> Void) -> Void) -> CPListItem {
+        let item = CPListItem(text: AppLanguage.string(.detailMore), detailText: nil)
+        item.handler = { _, completion in
+            MainActor.assumeIsolated { action(completion) }
+        }
+        return item
+    }
+
+    /// Presents a short single-button alert on `controller`.
+    static func showAlert(_ message: String, on controller: CPInterfaceController) {
+        let ok = CPAlertAction(title: AppLanguage.string(.shellNoticeOk), style: .cancel) { _ in
+            MainActor.assumeIsolated { dismiss(on: controller) }
+        }
+        present(CPAlertTemplate(titleVariants: [message], actions: [ok]), on: controller)
+    }
+
+    /// Errors indicating that a task was cancelled or the active account/profile
+    /// changed mid-flight; callers discard the result silently instead of
+    /// replacing the current screen with a network failure.
+    nonisolated static func isStaleOwnerError(_ error: Error) -> Bool {
+        switch error {
+        case is CancellationError, is APIv2OwnerChangedBeforeDispatch,
+             HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: - Alerts

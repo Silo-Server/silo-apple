@@ -66,6 +66,24 @@ enum LastPlayedAudiobookStore {
         return try? JSONDecoder().decode(LastPlayedAudiobook.self, from: data)
     }
 
+    /// Removes the stored book when it matches `contentId`, such as after
+    /// marking the book finished.
+    static func clear(
+        contentId: String,
+        for identity: HTTPRequestIdentity?,
+        defaults: SharedDefaults = .shared
+    ) {
+        guard let key = key(
+            serverId: identity?.serverId,
+            localAccountId: identity?.localAccountId,
+            profileId: identity?.profileId
+        ),
+        let data = defaults.data(forKey: key),
+        let stored = try? JSONDecoder().decode(LastPlayedAudiobook.self, from: data),
+        stored.contentId == contentId else { return }
+        defaults.removeObject(forKey: key)
+    }
+
     static func key(serverId: String?, localAccountId: String?, profileId: String?) -> String? {
         guard let serverId, !serverId.isEmpty,
               let localAccountId, !localAccountId.isEmpty,

@@ -51,6 +51,13 @@ final class CarPlayLibraryModelTests: XCTestCase {
             sections: nothing, libraryId: 1, resumedContentId: resume.contentId, shelfLimit: 10, locale: english
         )
         XCTAssertTrue(shelves.isEmpty)
+
+        // Offline Resume prefers a local downloaded cover when stored posterUrl is nil.
+        let localCover = URL(fileURLWithPath: "/tmp/local-cover.jpg")
+        let offlineResume = try XCTUnwrap(CarPlayLibraryModel.resume(
+            last, listingInProgress: false, posterURL: localCover
+        ))
+        XCTAssertEqual(offlineResume.artworkURL, localCover)
     }
 
     // MARK: A–Z
@@ -77,6 +84,34 @@ final class CarPlayLibraryModelTests: XCTestCase {
     func testLetterRunsKeepTheFirstLettersPosition() {
         let groups = CarPlayLibraryModel.letterGroups([("A", 3, 0), ("B", 0, 3), ("C", 4, 3)], maximumRows: 1)
         XCTAssertEqual(groups, [CarPlayLetterGroup(label: "A–C", letters: ["A", "C"], count: 7, position: 0)])
+    }
+
+    func testLetterRangesFollowSplitCollationRunsWithoutSpillingIntoNeighbors() throws {
+        // Letter "E" appears in two non-contiguous runs (10..<14 and 20..<23) with "F" between them.
+        let json = """
+        {
+          "letters": [
+            {"letter": "E", "count": 7, "position": 10},
+            {"letter": "F", "count": 6, "position": 14}
+          ],
+          "runs": [
+            {"letter": "E", "position": 10},
+            {"letter": "F", "position": 14},
+            {"letter": "E", "position": 20}
+          ],
+          "total": 23
+        }
+        """
+        let index = try HTTPClient.makeJSONDecoder().decode(APIv2CatalogLetters.self, from: Data(json.utf8))
+        let ranges = CarPlayLibraryModel.letterRanges(for: ["E"], in: index)
+        XCTAssertEqual(ranges, [10..<14, 20..<23])
+
+        let first = CarPlayLibraryModel.letterRunSlices(ranges: ranges, offset: 0, limit: 5)
+        XCTAssertEqual(first.slices, [10..<14, 20..<21])
+        XCTAssertEqual(first.totalCount, 7)
+
+        let second = CarPlayLibraryModel.letterRunSlices(ranges: ranges, offset: 5, limit: 5)
+        XCTAssertEqual(second.slices, [21..<23])
     }
 
     // MARK: Library and downloads
@@ -143,11 +178,65 @@ final class CarPlayLibraryModelTests: XCTestCase {
         XCTAssertEqual(CarPlayChapterWindow.range(count: 40, currentIndex: nil, limit: 12), 0..<12)
     }
 
+    func testChapterWindowPagesThroughAllChaptersAndWraps() {
+        let initial = CarPlayChapterWindow.window(count: 30, currentIndex: 20, offset: nil, maximumItemCount: 12)
+        XCTAssertEqual(initial.range, 18..<29)
+        XCTAssertEqual(initial.nextOffset, 29)
+
+        let tail = CarPlayChapterWindow.window(count: 30, currentIndex: 20, offset: 29, maximumItemCount: 12)
+        XCTAssertEqual(tail.range, 29..<30)
+        XCTAssertEqual(tail.nextOffset, 0)
+
+        let wrapped = CarPlayChapterWindow.window(count: 30, currentIndex: 20, offset: 0, maximumItemCount: 12)
+        XCTAssertEqual(wrapped.range, 0..<11)
+        XCTAssertEqual(wrapped.nextOffset, 11)
+
+        let fits = CarPlayChapterWindow.window(count: 10, currentIndex: 5, offset: nil, maximumItemCount: 12)
+        XCTAssertEqual(fits.range, 0..<10)
+        XCTAssertNil(fits.nextOffset)
+    }
+
+    // MARK: Bootstrap
+
+    @MainActor
+    func testBootstrapDoesNotBlockWhenAfterFirstUnlockKeychainIsReadable() async {
+        var probes = 0
+        await SessionBootstrap.waitForAfterFirstUnlockKeychain(
+            isKeychainLocked: {
+                probes += 1
+                return false
+            },
+            unlockNotifications: AsyncStream { _ in }
+        )
+        XCTAssertEqual(probes, 1)
+    }
+
+    @MainActor
+    func testBootstrapWaitsForUnlockOnlyWhenKeychainReportsBeforeFirstUnlock() async {
+        var locked = true
+        var continuation: AsyncStream<Void>.Continuation?
+        let stream = AsyncStream<Void> { continuation = $0 }
+        let waitTask = Task { @MainActor in
+            await SessionBootstrap.waitForAfterFirstUnlockKeychain(
+                isKeychainLocked: { locked },
+                unlockNotifications: stream
+            )
+        }
+        await Task.yield()
+        locked = false
+        continuation?.yield(())
+        continuation?.finish()
+        await waitTask.value
+        XCTAssertFalse(locked)
+    }
+
     // MARK: Last played
 
     @MainActor
     func testLastPlayedBookIsKeptPerProfileAndRemovedWithTheAccount() throws {
-        let suite = try XCTUnwrap(UserDefaults(suiteName: "CarPlayLibraryModelTests.\(UUID().uuidString)"))
+        let suiteName = "CarPlayLibraryModelTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
         let defaults = SharedDefaults(suite: suite, standard: suite)
         let book = LastPlayedAudiobook(
             contentId: "book", title: "Book", author: nil, posterUrl: "https://img.example/a.jpg", startedAt: .now
@@ -160,6 +249,12 @@ final class CarPlayLibraryModelTests: XCTestCase {
         let key = try XCTUnwrap(LastPlayedAudiobookStore.key(serverId: "server", localAccountId: "account",
                                                              profileId: "p1"))
         XCTAssertTrue(AccountScopedKeyAdoption.isKey(key, ofAccount: "account", onServer: "server"))
+
+        // Clearing only removes the matching book, leaving a newer replacement intact.
+        LastPlayedAudiobookStore.clear(contentId: "other", for: identity(profile: "p1"), defaults: defaults)
+        XCTAssertEqual(LastPlayedAudiobookStore.book(for: identity(profile: "p1"), defaults: defaults), book)
+        LastPlayedAudiobookStore.clear(contentId: "book", for: identity(profile: "p1"), defaults: defaults)
+        XCTAssertNil(LastPlayedAudiobookStore.book(for: identity(profile: "p1"), defaults: defaults))
     }
 
     @MainActor

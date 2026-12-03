@@ -1,4 +1,5 @@
 #if os(iOS)
+import Security
 import UIKit
 
 /// Restores the saved session once per launch, for whichever scene connects
@@ -14,6 +15,10 @@ import UIKit
 final class SessionBootstrap {
     static let shared = SessionBootstrap()
 
+    /// True while a CarPlay scene is connected. Kept here so the phone window
+    /// and shared audio player treat an active car session as profile use.
+    var isCarPlayConnected = false
+
     private var launchRestore: Task<RestoredSessionAuthResolver.LocalResolution, Never>?
 
     /// `applyingAwayTimeout`: a later caller that is the phone's window
@@ -23,13 +28,23 @@ final class SessionBootstrap {
     func localResolution(applyingAwayTimeout: Bool = true) async -> RestoredSessionAuthResolver.LocalResolution {
         if let launchRestore {
             _ = await launchRestore.value
+            guard !Task.isCancelled else { return await RestoredSessionAuthResolver.currentLocal() }
             if applyingAwayTimeout, Self.awayTimeoutExpired {
-                return await RestoredSessionAuthResolver.resolveLocal()
+                // Close any paused CarPlay session under the outgoing profile's
+                // identity before `resolveLocal()` deactivates the profile and
+                // clears profile-scoped caches, matching `ContentView.applyProfileReturnPolicy()`.
+                if AudioPlaybackStore.shared.player.hasActiveSession {
+                    await AudioPlaybackStore.shared.close()
+                }
+                guard !Task.isCancelled else { return await RestoredSessionAuthResolver.currentLocal() }
+                if Self.awayTimeoutExpired {
+                    return await RestoredSessionAuthResolver.resolveLocal()
+                }
             }
             return await RestoredSessionAuthResolver.currentLocal()
         }
         let restore = Task { @MainActor in
-            await Self.waitForProtectedData()
+            await Self.waitForAfterFirstUnlockKeychain()
             await AccountSessions.removeServersWithoutAccounts()
             return await RestoredSessionAuthResolver.resolveLocal()
         }
@@ -39,22 +54,49 @@ final class SessionBootstrap {
 
     /// A profile is in use, nothing is playing, and the profile's away
     /// timeout has run out since the app was last in use.
-    private static var awayTimeoutExpired: Bool {
-        AuthService.shared.profileId != nil
-            && !AudioPlaybackStore.shared.player.isPlaying
-            && ProfileLaunchPreferences.shared.requiresSelectionAfterBackground()
+    static var awayTimeoutExpired: Bool {
+        ProfileLaunchPreferences.shared.awayTimeoutExpired(
+            hasProfile: AuthService.shared.profileId != nil,
+            isPlaying: AudioPlaybackStore.shared.player.isPlaying
+        )
     }
 
-    /// The keychain items and files the session reads are unavailable until
-    /// the phone is first unlocked after a restart. A read before then fails
-    /// as if signed out, so the restore waits instead.
-    private static func waitForProtectedData() async {
-        // Observing starts before the check, so an unlock in between is seen.
+    /// Keychain items use `kSecAttrAccessibleAfterFirstUnlock`, so they remain
+    /// readable while the screen is locked after the first unlock since boot.
+    /// Checking `UIApplication.shared.isProtectedDataAvailable` directly would
+    /// block CarPlay cold launches whenever the phone is locked in a pocket;
+    /// probe the keychain instead and wait for unlock only when it reports
+    /// `errSecInteractionNotAllowed` (before first unlock after a reboot).
+    static func waitForAfterFirstUnlockKeychain(
+        isKeychainLocked: @escaping @MainActor () -> Bool = { SessionBootstrap.isAccountStoreKeychainLocked() },
+        unlockNotifications: AsyncStream<Void>? = nil
+    ) async {
+        guard isKeychainLocked() else { return }
+        if let unlockNotifications {
+            for await _ in unlockNotifications {
+                if !isKeychainLocked() { return }
+            }
+            return
+        }
+        // Observing starts before re-checking, so an unlock in between is seen.
         let unlocks = NotificationCenter.default.notifications(
             named: UIApplication.protectedDataDidBecomeAvailableNotification
         )
-        guard !UIApplication.shared.isProtectedDataAvailable else { return }
-        for await _ in unlocks { return }
+        guard isKeychainLocked() else { return }
+        for await _ in unlocks {
+            if !isKeychainLocked() { return }
+        }
+    }
+
+    private static func isAccountStoreKeychainLocked() -> Bool {
+        do {
+            _ = try AccountStore.shared.loadIndex()
+            return false
+        } catch let error as SharedKeychain.ReadError {
+            return error.status == errSecInteractionNotAllowed
+        } catch {
+            return false
+        }
     }
 }
 #endif

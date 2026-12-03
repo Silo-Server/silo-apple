@@ -11,12 +11,14 @@ import Nuke
 final class CarPlayHomeTab {
     let template: CPListTemplate
     private weak var controller: CarPlayController?
-    private var library: Library?
+    private var loadedLibraryId: Int?
     private var task: Task<Void, Never>?
+    private var coverTasks: [Task<Void, Never>] = []
     private(set) var loadedAt: Date?
 
-    /// Covers per strip, and books per row on a car without strips.
-    private static let shelfLimit = 10
+    /// Covers per strip (capped to CarPlay's grid-image limit), and books per
+    /// row on a car without strips.
+    private static var shelfLimit: Int { min(10, Int(CPMaximumNumberOfGridImages)) }
     private static let listRowsPerShelf = 4
 
     init(controller: CarPlayController) {
@@ -24,55 +26,101 @@ final class CarPlayHomeTab {
         template = CarPlayController.tabTemplate(title: AppLanguage.string(.tabHome), systemImage: "house.fill")
     }
 
+    /// Marks the currently rendered Home sections stale so the next visit or
+    /// reload refreshes from the server.
+    func invalidate() {
+        loadedAt = nil
+    }
+
+    private func cancelCoverTasks() {
+        coverTasks.forEach { $0.cancel() }
+        coverTasks = []
+    }
+
     /// Reads `library`'s rows and shows them. With no audiobook library the
     /// Resume row (if any) is all there is.
     func load(_ library: Library?) {
-        self.library = library
         task?.cancel()
+        cancelCoverTasks()
+        if library?.id != loadedLibraryId {
+            loadedAt = nil
+        }
         if loadedAt == nil { CarPlayTemplates.showLoading(template) }
+        let expectedScope = controller?.activeScope
+        let expectedGeneration = controller?.activeScopeGeneration ?? 0
         task = Task { [weak self] in
             guard let self else { return }
             var sections: [ResolvedSection] = []
             if let library {
-                guard let read = try? await SiloAPI.shared.librarySections(libraryId: library.id) else {
-                    guard !Task.isCancelled else { return }
-                    self.showUnreachable(library)
+                do {
+                    let read = try await StartupContentPrefetcher.fetchLibrarySectionsRead(libraryId: library.id)
+                    guard !Task.isCancelled,
+                          await SiloAPI.shared.isCurrentOwner(read.auth),
+                          self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
+                        return
+                    }
+                    sections = read.sections
+                } catch {
+                    guard !Task.isCancelled,
+                          !CarPlayTemplates.isStaleOwnerError(error),
+                          self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
+                        return
+                    }
+                    self.showUnreachable { [weak self] in
+                        guard let self else { return }
+                        CarPlayTemplates.showLoading(self.template)
+                        self.load(library)
+                    }
                     return
                 }
-                sections = read.sections
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,
+                  self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else { return }
             self.render(sections: sections, library: library)
         }
     }
 
-    /// The server did not answer: the book started last can still play
-    /// (from its download, if it has one), and Retry reads the rows again.
-    private func showUnreachable(_ library: Library) {
+    /// The server did not answer: a downloaded last-played book can still play
+    /// immediately, and Retry reads the rows (or libraries) again.
+    func showUnreachable(retry: @escaping @MainActor () -> Void) {
+        task?.cancel()
+        cancelCoverTasks()
+        loadedAt = nil
         guard let controller else { return }
-        let resume = CarPlayLibraryModel.resume(
-            LastPlayedAudiobookStore.book(for: HTTPRequestIdentity.activeProfile()),
-            listingInProgress: false
-        )
-        CarPlayTemplates.showFailure(template) { [weak self] in
-            guard let self else { return }
-            CarPlayTemplates.showLoading(self.template)
-            self.load(library)
+        let lastPlayed = LastPlayedAudiobookStore.book(for: HTTPRequestIdentity.activeProfile())
+        let downloadableRecord = lastPlayed.flatMap { book in
+            DownloadManager.shared.record(forContentId: book.contentId)
+        }.flatMap { record in
+            record.isAudiobook && record.isPlayableOffline ? record : nil
         }
-        if let resume, let retry = template.sections.first {
+        let resume = downloadableRecord.flatMap { record in
+            CarPlayLibraryModel.resume(
+                lastPlayed,
+                listingInProgress: false,
+                posterURL: DownloadManager.shared.posterImageURL(for: record)
+            )
+        }
+        CarPlayTemplates.showFailure(template, retry: retry)
+        if let resume, let retrySection = template.sections.first {
             template.updateSections([
                 CPListSection(items: [controller.bookItem(resume)], header: AppLanguage.string(.detailResume), sectionIndexTitle: nil),
-                retry,
+                retrySection,
             ])
         }
     }
 
     private func render(sections: [ResolvedSection], library: Library?) {
         guard let controller else { return }
+        cancelCoverTasks()
         let locale = AppLanguage.formattingLocale
+        let lastPlayed = LastPlayedAudiobookStore.book(for: HTTPRequestIdentity.activeProfile())
+        let localResumePoster = lastPlayed
+            .flatMap { DownloadManager.shared.record(forContentId: $0.contentId) }
+            .flatMap { DownloadManager.shared.posterImageURL(for: $0) }
         let resume = CarPlayLibraryModel.resume(
-            LastPlayedAudiobookStore.book(for: HTTPRequestIdentity.activeProfile()),
-            listingInProgress: CarPlayLibraryModel.listsInProgress(sections)
+            lastPlayed,
+            listingInProgress: CarPlayLibraryModel.listsInProgress(sections),
+            posterURL: localResumePoster
         )
         let shelves = library.map {
             CarPlayLibraryModel.homeShelves(
@@ -95,14 +143,25 @@ final class CarPlayHomeTab {
                 listSections.append(CPListSection(items: [strip(shelf, library: library)]))
                 room -= 1
             } else {
-                let rows = Array(shelf.books.prefix(min(Self.listRowsPerShelf, room)))
-                listSections.append(CPListSection(items: rows.map(controller.bookItem), header: shelf.title, sectionIndexTitle: nil))
-                room -= rows.count
+                let needsMore = shelf.books.count > Self.listRowsPerShelf || shelf.books.count > room
+                let bookCount = needsMore && room > 1
+                    ? min(Self.listRowsPerShelf, room - 1)
+                    : min(Self.listRowsPerShelf, room)
+                var items = Array(shelf.books.prefix(bookCount)).map(controller.bookItem)
+                if needsMore && room > 1 {
+                    items.append(CarPlayTemplates.moreItem { [weak self] completion in
+                        self?.openShelf(shelf, library: library)
+                        completion()
+                    })
+                }
+                listSections.append(CPListSection(items: items, header: shelf.title, sectionIndexTitle: nil))
+                room -= items.count
             }
         }
         CarPlayTemplates.show(listSections, in: template, emptyTitle: library == nil
             ? AppLanguage.string(.libraryNoLibrariesOfTypeAudiobooks)
             : AppLanguage.string(.rowPageEmpty))
+        loadedLibraryId = library?.id
         loadedAt = .now
     }
 
@@ -110,6 +169,8 @@ final class CarPlayHomeTab {
     /// shows as the time left beneath it.
     @available(iOS 26.0, *)
     private func strip(_ shelf: CarPlayHomeShelf, library: Library?) -> CPListImageRowItem {
+        let expectedScope = controller?.activeScope
+        let expectedGeneration = controller?.activeScopeGeneration ?? 0
         let placeholder = UIImage(systemName: "book.closed.fill") ?? UIImage()
         let elements = shelf.books.map { book in
             CPListImageRowItemRowElement(image: placeholder, title: book.title, subtitle: shelf.isListening ? book.detail : nil)
@@ -120,24 +181,35 @@ final class CarPlayHomeTab {
                 guard let self, let controller = self.controller, shelf.books.indices.contains(index) else {
                     return completion()
                 }
-                controller.play(shelf.books[index], completion: completion)
+                controller.play(
+                    shelf.books[index],
+                    expectedScope: expectedScope,
+                    expectedGeneration: expectedGeneration,
+                    completion: completion
+                )
             }
         }
         item.handler = { [weak self] _, completion in
-            MainActor.assumeIsolated { self?.openShelf(shelf, library: library) }
+            MainActor.assumeIsolated {
+                guard let self,
+                      self.controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
+                    return
+                }
+                self.openShelf(shelf, library: library)
+            }
             completion()
         }
         loadCovers(shelf.books, into: item)
         return item
     }
 
-    /// Fills a strip's covers as they arrive, then shows them together.
+    /// Fills a strip's covers progressively as each download completes so one
+    /// slow cover never holds back the rest of the strip.
     @available(iOS 26.0, *)
     private func loadCovers(_ books: [CarPlayBookRow], into item: CPListImageRowItem) {
         guard let scale = controller?.displayScale else { return }
         let size = CPListImageRowItemRowElement.maximumImageSize
-        Task { [weak item] in
-            var images: [Int: UIImage] = [:]
+        let task = Task { [weak item] in
             await withTaskGroup(of: (Int, UIImage?).self) { group in
                 for (index, book) in books.enumerated() {
                     guard let url = book.artworkURL,
@@ -145,22 +217,23 @@ final class CarPlayHomeTab {
                     group.addTask { (index, try? await ImagePipeline.shared.image(for: request)) }
                 }
                 for await (index, image) in group {
-                    if let image { images[index] = image }
+                    guard !Task.isCancelled, let item else { break }
+                    guard let image else { continue }
+                    let elements = item.elements
+                    guard elements.indices.contains(index) else { continue }
+                    elements[index].image = image
+                    item.elements = elements
                 }
             }
-            guard let item, !images.isEmpty else { return }
-            let elements = item.elements
-            for (index, image) in images where elements.indices.contains(index) {
-                elements[index].image = image
-            }
-            item.elements = elements
         }
+        coverTasks.append(task)
     }
 
     /// The whole row, as the server orders it.
     private func openShelf(_ shelf: CarPlayHomeShelf, library: Library?) {
         guard let controller, let library else { return }
         let template = CPListTemplate(title: shelf.title, sections: [])
+        CarPlayTemplates.showLoading(template)
         guard CarPlayTemplates.push(template, on: controller.interfaceController) else { return }
         let query = APIv2CatalogQuery.sectionItems(
             SectionCatalogTarget(scope: .library(library.id), sectionId: shelf.sectionId, title: shelf.title),

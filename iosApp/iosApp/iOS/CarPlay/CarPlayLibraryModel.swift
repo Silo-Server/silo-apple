@@ -68,11 +68,15 @@ enum CarPlayLibraryModel {
     }
 
     /// The book started last, offered when the server lists nothing in
-    /// progress: offline, or a book not yet far enough in for the server
-    /// to count it as started.
-    static func resume(_ lastPlayed: LastPlayedAudiobook?, listingInProgress: Bool) -> CarPlayBookRow? {
+    /// progress: offline (when downloaded), or a book not yet far enough in
+    /// for the server to count it as started.
+    static func resume(
+        _ lastPlayed: LastPlayedAudiobook?,
+        listingInProgress: Bool,
+        posterURL: URL? = nil
+    ) -> CarPlayBookRow? {
         guard !listingInProgress, let lastPlayed else { return nil }
-        return resumeRow(lastPlayed)
+        return resumeRow(lastPlayed, posterURL: posterURL)
     }
 
     /// Whether the server's rows list any book in progress.
@@ -136,13 +140,13 @@ enum CarPlayLibraryModel {
         return (start..<end, end < count ? end : 0)
     }
 
-    static func resumeRow(_ book: LastPlayedAudiobook) -> CarPlayBookRow {
+    static func resumeRow(_ book: LastPlayedAudiobook, posterURL: URL? = nil) -> CarPlayBookRow {
         CarPlayBookRow(
             contentId: book.contentId,
             title: book.title,
             detail: book.author,
             progress: nil,
-            artworkURL: book.posterUrl.flatMap(URL.init(string:)),
+            artworkURL: posterURL ?? book.posterUrl.flatMap(URL.init(string:)),
             libraryId: nil
         )
     }
@@ -188,6 +192,69 @@ enum CarPlayLibraryModel {
                 position: run[0].position
             )
         }
+    }
+
+    /// Catalog position ranges belonging to `letters` inside `index`, in
+    /// catalog order. Uses `index.runs` so collations that split a letter
+    /// across non-contiguous runs never spill into neighboring letters; merges
+    /// adjacent runs belonging to the same group, and falls back to
+    /// `index.letters` when `runs` is empty.
+    static func letterRanges(for letters: [String], in index: APIv2CatalogLetters) -> [Range<Int>] {
+        let wanted = Set(letters)
+        guard !wanted.isEmpty, index.total > 0 else { return [] }
+        let raw: [Range<Int>]
+        if !index.runs.isEmpty {
+            raw = index.runs.indices.compactMap { i in
+                let run = index.runs[i]
+                guard wanted.contains(run.letter) else { return nil }
+                let start = max(0, min(run.position, index.total))
+                let nextPosition = i + 1 < index.runs.count ? index.runs[i + 1].position : index.total
+                let end = max(start, min(nextPosition, index.total))
+                return start < end ? start..<end : nil
+            }
+        } else {
+            raw = index.letters.compactMap { entry in
+                guard wanted.contains(entry.letter), entry.count > 0 else { return nil }
+                let start = max(0, min(entry.position, index.total))
+                let end = max(start, min(entry.position + entry.count, index.total))
+                return start < end ? start..<end : nil
+            }
+        }
+        var merged: [Range<Int>] = []
+        for range in raw.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = merged.last, last.upperBound >= range.lowerBound {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
+
+    /// Slices up to `limit` catalog positions starting at `offset` items into
+    /// `ranges`, returning the concrete catalog sub-ranges to request and the
+    /// total number of items across all `ranges`.
+    static func letterRunSlices(ranges: [Range<Int>], offset: Int, limit: Int) -> (slices: [Range<Int>], totalCount: Int) {
+        let total = ranges.reduce(0) { $0 + $1.count }
+        guard offset >= 0, offset < total, limit > 0 else { return ([], total) }
+        var skip = offset
+        var remaining = limit
+        var slices: [Range<Int>] = []
+        for range in ranges {
+            if skip >= range.count {
+                skip -= range.count
+                continue
+            }
+            let start = range.lowerBound + skip
+            let take = min(remaining, range.upperBound - start)
+            if take > 0 {
+                slices.append(start..<(start + take))
+                remaining -= take
+            }
+            skip = 0
+            if remaining == 0 { break }
+        }
+        return (slices, total)
     }
 
     // MARK: - Paging

@@ -14,9 +14,10 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         didConnect interfaceController: CPInterfaceController
     ) {
         MainActor.assumeIsolated {
+            let rawScale = interfaceController.carTraitCollection.displayScale
             let controller = CarPlayController(
                 interfaceController: interfaceController,
-                displayScale: interfaceController.carTraitCollection.displayScale
+                displayScale: rawScale > 0 ? rawScale : 2
             )
             self.controller = controller
             controller.connect()

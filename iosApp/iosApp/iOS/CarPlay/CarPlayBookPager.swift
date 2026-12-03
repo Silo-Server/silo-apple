@@ -10,6 +10,8 @@ import CarPlay
 final class CarPlayBookPager {
     private weak var template: CPListTemplate?
     private weak var controller: CarPlayController?
+    private let expectedScope: AccountScope?
+    private let expectedGeneration: Int
     private let query: APIv2CatalogQuery
     private let libraryId: Int?
     private var rows: [CarPlayBookRow] = []
@@ -20,6 +22,10 @@ final class CarPlayBookPager {
     private var continuation: APIv2CatalogContinuation?
     private var task: Task<Void, Never>?
 
+    /// Maximum consecutive server pages with zero displayable audiobooks to
+    /// skip automatically before stopping and offering More.
+    private static let maxEmptyFilteredPages = 5
+
     init(template: CPListTemplate, query: APIv2CatalogQuery, libraryId: Int?, controller: CarPlayController) {
         var query = query
         query.limit = Self.pageSize
@@ -27,59 +33,113 @@ final class CarPlayBookPager {
         self.query = query
         self.libraryId = libraryId
         self.controller = controller
+        self.expectedScope = controller.activeScope
+        self.expectedGeneration = controller.activeScopeGeneration
         // The template keeps its pager while it is on screen.
         template.userInfo = self
     }
 
     func loadFirstPage() {
+        task?.cancel()
         task = Task { [weak self, query] in
-            let page = try? await SiloAPI.shared.catalogPage(query)
-            self?.apply(page, startsOver: true)
+            guard let self else { return }
+            await self.fetchPages(startsOver: true) {
+                try await SiloAPI.shared.catalogPage(query)
+            }
         }
     }
 
     private func loadNextPage(completion: @escaping () -> Void) {
         if !held.isEmpty {
-            show(held, startsOver: false)
+            let pending = held
+            held = []
+            show(pending, startsOver: false)
             return completion()
         }
-        guard let continuation else { return completion() }
+        guard let nextContinuation = continuation else { return completion() }
         task?.cancel()
         task = Task { [weak self] in
-            let page = try? await SiloAPI.shared.nextCatalogPage(continuation)
-            self?.apply(page, startsOver: page?.startsOver ?? false)
-            completion()
+            defer { completion() }
+            guard let self else { return }
+            await self.fetchPages(startsOver: false) {
+                try await SiloAPI.shared.nextCatalogPage(nextContinuation)
+            }
         }
     }
 
-    private func apply(_ page: CatalogListPage?, startsOver: Bool) {
-        guard !Task.isCancelled, let template else { return }
-        guard let page else {
-            // Only a first page that failed leaves nothing to show; a "More"
-            // that failed keeps the books already listed.
-            if rows.isEmpty {
-                CarPlayTemplates.showFailure(template) { [weak self] in
-                    CarPlayTemplates.showLoading(template)
-                    self?.loadFirstPage()
-                }
+    /// Fetches a page and, if filtering out non-audiobooks leaves no new rows
+    /// while more server pages exist, advances up to `maxEmptyFilteredPages`
+    /// times so mixed-type feeds don't strand the driver on an empty screen.
+    private func fetchPages(
+        startsOver initialStartsOver: Bool,
+        initialFetch: () async throws -> CatalogListPage
+    ) async {
+        var startsOver = initialStartsOver
+        var emptyAttempts = 0
+        var nextFetch = initialFetch
+        while true {
+            guard !Task.isCancelled,
+                  controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
+                return
             }
+            let page: CatalogListPage
+            do {
+                page = try await nextFetch()
+            } catch {
+                guard !Task.isCancelled,
+                      !CarPlayTemplates.isStaleOwnerError(error),
+                      controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
+                    return
+                }
+                showFailureIfEmpty()
+                return
+            }
+            guard !Task.isCancelled,
+                  controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
+                return
+            }
+            let reset = startsOver || page.startsOver
+            let next = page.response.hasMore != false ? page.continuation : nil
+            continuation = next
+            let mapped = CarPlayLibraryModel.libraryRows(
+                page.response.items,
+                libraryId: libraryId,
+                locale: AppLanguage.formattingLocale
+            )
+            let fresh = reset ? mapped : mapped.filter { row in !rows.contains { $0.contentId == row.contentId } }
+            if fresh.isEmpty, let followUp = next, emptyAttempts < Self.maxEmptyFilteredPages {
+                emptyAttempts += 1
+                startsOver = reset
+                nextFetch = { try await SiloAPI.shared.nextCatalogPage(followUp) }
+                continue
+            }
+            show(mapped, startsOver: reset)
             return
         }
-        continuation = page.response.hasMore != false ? page.continuation : nil
-        show(CarPlayLibraryModel.libraryRows(
-            page.response.items,
-            libraryId: libraryId,
-            locale: AppLanguage.formattingLocale
-        ), startsOver: startsOver)
+    }
+
+    private func showFailureIfEmpty() {
+        guard let template, rows.isEmpty else { return }
+        CarPlayTemplates.showFailure(template) { [weak self, weak template] in
+            if let template { CarPlayTemplates.showLoading(template) }
+            self?.loadFirstPage()
+        }
     }
 
     /// Appends `newRows` while the car has room, otherwise shows them in
     /// place of the rows listed; what does not fit waits in `held`.
     private func show(_ newRows: [CarPlayBookRow], startsOver: Bool) {
-        guard let template, let controller else { return }
+        guard let template, let controller,
+              controller.isActiveScope(expectedScope, generation: expectedGeneration) else { return }
         let capacity = CarPlayLibraryModel.pageSize(maximumItemCount: CPListTemplate.maximumItemCount, reservingMoreRow: true)
         let fresh = startsOver ? newRows : newRows.filter { row in !rows.contains { $0.contentId == row.contentId } }
-        if !startsOver, rows.count + fresh.count <= capacity {
+        if startsOver {
+            rows = Array(fresh.prefix(capacity))
+            held = Array(fresh.dropFirst(capacity))
+        } else if fresh.isEmpty {
+            rows = Array(rows.prefix(capacity))
+            held = []
+        } else if rows.count + fresh.count <= capacity {
             rows += fresh
             held = []
         } else {
@@ -87,15 +147,11 @@ final class CarPlayBookPager {
             held = Array(fresh.dropFirst(capacity))
         }
         var items = rows.map(controller.bookItem)
-        if continuation != nil || !held.isEmpty, !rows.isEmpty {
-            let more = CPListItem(text: AppLanguage.string(.detailMore), detailText: nil)
-            more.handler = { [weak self] _, completion in
-                MainActor.assumeIsolated {
-                    guard let self else { return completion() }
-                    self.loadNextPage(completion: completion)
-                }
-            }
-            items.append(more)
+        if continuation != nil || !held.isEmpty {
+            items.append(CarPlayTemplates.moreItem { [weak self] completion in
+                guard let self else { return completion() }
+                self.loadNextPage(completion: completion)
+            })
         }
         CarPlayTemplates.show([CPListSection(items: items)], in: template, emptyTitle: AppLanguage.string(.rowPageEmpty))
     }

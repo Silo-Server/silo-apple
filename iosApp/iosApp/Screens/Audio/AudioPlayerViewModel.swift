@@ -105,6 +105,11 @@ final class AudioPlayerViewModel {
     let sleepTimer = SleepTimer()
 
     var hasActiveSession: Bool { context != nil }
+    /// The request identity that owns the active playback session, if any.
+    var activePlaybackAuth: CapturedOrdinaryRequestAuth? { playbackAuth }
+    /// Monotonic token incremented on every `start` or `close`, so callers
+    /// (such as CarPlay menus) can verify the same session is still active.
+    var activeSessionGeneration: Int { startGeneration }
     var isPlaying: Bool {
         switch engineState {
         case .playing, .seeking:
@@ -160,6 +165,10 @@ final class AudioPlayerViewModel {
             // on its audio paths. See the AetherEngine README, "Who owns the audio session".
             if context != nil {
                 await closePlayback()
+            } else {
+                // Drop any preview cover left behind by an earlier superseded
+                // start that had not yet installed `context`.
+                nowPlaying.setArtworkURL(nil)
             }
             guard generation == startGeneration else { return .superseded }
             if let loadingPreview {
@@ -211,10 +220,18 @@ final class AudioPlayerViewModel {
             let artwork = await resolvedURL(context.posterUrl)
             guard generation == startGeneration else { return .superseded }
             if let artwork {
-                // Only when the caller had no cover, or it failed to load: the
-                // details' cover is the same picture, and swapping it in would
-                // redraw Now Playing for nothing.
-                nowPlaying.setArtworkURLIfMissing(artwork)
+                if opensOffline || artwork.isFileURL {
+                    // Prefer a local download cover immediately so an unreachable
+                    // remote preview fetch cannot hold up Now Playing artwork.
+                    nowPlaying.setArtworkURL(artwork)
+                } else {
+                    // Only when the caller had no cover, or it failed to load: the
+                    // details' cover is the same picture, and swapping it in would
+                    // redraw Now Playing for nothing.
+                    nowPlaying.setArtworkURLIfMissing(artwork)
+                }
+            } else {
+                nowPlaying.setArtworkURL(nil)
             }
             try await loadTrack(at: currentTime, autoplay: true)
             guard generation == startGeneration else { return .superseded }
@@ -223,7 +240,11 @@ final class AudioPlayerViewModel {
             onStarted?(context, auth)
         } catch where error is CancellationError || Self.isCancellation(error) {
             // A newer start/seek/close owns the player now, or an identity
-            // change cancelled the requests: nothing failed.
+            // change cancelled the requests: clear any half-loaded state if
+            // this start is still the active generation.
+            if generation == startGeneration {
+                resetSessionState()
+            }
         } catch {
             if generation == startGeneration {
                 handlePlaybackError(error)

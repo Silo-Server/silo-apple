@@ -50,6 +50,11 @@ final class AudioNowPlayingCoordinator {
     private let now: () -> ContinuousClock.Instant
     private var lastPublishedAt: ContinuousClock.Instant?
     private var deferredPublish: Task<Void, Never>?
+    /// A newly activated `MPNowPlayingSession` emits its own initial info
+    /// immediately; once metadata publishes for the first time, schedule one
+    /// follow-up publish after `minimumPublishSpacing` so MediaPlayer does not
+    /// coalesce the cover out of the activation burst.
+    private var needsSessionActivationFollowUp = false
     private var handlers: Handlers?
     private var commandCenter: MPRemoteCommandCenter?
     private var infoCenter: MPNowPlayingInfoCenter?
@@ -88,7 +93,9 @@ final class AudioNowPlayingCoordinator {
         // read `handlers` when they fire, so the new ones apply already.
         if isBound(to: session) {
             session?.becomeActiveIfPossible(completion: { _ in })
-            publishNowPlayingInfo()
+            if nowPlayingInfo[MPMediaItemPropertyTitle] != nil {
+                publishNowPlayingInfo()
+            }
             return
         }
         unbindCurrentCenters()
@@ -98,16 +105,18 @@ final class AudioNowPlayingCoordinator {
             commandCenter = session.remoteCommandCenter
             infoCenter = session.nowPlayingInfoCenter
             session.becomeActiveIfPossible(completion: { _ in })
+            needsSessionActivationFollowUp = true
         } else {
             bindSharedCenters()
         }
 
         registerRemoteCommands()
-        publishNowPlayingInfo()
-        // A new session publishes its own first info as it activates, so this
-        // one lands in MediaPlayer's later, coverless send. Publish once more
-        // after the spacing, which goes out at once and with the cover.
-        if session != nil { publishNowPlayingInfo() }
+        // Only publish now if metadata is already populated; otherwise wait for
+        // the immediate `update(...)` right after `attach` so it is not delayed
+        // behind an empty/artwork-only publish.
+        if nowPlayingInfo[MPMediaItemPropertyTitle] != nil {
+            publishNowPlayingInfo()
+        }
     }
     #else
     /// MPNowPlayingSession is unavailable on macOS. This is the same explicit
@@ -115,13 +124,17 @@ final class AudioNowPlayingCoordinator {
     func attach(handlers: Handlers) {
         self.handlers = handlers
         if isBoundToSharedCenters {
-            publishNowPlayingInfo()
+            if nowPlayingInfo[MPMediaItemPropertyTitle] != nil {
+                publishNowPlayingInfo()
+            }
             return
         }
         unbindCurrentCenters()
         bindSharedCenters()
         registerRemoteCommands()
-        publishNowPlayingInfo()
+        if nowPlayingInfo[MPMediaItemPropertyTitle] != nil {
+            publishNowPlayingInfo()
+        }
     }
     #endif
 
@@ -189,9 +202,10 @@ final class AudioNowPlayingCoordinator {
     }
 
     /// Records the playhead from a clock tick. Publishes only once nothing
-    /// has been published for `playheadPublishInterval`; any other change
-    /// goes through `update`, which publishes at once. The position is
-    /// stored either way, so every later publish carries the latest one.
+    /// has been published for `playheadPublishInterval`; other changes go
+    /// through `update`, spaced by at least `minimumPublishSpacing`. The
+    /// position is stored either way, so every later publish carries the
+    /// latest one.
     func updatePlayhead(position: Double) {
         guard infoCenter != nil else { return }
         nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0, position)
@@ -223,6 +237,7 @@ final class AudioNowPlayingCoordinator {
         // The same cover again is fetched again only after a failure: its new
         // link may be signed where the old one expired.
         guard artworkKey != key || artworkFetchFailed else { return }
+        let keyChanged = artworkKey != key
         artworkKey = key
         artworkFetchFailed = false
         fallbackArtworkURL = nil
@@ -231,6 +246,12 @@ final class AudioNowPlayingCoordinator {
         if let lastArtwork, lastArtwork.key == key {
             showArtwork(lastArtwork.image)
             return
+        }
+        if keyChanged, nowPlayingInfo[MPMediaItemPropertyArtwork] != nil {
+            // Clear the previous book's cover so it cannot linger while the new
+            // cover loads or if the fetch fails.
+            nowPlayingInfo[MPMediaItemPropertyArtwork] = nil
+            publishNowPlayingInfo()
         }
         artworkFetchTask = Task { [weak self] in
             await self?.fetchArtwork(request, key: key)
@@ -263,14 +284,18 @@ final class AudioNowPlayingCoordinator {
             let image = try await ImagePipeline.shared.image(for: request)
             try Task.checkCancellation()
             guard artworkKey == key else { return }
+            artworkFetchTask = nil
             lastArtwork = (key, image)
             showArtwork(image)
         } catch is CancellationError {
+            if artworkKey == key { artworkFetchTask = nil }
             return
         } catch ImagePipeline.Error.cancelled {
+            if artworkKey == key { artworkFetchTask = nil }
             return
         } catch {
             if artworkKey == key {
+                artworkFetchTask = nil
                 artworkFetchFailed = true
                 if let fallback = fallbackArtworkURL {
                     fallbackArtworkURL = nil
@@ -343,8 +368,8 @@ final class AudioNowPlayingCoordinator {
             return .success
         }
 
-        #if os(iOS)
-        // Siri and CarPlay change the speed through this command.
+        // Siri, CarPlay, and system Now Playing controls change speed through
+        // this command on iOS, tvOS, and macOS.
         center.changePlaybackRateCommand.supportedPlaybackRates = supportedRates.map { NSNumber(value: $0) }
         center.changePlaybackRateCommand.isEnabled = true
         addTarget(to: center.changePlaybackRateCommand) { [weak self] event in
@@ -355,7 +380,6 @@ final class AudioNowPlayingCoordinator {
             handlers.setRate(Double(event.playbackRate))
             return .success
         }
-        #endif
     }
 
     private func addTarget(
@@ -394,6 +418,13 @@ final class AudioNowPlayingCoordinator {
         guard let infoCenter else { return }
         infoCenter.nowPlayingInfo = nowPlayingInfo.isEmpty ? nil : nowPlayingInfo
         lastPublishedAt = now()
+        // A new `MPNowPlayingSession` emits its own initial info as it
+        // activates, which can coalesce this first send into a trailing
+        // coverless update. Schedule one follow-up publish after the spacing.
+        if needsSessionActivationFollowUp, !nowPlayingInfo.isEmpty {
+            needsSessionActivationFollowUp = false
+            publishNowPlayingInfo()
+        }
     }
 
     /// False while suspended on the shared centers behind a newer claimant,
@@ -435,6 +466,7 @@ final class AudioNowPlayingCoordinator {
         deferredPublish?.cancel()
         deferredPublish = nil
         lastPublishedAt = nil
+        needsSessionActivationFollowUp = false
         unregisterRemoteCommands()
         if commandCenter === MPRemoteCommandCenter.shared() {
             SharedNowPlayingArbiter.shared.releaseSharedCenters(self)
@@ -487,7 +519,7 @@ final class SizedNowPlayingArtwork: @unchecked Sendable {
             return cached
         }
         lock.unlock()
-        let format = UIGraphicsImageRendererFormat.preferred()
+        let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let drawn = UIGraphicsImageRenderer(size: target, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: target))

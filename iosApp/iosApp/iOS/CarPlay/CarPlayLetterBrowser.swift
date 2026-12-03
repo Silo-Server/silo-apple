@@ -9,9 +9,18 @@ import CarPlay
 /// and Chapters within CarPlay's limit of five screens.
 @MainActor
 final class CarPlayLetterBrowser {
+    /// One displayed row paired with the raw offset immediately after it, so
+    /// re-clamping for a smaller driving limit or skipping filtered items
+    /// never loses or repeats rows on "More".
+    struct Entry {
+        let item: CPListItem
+        let nextOffset: Int
+    }
+
     /// One window of a letter group's entries.
     struct Page {
-        let items: [CPListItem]
+        let entries: [Entry]
+        let nextOffset: Int
         let hasMore: Bool
     }
 
@@ -20,13 +29,24 @@ final class CarPlayLetterBrowser {
     typealias Loader = (_ group: CarPlayLetterGroup, _ offset: Int, _ limit: Int) async -> Page?
 
     private weak var template: CPListTemplate?
-    private let groups: [CarPlayLetterGroup]
+    private weak var controller: CarPlayController?
+    private let expectedScope: AccountScope?
+    private let expectedGeneration: Int
+    private let rawLetters: [(letter: String, count: Int, position: Int?)]
     private let load: Loader
     private var task: Task<Void, Never>?
 
-    init(template: CPListTemplate, groups: [CarPlayLetterGroup], load: @escaping Loader) {
+    init(
+        template: CPListTemplate,
+        letters: [(letter: String, count: Int, position: Int?)],
+        controller: CarPlayController,
+        load: @escaping Loader
+    ) {
         self.template = template
-        self.groups = groups
+        self.controller = controller
+        self.expectedScope = controller.activeScope
+        self.expectedGeneration = controller.activeScopeGeneration
+        self.rawLetters = letters
         self.load = load
         // The template keeps its browser while it is on screen.
         template.userInfo = self
@@ -34,8 +54,11 @@ final class CarPlayLetterBrowser {
 
     func showLetters() {
         task?.cancel()
+        guard let template,
+              controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else { return }
+        let groups = CarPlayLibraryModel.letterGroups(rawLetters, maximumRows: CPListTemplate.maximumItemCount)
         let items = groups.map { group in
-            let item = CPListItem(text: group.label, detailText: LocaleFormat.integer(group.count))
+            let item = CPListItem(text: group.label, detailText: LocaleFormat.groupedCount(group.count))
             item.accessoryType = .disclosureIndicator
             item.handler = { [weak self] _, completion in
                 MainActor.assumeIsolated {
@@ -45,21 +68,75 @@ final class CarPlayLetterBrowser {
             }
             return item
         }
-        template?.updateSections(items.isEmpty ? [] : [CPListSection(items: items)])
+        CarPlayTemplates.show([CPListSection(items: items)], in: template, emptyTitle: AppLanguage.string(.rowPageEmpty))
     }
 
     private func open(_ group: CarPlayLetterGroup, offset: Int, completion: @escaping () -> Void) {
         task?.cancel()
+        guard controller?.isActiveScope(expectedScope, generation: expectedGeneration) == true else {
+            return completion()
+        }
         let limit = Self.windowSize
         task = Task { [weak self, load] in
             let page = await load(group, offset, limit)
-            guard let self, !Task.isCancelled, let page else { return completion() }
-            self.render(group, page: page, nextOffset: offset + page.items.count)
+            guard let self,
+                  !Task.isCancelled,
+                  self.controller?.isActiveScope(self.expectedScope, generation: self.expectedGeneration) == true else {
+                return completion()
+            }
+            guard let page else {
+                self.showFailure(for: group, offset: offset)
+                return completion()
+            }
+            self.render(group, page: page, requestOffset: offset)
             completion()
         }
     }
 
-    private func render(_ group: CarPlayLetterGroup, page: Page, nextOffset: Int) {
+    private func showFailure(for group: CarPlayLetterGroup, offset: Int) {
+        guard let template else { return }
+        let back = lettersItem()
+        let retry = CPListItem(
+            text: AppLanguage.string(.commonRetry),
+            detailText: AppLanguage.string(.settingsProfilePrefsUnreachable),
+            image: UIImage(systemName: "arrow.clockwise")
+        )
+        retry.handler = { [weak self, weak template] _, completion in
+            MainActor.assumeIsolated {
+                guard let self else { return completion() }
+                if let template { CarPlayTemplates.showLoading(template) }
+                self.open(group, offset: offset, completion: completion)
+            }
+        }
+        CarPlayTemplates.show(
+            [CPListSection(items: [back, retry], header: group.label, sectionIndexTitle: nil)],
+            in: template,
+            emptyTitle: AppLanguage.string(.settingsProfilePrefsUnreachable)
+        )
+    }
+
+    private func render(_ group: CarPlayLetterGroup, page: Page, requestOffset: Int) {
+        guard let template else { return }
+        let visibleLimit = Self.windowSize
+        let shown = Array(page.entries.prefix(visibleLimit))
+        let truncated = shown.count < page.entries.count
+        let hasMore = page.hasMore || truncated
+        let nextOffset = truncated ? (shown.last?.nextOffset ?? requestOffset) : page.nextOffset
+        var items = [lettersItem()] + shown.map(\.item)
+        if hasMore {
+            items.append(CarPlayTemplates.moreItem { [weak self] completion in
+                guard let self else { return completion() }
+                self.open(group, offset: nextOffset, completion: completion)
+            })
+        }
+        CarPlayTemplates.show(
+            [CPListSection(items: items, header: group.label, sectionIndexTitle: nil)],
+            in: template,
+            emptyTitle: AppLanguage.string(.rowPageEmpty)
+        )
+    }
+
+    private func lettersItem() -> CPListItem {
         let letters = CPListItem(
             text: AppLanguage.string(.libraryDirectionAz),
             detailText: nil,
@@ -69,18 +146,7 @@ final class CarPlayLetterBrowser {
             MainActor.assumeIsolated { self?.showLetters() }
             completion()
         }
-        var items = [letters] + page.items
-        if page.hasMore, !page.items.isEmpty {
-            let more = CPListItem(text: AppLanguage.string(.detailMore), detailText: nil)
-            more.handler = { [weak self] _, completion in
-                MainActor.assumeIsolated {
-                    guard let self else { return completion() }
-                    self.open(group, offset: nextOffset, completion: completion)
-                }
-            }
-            items.append(more)
-        }
-        template?.updateSections([CPListSection(items: items, header: group.label, sectionIndexTitle: nil)])
+        return letters
     }
 
     /// Entries per window: the car's limit less the back and "More" rows.
