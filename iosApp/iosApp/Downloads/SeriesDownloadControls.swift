@@ -11,6 +11,13 @@ struct SeriesDownloadButton: View {
     /// The highlighted episode and the version its selector shows.
     let episode: EpisodeListItem?
     let episodeFileId: Int?
+    var versions: [FileVersion] = []
+    var selectedVersionFileId: Int? = nil
+    var selectedEditionId: String? = nil
+    var lastVersionFileId: Int? = nil
+    var lastFileInProgress = false
+    var lastEditionKey: String? = nil
+    var variants: [PlaybackVariant]? = nil
 
     private var manager: DownloadManager { DownloadManager.shared }
     @State private var showOptions = false
@@ -49,6 +56,13 @@ struct SeriesDownloadButton: View {
                 selectedSeason: selectedSeason,
                 episode: episode,
                 episodeFileId: episodeFileId,
+                versions: versions,
+                selectedVersionFileId: selectedVersionFileId,
+                selectedEditionId: selectedEditionId,
+                lastVersionFileId: lastVersionFileId,
+                lastFileInProgress: lastFileInProgress,
+                lastEditionKey: lastEditionKey,
+                variants: variants,
                 posterThumbhash: detail.posterThumbhash,
                 episodeLabels: detail.episodeLabels
             )

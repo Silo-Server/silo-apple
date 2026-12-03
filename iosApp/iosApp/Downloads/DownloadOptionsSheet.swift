@@ -34,6 +34,90 @@ struct DownloadRequestOptions {
     }
 }
 
+/// Shared version-row formatting and disambiguation for download option sheets.
+enum DownloadVersionOptions {
+    struct Row {
+        let version: FileVersion
+        let title: String
+        let detail: String?
+    }
+
+    /// Version rows with a disambiguator appended when two distinct files
+    /// would otherwise render identical primary/secondary text, so every row
+    /// stays tellable-apart even within the same named edition.
+    static func rows(from versions: [FileVersion], locale: Locale) -> [Row] {
+        var result = versions.map { version in
+            Row(
+                version: version,
+                title: DetailPlaybackFormatting.versionPrimaryText(version),
+                detail: DetailPlaybackFormatting.versionSecondaryText(version)
+            )
+        }
+        result = disambiguate(result) { editionLabel(for: $0) }
+        result = disambiguate(result) { fileNameFragment(for: $0) }
+        result = disambiguate(result) {
+            AppLanguage.string(.downloadsOptionsFileFallback("\($0.fileId)"), locale: locale)
+        }
+        return result
+    }
+
+    /// Names the version Auto resolves to, so choosing Auto never hides
+    /// which file will be saved. Omit `includeSize` for multi-episode batches
+    /// where one episode's byte size would misstate the total download size.
+    static func autoDetail(
+        for autoVersion: FileVersion?,
+        in versions: [FileVersion],
+        includeSize: Bool = true,
+        locale: Locale
+    ) -> String {
+        guard let autoVersion else {
+            return AppLanguage.string(.downloadsOptionsServerChooses, locale: locale)
+        }
+        let label = DetailPlaybackFormatting.versionPrimaryText(autoVersion)
+        guard includeSize,
+              let estimate = DownloadSizeEstimate.estimate(versions: versions, fileId: autoVersion.fileId) else {
+            return label
+        }
+        return "\(label) · \(estimate.sizeLabel)"
+    }
+
+    private static func disambiguate(_ rows: [Row], suffix: (FileVersion) -> String?) -> [Row] {
+        var groups: [String: [Int]] = [:]
+        for (index, row) in rows.enumerated() {
+            groups["\(row.title)|\(row.detail ?? "")", default: []].append(index)
+        }
+        var updated = rows
+        for indices in groups.values where indices.count > 1 {
+            let suffixes = indices.map { suffix(rows[$0].version) }
+            // Only append a disambiguator that actually distinguishes rows in the group.
+            let distinct = Set(suffixes.compactMap { $0 })
+            guard distinct.count > 1 || (distinct.count == 1 && suffixes.contains(nil)) else { continue }
+            for (index, extra) in zip(indices, suffixes) {
+                guard let extra else { continue }
+                let row = updated[index]
+                let detail = [row.detail, extra].compactMap { $0 }.joined(separator: " · ")
+                updated[index] = Row(version: row.version, title: row.title, detail: detail)
+            }
+        }
+        return updated
+    }
+
+    private static func editionLabel(for version: FileVersion) -> String? {
+        let edition = version.editionDisplayLabel
+        return edition != "Standard" ? edition : nil
+    }
+
+    private static func fileNameFragment(for version: FileVersion) -> String? {
+        guard let fragment = version.fileName?
+            .components(separatedBy: "/").last?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !fragment.isEmpty else {
+            return nil
+        }
+        return fragment
+    }
+}
+
 struct DownloadOptionsSheet: View {
     let title: String
     let versions: [FileVersion]
@@ -277,52 +361,18 @@ struct DownloadOptionsSheet: View {
     /// Version rows with a disambiguator appended when two distinct files
     /// would otherwise render identical primary/secondary text (same
     /// resolution/codec/size), so every row stays tellable-apart.
-    private var versionRows: [(version: FileVersion, title: String, detail: String?)] {
-        let rows = scopedVersions.map { version in
-            (
-                version: version,
-                title: DetailPlaybackFormatting.versionPrimaryText(version),
-                detail: DetailPlaybackFormatting.versionSecondaryText(version)
-            )
-        }
-        var counts: [String: Int] = [:]
-        for row in rows {
-            counts["\(row.title)|\(row.detail ?? "")", default: 0] += 1
-        }
-        return rows.map { row in
-            guard counts["\(row.title)|\(row.detail ?? "")", default: 0] > 1 else { return row }
-            let detail = [row.detail, disambiguator(for: row.version)]
-                .compactMap { $0 }
-                .joined(separator: " · ")
-            return (row.version, row.title, detail)
-        }
-    }
-
-    /// Edition name when the file has one, else a filename fragment — just
-    /// enough to tell apart two files whose technical summary reads the same.
-    private func disambiguator(for version: FileVersion) -> String {
-        let edition = version.editionDisplayLabel
-        if edition != "Standard" { return edition }
-        if let fragment = version.fileName?
-            .components(separatedBy: "/").last?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !fragment.isEmpty {
-            return fragment
-        }
-        return AppLanguage.string(.downloadsOptionsFileFallback("\(version.fileId)"), locale: locale)
+    private var versionRows: [DownloadVersionOptions.Row] {
+        DownloadVersionOptions.rows(from: scopedVersions, locale: locale)
     }
 
     /// Names the version Auto resolves to, the one the detail screen shows,
     /// so choosing Auto never hides which file will be saved.
     private var autoVersionDetail: String {
-        guard let autoVersion = resolvedVersion(fileId: nil) else {
-            return AppLanguage.string(.downloadsOptionsServerChooses, locale: locale)
-        }
-        let label = DetailPlaybackFormatting.versionPrimaryText(autoVersion)
-        guard let estimate = DownloadSizeEstimate.estimate(versions: versions, fileId: autoVersion.fileId) else {
-            return label
-        }
-        return "\(label) · \(estimate.sizeLabel)"
+        DownloadVersionOptions.autoDetail(
+            for: resolvedVersion(fileId: nil),
+            in: versions,
+            locale: locale
+        )
     }
 
     private var qualitySection: some View {

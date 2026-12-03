@@ -20,6 +20,13 @@ struct SeriesDownloadSheet: View {
     /// selector shows.
     var episode: EpisodeListItem? = nil
     var episodeFileId: Int? = nil
+    var versions: [FileVersion] = []
+    var selectedVersionFileId: Int? = nil
+    var selectedEditionId: String? = nil
+    var lastVersionFileId: Int? = nil
+    var lastFileInProgress = false
+    var lastEditionKey: String? = nil
+    var variants: [PlaybackVariant]? = nil
     var posterThumbhash: String? = nil
     /// The series' episode labels; "air_date" names episodes by date.
     var episodeLabels: String? = nil
@@ -39,6 +46,7 @@ struct SeriesDownloadSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
+    @Environment(\.browseLibraryId) private var libraryId
     private var manager: DownloadManager { DownloadManager.shared }
     private var schedule: AutoDownloadSchedule { AutoDownloadSchedule.shared }
 
@@ -49,6 +57,11 @@ struct SeriesDownloadSheet: View {
     @State private var maxStorageBytes = Int64(DownloadSettings.shared.defaultMaxStorageGB) * DownloadSettings.bytesPerGB
     @State private var oneTimeQuality = DownloadFormat.original.rawValue
     @State private var monitorQuality = DownloadFormat.original.rawValue
+    @State private var fileId: Int?
+    /// The edition picked here or on the page; Auto stays within it.
+    @State private var editionId: String?
+    @State private var loadedWatchDetail: WatchDetail?
+    @State private var availableBytes: Int64 = 0
     @State private var loadedSeasons: [Season] = []
     @State private var prefilled = false
     @State private var isWorking = false
@@ -89,6 +102,12 @@ struct SeriesDownloadSheet: View {
                             Option(id: AnyHashable(row), title: title(for: row), detail: detail(for: row),
                                    selected: oneTime == row, enabled: isAvailable(row)) { oneTime = row }
                         })
+                        if showsEditionPicker {
+                            editionPickerSection
+                        }
+                        if showsVersionPicker {
+                            versionPickerSection
+                        }
                         card {
                             qualityRow(selection: $oneTimeQuality, locked: oneTimeQualityLocked)
                         }
@@ -120,6 +139,7 @@ struct SeriesDownloadSheet: View {
                 .padding(.top, 4)
                 .padding(.bottom, 16)
                 .animation(.easeInOut(duration: 0.2), value: kind)
+                .animation(.easeInOut(duration: 0.2), value: oneTime)
             }
             .safeAreaInset(edge: .bottom) { primaryButton }
             .navigationTitle(seriesTitle)
@@ -140,6 +160,10 @@ struct SeriesDownloadSheet: View {
         .onChange(of: manager.availableFormats) { _, _ in clampQualities() }
         .task {
             prefill()
+            availableBytes = DownloadFilePaths.availableCapacity()
+            await loadEpisodeVersionsIfNeeded()
+            await manager.refreshCapability()
+            clampQualities()
             await loadSeasonsIfNeeded()
             await schedule.refresh(evenWithoutMonitors: true)
         }
@@ -187,9 +211,11 @@ struct SeriesDownloadSheet: View {
                             Text(option.title)
                                 .font(.system(size: 16.5, weight: .semibold))
                                 .foregroundColor(.siloOnSurface)
-                            Text(option.detail)
-                                .font(.footnote)
-                                .foregroundColor(.siloSecondaryText)
+                            if !option.detail.isEmpty {
+                                Text(option.detail)
+                                    .font(.footnote)
+                                    .foregroundColor(.siloSecondaryText)
+                            }
                         }
                         Spacer(minLength: 0)
                     }
@@ -347,6 +373,151 @@ struct SeriesDownloadSheet: View {
         .background(.ultraThinMaterial)
     }
 
+    // MARK: - Version & Edition
+
+    private var effectiveVersions: [FileVersion] {
+        versions.isEmpty ? (loadedWatchDetail?.versions ?? []) : versions
+    }
+
+    private var effectiveLastVersionFileId: Int? {
+        versions.isEmpty ? loadedWatchDetail?.userData?.lastFileId : lastVersionFileId
+    }
+
+    private var effectiveLastFileInProgress: Bool {
+        versions.isEmpty ? (loadedWatchDetail?.userData?.hasResumePoint ?? false) : lastFileInProgress
+    }
+
+    private var effectiveLastEditionKey: String? {
+        versions.isEmpty ? loadedWatchDetail?.userData?.lastEditionKey : lastEditionKey
+    }
+
+    private var effectiveVariants: [PlaybackVariant]? {
+        versions.isEmpty ? loadedWatchDetail?.playbackVariants : variants
+    }
+
+    private var editions: [PlaybackEditions.Edition] {
+        PlaybackEditions.editions(from: effectiveVersions)
+    }
+
+    private var effectiveVersion: FileVersion? {
+        resolvedVersion(fileId: fileId)
+    }
+
+    private func resolvedVersion(fileId: Int?) -> FileVersion? {
+        DetailVersionSelection.displayVersion(
+            versions: effectiveVersions,
+            selectedFileId: fileId,
+            lastFileId: effectiveLastVersionFileId,
+            lastFileInProgress: effectiveLastFileInProgress,
+            preferredQualityId: PlayerSettings.shared.connectionPreferredQuality,
+            editionId: editionId,
+            lastEditionKey: effectiveLastEditionKey,
+            variants: effectiveVariants
+        )
+    }
+
+    private var currentEdition: PlaybackEditions.Edition? {
+        DetailPlaybackFormatting.currentEdition(
+            versions: effectiveVersions,
+            currentVersion: effectiveVersion
+        )
+    }
+
+    private var scopedVersions: [FileVersion] {
+        if editions.count > 1, let currentEdition {
+            return currentEdition.versions
+        }
+        return effectiveVersions
+    }
+
+    private var canChooseVersionForScope: Bool {
+        oneTime == .episode || manager.canChooseBatchVersion
+    }
+
+    private var showsEditionPicker: Bool {
+        canChooseVersionForScope && editions.count > 1
+    }
+
+    private var showsVersionPicker: Bool {
+        canChooseVersionForScope && scopedVersions.count > 1
+    }
+
+    private var effectiveRequestFileId: Int? {
+        effectiveVersion?.fileId ?? episodeFileId
+    }
+
+    private var episodeSizeWarning: String? {
+        guard oneTime == .episode else { return nil }
+        return DownloadSizeEstimate.estimate(versions: effectiveVersions, fileId: effectiveVersion?.fileId)?
+            .warningMessage(availableBytes: availableBytes)
+    }
+
+    private var editionPickerSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            sectionHeader(.downloadsOptionsEdition)
+            optionList(editions.map { edition in
+                Option(
+                    id: AnyHashable("edition-\(edition.id)"),
+                    title: PlaybackEditions.displayLabel(edition.label, locale: locale),
+                    detail: text(.downloadsOptionsVersionCount(
+                        count: edition.versions.count,
+                        LocaleFormat.integer(edition.versions.count, locale: locale)
+                    )),
+                    selected: currentEdition?.id == edition.id,
+                    enabled: true
+                ) {
+                    editionId = edition.id
+                    fileId = nil
+                }
+            })
+        }
+    }
+
+    private var versionPickerSection: some View {
+        let rows = DownloadVersionOptions.rows(from: scopedVersions, locale: locale)
+        let autoDetail = DownloadVersionOptions.autoDetail(
+            for: resolvedVersion(fileId: nil),
+            in: effectiveVersions,
+            includeSize: oneTime == .episode,
+            locale: locale
+        )
+        var options: [Option] = [
+            Option(
+                id: AnyHashable("version-auto"),
+                title: text(.playerVersionsAuto),
+                detail: autoDetail,
+                selected: fileId == nil,
+                enabled: true
+            ) { fileId = nil },
+        ]
+        options.append(contentsOf: rows.map { row in
+            Option(
+                id: AnyHashable("version-\(row.version.fileId)"),
+                title: row.title,
+                detail: row.detail ?? "",
+                selected: fileId == row.version.fileId,
+                enabled: true
+            ) { fileId = row.version.fileId }
+        })
+        return VStack(alignment: .leading, spacing: 6) {
+            sectionHeader(.detailVersion)
+            optionList(options)
+            if let warning = episodeSizeWarning {
+                Text(warning)
+                    .font(.footnote)
+                    .foregroundColor(.orange)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func sectionHeader(_ resource: LocalizedStringResource) -> some View {
+        Text(resource)
+            .font(.footnote.weight(.medium))
+            .foregroundColor(.siloSecondaryText)
+            .padding(.horizontal, 4)
+    }
+
     // MARK: - One time
 
     private var allSeasons: [Season] {
@@ -430,35 +601,41 @@ struct SeriesDownloadSheet: View {
     }
 
     private func downloadOnce() {
+        let targetScope = oneTime
+        let targetFileId = effectiveRequestFileId
+        let targetQuality = oneTimeQuality
+        let targetBatchQuality = oneTimeEffectiveQuality
+        let targetEpisode = episode
+        let targetSeason = oneTimeSeason
         isWorking = true
         Task {
             do {
-                switch oneTime {
+                switch targetScope {
                 case .episode:
-                    guard let episode else { break }
+                    guard let targetEpisode else { break }
                     try await manager.downloadEpisode(
                         seriesId: seriesId,
-                        episodeId: episode.contentId,
+                        episodeId: targetEpisode.contentId,
                         // Stored English (D44); rows show it in the app language.
-                        displayTitle: episode.title ?? DownloadRecord.storedEpisodeName(episode.episodeNumber),
-                        displaySubtitle: "S\(episode.seasonNumber) · E\(episode.episodeNumber)", // i18n-ignore: stored English (D44)
-                        seasonNumber: episode.seasonNumber,
-                        episodeNumber: episode.episodeNumber,
+                        displayTitle: targetEpisode.title ?? DownloadRecord.storedEpisodeName(targetEpisode.episodeNumber),
+                        displaySubtitle: "S\(targetEpisode.seasonNumber) · E\(targetEpisode.episodeNumber)", // i18n-ignore: stored English (D44)
+                        seasonNumber: targetEpisode.seasonNumber,
+                        episodeNumber: targetEpisode.episodeNumber,
                         episodeLabels: episodeLabels,
-                        airDate: episode.airDate,
+                        airDate: targetEpisode.airDate,
                         posterThumbhash: posterThumbhash,
-                        fileId: episodeFileId,
-                        quality: oneTimeQuality
+                        fileId: targetFileId,
+                        quality: targetQuality
                     )
                 case .season:
-                    guard let season = oneTimeSeason else { break }
-                    // Every episode follows the version the series page shows.
+                    guard let targetSeason else { break }
+                    // Every episode follows the selected version template when supported.
                     try await manager.downloadSeason(
-                        seriesId: seriesId, seasonNumber: season.seasonNumber, fileId: episodeFileId,
-                        quality: oneTimeEffectiveQuality)
+                        seriesId: seriesId, seasonNumber: targetSeason.seasonNumber, fileId: targetFileId,
+                        quality: targetBatchQuality)
                 case .all:
                     try await manager.downloadSeries(
-                        seriesId: seriesId, fileId: episodeFileId, quality: oneTimeEffectiveQuality)
+                        seriesId: seriesId, fileId: targetFileId, quality: targetBatchQuality)
                 }
                 dismiss()
             } catch DownloadError.registrationAlreadyInFlight {
@@ -645,6 +822,9 @@ struct SeriesDownloadSheet: View {
     private func prefill() {
         guard !prefilled else { return }
         prefilled = true
+        fileId = selectedVersionFileId
+        editionId = selectedEditionId
+        seedOpeningEditionIfNeeded()
         let preferred = DownloadSettings.shared.resolvedFormat(allowedFormats: manager.capability?.qualityPresets ?? [])
         oneTimeQuality = preferred
         monitorQuality = preferred
@@ -662,6 +842,24 @@ struct SeriesDownloadSheet: View {
         }
         if !isAvailable(oneTime), let first = oneTimeRows.first(where: isAvailable) {
             oneTime = first
+        }
+    }
+
+    private func seedOpeningEditionIfNeeded() {
+        guard editionId == nil, !effectiveVersions.isEmpty else { return }
+        // Lock the opening edition so Auto never re-ranks across cuts while the sheet is open.
+        let opening = resolvedVersion(fileId: fileId)
+        editionId = PlaybackEditions.edition(forFileId: opening?.fileId, in: effectiveVersions)?.id
+    }
+
+    private func loadEpisodeVersionsIfNeeded() async {
+        guard let episode, versions.isEmpty, loadedWatchDetail == nil else { return }
+        if let detail = try? await MetadataRequestPool.shared.watchDetail(
+            contentId: episode.contentId,
+            libraryId: libraryId
+        ) {
+            loadedWatchDetail = detail
+            seedOpeningEditionIfNeeded()
         }
     }
 
