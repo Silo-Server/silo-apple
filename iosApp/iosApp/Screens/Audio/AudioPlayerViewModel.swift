@@ -298,12 +298,13 @@ final class AudioPlayerViewModel {
     func seek(to globalTime: Double) {
         guard context != nil else { return }
         let target = clampGlobal(globalTime)
+        let shouldAutoplay = isPlaying || isLoading
         seekSequence += 1
         let sequence = seekSequence
         pendingSeekTarget = target
         Task {
             do {
-                try await loadTrack(at: target, autoplay: isPlaying)
+                try await loadTrack(at: target, autoplay: shouldAutoplay)
                 releasePendingSeek(sequence)
                 await syncNow()
             } catch is CancellationError {

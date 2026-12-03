@@ -220,6 +220,12 @@ final class CarPlayController: NSObject {
         tabBar = tabs
         shownState = .authenticated
         SessionBootstrap.shared.isCarPlayAuthenticated = true
+        // Browsing authenticated CarPlay tabs is active use of the profile, so
+        // stop any non-expired away interval that started when the phone went
+        // to background (never clearing one that already expired).
+        if !ProfileLaunchPreferences.shared.requiresSelectionAfterBackground() {
+            ProfileLaunchPreferences.shared.clearBackgroundedAt()
+        }
         librariesLoaded = false
         downloadsOffset = 0
         CarPlayTemplates.showLoading(home.template)
