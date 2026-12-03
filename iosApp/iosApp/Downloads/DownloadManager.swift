@@ -512,6 +512,13 @@ final class DownloadManager {
         record.posterFilename.flatMap { absoluteFileURL(for: record, filename: $0) }
     }
 
+    /// On-disk poster image for a record when the loaded store belongs to
+    /// `scope`, and nil otherwise.
+    func posterImageURL(for record: DownloadRecord, in scope: AccountScope?) -> URL? {
+        guard isLoaded(scope), file.records[record.id] != nil else { return nil }
+        return posterImageURL(for: record)
+    }
+
     /// On-disk backdrop, fetched by the same asset pass as the poster; nil
     /// when the server's bundle carried none or the file is missing.
     func backdropImageURL(for record: DownloadRecord) -> URL? {
@@ -570,6 +577,24 @@ final class DownloadManager {
             return nil
         }
         return await DownloadStore.shared.loadManifest(at: url)
+    }
+
+    /// Decode the on-disk offline manifest only when the loaded store belongs
+    /// to `scope` and holds `record`, verifying both before resolving the
+    /// on-disk path and after decoding returns.
+    func loadManifest(for record: DownloadRecord, in scope: AccountScope?) async -> OfflineManifest? {
+        guard isLoaded(scope),
+              let expectedScope = loadedScope,
+              file.records[record.id] != nil,
+              let filename = record.manifestFilename,
+              let url = absoluteFileURL(for: record, filename: filename) else {
+            return nil
+        }
+        let manifest = await DownloadStore.shared.loadManifest(at: url)
+        guard loadedScope == expectedScope, file.records[record.id] != nil else {
+            return nil
+        }
+        return manifest
     }
 
     // MARK: - Grouped surface
@@ -1342,6 +1367,7 @@ final class DownloadManager {
         resumePosition: Double?,
         bookDuration: Double?
     ) async throws {
+        let capturedScope = loadedScope
         try await requestDownload(
             contentId: contentId,
             fileId: fileId,
@@ -1351,6 +1377,9 @@ final class DownloadManager {
             displaySubtitle: author,
             posterThumbhash: posterThumbhash
         )
+        guard let capturedScope,
+              loadedScope == capturedScope,
+              isLoaded(AccountScope.current) else { return }
         seedLocalProgress(mediaItemId: contentId, position: resumePosition, duration: bookDuration)
         // A create that ended in a conflict or without an answer adopts the
         // registry's row, which knows nothing of the book; label it here so
@@ -1369,8 +1398,14 @@ final class DownloadManager {
     /// scope's download, or a create that adopted the registry's row) knows
     /// only what the manifest says, which has no author.
     func noteAudiobookAuthor(contentId: String, author: String?) {
+        noteAudiobookAuthor(contentId: contentId, author: author, in: AccountScope.current)
+    }
+
+    /// Scoped variant of `noteAudiobookAuthor(contentId:author:)`: only mutates
+    /// the loaded store when it still belongs to `scope`.
+    func noteAudiobookAuthor(contentId: String, author: String?, in scope: AccountScope?) {
         guard let author, !author.isEmpty,
-              var record = record(forContentId: contentId), record.isAudiobook,
+              var record = record(forContentId: contentId, in: scope), record.isAudiobook,
               record.subtitle != author else { return }
         record.subtitle = author
         file.records[record.id] = record

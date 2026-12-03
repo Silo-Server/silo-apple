@@ -116,6 +116,11 @@ final class DownloadScopeLookupTests: XCTestCase {
             caughtError = error
         }
 
+        if let priorRegistryActive {
+            _ = await ServerRegistry.shared.switchTo(serverId: priorRegistryActive)
+        }
+        _ = await ServerRegistry.shared.remove(serverId: serverId)
+        await DownloadStore.shared.removeAccount(serverId: serverId, localAccountId: accountA)
         if let priorServerId {
             defaults.set(priorServerId, forKey: SharedStorage.activeServerIdKey)
         } else {
@@ -131,11 +136,6 @@ final class DownloadScopeLookupTests: XCTestCase {
         } else {
             defaults.removeObject(forKey: SharedStorage.profileIdKey)
         }
-        if let priorRegistryActive {
-            _ = await ServerRegistry.shared.switchTo(serverId: priorRegistryActive)
-        }
-        _ = await ServerRegistry.shared.remove(serverId: serverId)
-        await DownloadStore.shared.removeAccount(serverId: serverId, localAccountId: accountA)
         _ = await DownloadManager.shared.activateScopeIfNeeded()
 
         if let caughtError {
@@ -166,7 +166,7 @@ final class DownloadScopeLookupTests: XCTestCase {
     }
 
     func testProgressOwnerAndScopedProgressRequireMatchingServerAccountAndProfile() async throws {
-        try await withLoadedScope { serverId, _ in
+        try await withLoadedScope { serverId, loadedRecord in
             let downloads = DownloadManager.shared
             let matching = AccountScope(serverId: serverId, localAccountId: accountA, profileId: profileOne)
             let otherAccount = AccountScope(serverId: serverId, localAccountId: accountB, profileId: profileOne)
@@ -226,6 +226,21 @@ final class DownloadScopeLookupTests: XCTestCase {
             XCTAssertNil(downloads.localProgress(forMediaItemId: contentId, in: otherAccount))
             XCTAssertNil(downloads.localProgress(forMediaItemId: contentId, in: otherServer))
             XCTAssertNil(downloads.localProgress(forMediaItemId: contentId, in: otherProfile))
+
+            // Scoped author update must not mutate the loaded store for a mismatched or nil scope.
+            downloads.noteAudiobookAuthor(contentId: contentId, author: "Wrong Scope Author", in: otherAccount)
+            downloads.noteAudiobookAuthor(contentId: contentId, author: "Wrong Server Author", in: otherServer)
+            downloads.noteAudiobookAuthor(contentId: contentId, author: "Wrong Profile Author", in: otherProfile)
+            downloads.noteAudiobookAuthor(contentId: contentId, author: "Nil Scope Author", in: nil)
+            XCTAssertEqual(downloads.record(forContentId: contentId, in: matching)?.subtitle, "Author")
+
+            downloads.noteAudiobookAuthor(contentId: contentId, author: "Updated Author", in: matching)
+            XCTAssertEqual(downloads.record(forContentId: contentId, in: matching)?.subtitle, "Updated Author")
+
+            // Scoped manifest load and poster lookup reject mismatched scopes.
+            let mismatchedManifest = await downloads.loadManifest(for: loadedRecord, in: otherAccount)
+            XCTAssertNil(mismatchedManifest)
+            XCTAssertNil(downloads.posterImageURL(for: loadedRecord, in: otherAccount))
         }
     }
 }

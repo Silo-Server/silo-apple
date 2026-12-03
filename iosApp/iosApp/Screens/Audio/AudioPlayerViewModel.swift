@@ -74,6 +74,10 @@ final class AudioPlayerViewModel {
     /// uploads under it and nothing else: after a profile switch the old
     /// profile's book is refused instead of writing into the new profile.
     private var playbackAuth: CapturedOrdinaryRequestAuth?
+    /// The `(server, account, profile)` scope resolved when the book started,
+    /// kept so local file lookups stay bound to the starting scope even when
+    /// `playbackAuth` is nil.
+    private var playbackDownloadScope: AccountScope?
     /// Downloaded files that failed to open in this session; their parts
     /// stream instead of failing again on every seek.
     private var unopenableLocalFileIds: Set<Int> = []
@@ -222,8 +226,12 @@ final class AudioPlayerViewModel {
                 }
             }
             let lookupScope = Self.downloadScope(expectedScope: expectedScope, auth: auth)
+            if let lookupScope, AccountScope.current != lookupScope {
+                resetSessionState()
+                return .superseded
+            }
             let download = Self.playableDownload(contentId: contentId, in: downloads, scope: lookupScope)
-            let progressOwner = downloads.progressOwner(for: auth)
+            let progressOwner = lookupScope != nil ? downloads.progressOwner(for: auth) : nil
             let context: AudiobookPlaybackContext
             var opensOffline = false
             if let download, !ConnectionMonitor.shared.isServerReachable {
@@ -236,8 +244,13 @@ final class AudioPlayerViewModel {
                     context = try await onlineContext(contentId: contentId, libraryId: libraryId,
                                                       hasDownload: download != nil, scope: lookupScope)
                 } catch {
-                    guard let download, generation == startGeneration,
+                    guard generation == startGeneration,
                           !Task.isCancelled, !Self.isCancellation(error) else { throw error }
+                    if let lookupScope, AccountScope.current != lookupScope {
+                        resetSessionState()
+                        return .superseded
+                    }
+                    guard let download else { throw error }
                     context = try await offlineContext(for: download, scope: lookupScope)
                     opensOffline = true
                 }
@@ -248,7 +261,7 @@ final class AudioPlayerViewModel {
                 // overwrite the newer book's context.
                 return .superseded
             }
-            if let expectedScope, AccountScope.current != expectedScope {
+            if let lookupScope, AccountScope.current != lookupScope {
                 resetSessionState()
                 return .superseded
             }
@@ -258,6 +271,7 @@ final class AudioPlayerViewModel {
             isOfflineSession = opensOffline
             progressScopeOwner = progressOwner
             playbackAuth = auth
+            playbackDownloadScope = lookupScope
             duration = context.totalDurationSeconds
             setPlayhead(clampGlobal(startPosition ?? (restart ? 0 : context.resumePositionSeconds)))
             loadPalette(posterUrl: context.posterUrl)
@@ -485,6 +499,7 @@ final class AudioPlayerViewModel {
         isOfflineSession = false
         progressScopeOwner = nil
         playbackAuth = nil
+        playbackDownloadScope = nil
         unopenableLocalFileIds = []
         activeSession = nil
         activeAuthority = nil
@@ -1227,7 +1242,7 @@ final class AudioPlayerViewModel {
               let record = Self.playableDownload(
                 contentId: context.contentId,
                 in: DownloadManager.shared,
-                scope: Self.downloadScope(auth: playbackAuth)
+                scope: playbackDownloadScope
               ),
               record.mediaFileId == String(track.fileId),
               let url = DownloadManager.shared.absoluteMediaURL(for: record),
@@ -1270,7 +1285,7 @@ final class AudioPlayerViewModel {
         guard let context = AudiobookPlaybackContext(detail: detail) else {
             throw APIError.unsupportedMedia(AppLanguage.string(.audiobookErrorNoPlayableTrack))
         }
-        if hasDownload { downloads.noteAudiobookAuthor(contentId: contentId, author: context.subtitle) }
+        if hasDownload { downloads.noteAudiobookAuthor(contentId: contentId, author: context.subtitle, in: scope) }
         if localIsNewer, let local = downloads.localProgress(forMediaItemId: contentId, in: scope) {
             return context.resuming(at: AudiobookProgress.playerStartPosition(local.position,
                                                                                totalDuration: context.totalDurationSeconds))
@@ -1283,14 +1298,29 @@ final class AudioPlayerViewModel {
     /// server's) says where to pick up.
     private func offlineContext(for record: DownloadRecord, scope: AccountScope?) async throws -> AudiobookPlaybackContext {
         let downloads = DownloadManager.shared
-        guard let manifest = await downloads.loadManifest(for: record) else {
+        guard let scope,
+              AccountScope.current == scope,
+              let currentRecord = Self.playableDownload(contentId: record.contentId, in: downloads, scope: scope),
+              currentRecord.id == record.id else {
+            throw CancellationError()
+        }
+        guard let manifest = await downloads.loadManifest(for: currentRecord, in: scope) else {
+            if AccountScope.current != scope ||
+                Self.playableDownload(contentId: record.contentId, in: downloads, scope: scope)?.id != currentRecord.id {
+                throw CancellationError()
+            }
             throw OfflinePlaybackError.manifestUnavailable
         }
-        let stored = downloads.localProgress(forMediaItemId: record.contentId, in: scope)?.position ?? 0
+        guard AccountScope.current == scope,
+              let verifiedRecord = Self.playableDownload(contentId: record.contentId, in: downloads, scope: scope),
+              verifiedRecord.id == currentRecord.id else {
+            throw CancellationError()
+        }
+        let stored = downloads.localProgress(forMediaItemId: verifiedRecord.contentId, in: scope)?.position ?? 0
         guard let context = AudiobookPlaybackContext(
-            download: record,
+            download: verifiedRecord,
             manifest: manifest,
-            posterUrl: downloads.posterImageURL(for: record)?.absoluteString,
+            posterUrl: downloads.posterImageURL(for: verifiedRecord, in: scope)?.absoluteString,
             resumePositionSeconds: 0
         ) else {
             throw APIError.unsupportedMedia(AppLanguage.string(.audiobookErrorNoPlayableTrack))
