@@ -14,20 +14,49 @@ enum PlaybackEditions {
         let versions: [FileVersion]
     }
 
-    /// Distinct editions in first-seen order.
-    static func editions(from versions: [FileVersion]) -> [Edition] {
+    /// Distinct editions in server `playback_variants` order when variants are
+    /// provided, else first-seen order in `versions`.
+    static func editions(from versions: [FileVersion], variants: [PlaybackVariant]? = nil) -> [Edition] {
         var order: [String] = []
         var groups: [String: [FileVersion]] = [:]
         var labels: [String: String] = [:]
-        for version in versions {
-            let key = normalizedKey(for: version)
+
+        func append(_ version: FileVersion, key: String, label: String) {
             if groups[key] == nil {
                 order.append(key)
                 groups[key] = []
-                labels[key] = version.editionDisplayLabel
+                labels[key] = label
             }
-            groups[key]?.append(version)
+            if groups[key]?.contains(where: { $0.fileId == version.fileId }) != true {
+                groups[key]?.append(version)
+            }
         }
+
+        if let variants, !variants.isEmpty {
+            let versionsByKey = Dictionary(grouping: versions, by: { normalizedKey(for: $0) })
+            for variant in variants {
+                let key = normalizedKey(variant.editionKey ?? "")
+                let label = variant.editionRaw?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                    ? variant.editionRaw!.trimmingCharacters(in: .whitespacesAndNewlines)
+                    : (versionsByKey[key]?.first?.editionDisplayLabel ?? standardLabel)
+                let sortedParts = variant.parts.sorted { $0.partIndex < $1.partIndex }
+                let partVersions = sortedParts.flatMap(\.versions)
+                if !partVersions.isEmpty {
+                    for version in partVersions {
+                        append(version, key: key, label: label)
+                    }
+                } else if let matching = versionsByKey[key] {
+                    for version in matching {
+                        append(version, key: key, label: label)
+                    }
+                }
+            }
+        }
+
+        for version in versions {
+            append(version, key: normalizedKey(for: version), label: version.editionDisplayLabel)
+        }
+
         return order.map { key in
             Edition(
                 id: key,

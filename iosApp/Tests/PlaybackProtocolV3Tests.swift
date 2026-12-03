@@ -919,6 +919,11 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(intent.ffmpegStreamIndex, 4)
     }
 
+    func testStartAudioTrackIndexOmitsAutomaticServerSelection() {
+        XCTAssertNil(PlaybackSessionBridge.startAudioTrackIndex(explicitAudioTrackIndex: nil))
+        XCTAssertEqual(PlaybackSessionBridge.startAudioTrackIndex(explicitAudioTrackIndex: 2), 2)
+    }
+
     func testStartAudioLanguageFallsBackToTheServersEffectiveLanguage() {
         let unlabelled = makeVersion(
             container: "mkv", videoCodec: "h264", audioCodec: "aac",

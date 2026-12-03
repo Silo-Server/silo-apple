@@ -247,7 +247,7 @@ struct DownloadOptionsSheet: View {
     }
 
     private var editions: [PlaybackEditions.Edition] {
-        PlaybackEditions.editions(from: versions)
+        PlaybackEditions.editions(from: versions, variants: variants)
     }
 
     private var effectiveVersion: FileVersion? {

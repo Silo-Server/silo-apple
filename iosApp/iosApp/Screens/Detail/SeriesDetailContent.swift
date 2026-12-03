@@ -386,6 +386,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             if let effectiveNextUpVersion {
                 PhonePlaybackSelectorRow(
                     versions: nextUpVersions,
+                    variants: nextUpWatchDetail?.playbackVariants,
                     currentVersion: effectiveNextUpVersion,
                     selectedVersionFileId: selectedNextUpFileId,
                     selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,

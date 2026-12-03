@@ -208,6 +208,7 @@ struct TVMovieDetailView: View {
             playbackSelectors: { focusedAction in
                 TVPlaybackActionSelectors(
                     versions: availableVersions,
+                    variants: detail.playbackVariants,
                     currentVersion: currentVersion,
                     selectedVersionFileId: selectedVersionFileId,
                     selectedAudioTrackIndex: selectedAudioTrackIndex,

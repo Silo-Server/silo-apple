@@ -1003,9 +1003,10 @@ actor PlaybackSessionBridge {
             qualityPreference: start.qualityPreference,
             bandwidthCapKbps: start.bandwidthCapKbps,
             startPosition: effectiveStartPosition,
-            // Without an explicit pick, send the server's own detail-resolved
-            // effective audio index so a movie's remembered track survives.
-            audioTrackIndex: resolvedAudioTrackIndex,
+            // Only send an explicit audio pick. Omitting audioTrackIndex lets
+            // the server resolve saved movie/series/profile preferences and
+            // refine unsaved tracks to an unconverted same-language stream.
+            audioTrackIndex: Self.startAudioTrackIndex(explicitAudioTrackIndex: preferredAudioTrackIndex),
             subtitleTrackIndex: subtitleIntent.ffmpegStreamIndex,
             subtitleCombinedIndex: subtitleIntent.combinedIndex,
             bufferingQualityMode: bufferingQualityMode,
@@ -1027,6 +1028,14 @@ actor PlaybackSessionBridge {
     /// language. Without a usable ordinal, or when the track it names has no
     /// language, the server's effective audio language (for that same track),
     /// then the default (or only) track's, stand in.
+    /// The audio ordinal sent on `/playback/start`: only an explicit viewer pick.
+    /// Echoing `effectiveAudioTrackIndex` would bypass server-side capability
+    /// refinement (`PreferUnconvertedAudioTrackV3`); when omitted, the server
+    /// still honors saved movie/series audio preferences.
+    static func startAudioTrackIndex(explicitAudioTrackIndex: Int?) -> Int? {
+        explicitAudioTrackIndex
+    }
+
     static func startAudioLanguage(version: FileVersion?, audioOrdinal: Int?) -> String? {
         guard let version else { return nil }
         let tracks = version.audioTracks ?? []

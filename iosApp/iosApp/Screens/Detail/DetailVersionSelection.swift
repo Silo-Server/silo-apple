@@ -8,9 +8,8 @@ enum DetailVersionSelection {
     /// The pinned file when the viewer picked one in Version. Otherwise Auto
     /// within the current edition: the one picked on the page (`editionId`),
     /// else the one last played (`lastEditionKey`, else the edition of
-    /// `lastFileId`), else the best-named edition (standard, then
-    /// theatrical, then the rest) whose Auto file compares best, with the
-    /// server's edition order (`variants`, else `versions`) last.
+    /// `lastFileId`), else the server's recommended edition (`playback_variants[0]`,
+    /// or the first edition in `versions`).
     ///
     /// While the item has a resume point (`lastFileInProgress`, from
     /// `LeafItemUserData.hasResumePoint`) and `lastFileId` is a later part of
@@ -32,13 +31,12 @@ enum DetailVersionSelection {
         }
 
         let cap = qualityCap(preferredQualityId)
-        let editions = PlaybackEditions.editions(from: versions)
-        let current = PlaybackEditions.edition(forKey: editionId, in: versions)
-            ?? PlaybackEditions.edition(forKey: lastEditionKey, in: versions)
-            ?? PlaybackEditions.edition(forFileId: lastFileId, in: versions)
-        guard let current else {
-            return openingFile(editions: editions, cap: cap, variants: variants)
-        }
+        let editions = PlaybackEditions.editions(from: versions, variants: variants)
+        let current = editionId.flatMap { key in editions.first { $0.id == key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } }
+            ?? lastEditionKey.flatMap { key in editions.first { $0.id == key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() } }
+            ?? lastFileId.flatMap { id in editions.first { $0.versions.contains { $0.fileId == id } } }
+            ?? editions.first
+        guard let current else { return nil }
         if lastFileInProgress,
            let lastFileId,
            let last = current.versions.first(where: { $0.fileId == lastFileId }),
@@ -170,11 +168,13 @@ enum DetailVersionSelection {
     }
 
     /// Auto within one edition: the first known-resolution first-part file
-    /// in server order that fits the cap, else the closest one above it. A
-    /// file of unknown resolution plays only when nothing else can.
+    /// in server order that fits the cap, else the closest one above it. The
+    /// server owns version preference order; the client applies only its local
+    /// resolution cap. A file of unknown resolution plays only when nothing
+    /// else can.
     private static func autoFile(in files: [FileVersion], cap: Int?) -> FileVersion? {
         let firstParts = files.filter { ($0.presentationPartIndex ?? 1) <= 1 }
-        let candidates = serverOrder(firstParts.isEmpty ? files : firstParts)
+        let candidates = firstParts.isEmpty ? files : firstParts
         let known = candidates.filter { resolutionRank($0.resolution) > 0 }
         guard !known.isEmpty else { return candidates.first }
         guard let cap else { return known.first }
@@ -183,78 +183,6 @@ enum DetailVersionSelection {
         }
         let lowest = known.map { resolutionRank($0.resolution) }.min()
         return known.first { resolutionRank($0.resolution) == lowest }
-    }
-
-    /// With no history, the name picks the cut first: only editions in the
-    /// best `editionPreference` class present compete, so a standard cut
-    /// isn't passed over for a longer one in better quality. Among those,
-    /// each edition's Auto file competes: fitting the cap beats above it
-    /// beats unknown; then the higher rank (the lower one above the cap);
-    /// then HDR; then server order. File size is not compared across cuts.
-    private static func openingFile(
-        editions: [PlaybackEditions.Edition],
-        cap: Int?,
-        variants: [PlaybackVariant]?
-    ) -> FileVersion? {
-        // Edition ids are trimmed, lowercased keys.
-        let variantOrder = (variants ?? []).map {
-            ($0.editionKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        }
-        let picks = editions.enumerated().compactMap { index, edition in
-            // `playback_variants` order, else first appearance in `versions`.
-            let order = variantOrder.firstIndex(of: edition.id) ?? variantOrder.count + index
-            return autoFile(in: edition.versions, cap: cap).map { (file: $0, edition: edition, order: order) }
-        }
-        func key(_ pick: (file: FileVersion, edition: PlaybackEditions.Edition, order: Int)) -> [Int] {
-            let rank = resolutionRank(pick.file.resolution)
-            let fit: Int
-            if rank == 0 {
-                fit = 2
-            } else if let cap, rank > cap {
-                fit = 1
-            } else {
-                fit = 0
-            }
-            return [
-                editionPreference(pick.edition),
-                fit,
-                fit == 1 ? rank : -rank,
-                pick.file.hdr == true ? 0 : 1,
-                pick.order,
-            ]
-        }
-        return picks.min { key($0).lexicographicallyPrecedes(key($1)) }?.file
-    }
-
-    /// 0 for the unnamed or standard cut, 1 for a theatrical one, 2 otherwise.
-    private static func editionPreference(_ edition: PlaybackEditions.Edition) -> Int {
-        let file = edition.versions.first
-        let values = [file?.editionKey, file?.editionRaw]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
-        if values.isEmpty || values.contains(where: {
-            $0 == "standard" || $0 == "default" || $0.hasPrefix("standard ") || $0.hasSuffix(" standard")
-        }) {
-            return 0
-        }
-        return values.contains { $0.contains("theatrical") } ? 1 : 2
-    }
-
-    /// The server's file order (`sortFileVersions`): rank, then HDR, then
-    /// the larger file, then list order.
-    private static func serverOrder(_ files: [FileVersion]) -> [FileVersion] {
-        files.enumerated().sorted { a, b in
-            let rankA = resolutionRank(a.element.resolution)
-            let rankB = resolutionRank(b.element.resolution)
-            if rankA != rankB { return rankA > rankB }
-            let hdrA = a.element.hdr == true
-            let hdrB = b.element.hdr == true
-            if hdrA != hdrB { return hdrA }
-            let sizeA = a.element.fileSize ?? 0
-            let sizeB = b.element.fileSize ?? 0
-            if sizeA != sizeB { return sizeA > sizeB }
-            return a.offset < b.offset
-        }.map(\.element)
     }
 
     /// The quality as a resolution rank, or nil when it caps nothing: Auto,

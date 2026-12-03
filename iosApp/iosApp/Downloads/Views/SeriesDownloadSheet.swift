@@ -537,7 +537,7 @@ struct SeriesDownloadSheet: View {
     }
 
     private var editions: [PlaybackEditions.Edition] {
-        PlaybackEditions.editions(from: effectiveVersions)
+        PlaybackEditions.editions(from: effectiveVersions, variants: effectiveVariants)
     }
 
     private var effectiveVersion: FileVersion? {
