@@ -1542,6 +1542,17 @@ actor TokenStore {
         )
     }
 
+    /// The active remote-playback handoff owner when a temporary scope is
+    /// installed, readable synchronously without awaiting the actor, or nil
+    /// while persistent credentials own the slot.
+    nonisolated var temporaryOwnerSnapshot: CredentialOwnerSnapshot? {
+        ownerMirror.withLock { mirror in
+            mirror.temporary.map {
+                CredentialOwnerSnapshot(credentialGenerationID: $0.generation, profileId: $0.profileId)
+            }
+        }
+    }
+
     private func publishOwnerMirror() {
         let persistent = persistentCredentialGenerationID
         let temporary = temporaryScope.map { (generation: $0.credentialGenerationID, profileId: $0.profileId) }
