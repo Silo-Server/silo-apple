@@ -56,13 +56,10 @@ final class DetailEditionSelectionTests: XCTestCase {
         XCTAssertEqual(shown(lastFileId: 18, lastEditionKey: " Director_Cut ", quality: "auto"), 32)
     }
 
-    /// With nothing played, the name picks the cut first: the standard cut,
-    /// then a theatrical one, then the rest. Within that name, each cut's
-    /// Auto file competes: a file that fits beats one above the cap beats an
-    /// unknown one, then the higher rank, then HDR. File size never decides
-    /// between cuts.
-    func testWithNothingPlayedThePageComparesEachCutsAutoFile() {
-        XCTAssertEqual(shown(quality: "auto"), 18, "Theatrical over a 2160p Director's Cut")
+    /// With nothing played, the server's `playback_variants` order decides the
+    /// default cut (or first-seen order in `versions` when variants are absent).
+    func testWithNothingPlayedThePageFollowsServerVariantOrder() {
+        XCTAssertEqual(shown(quality: "auto"), 18, "first edition in server order")
 
         let cuts = decode("""
         [
@@ -72,30 +69,36 @@ final class DetailEditionSelectionTests: XCTestCase {
           { "file_id": 4, "edition_key": "imax", "edition_raw": "IMAX", "resolution": "" }
         ]
         """)
-        func opening(_ ids: [Int], quality: String = "auto") -> Int? {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let variants = try! decoder.decode([PlaybackVariant].self, from: Data("""
+        [
+          { "variant_id": "default", "edition_key": "", "part_count": 1, "parts": [] },
+          { "variant_id": "theatrical", "edition_key": "theatrical", "part_count": 1, "parts": [] },
+          { "variant_id": "extended", "edition_key": "extended", "part_count": 1, "parts": [] }
+        ]
+        """.utf8))
+        XCTAssertEqual(
             DetailVersionSelection.displayVersion(
-                versions: cuts.filter { ids.contains($0.fileId) },
+                versions: cuts,
                 selectedFileId: nil,
                 lastFileId: nil,
                 lastFileInProgress: false,
-                preferredQualityId: quality
-            )?.fileId
-        }
-        XCTAssertEqual(opening([1, 2]), 2, "the unnamed cut over Theatrical, though its file is smaller")
-        XCTAssertEqual(opening([2, 3]), 2, "the 1080p SDR standard cut over a 2160p HDR Extended one")
-        XCTAssertEqual(opening([3, 4], quality: "720p"), 3, "above the cap before unknown")
+                preferredQualityId: "auto",
+                variants: variants
+            )?.fileId,
+            2,
+            "server playback_variants[0] wins even when a later variant has higher resolution"
+        )
 
-        // The last tie goes to the server's edition order: playback_variants,
-        // not the order files appear in versions.
+        // When playback_variants lists edition `a` before `b`, `a` wins regardless of `versions` order.
         let ties = decode("""
         [
           { "file_id": 5, "edition_key": "b", "edition_raw": "B", "resolution": "1080p" },
           { "file_id": 6, "edition_key": "a", "edition_raw": "A", "resolution": "1080p" }
         ]
         """)
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let variants = try! decoder.decode([PlaybackVariant].self, from: Data("""
+        let tieVariants = try! decoder.decode([PlaybackVariant].self, from: Data("""
         [
           { "variant_id": "a", "edition_key": "a", "part_count": 1, "parts": [] },
           { "variant_id": "b", "edition_key": "b", "part_count": 1, "parts": [] }
@@ -107,7 +110,7 @@ final class DetailEditionSelectionTests: XCTestCase {
                 preferredQualityId: "auto", variants: variants
             )?.fileId
         }
-        XCTAssertEqual(tie(variants), 6)
+        XCTAssertEqual(tie(tieVariants), 6)
         XCTAssertEqual(tie(nil), 5, "versions order without variants")
     }
 
@@ -179,29 +182,30 @@ final class DetailEditionSelectionTests: XCTestCase {
         XCTAssertTrue(DetailPlaybackFormatting.shouldEnableVersionSelector(versions: versions, currentVersion: byId[185]))
     }
 
-    /// Within a cut Auto follows the server's order: rank (8K included),
-    /// then HDR, then the larger file. The last-played file breaks no tie.
+    /// Within a cut Auto preserves the server's file order without re-sorting
+    /// and applies only the local resolution cap. The last-played file breaks no tie.
     func testAutoFollowsTheServersFileOrder() {
         let files = decode("""
         [
-          { "file_id": 40, "resolution": "2160p", "hdr": false, "file_size": 90 },
-          { "file_id": 41, "resolution": "2160p", "hdr": true, "file_size": 40 },
+          { "file_id": 43, "resolution": "4320p" },
           { "file_id": 42, "resolution": "2160p", "hdr": true, "file_size": 60 },
-          { "file_id": 43, "resolution": "4320p" }
+          { "file_id": 41, "resolution": "2160p", "hdr": true, "file_size": 40 },
+          { "file_id": 40, "resolution": "2160p", "hdr": false, "file_size": 90 },
+          { "file_id": 39, "resolution": "1080p", "hdr": false, "file_size": 30 }
         ]
         """)
-        func auto(_ ids: [Int], lastFileId: Int? = nil) -> Int? {
+        func auto(_ ids: [Int], lastFileId: Int? = nil, quality: String = "auto") -> Int? {
             DetailVersionSelection.displayVersion(
                 versions: files.filter { ids.contains($0.fileId) },
                 selectedFileId: nil,
                 lastFileId: lastFileId,
                 lastFileInProgress: false,
-                preferredQualityId: "auto"
+                preferredQualityId: quality
             )?.fileId
         }
-        XCTAssertEqual(auto([40, 41, 42, 43]), 43)
-        XCTAssertEqual(auto([40, 41]), 41, "HDR before SDR")
-        XCTAssertEqual(auto([41, 42], lastFileId: 41), 42, "the larger file")
+        XCTAssertEqual(auto([43, 42, 41, 40]), 43)
+        XCTAssertEqual(auto([42, 41], lastFileId: 41), 42, "first in server order, not last-played")
+        XCTAssertEqual(auto([43, 40, 39], quality: "1080p"), 39, "first fitting file under local cap")
     }
 
     /// A file of unknown resolution never fits a cap: one above the cap
@@ -413,5 +417,130 @@ final class DetailEditionSelectionTests: XCTestCase {
     /// When no file fits the cap, Auto takes the closest one above it.
     func testAutoTakesTheClosestFileAboveTheCap() {
         XCTAssertEqual(shown(edition: "director_cut", quality: "720p"), 185)
+    }
+
+    /// When two presentations (e.g. a multipart disc release and a single-file
+    /// encode) share an edition key, the merged edition keeps the server's flat
+    /// `versions` order instead of grouping every file from the first variant
+    /// ahead of the second variant.
+    func testMultiPresentationEditionPreservesServerVersionOrder() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let flatVersions = decode("""
+        [
+          { "file_id": 101, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "2160p", "part_index": 1, "part_count": 2 },
+          { "file_id": 102, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "1080p" },
+          { "file_id": 103, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "720p", "part_index": 1, "part_count": 2 }
+        ]
+        """)
+        let variants = try decoder.decode([PlaybackVariant].self, from: Data("""
+        [
+          {
+            "variant_id": "theatrical|multipart|disc",
+            "edition_key": "theatrical",
+            "edition_raw": "Theatrical",
+            "part_count": 2,
+            "default_file_id": 101,
+            "parts": [
+              {
+                "part_index": 1,
+                "default_file_id": 101,
+                "versions": [
+                  { "file_id": 101, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "2160p", "part_index": 1, "part_count": 2 },
+                  { "file_id": 103, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "720p", "part_index": 1, "part_count": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "variant_id": "theatrical||",
+            "edition_key": "theatrical",
+            "edition_raw": "Theatrical",
+            "part_count": 1,
+            "default_file_id": 102,
+            "parts": [
+              {
+                "part_index": 1,
+                "default_file_id": 102,
+                "versions": [
+                  { "file_id": 102, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "1080p" }
+                ]
+              }
+            ]
+          }
+        ]
+        """.utf8))
+
+        let editions = PlaybackEditions.editions(from: flatVersions, variants: variants)
+        XCTAssertEqual(editions.count, 1)
+        XCTAssertEqual(editions[0].versions.map(\.fileId), [101, 102, 103])
+        XCTAssertEqual(
+            DetailVersionSelection.displayVersion(
+                versions: flatVersions,
+                selectedFileId: nil,
+                lastFileId: nil,
+                lastFileInProgress: false,
+                preferredQualityId: "1080p",
+                variants: variants
+            )?.fileId,
+            102
+        )
+    }
+
+    func testEditionsFilterVariantFilesToSuppliedVersionsAndPreserveSettledMetadata() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let settledVersions = decode("""
+        [
+          {
+            "file_id": 56,
+            "edition_key": "theatrical",
+            "edition_raw": "Theatrical",
+            "resolution": "1080p",
+            "effective_audio_track_index": 2,
+            "effective_audio_language": "ja"
+          }
+        ]
+        """)
+        let variants = try decoder.decode([PlaybackVariant].self, from: Data("""
+        [
+          {
+            "variant_id": "theatrical||",
+            "edition_key": "theatrical",
+            "edition_raw": "Theatrical",
+            "part_count": 1,
+            "default_file_id": 56,
+            "parts": [
+              {
+                "part_index": 1,
+                "default_file_id": 56,
+                "versions": [
+                  {
+                    "file_id": 56,
+                    "edition_key": "theatrical",
+                    "edition_raw": "Theatrical",
+                    "resolution": "1080p",
+                    "effective_audio_track_index": 0,
+                    "effective_audio_language": "en"
+                  },
+                  {
+                    "file_id": 999,
+                    "edition_key": "theatrical",
+                    "edition_raw": "Theatrical",
+                    "resolution": "2160p"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+        """.utf8))
+
+        XCTAssertTrue(PlaybackEditions.editions(from: [], variants: variants).isEmpty)
+        let editions = PlaybackEditions.editions(from: settledVersions, variants: variants)
+        XCTAssertEqual(editions.count, 1)
+        XCTAssertEqual(editions[0].versions.map(\.fileId), [56])
+        XCTAssertEqual(editions[0].versions[0].effectiveAudioTrackIndex, 2)
+        XCTAssertEqual(editions[0].versions[0].effectiveAudioLanguage, "ja")
     }
 }

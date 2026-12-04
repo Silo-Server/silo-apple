@@ -1659,6 +1659,11 @@ struct WatchDetail {
     /// The server's watch choices; their order breaks the last tie between
     /// cuts. Nil from servers that predate it.
     var playbackVariants: [PlaybackVariant]? = nil
+    /// Audio track ordinals folded in from unsettled local writes
+    /// (`TrackSelectionPersistence.Settlement`), keyed by `fileId`. Unlike a
+    /// server-resolved `effectiveAudioTrackIndex`, these are explicit viewer
+    /// choices not yet stored on the server and must be sent at playback start.
+    var unsettledAudioTrackIndexByFileId: [Int: Int] = [:]
 
     /// "Show forced subtitles" for this content. The server omits
     /// `effective_show_forced_subtitles` when no stored setting applies, and

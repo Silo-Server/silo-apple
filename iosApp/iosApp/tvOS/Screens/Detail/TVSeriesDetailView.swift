@@ -586,6 +586,7 @@ struct TVSeriesDetailView: View {
                 // until a valid version arrives, preserving every x-position.
                 TVPlaybackActionSelectors(
                     versions: nextUpVersions,
+                    variants: matchingPlaybackDetail?.playbackVariants,
                     currentVersion: effectiveNextUpVersion,
                     selectedVersionFileId: selectedNextUpFileId,
                     selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
