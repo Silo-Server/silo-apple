@@ -143,8 +143,24 @@ final class NotInterestedListModelTests: XCTestCase {
         private var gates: [String: CheckedContinuation<Void, Never>] = [:]
         private var clearGate: CheckedContinuation<Void, Never>?
 
-        func waitUntilClearParked() async {
-            while clearGate == nil { await Task.yield() }
+        func waitUntilClearParked(file: StaticString = #filePath, line: UInt = #line) async {
+            await waitUntil("the clear to park", file: file, line: line) { clearGate != nil }
+        }
+
+        /// Fails the test instead of hanging when a regression never
+        /// starts the operation the test waits for.
+        private func waitUntil(
+            _ what: String, timeout: Duration = .seconds(5),
+            file: StaticString, line: UInt, _ condition: () -> Bool
+        ) async {
+            let deadline = ContinuousClock.now + timeout
+            while !condition() {
+                guard ContinuousClock.now < deadline else {
+                    XCTFail("timed out waiting for \(what)", file: file, line: line)
+                    return
+                }
+                await Task.yield()
+            }
         }
 
         func releaseClear() {
@@ -163,8 +179,9 @@ final class NotInterestedListModelTests: XCTestCase {
 
         func park(_ cursor: String?) { parked.insert(cursor ?? "") }
 
-        func waitUntilParked(_ cursor: String?) async {
-            while gates[cursor ?? ""] == nil { await Task.yield() }
+        func waitUntilParked(_ cursor: String?, file: StaticString = #filePath, line: UInt = #line) async {
+            let key = cursor ?? ""
+            await waitUntil("the read of \"\(key)\" to park", file: file, line: line) { gates[key] != nil }
         }
 
         func release(_ cursor: String?) {
