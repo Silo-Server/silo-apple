@@ -821,6 +821,8 @@ private extension CastMember {
 
 #if os(iOS)
 private struct SearchMasterResultRow: View {
+    private static let previewAccessibilityHint = "Show preview" // i18n-ignore: pending key search.result.a11yShowPreview
+
     let item: BrowseItem
     let isSelected: Bool
     let locale: Locale
@@ -896,7 +898,7 @@ private struct SearchMasterResultRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityHint(isSelected ? Text(.detailDetails) : Text(verbatim: ""))
+        .accessibilityHint(isSelected ? Text(.detailDetails) : Text(verbatim: Self.previewAccessibilityHint))
     }
 }
 
