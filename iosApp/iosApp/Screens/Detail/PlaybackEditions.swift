@@ -57,11 +57,25 @@ enum PlaybackEditions {
             append(version, key: normalizedKey(for: version), label: version.editionDisplayLabel)
         }
 
+        var serverOrder: [Int: Int] = [:]
+        for (index, version) in versions.enumerated() where serverOrder[version.fileId] == nil {
+            serverOrder[version.fileId] = index
+        }
+
         return order.map { key in
-            Edition(
+            var editionVersions = groups[key] ?? []
+            if editionVersions.count > 1 && !serverOrder.isEmpty {
+                // When multiple presentations share one edition (e.g., a
+                // multipart group plus a single file), keep the server's
+                // top-level `versions` order across the merged list.
+                editionVersions.sort { lhs, rhs in
+                    (serverOrder[lhs.fileId] ?? Int.max) < (serverOrder[rhs.fileId] ?? Int.max)
+                }
+            }
+            return Edition(
                 id: key,
                 label: labels[key] ?? standardLabel,
-                versions: groups[key] ?? []
+                versions: editionVersions
             )
         }
     }

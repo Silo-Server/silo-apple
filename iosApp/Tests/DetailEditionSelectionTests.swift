@@ -418,4 +418,72 @@ final class DetailEditionSelectionTests: XCTestCase {
     func testAutoTakesTheClosestFileAboveTheCap() {
         XCTAssertEqual(shown(edition: "director_cut", quality: "720p"), 185)
     }
+
+    /// When two presentations (e.g. a multipart disc release and a single-file
+    /// encode) share an edition key, the merged edition keeps the server's flat
+    /// `versions` order instead of grouping every file from the first variant
+    /// ahead of the second variant.
+    func testMultiPresentationEditionPreservesServerVersionOrder() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let flatVersions = decode("""
+        [
+          { "file_id": 101, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "2160p", "part_index": 1, "part_count": 2 },
+          { "file_id": 102, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "1080p" },
+          { "file_id": 103, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "720p", "part_index": 1, "part_count": 2 }
+        ]
+        """)
+        let variants = try decoder.decode([PlaybackVariant].self, from: Data("""
+        [
+          {
+            "variant_id": "theatrical|multipart|disc",
+            "edition_key": "theatrical",
+            "edition_raw": "Theatrical",
+            "part_count": 2,
+            "default_file_id": 101,
+            "parts": [
+              {
+                "part_index": 1,
+                "default_file_id": 101,
+                "versions": [
+                  { "file_id": 101, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "2160p", "part_index": 1, "part_count": 2 },
+                  { "file_id": 103, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "720p", "part_index": 1, "part_count": 2 }
+                ]
+              }
+            ]
+          },
+          {
+            "variant_id": "theatrical||",
+            "edition_key": "theatrical",
+            "edition_raw": "Theatrical",
+            "part_count": 1,
+            "default_file_id": 102,
+            "parts": [
+              {
+                "part_index": 1,
+                "default_file_id": 102,
+                "versions": [
+                  { "file_id": 102, "edition_key": "theatrical", "edition_raw": "Theatrical", "resolution": "1080p" }
+                ]
+              }
+            ]
+          }
+        ]
+        """.utf8))
+
+        let editions = PlaybackEditions.editions(from: flatVersions, variants: variants)
+        XCTAssertEqual(editions.count, 1)
+        XCTAssertEqual(editions[0].versions.map(\.fileId), [101, 102, 103])
+        XCTAssertEqual(
+            DetailVersionSelection.displayVersion(
+                versions: flatVersions,
+                selectedFileId: nil,
+                lastFileId: nil,
+                lastFileInProgress: false,
+                preferredQualityId: "1080p",
+                variants: variants
+            )?.fileId,
+            102
+        )
+    }
 }
