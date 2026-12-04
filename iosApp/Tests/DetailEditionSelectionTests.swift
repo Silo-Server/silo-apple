@@ -486,4 +486,61 @@ final class DetailEditionSelectionTests: XCTestCase {
             102
         )
     }
+
+    func testEditionsFilterVariantFilesToSuppliedVersionsAndPreserveSettledMetadata() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let settledVersions = decode("""
+        [
+          {
+            "file_id": 56,
+            "edition_key": "theatrical",
+            "edition_raw": "Theatrical",
+            "resolution": "1080p",
+            "effective_audio_track_index": 2,
+            "effective_audio_language": "ja"
+          }
+        ]
+        """)
+        let variants = try decoder.decode([PlaybackVariant].self, from: Data("""
+        [
+          {
+            "variant_id": "theatrical||",
+            "edition_key": "theatrical",
+            "edition_raw": "Theatrical",
+            "part_count": 1,
+            "default_file_id": 56,
+            "parts": [
+              {
+                "part_index": 1,
+                "default_file_id": 56,
+                "versions": [
+                  {
+                    "file_id": 56,
+                    "edition_key": "theatrical",
+                    "edition_raw": "Theatrical",
+                    "resolution": "1080p",
+                    "effective_audio_track_index": 0,
+                    "effective_audio_language": "en"
+                  },
+                  {
+                    "file_id": 999,
+                    "edition_key": "theatrical",
+                    "edition_raw": "Theatrical",
+                    "resolution": "2160p"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+        """.utf8))
+
+        XCTAssertTrue(PlaybackEditions.editions(from: [], variants: variants).isEmpty)
+        let editions = PlaybackEditions.editions(from: settledVersions, variants: variants)
+        XCTAssertEqual(editions.count, 1)
+        XCTAssertEqual(editions[0].versions.map(\.fileId), [56])
+        XCTAssertEqual(editions[0].versions[0].effectiveAudioTrackIndex, 2)
+        XCTAssertEqual(editions[0].versions[0].effectiveAudioLanguage, "ja")
+    }
 }

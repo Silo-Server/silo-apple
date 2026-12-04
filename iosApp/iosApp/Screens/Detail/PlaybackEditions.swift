@@ -33,6 +33,7 @@ enum PlaybackEditions {
         }
 
         if let variants, !variants.isEmpty {
+            let versionsById = Dictionary(versions.map { ($0.fileId, $0) }, uniquingKeysWith: { first, _ in first })
             let versionsByKey = Dictionary(grouping: versions, by: { normalizedKey(for: $0) })
             for variant in variants {
                 let key = normalizedKey(variant.editionKey ?? "")
@@ -43,7 +44,9 @@ enum PlaybackEditions {
                 let partVersions = sortedParts.flatMap(\.versions)
                 if !partVersions.isEmpty {
                     for version in partVersions {
-                        append(version, key: key, label: label)
+                        if let supplied = versionsById[version.fileId] {
+                            append(supplied, key: key, label: label)
+                        }
                     }
                 } else if let matching = versionsByKey[key] {
                     for version in matching {

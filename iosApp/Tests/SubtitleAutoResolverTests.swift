@@ -535,7 +535,13 @@ final class SubtitleAutoResolverTests: XCTestCase {
             let audioLanguage: String?
             let signature: SubtitleTrackSignature?
             let tracks: [PlayerTrack]
-            let expectedIndex: Int64?
+            let expected: Expected
+        }
+
+        enum Expected: Equatable {
+            case select(Int64)
+            case disable
+            case noChange
         }
 
         let cases: [Case] = [
@@ -543,7 +549,7 @@ final class SubtitleAutoResolverTests: XCTestCase {
                 name: "off_without_forced_disables",
                 mode: .off, preferredLanguage: "en", showForced: false, audioLanguage: "en", signature: nil,
                 tracks: [track(id: 0, lang: "en", forced: true), track(id: 1, lang: "en")],
-                expectedIndex: nil
+                expected: .disable
             ),
             Case(
                 name: "off_with_show_forced_selects_forced_matching_audio",
@@ -553,25 +559,25 @@ final class SubtitleAutoResolverTests: XCTestCase {
                     track(id: 1, lang: "en"),
                     track(id: 2, lang: "en", forced: true),
                 ],
-                expectedIndex: 2
+                expected: .select(2)
             ),
             Case(
                 name: "off_with_show_forced_and_unknown_audio_disables",
                 mode: .off, preferredLanguage: "en", showForced: true, audioLanguage: "und", signature: nil,
                 tracks: [track(id: 0, lang: "en", forced: true)],
-                expectedIndex: nil
+                expected: .disable
             ),
             Case(
                 name: "auto_same_language_without_forced_disables",
                 mode: .auto, preferredLanguage: "en", showForced: false, audioLanguage: "en", signature: nil,
                 tracks: [track(id: 0, lang: "en"), track(id: 1, lang: "en", forced: true)],
-                expectedIndex: nil
+                expected: .disable
             ),
             Case(
                 name: "auto_same_language_with_show_forced_selects_forced_not_full",
                 mode: .auto, preferredLanguage: "en", showForced: true, audioLanguage: "en", signature: nil,
                 tracks: [track(id: 0, lang: "en"), track(id: 1, lang: "en", forced: true)],
-                expectedIndex: 1
+                expected: .select(1)
             ),
             Case(
                 name: "auto_foreign_audio_selects_full_over_forced_and_sdh",
@@ -582,7 +588,7 @@ final class SubtitleAutoResolverTests: XCTestCase {
                     track(id: 2, lang: "en", external: true),
                     track(id: 3, lang: "en"),
                 ],
-                expectedIndex: 3
+                expected: .select(3)
             ),
             Case(
                 name: "auto_prefers_non_burn_in_over_burn_in",
@@ -592,19 +598,19 @@ final class SubtitleAutoResolverTests: XCTestCase {
                     track(id: 0, lang: "en", codec: "xsub"),
                     track(id: 1, lang: "en", codec: "srt", external: true),
                 ],
-                expectedIndex: 1
+                expected: .select(1)
             ),
             Case(
                 name: "auto_empty_preferred_language_disables",
                 mode: .auto, preferredLanguage: "", showForced: true, audioLanguage: "ja", signature: nil,
                 tracks: [track(id: 0, lang: "en", forced: true), track(id: 1, lang: "en")],
-                expectedIndex: nil
+                expected: .disable
             ),
             Case(
                 name: "always_with_show_forced_still_selects_full_dialogue",
                 mode: .always, preferredLanguage: "en", showForced: true, audioLanguage: "en", signature: nil,
                 tracks: [track(id: 0, lang: "en", forced: true), track(id: 1, lang: "en")],
-                expectedIndex: 1
+                expected: .select(1)
             ),
             Case(
                 name: "always_exact_track_signature_wins_even_for_forced_or_sdh",
@@ -614,7 +620,7 @@ final class SubtitleAutoResolverTests: XCTestCase {
                     track(id: 0, lang: "en", title: "English", codec: "srt"),
                     track(id: 1, lang: "en", hearingImpaired: true, title: "English (SDH)", codec: "srt"),
                 ],
-                expectedIndex: 1
+                expected: .select(1)
             ),
             Case(
                 name: "auto_exact_track_signature_wins_over_same_language_suppression",
@@ -624,7 +630,7 @@ final class SubtitleAutoResolverTests: XCTestCase {
                     track(id: 0, lang: "en", title: "English", codec: "srt"),
                     track(id: 1, lang: "en", hearingImpaired: true, title: "English (SDH)", codec: "srt"),
                 ],
-                expectedIndex: 1
+                expected: .select(1)
             ),
             Case(
                 name: "source_priority_embedded_beats_external_beats_downloaded",
@@ -634,7 +640,7 @@ final class SubtitleAutoResolverTests: XCTestCase {
                     track(id: 1, lang: "en", external: true),
                     track(id: 2, lang: "en"),
                 ],
-                expectedIndex: 2
+                expected: .select(2)
             ),
             Case(
                 name: "unplayable_tracks_are_never_selected",
@@ -643,7 +649,7 @@ final class SubtitleAutoResolverTests: XCTestCase {
                     track(id: 0, lang: "en", codec: "arib_caption", unsupported: true),
                     track(id: 1, lang: "en", codec: "srt", external: true),
                 ],
-                expectedIndex: 1
+                expected: .select(1)
             ),
         ]
 
@@ -656,12 +662,13 @@ final class SubtitleAutoResolverTests: XCTestCase {
                 audioLanguage: tc.audioLanguage,
                 signature: tc.signature
             ))
-            let got: Int64?
+            let got: Expected
             switch result {
-            case .select(let selected): got = selected.trackId
-            case .disable, .noChange: got = nil
+            case .select(let selected): got = .select(selected.trackId)
+            case .disable: got = .disable
+            case .noChange: got = .noChange
             }
-            XCTAssertEqual(got, tc.expectedIndex, "conformance case \(tc.name)")
+            XCTAssertEqual(got, tc.expected, "conformance case \(tc.name)")
         }
     }
 }

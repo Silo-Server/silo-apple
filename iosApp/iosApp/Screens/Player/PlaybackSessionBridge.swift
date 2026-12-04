@@ -1003,10 +1003,14 @@ actor PlaybackSessionBridge {
             qualityPreference: start.qualityPreference,
             bandwidthCapKbps: start.bandwidthCapKbps,
             startPosition: effectiveStartPosition,
-            // Only send an explicit audio pick. Omitting audioTrackIndex lets
+            // Only send an explicit audio pick (or an unsettled local pick that
+            // has not reached the server yet). Omitting audioTrackIndex lets
             // the server resolve saved movie/series/profile preferences and
             // refine unsaved tracks to an unconverted same-language stream.
-            audioTrackIndex: Self.startAudioTrackIndex(explicitAudioTrackIndex: preferredAudioTrackIndex),
+            audioTrackIndex: Self.startAudioTrackIndex(
+                explicitAudioTrackIndex: preferredAudioTrackIndex,
+                unsettledAudioTrackIndex: watchDetail.unsettledAudioTrackIndexByFileId[selectedVersion.fileId]
+            ),
             subtitleTrackIndex: subtitleIntent.ffmpegStreamIndex,
             subtitleCombinedIndex: subtitleIntent.combinedIndex,
             bufferingQualityMode: bufferingQualityMode,
@@ -1028,12 +1032,16 @@ actor PlaybackSessionBridge {
     /// language. Without a usable ordinal, or when the track it names has no
     /// language, the server's effective audio language (for that same track),
     /// then the default (or only) track's, stand in.
-    /// The audio ordinal sent on `/playback/start`: only an explicit viewer pick.
-    /// Echoing `effectiveAudioTrackIndex` would bypass server-side capability
-    /// refinement (`PreferUnconvertedAudioTrackV3`); when omitted, the server
-    /// still honors saved movie/series audio preferences.
-    static func startAudioTrackIndex(explicitAudioTrackIndex: Int?) -> Int? {
-        explicitAudioTrackIndex
+    /// The audio ordinal sent on `/playback/start`: an explicit viewer pick, or
+    /// an unsettled local pick carried by `TrackSelectionPersistence.Settlement`
+    /// when a prior write has not landed on the server yet. Echoing an ordinary
+    /// server-resolved `effectiveAudioTrackIndex` would bypass server-side
+    /// capability refinement (`PreferUnconvertedAudioTrackV3`).
+    static func startAudioTrackIndex(
+        explicitAudioTrackIndex: Int?,
+        unsettledAudioTrackIndex: Int? = nil
+    ) -> Int? {
+        explicitAudioTrackIndex ?? unsettledAudioTrackIndex
     }
 
     static func startAudioLanguage(version: FileVersion?, audioOrdinal: Int?) -> String? {
