@@ -19,6 +19,10 @@ struct HomeView: View {
     var onTopMenuFocusRequest: (() -> Void)? = nil
 
     @State private var viewModel = HomeViewModel()
+    #if !os(tvOS)
+    @State private var isCustomizingHome = false
+    @State private var homeEditor = HomeSectionsEditorModel(scope: .home)
+    #endif
     @State private var watchStateRefresh: Task<Void, Never>?
     @State private var watchStateRefreshPending = false
     @State private var hasObservedWatchState = false
@@ -38,6 +42,7 @@ struct HomeView: View {
         SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6)
     }
     @Environment(\.statusColumn) private var statusColumn
+    @Environment(\.hidesHeaderTopBarActions) private var hidesHeaderTopBarActions
     #endif
     #endif
     @Environment(AppRouter.self) private var router
@@ -136,8 +141,22 @@ struct HomeView: View {
                 .ignoresSafeArea()
 
             Group {
-                if !viewModel.sections.isEmpty {
+                if isCustomizingHome {
+                    IOSHomeCustomizeView(
+                        editor: homeEditor,
+                        loadedSections: viewModel.sections,
+                        topInset: topRunwaySpacing(topSafeAreaInset: 0),
+                        onDone: {
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                                isCustomizingHome = false
+                            }
+                            Task { await viewModel.loadSections() }
+                        }
+                    )
+                    .transition(.opacity)
+                } else if !viewModel.sections.isEmpty {
                     scrollContent
+                        .transition(.opacity)
                 } else if let error = viewModel.error {
                     ErrorView(
                         state: error,
@@ -152,54 +171,22 @@ struct HomeView: View {
                         icon: "play.rectangle.on.rectangle",
                         title: AppLanguage.string(.homeEmpty, locale: locale),
                         subtitle: AppLanguage.string(.homeEmptyBody, locale: locale)
-                    )
+                    ) {
+                        customizeHomeButton
+                            .padding(.top, 4)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.2), value: isCustomizingHome)
 
-            HStack(alignment: .center, spacing: 12) {
-                SidebarToggleButton(chromeScrollState: chromeScrollState)
-                // The wordmark is pinned with the utilities so it stays put
-                // over the glass strip instead of scrolling away with the feed.
-                // It occupies the same 44pt row as the icon buttons so its
-                // centre lines up with theirs.
-                #if !os(macOS)
-                SiloWordmarkView(width: 72)
-                    .frame(height: SiloTheme.topBarIconHitSize)
-                    .pageChromeBacking(
-                        scrollState: chromeScrollState,
-                        outset: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-                    )
-                    #if os(iOS)
-                    .padding(.leading, statusColumn == nil ? 0 : 8)
-                    #endif
-                #endif
-                Spacer(minLength: 8)
-
-                // Trailing action cluster shared by every root page.
-                TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
-                    onSwitchProfile: {
-                        router.switchProfile()
-                    },
-                    onSignOut: { router.signOutAndReset() },
-                    chromeScrollState: chromeScrollState
-                )
-            }
-            .clearsWindowControls()
-            .padding(.horizontal, SiloTheme.padding)
             #if os(iOS)
-            .padding(.top, headerTopInset)
-            #endif
-            .padding(.bottom, SiloTheme.smallPadding)
-            // Same scroll-driven glass as the Detail page chrome so the
-            // utilities stay legible over bright artwork once rows scroll
-            // underneath.
-            .background {
-                PageChromeGlass(scrollState: chromeScrollState)
+            if !hidesHeaderTopBarActions {
+                homeHeader
             }
+            #else
+            homeHeader
+            #endif
 
             if ConnectionMonitor.shared.isOffline, !viewModel.sections.isEmpty {
                 // Cached sections are painted but the server can't be
@@ -320,13 +307,49 @@ struct HomeView: View {
                     feedSection(section, leadsPage: section.id == sections.first?.id)
                         .onAppear { warmRows(after: section) }
                 }
+
+                // Quiet bottom-of-feed entry point (like Apple Today View / Safari Start Page)
+                // so customizing Home stays discoverable without cluttering the top bar.
+                HStack {
+                    Spacer(minLength: 0)
+                    customizeHomeButton
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, 8)
             }
             // Clear runway under the pinned header. The first row starts right
             // below it, at the same height as on the Libraries and For You tabs.
             .padding(.top, topRunwaySpacing(topSafeAreaInset: topSafeAreaInset))
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
         }
+        #if os(iOS)
+        .scrollClipDisabled(statusColumn != nil)
+        #endif
         .reportsPageChromeScroll(to: chromeScrollState)
+    }
+
+    private var customizeHomeButton: some View {
+        Button {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                isCustomizingHome = true
+            }
+        } label: {
+            Label(.homeCustomizeTitleHome, systemImage: "slider.horizontal.3")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.siloSecondaryText)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(
+                    Capsule()
+                        .fill(Color.white.opacity(0.07))
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.75)
+                        )
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     /// The displayed rows in feed order. The Mac draws the first featured
@@ -363,8 +386,40 @@ struct HomeView: View {
             section: section,
             onExploreAll: { router.navigate(to: .sectionCatalog(SectionCatalogTarget(section, scope: .home))) },
             onRemoveFromContinueWatching: dismissContinueWatching,
-            onSetWatched: setWatched
+            onSetWatched: setWatched,
+            onMoveToTop: {
+                Task {
+                    let result = await homeEditor.performQuickAction { editor in
+                        editor.moveToTop(id: section.id)
+                    }
+                    if result.succeeded {
+                        await viewModel.loadSections()
+                    } else if let message = result.errorMessage {
+                        viewModel.presentActionError(message: message)
+                    }
+                }
+            },
+            onHideRow: {
+                Task {
+                    let result = await homeEditor.performQuickAction { editor in
+                        editor.setHidden(true, id: section.id)
+                    }
+                    if result.succeeded {
+                        await viewModel.loadSections()
+                    } else if let message = result.errorMessage {
+                        viewModel.presentActionError(message: message)
+                    }
+                }
+            },
+            onCustomizeHome: {
+                withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+                    isCustomizingHome = true
+                }
+            }
         )
+        // A row filtered to one library opens its cards there, as that
+        // library's page does. Its full page stays Home's.
+        .environment(\.browseLibraryId, section.libraryId)
     }
 
     /// Decode the leading cards of the rows below one that appeared, so
@@ -394,11 +449,12 @@ struct HomeView: View {
 
     // MARK: - Navigation
 
-    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem) {
+    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem, libraryId: Int?) {
         router.navigate(
             to: .itemDetail(
                 destinationContentId: destinationContentId,
-                sectionItem: item
+                sectionItem: item,
+                libraryId: libraryId
             )
         )
     }
@@ -414,6 +470,52 @@ struct HomeView: View {
     }
 
     #if !os(tvOS)
+    private var homeHeader: some View {
+        HStack(alignment: .center, spacing: 12) {
+            SidebarToggleButton(chromeScrollState: chromeScrollState)
+            // The wordmark is pinned with the utilities so it stays put
+            // over the glass strip instead of scrolling away with the feed.
+            // It occupies the same 44pt row as the icon buttons so its
+            // centre lines up with theirs.
+            #if !os(macOS)
+            SiloWordmarkView(width: 72)
+                .frame(height: SiloTheme.topBarIconHitSize)
+                .pageChromeBacking(
+                    scrollState: chromeScrollState,
+                    outset: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+                )
+                #if os(iOS)
+                .padding(.leading, statusColumn == nil ? 0 : 8)
+                #endif
+            #endif
+            Spacer(minLength: 8)
+
+            // Trailing action cluster shared by every root page.
+            TabTopBarActions(
+                onSearch: { router.navigate(to: .search) },
+                onOpenSettings: { router.navigate(to: .settings) },
+                onOpenRequests: { router.navigate(to: .requestsHub) },
+                onSwitchProfile: {
+                    router.switchProfile()
+                },
+                onSignOut: { router.signOutAndReset() },
+                chromeScrollState: chromeScrollState
+            )
+        }
+        .clearsWindowControls()
+        .padding(.horizontal, SiloTheme.padding)
+        #if os(iOS)
+        .padding(.top, headerTopInset)
+        #endif
+        .padding(.bottom, SiloTheme.smallPadding)
+        // Same scroll-driven glass as the Detail page chrome so the
+        // utilities stay legible over bright artwork once rows scroll
+        // underneath.
+        .background {
+            PageChromeGlass(scrollState: chromeScrollState)
+        }
+    }
+
     private func topRunwaySpacing(topSafeAreaInset: CGFloat) -> CGFloat {
         // Mirror the floating header's vertical footprint (top inset +
         // icon-frame height + bottom padding) so the first row starts right
@@ -424,6 +526,11 @@ struct HomeView: View {
         // title bar. The stack's section spacing is the only top gap.
         return 0
         #else
+        #if os(iOS)
+        if hidesHeaderTopBarActions {
+            return SiloTheme.padding
+        }
+        #endif
         var runway = topSafeAreaInset + SiloTheme.topBarIconHitSize + SiloTheme.smallPadding
         #if os(iOS)
         runway += headerTopInset

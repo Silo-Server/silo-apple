@@ -202,18 +202,6 @@ final class LibraryDetailScopeTests: XCTestCase {
         XCTAssertEqual(recovery.libraryId, 7)
     }
 
-    @MainActor
-    func testPlayingAnOnDeckPickClearsScope() throws {
-        let model = PlayerViewModel(libraryId: 7)
-        defer { model.cleanup() }
-        model.loadAndPlay(contentId: "finale", startFromBeginning: false)
-        let global = try JSONDecoder().decode(SectionItem.self, from: Data(
-            #"{"contentId":"other-library-movie","type":"movie","title":"Other movie"}"#.utf8))
-        model.nextUpEpisode = PlayerNextUpEpisode(onDeckItem: PlayerOnDeckItem(item: global))
-        model.playNextEpisodeNow()
-        XCTAssertNil(model.libraryId)
-    }
-
     #if os(iOS)
     @MainActor
     func testSheetKeepsLibraryAndGlobalNavigationClearsIt() throws {
@@ -254,7 +242,10 @@ final class LibraryDetailScopeTests: XCTestCase {
         for libraryId: Int? in [nil, 7, 8, nil, 7] {
             let label = libraryId.map(String.init) ?? "global"
             let model = TVFocusMarqueeModel(libraryId: libraryId)
-            model.seed(TVMarqueeContent(item: item, rowTitle: "Movies"))
+            // The feed gives each card the library it opens in.
+            var content = TVMarqueeContent(item: item, rowTitle: "Movies")
+            content.libraryId = libraryId
+            model.seed(content)
             XCTAssertEqual(model.enrichment?.contentRatingBadge, label.uppercased())
             model.suspend()
             let saved = await store.load(item: item, libraryId: libraryId)

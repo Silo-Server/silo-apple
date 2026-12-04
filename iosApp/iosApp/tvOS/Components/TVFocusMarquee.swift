@@ -132,6 +132,9 @@ struct TVMarqueeContent: Equatable {
     /// `backdropUrl` is the episode's series backdrop from the card itself
     /// (`episode_parent_artwork`), so the hero needs no detail enrichment.
     var backdropIsSeriesArtwork = false
+    /// The library the previewed card opens in (the page's, else its row's),
+    /// so detail enrichment warms the detail Select opens.
+    var libraryId: Int? = nil
     /// Rebuilt from the current section watch state and profile preference.
     let protectsEpisodeImages: Bool
     /// Series hierarchy to warm while this card is resting under focus. A
@@ -189,7 +192,10 @@ extension TVMarqueeContent {
 
         var meta: [String] = []
         if isEpisode {
-            if let token = Self.episodeToken(season: item.seasonNumber, episode: item.episodeNumber) {
+            if let token = Self.episodeToken(
+                season: item.seasonNumber, episode: item.episodeNumber,
+                labels: item.episodeLabels, airDate: item.airDate
+            ) {
                 meta.append(token)
             }
             meta.append(item.title)
@@ -299,9 +305,11 @@ extension TVMarqueeContent {
         return badges
     }
 
-    private static func episodeToken(season: Int?, episode: Int?) -> String? {
+    /// "S1 E2", or the air date for an episode of a date-labeled series.
+    private static func episodeToken(season: Int?, episode: Int?, labels: String?, airDate: String?) -> String? {
         switch (season, episode) {
-        case let (season?, episode?): return AppLanguage.string(.homeSeasonEpisode(LocaleFormat.codeNumber(season), LocaleFormat.codeNumber(episode)))
+        case let (season?, episode?):
+            return EpisodeLabel.text(season: season, episode: episode, style: .spaced, labels: labels, airDate: airDate)
         case let (season?, nil): return AppLanguage.string(.homeSeasonOnly(LocaleFormat.integer(season)))
         case let (nil, episode?): return AppLanguage.string(.homeEpisodeOnly(LocaleFormat.integer(episode)))
         default: return nil
@@ -818,6 +826,12 @@ final class TVFocusMarqueeModel {
     func replaceContent(_ candidate: TVMarqueeContent) {
         guard let content, content.id == candidate.id, content != candidate else { return }
         self.content = candidate
+        // A refresh can name a different library for the same card; its
+        // detail is then another read, held to the same rest debounce as a
+        // focus move. A suspended marquee warms it in `resume`.
+        if isActive, candidate.libraryId != content.libraryId {
+            loadEnrichment(for: candidate, deferNetwork: true)
+        }
         updateBackdropIfReady()
     }
 
@@ -1035,7 +1049,10 @@ final class TVFocusMarqueeModel {
             enrichmentState = .completed
             return
         }
-        if let cached = enrichmentCache[contentId] {
+        // The card opens in its row's library, so warm that detail.
+        let libraryId = candidate.libraryId
+        let cacheKey = CacheKey.itemDetail(contentId, libraryId: libraryId)
+        if let cached = enrichmentCache[cacheKey] {
             enrichment = cached
             enrichmentState = .completed
             updateBackdropIfReady()
@@ -1062,11 +1079,9 @@ final class TVFocusMarqueeModel {
         // cache synchronously so rating/runtime/logo-adjacent metadata paints
         // on the first focused frame instead of repeating the same request.
         if !candidate.prefersLastUsedPlaybackMetadata,
-           let cachedDetail: ItemDetail = ResponseCache.shared.get(
-               CacheKey.itemDetail(contentId, libraryId: libraryId)
-           ) {
+           let cachedDetail: ItemDetail = ResponseCache.shared.get(cacheKey) {
             let cached = TVMarqueeEnrichment(detail: cachedDetail)
-            enrichmentCache[contentId] = cached
+            enrichmentCache[cacheKey] = cached
             enrichment = cached
             enrichmentState = .completed
             updateBackdropIfReady()
@@ -1107,9 +1122,9 @@ final class TVFocusMarqueeModel {
                 // detail route needs. Keep the complete payload—not only the
                 // tiny marquee projection—so pressing Select after resting on
                 // a card opens the approved detail layout immediately.
-                ResponseCache.shared.set(detail, for: CacheKey.itemDetail(contentId, libraryId: libraryId))
+                ResponseCache.shared.set(detail, for: cacheKey)
                 let enrichment = TVMarqueeEnrichment(detail: detail)
-                self.enrichmentCache[contentId] = enrichment
+                self.enrichmentCache[cacheKey] = enrichment
                 if self.content?.contentId == contentId {
                     self.enrichment = enrichment
                     self.enrichmentState = .completed
@@ -1237,7 +1252,6 @@ final class TVFocusMarqueeModel {
 /// description of the focused item.
 struct TVFocusMarquee: View {
     @Environment(\.locale) private var locale
-    @Environment(\.browseLibraryId) private var browseLibraryId
     enum Scale {
         /// Home — full-bleed scale (title 84), anchored bottom-left above
         /// the row band.
@@ -1345,7 +1359,7 @@ struct TVFocusMarquee: View {
         guard content.prefersLastUsedPlaybackMetadata,
               let presentation = TVContinueWatchingPlaybackMetadataStore.shared.presentation(
                   for: content.contentId,
-                  libraryId: browseLibraryId
+                  libraryId: content.libraryId
               ) else {
             return nil
         }

@@ -5,6 +5,7 @@ import SwiftUI
 /// popover with native focusable options and restores focus after selection.
 struct TVPlaybackActionSelectors: View {
     let versions: [FileVersion]
+    var variants: [PlaybackVariant]? = nil
     let currentVersion: FileVersion?
     let selectedVersionFileId: Int?
     let selectedAudioTrackIndex: Int?
@@ -44,19 +45,27 @@ struct TVPlaybackActionSelectors: View {
     }
 
     private var editions: [PlaybackEditions.Edition] {
-        PlaybackEditions.editions(from: versions)
+        PlaybackEditions.editions(from: versions, variants: variants)
     }
 
     /// Edition appears only when the title has more than one, as on iPhone.
     private var showsEditions: Bool { editions.count > 1 }
 
     private var currentEdition: PlaybackEditions.Edition? {
-        DetailPlaybackFormatting.currentEdition(versions: versions, currentVersion: currentVersion)
+        DetailPlaybackFormatting.currentEdition(
+            versions: versions,
+            currentVersion: currentVersion,
+            variants: variants
+        )
     }
 
     /// The current edition's files when editions show, else every file.
     private var scopedVersions: [FileVersion] {
-        DetailPlaybackFormatting.versionSelectorVersions(versions: versions, currentVersion: currentVersion)
+        DetailPlaybackFormatting.versionSelectorVersions(
+            versions: versions,
+            currentVersion: currentVersion,
+            variants: variants
+        )
     }
 
     private var isEditionDisabled: Bool { currentVersion == nil || !showsEditions }

@@ -380,6 +380,9 @@ final class AppRouter {
     /// Set by the open detail while its TV remote or a TV picker is up.
     /// They live in the detail's own state, which a refit would discard.
     var itemDetailShowsControl = false
+    /// Active detail-owned sheets (such as Add to Collection) that must finish
+    /// dismissing before `refitItemDetail()` reconstructs the presentation.
+    var itemDetailDeferredRefitCount = 0
     /// The season and episode chosen on the open detail's series page, so a
     /// refit reopens it there rather than where it first opened.
     @ObservationIgnored private var itemDetailSeriesSelection: SeriesDetailContext?
@@ -408,7 +411,10 @@ final class AppRouter {
     /// remote, or a TV picker is up over the detail, since the move would
     /// close it; each calls this again once it has dismissed.
     func refitItemDetail() {
-        guard presentedPlayer == nil, !itemDetailShowsControl, var presentation = presentedItemDetail,
+        guard presentedPlayer == nil,
+              !itemDetailShowsControl,
+              itemDetailDeferredRefitCount == 0,
+              var presentation = presentedItemDetail,
               presentation.fillsWindow != fillsWindow(presentation)
         else { return }
         if let selection = itemDetailSeriesSelection {
@@ -913,9 +919,9 @@ final class AppRouter {
         // Person pages reached from Cast & Crew belong to the detail card's
         // navigation stack. Keeping them inside the sheet means Back returns to
         // the title the user opened instead of revealing an unrelated route that
-        // was pushed behind the still-presented card.
-        if presentedItemDetail != nil,
-           case .personDetail = route {
+        // was pushed behind the still-presented card. A collection opened
+        // from a title's collections row stays in the card the same way.
+        if presentedItemDetail != nil, route.opensInsideItemDetail {
             appendToItemDetail(route)
             return
         }
@@ -1696,6 +1702,18 @@ private struct DetailZoomSource: ViewModifier {
             content.matchedTransitionSource(id: id, in: namespace)
         } else {
             content
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+private extension Route {
+    /// Pages pushed inside an open detail card rather than behind it.
+    var opensInsideItemDetail: Bool {
+        switch self {
+        case .personDetail, .libraryCollection, .collectionDetail: true
+        default: false
         }
     }
 }

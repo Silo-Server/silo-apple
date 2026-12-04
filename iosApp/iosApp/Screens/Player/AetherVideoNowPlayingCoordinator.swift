@@ -47,6 +47,7 @@ final class SharedNowPlayingArbiter {
             center.skipForwardCommand,
             center.skipBackwardCommand,
             center.changePlaybackPositionCommand,
+            center.changePlaybackRateCommand,
             center.stopCommand,
             center.nextTrackCommand,
         ] {

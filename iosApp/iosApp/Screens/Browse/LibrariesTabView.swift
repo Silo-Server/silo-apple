@@ -193,6 +193,7 @@ struct LibrariesTabView: View {
     @Environment(\.locale) private var locale
     #if os(iOS)
     @Environment(\.statusColumn) private var statusColumn
+    @Environment(\.isSidebarLayout) private var isSidebarLayout
     #endif
 
     init(
@@ -370,11 +371,12 @@ struct LibrariesTabView: View {
     #if os(iOS)
     // MARK: - iPhone dock layout
 
-    /// iPhone in either orientation, outside the iPhone Duo's cover screen,
+    /// iPhone in tab layout (including the folded iPhone Duo cover screen)
     /// shows one page at a time under a plain header and switches pages from
-    /// the dock. iPad, Mac and Apple TV keep the chip-row layout.
+    /// the dock. Open iPhone Duo sidebar, iPad, Mac and Apple TV keep the
+    /// header tab-selector layout.
     private var usesDockLayout: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && statusColumn == nil
+        UIDevice.current.userInterfaceIdiom == .phone && !isSidebarLayout
     }
 
     private func pageID(for library: Library) -> String {
@@ -390,10 +392,6 @@ struct LibrariesTabView: View {
             .id(id)
             .safeAreaInset(edge: .top, spacing: 0) {
                 dockHeader(activeLibrary: activeLibrary)
-                    .pageChromeBacking(
-                        scrollState: chrome,
-                        outset: EdgeInsets(top: 0, leading: -8, bottom: -8, trailing: -8)
-                    )
                     .background {
                         PageChromeGlass(scrollState: chrome)
                     }
@@ -486,6 +484,10 @@ struct LibrariesTabView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
+                .pageChromeBacking(
+                    scrollState: pageChromeStates[selectedTab] ?? chromeScrollState,
+                    outset: EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+                )
                 .pageChromeTitleFadesOut(scrollState: pageChromeStates[selectedTab] ?? chromeScrollState)
 
                 Spacer(minLength: 8)
@@ -500,7 +502,7 @@ struct LibrariesTabView: View {
                 )
             }
             .padding(.horizontal, SiloTheme.padding)
-            .padding(.top, SiloTheme.smallPadding)
+            .padding(.top, SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6))
             .padding(.bottom, SiloTheme.smallPadding)
 
             if activeLibrary.isMixedLibrary {
@@ -546,9 +548,10 @@ struct LibrariesTabView: View {
     }
 
     /// The tab bar shows the dock in its accessory slot (iOS 26.1 and
-    /// later) unless a now-playing bar holds the slot.
+    /// later) unless a now-playing bar holds the slot or navigation lives in
+    /// the folded iPhone Duo status column.
     private var dockIsInSlot: Bool {
-        guard PageDockHost.slotIsAvailable, isDockVisible,
+        guard statusColumn == nil, PageDockHost.slotIsAvailable, isDockVisible,
               let dockHost, dockHost.dock === dock else { return false }
         return !NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
     }
@@ -674,13 +677,13 @@ struct LibrariesTabView: View {
         return LibraryMediaCategory.allCases.first { $0.matches(fixed) }
     }
 
-    /// The Mac lists every library in its sidebar, so the page title offers
-    /// no picker there.
+    /// The Mac and Open Duo sidebars list every library directly, so fixed
+    /// direct-library roots suppress the redundant chevron picker.
     private var canSwitchLibraries: Bool {
         #if os(macOS)
         false
         #else
-        visibleLibraries.count > 1
+        fixedLibraryId == nil && visibleLibraries.count > 1
         #endif
     }
 
@@ -815,27 +818,34 @@ private struct LibrarySelectorButton: View {
     let onTap: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(library.name)
-                        .font(.siloTitle)
-                    .foregroundStyle(Color.siloOnSurface)
-                        .lineLimit(1)
-                    if canSwitch {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.siloOnSurface)
-                    }
-                }
-                Text(typeLabel)
-                    .font(.siloCaption)
-                    .foregroundStyle(Color.siloSecondaryText)
-                    .lineLimit(1)
+        if canSwitch {
+            Button(action: onTap) {
+                label
             }
+            .buttonStyle(.plain)
+        } else {
+            label
         }
-        .buttonStyle(.plain)
-        .disabled(!canSwitch)
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 6) {
+                Text(library.name)
+                    .font(.siloTitle)
+                    .foregroundStyle(Color.siloOnSurface)
+                    .lineLimit(1)
+                if canSwitch {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.siloOnSurface)
+                }
+            }
+            Text(typeLabel)
+                .font(.siloCaption)
+                .foregroundStyle(Color.siloSecondaryText)
+                .lineLimit(1)
+        }
     }
 
     // `library.type` is the server's library kind (data).

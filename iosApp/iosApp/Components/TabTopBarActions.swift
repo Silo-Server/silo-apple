@@ -29,7 +29,7 @@ struct TabTopBarActions: View {
     #if os(iOS)
     @Environment(SiloControlClient.self) private var siloControl
     @State private var isShowingControlPicker = false
-    @Environment(\.statusColumn) private var statusColumn
+    @Environment(\.hidesHeaderTopBarActions) private var hidesHeaderTopBarActions
     #endif
 
     var body: some View {
@@ -50,11 +50,13 @@ struct TabTopBarActions: View {
     }
 
     #if !os(macOS)
-    /// The header copy steps aside while the iPhone Duo's status column
-    /// shows the same actions.
+    /// The header copy steps aside while an expanded sidebar (such as Open
+    /// iPhone Duo landscape) already presents Search, Remote, and Profile.
+    /// On the folded iPhone Duo cover screen, actions stay in the top header
+    /// so the trailing status column holds only the destinations pill.
     private var showsActions: Bool {
         #if os(iOS)
-        axis == .vertical || statusColumn == nil
+        axis == .vertical || !hidesHeaderTopBarActions
         #else
         true
         #endif
@@ -136,6 +138,9 @@ struct ProfileAvatarMenu: View {
     var showsName = false
     let onOpenSettings: () -> Void
     let onOpenRequests: () -> Void
+    /// Optional override for opening Watch Party (e.g. dismissing an overlay
+    /// sidebar drawer before navigating). Defaults to `router.navigate(to: .watchParty)`.
+    var onOpenWatchParty: (() -> Void)? = nil
     let onSwitchProfile: () -> Void
     let onSignOut: () -> Void
     private let directory = AccountDirectory.shared
@@ -173,7 +178,13 @@ struct ProfileAvatarMenu: View {
         }
         #if os(tvOS)
         if showsWatchParty {
-            Button(WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen, systemImage: "person.3") { router.navigate(to: .watchParty) }
+            Button(WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen, systemImage: "person.3") {
+                if let onOpenWatchParty {
+                    onOpenWatchParty()
+                } else {
+                    router.navigate(to: .watchParty)
+                }
+            }
         }
         #endif
     }
@@ -266,7 +277,7 @@ struct ProfileAvatarMenu: View {
             avatarLabel
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $isPanelPresented, arrowEdge: .top) {
+        .popover(isPresented: $isPanelPresented, arrowEdge: showsName ? .bottom : .top) {
             ProfileMenuPanel(
                 profile: profile,
                 serverName: serverLine,
@@ -368,7 +379,13 @@ struct ProfileAvatarMenu: View {
                 title: WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen,
                 systemImage: "person.3",
                 pushesScreen: true
-            ) { router.navigate(to: .watchParty) })
+            ) {
+                if let onOpenWatchParty {
+                    onOpenWatchParty()
+                } else {
+                    router.navigate(to: .watchParty)
+                }
+            })
         }
         var account: [ProfileMenuPanel.Row] = [
             .init(title: .menuSettings, systemImage: "gearshape", pushesScreen: true, action: onOpenSettings),

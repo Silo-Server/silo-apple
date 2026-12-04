@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Movie detail for tvOS: a full-width hero with Play, the version/audio/
 /// subtitle selectors and More, then cast, trailers and extras, the box set,
-/// recommendations and details rails.
+/// the movie's collections, recommendations and details rails.
 struct TVMovieDetailView: View {
     let detail: ItemDetail
     let isFavorite: Bool
@@ -11,6 +11,8 @@ struct TVMovieDetailView: View {
     let isWatched: Bool
     /// The box set the movie belongs to; nil draws no row.
     var boxSet: CatalogBoxSetDetail? = nil
+    /// The collections holding the movie; nil draws no row.
+    var itemCollections: CatalogItemCollections? = nil
     let selectedVersionFileId: Int?
     /// The edition picked on this visit; nil opens on the last-played one.
     let selectedEditionId: String?
@@ -59,16 +61,19 @@ struct TVMovieDetailView: View {
     /// True while focus sits anywhere in the hero's primary action row —
     /// drives the scroll back to the page-entry (hero at top) framing.
     @FocusState private var actionRowFocused: Bool
-    /// Whole poster rail focus (box set, recommendations), used only to keep
+    /// Whole poster rail focus (box set, collections, recommendations), used only to keep
     /// the rail's heading and focused poster comfortably framed during native
     /// vertical reveal.
     @FocusState private var boxSetRailFocused: Bool
+    @FocusState private var collectionsRailFocused: Bool
     @FocusState private var similarRailFocused: Bool
     /// True while the star button edits; the page below the action row is
     /// disabled meanwhile so remote presses have nowhere else to go.
     @State private var isRatingEditing = false
+    @State private var collectionsModel: AddToCollectionModel?
     private let heroScrollId = "detail-hero"
     private let boxSetSectionScrollId = "detail-box-set-section"
+    private let collectionsSectionScrollId = "detail-collections-section"
     private let similarSectionScrollId = "detail-similar-section"
     @ObservedObject private var profilePrefsStore = ProfilePrefsStore.shared
     @Environment(\.locale) private var locale
@@ -123,6 +128,11 @@ struct TVMovieDetailView: View {
                                     .focused($boxSetRailFocused)
                                     .id(boxSetSectionScrollId)
                             }
+                            if let collections = ItemCollectionsRowContent(itemCollections) {
+                                TVItemCollectionsRow(content: collections)
+                                    .focused($collectionsRailFocused)
+                                    .id(collectionsSectionScrollId)
+                            }
                             similarSection
                                 .focused($similarRailFocused)
                                 .id(similarSectionScrollId)
@@ -143,6 +153,22 @@ struct TVMovieDetailView: View {
                     focusedPosterRailId: focusedPosterRailId
                 )
                 .tvActionPopoverHost()
+                .onChange(of: detail.contentId) { _, _ in
+                    collectionsModel = nil
+                }
+                .alert(
+                    Text(.homeUpdateFailedTitle),
+                    isPresented: Binding(
+                        get: { collectionsModel?.errorMessage != nil && collectionsModel?.hasMutationError == true },
+                        set: { if !$0 { collectionsModel?.clearError() } }
+                    )
+                ) {
+                    Button(.homeUpdateFailedOk, role: .cancel) {}
+                } message: {
+                    if let error = collectionsModel?.errorMessage {
+                        Text(verbatim: error)
+                    }
+                }
             }
         }
     }
@@ -150,6 +176,7 @@ struct TVMovieDetailView: View {
     /// The poster rail section holding focus, which the page centers.
     private var focusedPosterRailId: String? {
         if boxSetRailFocused { return boxSetSectionScrollId }
+        if collectionsRailFocused { return collectionsSectionScrollId }
         if similarRailFocused { return similarSectionScrollId }
         return nil
     }
@@ -181,6 +208,7 @@ struct TVMovieDetailView: View {
             playbackSelectors: { focusedAction in
                 TVPlaybackActionSelectors(
                     versions: availableVersions,
+                    variants: detail.playbackVariants,
                     currentVersion: currentVersion,
                     selectedVersionFileId: selectedVersionFileId,
                     selectedAudioTrackIndex: selectedAudioTrackIndex,
@@ -248,6 +276,78 @@ struct TVMovieDetailView: View {
                         systemImage: isFavorite ? "heart.fill" : "heart"
                     ),
                 ]
+                let collectionChildren: [TVActionPopoverItem] = {
+                    let loadingTitle = AppLanguage.string(.collectionsAddToLoading, locale: locale)
+                    guard let model = collectionsModel else {
+                        return [TVActionPopoverItem(id: "col:loading", title: loadingTitle, isEnabled: false)]
+                    }
+                    if model.isLoading && !model.hasLoaded {
+                        return [TVActionPopoverItem(id: "col:loading", title: loadingTitle, isEnabled: false)]
+                    }
+                    if !model.hasLoaded {
+                        var rows: [TVActionPopoverItem] = []
+                        if let error = model.loadErrorMessage ?? model.errorMessage {
+                            rows.append(TVActionPopoverItem(id: "col:error", title: error, isEnabled: false))
+                        }
+                        rows.append(TVActionPopoverItem(id: "col:retry", title: AppLanguage.string(.commonRetry, locale: locale), systemImage: "arrow.clockwise"))
+                        return rows
+                    }
+                    if model.entries.isEmpty {
+                        return [
+                            TVActionPopoverItem(
+                                id: "col:empty",
+                                title: AppLanguage.string(.collectionsAddToEmptyTv, locale: locale),
+                                isEnabled: false
+                            ),
+                            TVActionPopoverItem(
+                                id: "col:close",
+                                title: AppLanguage.string(.commonBack, locale: locale),
+                                systemImage: "chevron.left",
+                                navigatesBack: true
+                            ),
+                        ]
+                    }
+                    var rows = model.entries.map { entry in
+                        let isUnconfirmed = model.unconfirmedCollectionIds.contains(entry.id)
+                        let systemImage: String = isUnconfirmed
+                            ? "exclamationmark.triangle"
+                            : (entry.containsItem == nil ? "folder.badge.plus" : "folder")
+                        return TVActionPopoverItem(
+                            id: "col:\(entry.id)",
+                            title: entry.collection.name,
+                            detail: entry.itemCount.map { count in
+                                AppLanguage.string(
+                                    .collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)),
+                                    locale: locale
+                                )
+                            },
+                            systemImage: systemImage,
+                            isSelected: !isUnconfirmed && entry.containsItem == true,
+                            isEnabled: !model.busyCollectionIds.contains(entry.id) && !isUnconfirmed
+                        )
+                    }
+                    if !model.unconfirmedCollectionIds.isEmpty && !model.isLoading {
+                        rows.insert(
+                            TVActionPopoverItem(id: "col:retry", title: AppLanguage.string(.commonRetry, locale: locale), systemImage: "arrow.clockwise"),
+                            at: 0
+                        )
+                    }
+                    return rows
+                }()
+                let emptyCollectionsHint: String? = {
+                    guard let model = collectionsModel,
+                          model.hasLoaded,
+                          model.errorMessage == nil,
+                          model.entries.isEmpty else { return nil }
+                    return AppLanguage.string(.collectionsAddToEmptyTv, locale: locale)
+                }()
+                items.append(TVActionPopoverItem(
+                    id: "add-to-collection-submenu",
+                    title: AppLanguage.string(.collectionsAddToTitle, locale: locale),
+                    detail: emptyCollectionsHint,
+                    systemImage: "folder.badge.plus",
+                    children: collectionChildren
+                ))
                 if WatchPartyEntry.isAvailable {
                     items.append(TVActionPopoverItem(
                         id: MoreAction.watchParty.rawValue,
@@ -279,7 +379,32 @@ struct TVMovieDetailView: View {
                 }
                 return items
             },
+            onOpen: {
+                if collectionsModel == nil || collectionsModel?.contentId != detail.contentId {
+                    let model = AddToCollectionModel(contentId: detail.contentId)
+                    collectionsModel = model
+                    Task { await model.load() }
+                } else if let model = collectionsModel, !model.isLoading, !model.isCreating, model.busyCollectionIds.isEmpty {
+                    Task { await model.load() }
+                }
+            },
             onSelect: { item in
+                if item.id == "col:close" {
+                    return
+                }
+                if item.id == "col:retry" {
+                    if let model = collectionsModel {
+                        Task { await model.load() }
+                    }
+                    return
+                }
+                if item.id.hasPrefix("col:") {
+                    let colId = String(item.id.dropFirst(4))
+                    if let model = collectionsModel {
+                        Task { await model.toggle(collectionId: colId) }
+                    }
+                    return
+                }
                 switch MoreAction(rawValue: item.id) {
                 case .watchParty:
                     WatchPartyEntry.open(contentId: detail.contentId, title: detail.title, type: detail.type,

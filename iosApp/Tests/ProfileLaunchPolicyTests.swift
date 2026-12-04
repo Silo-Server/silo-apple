@@ -483,6 +483,25 @@ final class ProfileLaunchPolicyTests: XCTestCase {
         XCTAssertEqual(TokenStore.accountCredentialAudience, .userIndependent)
         XCTAssertEqual(TokenStore.profileCredentialAudience, .currentUser)
     }
+
+    func testMarkBackgroundedNeverOverwritesAnAlreadyExpiredAwayInterval() throws {
+        let suiteName = "ProfileLaunchPolicyTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let preferences = ProfileLaunchPreferences(defaults: defaults)
+        preferences.behavior = .afterOneHour
+
+        let originalBackground = Date(timeIntervalSinceReferenceDate: 1_000)
+        let afterExpiry = originalBackground.addingTimeInterval(3_700)
+        XCTAssertTrue(preferences.markBackgrounded(at: originalBackground))
+        XCTAssertTrue(preferences.requiresSelectionAfterBackground(at: afterExpiry))
+
+        // A later CarPlay disconnect or background transition must not reset
+        // the expired timestamp forward and clear the lock.
+        XCTAssertTrue(preferences.markBackgrounded(at: afterExpiry))
+        XCTAssertTrue(preferences.requiresSelectionAfterBackground(at: afterExpiry.addingTimeInterval(10)))
+    }
 }
 
 final class ProfileLaunchIdentityTests: XCTestCase {

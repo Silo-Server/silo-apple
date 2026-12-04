@@ -132,6 +132,10 @@ struct PhoneDetailTopChrome: View {
     /// Replaces the buttons' usual inset (18pt from the sides, 9pt from the
     /// top) with one distance from both, to sit them in a split page's sidebar.
     var cornerInset: CGFloat? = nil
+    /// On a split detail page (Open iPhone Duo landscape / wide iPad), keeps
+    /// Close and Remote paired inside the top of the leading glass sidebar
+    /// instead of stranding Remote across the backdrop on the far trailing edge.
+    var pairsTrailingInSplitSidebar: Bool = false
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -175,26 +179,53 @@ struct PhoneDetailTopChrome: View {
                 scrollState: scrollState
             )
 
-            HStack {
-                if let leadingSystemName, !usesStatusColumnNavigation {
-                    Button(action: onLeadingTap) {
-                        controlIcon(
-                            systemName: leadingSystemName,
-                            size: leadingSystemName == "chevron.backward" ? 17 : 16
-                        )
+            if pairsTrailingInSplitSidebar {
+                HStack(spacing: 0) {
+                    HStack {
+                        if let leadingSystemName {
+                            Button(action: onLeadingTap) {
+                                controlIcon(
+                                    systemName: leadingSystemName,
+                                    size: leadingSystemName == "chevron.backward" ? 17 : 16
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
+                        }
+
+                        Spacer(minLength: 12)
+
+                        trailingButton
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
-                }
+                    .padding(.horizontal, 10)
+                    .frame(width: PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: layoutWidth))
+                    .padding(.leading, PhoneDetailHeroLayout.splitSidebarMargin)
+                    .padding(.top, cornerInset ?? PhoneDetailHeroLayout.splitCloseButtonInset)
 
-                Spacer(minLength: 20)
-
-                if !isBesideStatusColumn {
-                    trailingButton
+                    Spacer(minLength: 0)
                 }
+            } else {
+                HStack {
+                    if let leadingSystemName, !usesStatusColumnNavigation {
+                        Button(action: onLeadingTap) {
+                            controlIcon(
+                                systemName: leadingSystemName,
+                                size: leadingSystemName == "chevron.backward" ? 17 : 16
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
+                    }
+
+                    Spacer(minLength: 20)
+
+                    if !isBesideStatusColumn {
+                        trailingButton
+                    }
+                }
+                .padding(.horizontal, cornerInset ?? 18)
+                .padding(.top, cornerInset ?? 9)
             }
-            .padding(.horizontal, cornerInset ?? 18)
-            .padding(.top, cornerInset ?? 9)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
@@ -217,15 +248,23 @@ struct PhoneDetailTopChrome: View {
         }
         // The page hides the navigation bar so its artwork reaches the top.
         // On the folded iPhone Duo the bar runs down the status column
-        // beside the artwork and carries Close or Back.
+        // beside the artwork and pairs Close/Back with Remote cleanly at the
+        // top of the column instead of stranding Remote at the bottom.
         .toolbar(usesStatusColumnNavigation ? .visible : .hidden, for: .navigationBar)
         .toolbar {
-            if usesStatusColumnNavigation, leadingSystemName == "xmark" {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(action: onLeadingTap) {
-                        Image(systemName: "xmark")
+            if usesStatusColumnNavigation {
+                if leadingSystemName == "xmark" {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: onLeadingTap) {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
                     }
-                    .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
+                }
+                if trailingSystemName != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        statusColumnToolbarTrailingButton
+                    }
                 }
             }
         }
@@ -270,6 +309,25 @@ struct PhoneDetailTopChrome: View {
             .accessibilityLabel(Text(.detailRemoteControl))
         }
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var statusColumnToolbarTrailingButton: some View {
+        if let trailingSystemName, let trailingEngagedMenu {
+            Menu {
+                trailingEngagedMenu
+            } label: {
+                Image(systemName: trailingSystemName)
+            }
+            .siloControlEngagedAccessibility(trailingEngagedMenu.controller)
+        } else if let trailingSystemName, let onTrailingTap {
+            Button(action: onTrailingTap) {
+                Image(systemName: trailingSystemName)
+            }
+            .accessibilityLabel(Text(.detailRemoteControl))
+        }
+    }
+    #endif
 
     /// `isActive` swaps the glass for a solid disc with a dark glyph, the
     /// same inverted look the top bar's Remote button takes while a TV is
@@ -727,6 +785,10 @@ private struct ItemDetailPhoneContent: View {
             guard hasStartedDetailLoad, isPageVisible, let playback = takePlaybackReturn() else { return }
             Task { await applySeriesPlaybackReturn(playback) }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .collectionItemsDidChange)) { _ in
+            guard hasStartedDetailLoad else { return }
+            viewModel.reloadItemCollections()
+        }
         .alert(
             Text(.detailOfflineChoiceTitle),
             isPresented: Binding(
@@ -804,11 +866,6 @@ private struct ItemDetailPhoneContent: View {
         } action: { column in
             statusColumn = column
         }
-        .overlay {
-            if let statusColumn {
-                statusColumnRemoteButton(statusColumn)
-            }
-        }
         .sheet(item: $controlRequestBox, onDismiss: { router.refitItemDetail() }) { box in
             SiloControlTargetPickerView(request: box.request, controller: siloControl)
         }
@@ -850,7 +907,8 @@ private struct ItemDetailPhoneContent: View {
                 : "appletvremote.gen4",
             onTrailingTap: handleRemoteControlTap,
             trailingEngagedMenu: engagedRemoteMenu,
-            cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil
+            cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
+            pairsTrailingInSplitSidebar: isSplitPage
         )
     }
 
@@ -883,43 +941,6 @@ private struct ItemDetailPhoneContent: View {
             return !isSplitPage
         }
         return detail.isAudiobook
-    }
-
-    /// The Remote button in the status column, at the bottom where the tab
-    /// pages keep their actions. The top of the column belongs to the system
-    /// and grows when the Dynamic Island shows an activity.
-    private func statusColumnRemoteButton(_ layout: StatusColumnLayout) -> some View {
-        Group {
-            if let engagedRemoteMenu {
-                Menu {
-                    engagedRemoteMenu
-                } label: {
-                    Image(systemName: "appletvremote.gen4.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
-                        .background(Circle().fill(Color.white))
-                        .contentShape(Circle())
-                }
-                .menuStyle(.borderlessButton)
-                .siloControlEngagedAccessibility(siloControl)
-            } else {
-                Button(action: handleRemoteControlTap) {
-                    Image(systemName: "appletvremote.gen4")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
-                        .siloGlass(in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(.detailRemoteControl))
-            }
-        }
-        .statusColumnCentered(layout)
-        .padding(.bottom, StatusColumnBar.bottomMargin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: layout.edge == .leading ? .bottomLeading : .bottomTrailing)
-        .ignoresSafeArea(edges: [layout.edgeSet, .bottom])
     }
 
     /// With no TV engaged, movie and episode leaves cast the visible item,
@@ -1016,6 +1037,7 @@ private struct ItemDetailPhoneContent: View {
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,
+                itemCollections: viewModel.itemCollections,
                 seasons: viewModel.seasons,
                 selectedSeason: viewModel.selectedSeason,
                 episodes: viewModel.episodes,
@@ -1142,6 +1164,7 @@ private struct ItemDetailPhoneContent: View {
                 inWatchlist: viewModel.inWatchlist,
                 isWatched: viewModel.isWatched,
                 boxSet: viewModel.boxSet,
+                itemCollections: viewModel.itemCollections,
                 selectedVersionFileId: preferredVersionFileId,
                 selectedEditionId: preferredEditionId,
                 selectedAudioTrackIndex: preferredAudioTrackIndex,

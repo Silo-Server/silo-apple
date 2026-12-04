@@ -1060,9 +1060,12 @@ final class WatchPartySession {
         throw WatchPartyAPIError.invalidResponse
     }
 
-    func refreshPicker() async {
+    /// True when this call stored a fresh picker. False when it failed, was
+    /// superseded, or was skipped because another read was in flight.
+    @discardableResult
+    func refreshPicker() async -> Bool {
         guard await validateIdentity(), capabilities?.picker == true, !isLoadingPicker, isEngaged,
-              let room, let auth else { return }
+              let room, let auth else { return false }
         let owner = engagement
         let requestID = UUID()
         pickerRequestID = requestID
@@ -1070,14 +1073,16 @@ final class WatchPartySession {
         defer { if pickerRequestID == requestID { isLoadingPicker = false } }
         do {
             let result = try await api.watchPartyPicker(roomId: room.roomId, token: roomToken, auth: auth)
-            guard await validateIdentity(), owner == engagement, pickerRequestID == requestID, isEngaged else { return }
+            guard await validateIdentity(), owner == engagement, pickerRequestID == requestID, isEngaged else { return false }
             picker = result
+            return true
         } catch is CancellationError {
         } catch {
             if owner == engagement, pickerRequestID == requestID, !Task.isCancelled {
                 errorMessage = AppLanguage.string(.watchPartyErrorPickerLoad(error.localizedDescription))
             }
         }
+        return false
     }
 
     func refreshMemberState(contentIds: [String]) async {

@@ -432,10 +432,14 @@ targets:
           - "OnboardingInvitationTests.swift"
           # AutoDownloadRules / AutoDownloadSchedule are declared under #if !os(tvOS).
           - "AutoDownloadStatusTests.swift"
+          # DownloadVersionOptions / SeriesDownloadSheet are declared under #if !os(tvOS).
+          - "SeriesDownloadVersionTests.swift"
           # TrackpadScrub and the trackpad scrub API are declared under #if os(iOS) || os(macOS).
           - "TrackpadScrubTests.swift"
           # HomeFeedMeta is declared under #if !os(tvOS).
           - "CardYearsTests.swift"
+          # CarPlayLibraryModel and CarPlayChapterWindow (iOS/CarPlay, #if os(iOS)).
+          - "CarPlayLibraryModelTests.swift"
           # Same non-fixture files as SiloTests, re-added below with no phase.
           - "Fixtures/ASS/README.md"
           - "Fixtures/ASS/generate-font.py"

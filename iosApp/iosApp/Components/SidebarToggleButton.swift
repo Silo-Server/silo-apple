@@ -9,6 +9,10 @@ extension EnvironmentValues {
     /// and render `SidebarToggleButton` when it is non-nil.
     @Entry var sidebarToggle: SidebarToggleAction? = nil
     @Entry var reservesSidebarToggleSpace = false
+    /// True whenever `MainTabView` is presenting a sidebar shell (iPad full
+    /// screen, Open iPhone Duo, or Mac). Used by phone-idiom screens to switch
+    /// from the bottom `PageDock` to desktop-style header tabs.
+    @Entry var isSidebarLayout = false
 }
 
 /// Every toggle does the same thing, so instances compare equal and a new

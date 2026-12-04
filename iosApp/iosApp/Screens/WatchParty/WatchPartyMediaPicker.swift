@@ -70,8 +70,10 @@ private struct WatchPartyMediaChoice: Hashable {
         contentId = episode.contentId
         type = "episode"
         title = series.title
-        subtitle = "S\(episode.seasonNumber) · E\(episode.episodeNumber)" + (episode.title.map { " · \($0)" } ?? "")
-        shownSubtitle = Self.episodeLine(season: episode.seasonNumber, episode: episode.episodeNumber, title: episode.title)
+        subtitle = Self.sentEpisodeLine(season: episode.seasonNumber, episode: episode.episodeNumber,
+                                        labels: series.episodeLabels, airDate: episode.airDate, title: episode.title)
+        shownSubtitle = Self.episodeLine(season: episode.seasonNumber, episode: episode.episodeNumber,
+                                         labels: series.episodeLabels, airDate: episode.airDate, title: episode.title)
         posterURL = series.posterUrl
         posterIsEpisodeStill = false
         posterThumbhash = series.posterThumbhash
@@ -82,7 +84,8 @@ private struct WatchPartyMediaChoice: Hashable {
         episodeWatchState = EpisodeWatchState(episode.userData)
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { facts = [runtime] }
         lobbyTitle = episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
-        lobbySubtitle = Self.lobbyLine(series: series.title, season: episode.seasonNumber, episode: episode.episodeNumber)
+        lobbySubtitle = Self.lobbyLine(series: series.title, season: episode.seasonNumber, episode: episode.episodeNumber,
+                                       labels: series.episodeLabels, airDate: episode.airDate)
         runtimeMinutes = episode.runtime
     }
 
@@ -93,8 +96,10 @@ private struct WatchPartyMediaChoice: Hashable {
         type = "episode"
         title = item.seriesTitle ?? item.title
         if let season = item.seasonNumber, let episode = item.episodeNumber {
-            subtitle = "S\(season) · E\(episode)" + (item.seriesTitle != nil ? " · \(item.title)" : "")
-            shownSubtitle = Self.episodeLine(season: season, episode: episode, title: item.seriesTitle != nil ? item.title : nil)
+            subtitle = Self.sentEpisodeLine(season: season, episode: episode, labels: item.episodeLabels,
+                                            airDate: item.airDate, title: item.seriesTitle != nil ? item.title : nil)
+            shownSubtitle = Self.episodeLine(season: season, episode: episode, labels: item.episodeLabels,
+                                             airDate: item.airDate, title: item.seriesTitle != nil ? item.title : nil)
         } else {
             subtitle = item.seriesTitle != nil ? item.title : nil
             shownSubtitle = subtitle
@@ -119,10 +124,12 @@ private struct WatchPartyMediaChoice: Hashable {
                                     posterUrl: posterIsStill ? nil : item.posterUrl,
                                     posterThumbhash: posterIsStill ? nil : item.posterThumbhash,
                                     backdropUrl: backdropIsStill ? nil : item.backdropUrl,
-                                    backdropThumbhash: backdropIsStill ? nil : item.backdropThumbhash)
+                                    backdropThumbhash: backdropIsStill ? nil : item.backdropThumbhash,
+                                    episodeLabels: item.episodeLabels)
         }
         if let seriesTitle = item.seriesTitle, let season = item.seasonNumber, let episode = item.episodeNumber {
-            lobbySubtitle = Self.lobbyLine(series: seriesTitle, season: season, episode: episode)
+            lobbySubtitle = Self.lobbyLine(series: seriesTitle, season: season, episode: episode,
+                                           labels: item.episodeLabels, airDate: item.airDate)
         } else {
             lobbySubtitle = item.seriesTitle
         }
@@ -133,8 +140,11 @@ private struct WatchPartyMediaChoice: Hashable {
         contentId = nextUp.contentId
         type = "episode"
         title = series.title
-        subtitle = "S\(nextUp.seasonNumber) · E\(nextUp.episodeNumber)" + (nextUp.title.map { " · \($0)" } ?? "")
-        shownSubtitle = Self.episodeLine(season: nextUp.seasonNumber, episode: nextUp.episodeNumber, title: nextUp.title)
+        // The party's next-up carries no air date, so it keeps the numbers.
+        subtitle = Self.sentEpisodeLine(season: nextUp.seasonNumber, episode: nextUp.episodeNumber,
+                                        labels: nil, airDate: nil, title: nextUp.title)
+        shownSubtitle = Self.episodeLine(season: nextUp.seasonNumber, episode: nextUp.episodeNumber,
+                                         labels: nil, airDate: nil, title: nextUp.title)
         posterURL = series.posterUrl
         posterIsEpisodeStill = false
         posterThumbhash = series.posterThumbhash
@@ -142,31 +152,45 @@ private struct WatchPartyMediaChoice: Hashable {
         backdropThumbhash = series.backdropThumbhash
         backdropIsEpisodeStill = false
         lobbyTitle = nextUp.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(nextUp.episodeNumber)))
-        lobbySubtitle = Self.lobbyLine(series: series.title, season: nextUp.seasonNumber, episode: nextUp.episodeNumber)
+        lobbySubtitle = Self.lobbyLine(series: series.title, season: nextUp.seasonNumber, episode: nextUp.episodeNumber,
+                                       labels: nil, airDate: nil)
         seriesLink = series
         seasonNumber = nextUp.seasonNumber
     }
 
-    /// "S1 · E2 · Title" on this page.
-    private static func episodeLine(season: Int, episode: Int, title: String?) -> String {
-        AppLanguage.string(.watchPartyEpisodesLine(LocaleFormat.codeNumber(season), LocaleFormat.codeNumber(episode))) + (title.map { " · \(AppLanguage.isolated($0))" } ?? "")
+    /// "S1 · E2 · Title" on this page, or "Nov 20, 2026 · Title" for a
+    /// date-labeled series (sports).
+    private static func episodeLine(season: Int, episode: Int, labels: String?, airDate: String?, title: String?) -> String {
+        EpisodeLabel.text(season: season, episode: episode, style: .watchPartyLine, labels: labels, airDate: airDate)
+            + (title.map { " · \(AppLanguage.isolated($0))" } ?? "")
     }
 
-    /// "Series · S1:E2" under the episode's title in the lobby.
-    private static func lobbyLine(series: String, season: Int, episode: Int) -> String {
-        "\(AppLanguage.isolated(series)) · " + AppLanguage.string(.watchPartyFactsEpisodeCode(LocaleFormat.codeNumber(season), LocaleFormat.codeNumber(episode)))
+    /// `episodeLine` as the party is sent it: in English (D44).
+    private static func sentEpisodeLine(season: Int, episode: Int, labels: String?, airDate: String?, title: String?) -> String {
+        AppLanguage.inEnglish {
+            EpisodeLabel.text(season: season, episode: episode, style: .caption, labels: labels, airDate: airDate)
+        } + (title.map { " · \($0)" } ?? "")
+    }
+
+    /// "Series · S1:E2" under the episode's title in the lobby, or
+    /// "Series · Nov 20, 2026" for a date-labeled series.
+    private static func lobbyLine(series: String, season: Int, episode: Int, labels: String?, airDate: String?) -> String {
+        "\(AppLanguage.isolated(series)) · "
+            + EpisodeLabel.text(season: season, episode: episode, style: .watchParty, labels: labels, airDate: airDate)
     }
 }
 
 private extension BrowseItem {
     /// A series row built from what an episode card already carries, enough
-    /// for the episode picker, which loads the seasons itself.
+    /// for the episode picker, which loads the seasons itself. The card's
+    /// `episodeLabels` keep a date-labeled league's episodes named by date.
     init(seriesId: String, title: String, posterUrl: String?, posterThumbhash: String?,
-         backdropUrl: String?, backdropThumbhash: String?) {
+         backdropUrl: String?, backdropThumbhash: String?, episodeLabels: String?) {
         self.init(
             contentId: seriesId, type: "series", title: title,
             seriesId: nil, seriesTitle: nil, seasonNumber: nil, episodeNumber: nil,
             itemSource: nil, positionSeconds: nil, durationSeconds: nil, progressUpdatedAt: nil,
+            episodeLabels: episodeLabels,
             year: nil, genres: nil, contentRating: nil,
             advisoryAge: nil, advisorySource: nil, status: nil,
             ratingImdb: nil, ratingTmdb: nil, ratingRtCritic: nil, ratingRtAudience: nil,
@@ -210,6 +234,9 @@ struct WatchPartyMediaPicker: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var loadID = UUID()
+    /// Set when a full load lands, so the page keeps its shelves when a
+    /// pushed page pops and SwiftUI restarts `.task`.
+    @State private var hasLoadedShelves = false
     @State private var destination: WatchPartyPickerDestination?
     /// Watchlist fallback for servers without the picker capability.
     @State private var watchlistItems: [BrowseItem] = []
@@ -254,8 +281,15 @@ struct WatchPartyMediaPicker: View {
             }
             // The shelves load once per open. A re-keyed task would cancel the
             // in-flight picker read and the session's single-flight guard
-            // would then drop the retry.
-            .task { await loadShelves(reset: true) }
+            // would then drop the retry. Popping a pushed page restarts this
+            // task; it reloads only when the shelves aren't current.
+            .task { if !shelvesAreCurrent { await loadShelves(reset: true) } }
+    }
+
+    /// The last load landed, and the group picks it read are still there:
+    /// a rejoin clears them, and capabilities can arrive after the load.
+    private var shelvesAreCurrent: Bool {
+        hasLoadedShelves && (session.capabilities?.picker != true || session.picker != nil)
     }
 
     @ViewBuilder
@@ -374,7 +408,7 @@ struct WatchPartyMediaPicker: View {
                     focusRequest: feedFocusRequest,
                     isTopMenuFocused: chromeHasFocus,
                     onTopMenuFocusRequest: { chromeFocus = .search },
-                    onItemTap: { _, item in openSection(item) }
+                    onItemTap: { _, item, _ in openSection(item) }
                 )
             }
             tvChrome
@@ -389,8 +423,10 @@ struct WatchPartyMediaPicker: View {
         // First row, first card owns focus on open, as on Home. The token is
         // bumped whenever the section set changes identity so a late shelf
         // (picker rows arrive after the catalog) re-claims the first card
-        // instead of leaving focus on whichever row mounted first.
-        .onAppear { if chromeFocus == nil { feedFocusRequest += 1 } }
+        // instead of leaving focus on whichever row mounted first. Coming
+        // back from a pushed page with the shelves kept leaves focus on the
+        // card the viewer left.
+        .onAppear { if chromeFocus == nil, !shelvesAreCurrent { feedFocusRequest += 1 } }
         .onChange(of: chromeFocus) { _, focus in
             if focus == nil { feedFocusRequest += 1 }
         }
@@ -569,7 +605,9 @@ struct WatchPartyMediaPicker: View {
     private var searchResults: some View {
         let results = search.results.filter(isPlayable)
         if let error = search.error {
-            ErrorView(state: error, onRetry: { Task { await search.performSearch() } })
+            // The picker can open over a detail card's player, so Back must
+            // close the picker, not fall back to the router's card rule.
+            ErrorView(state: error, onRetry: { Task { await search.performSearch() } }, onGoBack: { dismiss() })
         } else if results.isEmpty {
             if search.isSearching || !search.hasSearched {
                 ProgressView().tint(Color.siloSecondaryText)
@@ -631,16 +669,19 @@ struct WatchPartyMediaPicker: View {
         loadID = requestID
         isLoading = true
         errorMessage = nil
-        if reset { continuation = nil; items = [] }
+        if reset { continuation = nil; items = []; hasLoadedShelves = false }
         defer { if loadID == requestID { isLoading = false } }
+        // A failed picker read keeps the previous picker, so the shelves count
+        // as loaded only when this read succeeded, never from `session.picker`.
+        var pickerLoaded = true
         if reset {
             let usesPicker = session.capabilities?.picker == true
             let needsWatchlist = !usesPicker && watchlistItems.isEmpty
-            async let picker: Void = usesPicker ? session.refreshPicker() : ()
+            async let picker: Bool = usesPicker ? session.refreshPicker() : true
             async let watchlist: Void = needsWatchlist ? loadWatchlistFallback(roomId: roomId) : ()
             async let home: Void = loadHomeShelves(roomId: roomId)
             async let series: Void = loadRecentSeries(roomId: roomId)
-            _ = await (picker, watchlist, home, series)
+            (pickerLoaded, _, _, _) = await (picker, watchlist, home, series)
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
         }
         do {
@@ -652,8 +693,10 @@ struct WatchPartyMediaPicker: View {
                 result = try await SiloAPI.shared.apiV2Client.catalogPage(query: await Self.recentQuery(type: "movie"), auth: auth)
             }
             guard !Task.isCancelled, roomId == session.room?.roomId, loadID == requestID else { return }
-            if reset { items = result.value.items }
-            else {
+            if reset {
+                items = result.value.items
+                hasLoadedShelves = pickerLoaded
+            } else {
                 let existing = Set(items.map(\.contentId))
                 items.append(contentsOf: result.value.items.filter { !existing.contains($0.contentId) })
             }
@@ -742,6 +785,7 @@ private struct WatchPartySearchPage: View {
     @State private var viewModel = SearchViewModel()
     /// The app language, so a switch re-renders the resolved labels.
     @Environment(\.locale) private var locale
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         ScrollView {
@@ -749,7 +793,7 @@ private struct WatchPartySearchPage: View {
                 if viewModel.isSearching && viewModel.results.isEmpty {
                     Color.clear
                 } else if let error = viewModel.error {
-                    ErrorView(state: error, onRetry: { Task { await viewModel.performSearch() } })
+                    ErrorView(state: error, onRetry: { Task { await viewModel.performSearch() } }, onGoBack: { dismiss() })
                 } else if viewModel.hasSearched && viewModel.results.isEmpty {
                     EmptyStateView(icon: "magnifyingglass", title: AppLanguage.string(.watchPartyPickerNoResults),
                                    subtitle: AppLanguage.string(.watchPartyPickerNoResultsBody))
@@ -813,6 +857,10 @@ private struct WatchPartyEpisodePicker: View {
     #if os(tvOS)
     @State private var focusedEpisodeId: String?
     @FocusState private var focusedSeasonNumber: Int?
+    /// The page opens on the resume episode, as the series page opens on
+    /// Play. One-shot: cleared once the viewer reaches the season row or
+    /// chooses an episode, never by the rail's own focus claim.
+    @State private var opensOnResumeEpisode = true
     #endif
 
     private var spoilers: EpisodeSpoilerSettings { EpisodeSpoilerPreferences.shared.settings }
@@ -893,6 +941,7 @@ private struct WatchPartyEpisodePicker: View {
                                     isSelected: seasonNumber == season.seasonNumber,
                                     rendersFocusedAppearance: focusedSeasonNumber == season.seasonNumber
                                 ) {
+                                    opensOnResumeEpisode = false
                                     seasonNumber = season.seasonNumber
                                 }
                                 .focused($focusedSeasonNumber, equals: season.seasonNumber)
@@ -904,12 +953,19 @@ private struct WatchPartyEpisodePicker: View {
                     .padding(.horizontal, -8)
                     .focusSection()
                     .defaultFocus($focusedSeasonNumber, seasonNumber, priority: .userInitiated)
+                    // Reaching the season row ends the opening claim for good,
+                    // so moving between pills cannot re-arm it.
+                    .onChange(of: focusedSeasonNumber) { _, number in
+                        if number != nil { opensOnResumeEpisode = false }
+                    }
                     .padding(.bottom, 24)
                 }
                 Group {
-                    if isLoading && episodes.isEmpty && seasons.isEmpty {
+                    if isLoading && episodes.isEmpty && (seasons.isEmpty || opensOnResumeEpisode) {
                         // Nothing else on the page can hold focus until the
                         // seasons arrive; without an owner Menu cannot leave.
+                        // It holds focus through the first episodes too, so
+                        // the rail can take it from here.
                         ProgressView().tint(Color.siloSecondaryText).frame(maxWidth: .infinity)
                             .tvPageFocusOwner(focusRequest: 0, isTopMenuFocused: false,
                                               accessibilityLabel: AppLanguage.string(.watchPartyEpisodesLoading), onMoveUp: nil)
@@ -927,12 +983,19 @@ private struct WatchPartyEpisodePicker: View {
                             episodes: episodes,
                             onSelect: { id in
                                 guard let episode = episodes.first(where: { $0.contentId == id }) else { return }
+                                opensOnResumeEpisode = false
                                 chosen = WatchPartyMediaChoice(series: series, episode: episode)
                             },
+                            // Leaves the claim flag alone: the claim's own write
+                            // lands here, and clearing it would cancel the retries.
                             onFocusedEpisodeChange: { id in if let id { focusedEpisodeId = id } },
                             currentContentId: resumeEpisode?.contentId,
+                            episodeLabels: series.episodeLabels,
                             baseCardWidth: 400,
-                            cardSpacing: 36
+                            cardSpacing: 36,
+                            // The season term cancels pending retries in the same
+                            // update that focus reaches a pill.
+                            claimsFocusOnAppear: opensOnResumeEpisode && focusedSeasonNumber == nil
                         )
                         .padding(.horizontal, -WatchPartyMetrics.pageInset)
                     }
@@ -949,7 +1012,8 @@ private struct WatchPartyEpisodePicker: View {
     }
 
     private func episodeLine(_ episode: EpisodeListItem) -> String {
-        var parts = [AppLanguage.string(.watchPartyEpisodesLine(LocaleFormat.codeNumber(episode.seasonNumber), LocaleFormat.codeNumber(episode.episodeNumber)))]
+        var parts = [EpisodeLabel.text(season: episode.seasonNumber, episode: episode.episodeNumber, style: .watchPartyLine,
+                                       labels: series.episodeLabels, airDate: episode.airDate)]
         if let title = episode.title, !title.isEmpty { parts.append(title) }
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { parts.append(runtime) }
         return parts.joined(separator: " · ")
@@ -1033,13 +1097,12 @@ private struct WatchPartyEpisodePicker: View {
             .frame(width: Self.stillWidth, height: Self.stillWidth * 9 / 16)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
-                Text(.watchPartyEpisodesNumbered(LocaleFormat.integer(episode.episodeNumber),
-                                                 episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))))
+                Text(verbatim: phoneRowTitle(episode))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.siloOnSurface)
                     .lineLimit(2)
-                if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) {
-                    Text(runtime)
+                if let metadata = phoneRowMetadata(episode) {
+                    Text(metadata)
                         .font(.caption)
                         .foregroundStyle(Color.siloSecondaryText)
                 }
@@ -1055,6 +1118,31 @@ private struct WatchPartyEpisodePicker: View {
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    /// "2. Pilot"; a date-labeled series (sports) leads with the title alone,
+    /// or the air date when untitled, since its numbers are synthetic.
+    private func phoneRowTitle(_ episode: EpisodeListItem) -> String {
+        if let name = EpisodeLabel.datedSeriesName(
+            title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber,
+            labels: series.episodeLabels, airDate: episode.airDate
+        ) {
+            return name
+        }
+        return AppLanguage.string(.watchPartyEpisodesNumbered(
+            LocaleFormat.integer(episode.episodeNumber),
+            episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
+        ))
+    }
+
+    /// The runtime, after the air date for a date-labeled series.
+    private func phoneRowMetadata(_ episode: EpisodeListItem) -> String? {
+        var parts: [String] = []
+        if let date = EpisodeLabel.airDate(labels: series.episodeLabels, airDate: episode.airDate) {
+            parts.append(date)
+        }
+        if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { parts.append(runtime) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
     #endif
 

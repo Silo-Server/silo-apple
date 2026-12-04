@@ -39,8 +39,18 @@ struct AudioPlayerPresentationModifier: ViewModifier {
                 .environment(audioStore)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
-                .presentationSizing(.page)
+                .presentationSizing(AudioPlayerSheetSizing(fillsWindow: router.presentsItemDetailFullWindow))
         }
+    }
+}
+
+/// `.page` normally; fills the window on wide landscape screens (Open iPhone
+/// Duo / wide iPad) so the two-pane Now Playing layout gets the full canvas.
+private struct AudioPlayerSheetSizing: PresentationSizing {
+    let fillsWindow: Bool
+
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
+        fillsWindow ? .infinity : PagePresentationSizing.page.proposedSize(for: root, context: context)
     }
 }
 #endif

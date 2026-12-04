@@ -16,6 +16,27 @@ import SwiftUI
 /// trailing-time display mode; the rest of the state lives on
 /// `PlayerViewModel`. Invisible gestures (double-tap skip, hold-2×, edge
 /// swipes) live in `MobilePlayerGestureLayer` underneath this overlay.
+/// Pure layout rule for presenting player Track Selection / Settings in a
+/// trailing non-blocking Liquid Glass inspector drawer on Open iPhone Duo flat
+/// landscape (`951 x 669`) and wide landscape iPads, keeping video live on the left.
+enum MobilePlayerInspectorLayout {
+    static let drawerWidth: CGFloat = 336
+    static let minimumWindowWidth: CGFloat = 760
+
+    static func usesTrailingDrawer(
+        windowSize: CGSize,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?,
+        isTabletop: Bool
+    ) -> Bool {
+        !isTabletop
+            && horizontalSizeClass == .regular
+            && verticalSizeClass == .regular
+            && windowSize.width >= minimumWindowWidth
+            && windowSize.width > windowSize.height
+    }
+}
+
 struct MobilePlayerControls: View {
     let viewModel: PlayerViewModel
     /// The player's loading spinner is up; it takes the play/pause button's
@@ -35,10 +56,43 @@ struct MobilePlayerControls: View {
     /// it is purely presentation, and kept outside the `showControls` gate
     /// below so the auto-hide takes the transport away without it.
     @State private var showsStats = false
+    /// Height of the time row, scrubber and action row while the controls
+    /// show, so the skip pill can sit clear of them; 0 until first measured.
+    @State private var bottomStackHeight: CGFloat = 0
+    @State private var containerSize: CGSize = .zero
     @Environment(\.playerTabletopLayout) private var tabletopLayout
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
+
+    /// Tabletop keeps the lower control deck permanently visible below the
+    /// fold crease instead of auto-hiding into a blank black bottom half.
+    private var controlsAreVisible: Bool {
+        viewModel.showControls || tabletopLayout != nil
+    }
+
+    private var usesTrailingInspectorDrawer: Bool {
+        MobilePlayerInspectorLayout.usesTrailingDrawer(
+            windowSize: containerSize,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass,
+            isTabletop: tabletopLayout != nil
+        )
+    }
+
+    /// Presents a system modal sheet only when not using the trailing glass
+    /// inspector drawer.
+    private var modalSheetBinding: Binding<PlayerSheet?> {
+        Binding(
+            get: { usesTrailingInspectorDrawer ? nil : activeSheet },
+            set: { newValue in
+                if !usesTrailingInspectorDrawer {
+                    activeSheet = newValue
+                }
+            }
+        )
+    }
 
     var body: some View {
         // NOTE: the .sheet modifier MUST live outside the `showControls` gate.
@@ -47,7 +101,7 @@ struct MobilePlayerControls: View {
         // the sheet mid-interaction — then re-presents it when controls come
         // back, because @State activeSheet survives the rebuild.
         ZStack {
-            if viewModel.showControls {
+            if controlsAreVisible {
                 // GeometryReader pins the control stack to the player's own
                 // bounds. The bars are siblings of the shared player notice in
                 // `PlayerView`'s ZStack; inside the player's `.fullScreenCover`
@@ -60,10 +114,29 @@ struct MobilePlayerControls: View {
                     // below the fold, clear of the video above it.
                     let paneTop = tabletopControlsTop(in: proxy)
                     let pane = CGSize(width: proxy.size.width, height: proxy.size.height - paneTop)
+                    let isTabletop = tabletopLayout != nil
                     ZStack {
-                        Color.black.opacity(viewModel.showsScrubPreview ? 0.55 : 0.4)
-                            .ignoresSafeArea()
-                            .onTapGesture { viewModel.toggleControls() }
+                        if isTabletop {
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 24,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: 0,
+                                topTrailingRadius: 24,
+                                style: .continuous
+                            )
+                            .fill(Color(white: 0.08))
+                            .overlay(alignment: .top) {
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.10))
+                                    .frame(height: 0.75)
+                                    .padding(.horizontal, 18)
+                            }
+                            .ignoresSafeArea(edges: .bottom)
+                        } else {
+                            Color.black.opacity(viewModel.showsScrubPreview ? 0.55 : 0.4)
+                                .ignoresSafeArea()
+                                .onTapGesture { viewModel.toggleControls() }
+                        }
 
                         // Centred on the whole pane (the screen, where the
                         // video is, unless the tabletop posture moved the
@@ -87,7 +160,7 @@ struct MobilePlayerControls: View {
                         // Hug the bottom: the safe-area inset already keeps
                         // the action row clear of the home indicator, so only
                         // a hairline of extra breathing room is needed.
-                        .padding(.bottom, 2)
+                        .padding(.bottom, isTabletop ? 10 : 2)
                         .frame(width: pane.width, height: pane.height)
                     }
                     .padding(.top, paneTop)
@@ -95,23 +168,27 @@ struct MobilePlayerControls: View {
                 }
                 .transition(.opacity)
             }
-            introSkipPill
-            if viewModel.showSegmentSkip {
-                segmentSkipPill
-            }
+            skipPill
             if showsStats {
                 MobilePlaybackStatsOverlay(stats: viewModel.playbackStats)
                     .transition(.opacity)
             }
+            if usesTrailingInspectorDrawer, let sheet = activeSheet {
+                trailingInspectorDrawer(for: sheet)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .zIndex(20)
+            }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
         // Tap-to-toggle and auto-hide flip `showControls` without an
         // animation of their own; fade every control in and out together.
-        .animation(.easeOut(duration: 0.18), value: viewModel.showControls)
+        .animation(.easeOut(duration: 0.18), value: controlsAreVisible)
         .animation(.easeOut(duration: 0.18), value: showsStats)
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.88), value: activeSheet)
         // Fades in, and out when its timer runs out. Tap takes it down at once
-        // (see `PlayerViewModel.selectIntroSkipPrompt`).
-        .animation(.easeOut(duration: 0.2), value: viewModel.showIntroSkip)
-        .sheet(item: $activeSheet) { sheet in
+        // (see `PlayerViewModel.activateIntroSkipPrompt` and `skipCurrentSegment`).
+        .animation(.easeOut(duration: 0.2), value: viewModel.skipPill?.segment)
+        .sheet(item: modalSheetBinding) { sheet in
             switch sheet {
             case .tracks:
                 TrackSelectionSheet(viewModel: viewModel, nestedSheetCoversPlayer: $tracksNestedSheetCovers) {
@@ -137,20 +214,88 @@ struct MobilePlayerControls: View {
             }
         }
         .onChange(of: activeSheet) { _, newValue in
-            // Keep controls pinned while a sheet is up, and restart the
-            // auto-hide timer once it closes.
+            // Keep controls pinned while a sheet or drawer is up, and restart
+            // auto-hide once it closes (unless tabletop keeps the deck pinned).
+            viewModel.keepsControlsPinned = newValue != nil || tabletopLayout != nil
             if newValue != nil {
                 viewModel.pinControlsVisible()
             } else {
-                viewModel.resumeAutoHide()
+                if tabletopLayout == nil {
+                    viewModel.resumeAutoHide()
+                }
                 tracksDetent = .medium
                 tracksNestedSheetCovers = false
+            }
+        }
+        .onChange(of: tabletopLayout != nil, initial: true) { wasTabletop, isTabletop in
+            viewModel.keepsControlsPinned = isTabletop || activeSheet != nil
+            if isTabletop {
+                viewModel.pinControlsVisible()
+            } else if wasTabletop, activeSheet == nil {
+                viewModel.resumeAutoHide()
             }
         }
         // Initial too: controls that mount again say whether their sheet
         // came back with them.
         .onChange(of: sheetCoversPlayer, initial: true) { _, covers in
             viewModel.playerSheetCoversPlayer(covers)
+        }
+        .onDisappear {
+            // Unmounting controls (e.g. when Next Up replaces the overlay
+            // while an inspector is open) discards local sheet state; clear
+            // the view model pin so Keep Watching restores auto-hide.
+            viewModel.keepsControlsPinned = false
+        }
+    }
+
+    /// Floating trailing Liquid Glass inspector drawer for Track Selection and
+    /// Settings on Open iPhone Duo landscape (`951 x 669`), keeping live video
+    /// unobstructed on the left.
+    private func trailingInspectorDrawer(for sheet: PlayerSheet) -> some View {
+        ZStack(alignment: .trailing) {
+            Color.black.opacity(0.18)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture { activeSheet = nil }
+
+            Group {
+                switch sheet {
+                case .tracks:
+                    TrackSelectionSheet(
+                        viewModel: viewModel,
+                        nestedSheetCoversPlayer: $tracksNestedSheetCovers
+                    ) {
+                        activeSheet = nil
+                    }
+                case .settings:
+                    PlayerSettingsSheet(
+                        viewModel: viewModel,
+                        sleepTimer: viewModel.sleepTimer,
+                        statsOverlayVisible: Binding(
+                            get: { showsStats },
+                            set: { newValue in
+                                showsStats = newValue
+                                if newValue { activeSheet = nil }
+                            }
+                        ),
+                        onDismiss: { activeSheet = nil }
+                    )
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .preferredColorScheme(.dark)
+            .frame(width: MobilePlayerInspectorLayout.drawerWidth)
+            .frame(maxHeight: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), tint: .black.opacity(0.38))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 26, x: -8, y: 0)
+            .padding(.trailing, 12)
+            .padding(.vertical, 12)
         }
     }
 
@@ -401,6 +546,9 @@ struct MobilePlayerControls: View {
             actionRow
                 .opacity(recedingOpacity)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            bottomStackHeight = $0
+        }
     }
 
     // MARK: - Action row
@@ -627,18 +775,23 @@ struct MobilePlayerControls: View {
         .buttonStyle(MobilePlayerGlassButtonStyle())
     }
 
-    // MARK: - Intro skip
+    // MARK: - Skip pills
 
-    /// The intro-skip pill: "Skip Intro" for `ask`, and a small "Intro
-    /// skipped" caption over "Watch Intro" for `always`'s undo. The same state
-    /// machine and copy as the TV, web and Android pills, with pointer rules: a
-    /// tap is Select, and a tap elsewhere is not a dismissal.
+    /// The skip pill: "Skip Intro", "Skip Recap" or "Skip Credits" for `ask`,
+    /// and a small "Intro skipped" caption over "Watch Intro" for `always`'s
+    /// undo. The same state machine and copy as the TV, web and Android pills,
+    /// with pointer rules: a tap is Select, and a tap elsewhere is not a
+    /// dismissal. The untimed pill that returns with the controls draws no
+    /// fill.
     @ViewBuilder
-    private var introSkipPill: some View {
-        if let pill = viewModel.introSkipPrompt.pill {
+    private var skipPill: some View {
+        if let pill = viewModel.skipPill {
+            // The untimed pill stays hidden while the viewer drags the
+            // scrubber, where it would sit over the scrub preview.
+            let hidesForScrub = !pill.isTimed && viewModel.showsScrubPreview
             VStack(alignment: .trailing, spacing: 4) {
                 Spacer()
-                if let caption = pill.kind.caption {
+                if let caption = pill.caption {
                     Text(caption)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.75))
@@ -647,52 +800,43 @@ struct MobilePlayerControls: View {
                         .accessibilityHidden(true)
                 }
                 Button {
-                    viewModel.selectIntroSkipPrompt()
+                    if pill.segment == .intro {
+                        viewModel.activateIntroSkipPrompt()
+                    } else {
+                        viewModel.skipCurrentSegment()
+                    }
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: pill.kind == .skip ? "forward.end.fill" : "arrow.counterclockwise")
-                        Text(pill.kind.actionTitle)
+                        Text(pill.actionTitle)
                     }
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
                     .frame(height: SiloTheme.topBarIconHitSize)
                 }
-                .buttonStyle(MobilePlayerPillButtonStyle(pill: pill))
-                .accessibilityLabel(pill.kind.accessibilityLabel)
+                .buttonStyle(MobilePlayerPillButtonStyle(pill: pill.countdown))
+                .accessibilityLabel(pill.accessibilityLabel)
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.horizontal, 24)
-            // Clear the bottom stack while the controls are up; hug the
-            // bottom edge when the pill is floating alone.
-            .padding(.bottom, viewModel.showControls ? 88 : 24)
-            .animation(.easeOut(duration: 0.2), value: viewModel.showControls)
+            // Clear the bottom stack, time row included, while the controls
+            // are up (including tabletop mode); hug the bottom edge when the
+            // pill is floating alone.
+            .padding(.bottom, controlsAreVisible ? skipPillBottomInsetWithControls : 24)
+            .opacity(hidesForScrub ? 0 : 1)
+            .accessibilityHidden(hidesForScrub)
+            .animation(.easeOut(duration: 0.2), value: controlsAreVisible)
             .transition(.opacity)
         }
     }
 
-    private var segmentSkipPill: some View {
-        VStack {
-            Spacer()
-            HStack {
-                Spacer()
-                Button {
-                    viewModel.skipCurrentSegment()
-                } label: {
-                    Label(viewModel.segmentSkipLabel, systemImage: "forward.end.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.black.opacity(0.85))
-                        .padding(.horizontal, 16)
-                        .frame(height: SiloTheme.topBarIconHitSize)
-                }
-                .buttonStyle(MobilePlayerGlassButtonStyle(tint: .white.opacity(0.9)))
-                .accessibilityLabel(viewModel.segmentSkipLabel)
-            }
-            .padding(.horizontal, 24)
-            .padding(.bottom, viewModel.showControls ? 88 : 24)
-        }
-        .animation(.easeOut(duration: 0.2), value: viewModel.showControls)
-        .transition(.opacity)
+    /// Above the measured bottom stack, which sits 2 pt (or 10 pt in tabletop
+    /// mode) off the bottom edge (see `body`), with a gap so the pill never
+    /// touches the remaining-time label at the right end of the time row.
+    private var skipPillBottomInsetWithControls: CGFloat {
+        let baseBottomPadding: CGFloat = tabletopLayout != nil ? 10 : 2
+        return bottomStackHeight > 0 ? bottomStackHeight + baseBottomPadding + 12 : 88
     }
 
     // MARK: - Helpers
@@ -717,7 +861,10 @@ struct MobilePlayerControls: View {
     /// a compact height every sheet is full height, and a sheet the tracks
     /// sheet opens can cover the player on its own.
     private var sheetCoversPlayer: Bool {
-        switch activeSheet {
+        if usesTrailingInspectorDrawer {
+            return activeSheet == .tracks && tracksNestedSheetCovers
+        }
+        return switch activeSheet {
         case .settings: true
         case .tracks: tracksDetent == .large || verticalSizeClass == .compact || tracksNestedSheetCovers
         case nil: false
