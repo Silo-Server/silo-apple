@@ -182,23 +182,25 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         XCTAssertFalse(SearchMasterDetailLayout.isDirectlyPlayable("series"))
         XCTAssertFalse(SearchMasterDetailLayout.isDirectlyPlayable("audiobook"))
 
-        let unwatchedEpisode = try JSONDecoder().decode(BrowseItem.self, from: Data(
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let unwatchedEpisode = try decoder.decode(BrowseItem.self, from: Data(
             """
             {
-              "contentId": "ep-1",
+              "content_id": "ep-1",
               "type": "episodes",
               "title": "The Reveal",
               "year": 2026,
               "runtime": 102,
-              "contentRating": "TV-MA",
-              "ratingImdb": 8.4,
+              "content_rating": "TV-MA",
+              "rating_imdb": 8.4,
               "overview": "Plot twist spoiler.",
-              "posterUrl": "https://example.com/still.jpg",
-              "posterIsEpisodeStill": true,
-              "backdropUrl": "https://example.com/backdrop-still.jpg",
-              "backdropIsEpisodeStill": true,
-              "seriesPosterUrl": "https://example.com/series-poster.jpg",
-              "seriesBackdropUrl": "https://example.com/series-backdrop.jpg"
+              "poster_url": "https://example.com/still.jpg",
+              "poster_is_episode_still": true,
+              "backdrop_url": "https://example.com/backdrop-still.jpg",
+              "backdrop_is_episode_still": true,
+              "series_poster_url": "https://example.com/series-poster.jpg",
+              "series_backdrop_url": "https://example.com/series-backdrop.jpg"
             }
             """.utf8
         ))

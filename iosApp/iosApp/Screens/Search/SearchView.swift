@@ -275,11 +275,13 @@ struct SearchView: View {
             presenting: offlinePlayChoice
         ) { choice in
             Button(choice.downloadedLabel) {
+                // Pass `nil` so offline playback resolves its authoritative
+                // local progress rather than a potentially stale search result.
                 router.presentOfflinePlayer(
                     downloadId: choice.downloadId,
                     contentId: choice.leafContentId,
                     startFromBeginning: false,
-                    resumePosition: choice.item.positionSeconds
+                    resumePosition: nil
                 )
             }
             Button(.detailOfflineChoiceStream) {
@@ -466,7 +468,7 @@ struct SearchView: View {
                     downloadId: record.id,
                     contentId: record.leafMediaItemId,
                     startFromBeginning: false,
-                    resumePosition: item.positionSeconds
+                    resumePosition: nil
                 )
                 return
             }

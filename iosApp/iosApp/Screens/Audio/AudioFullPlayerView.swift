@@ -532,7 +532,6 @@ private struct SplitAudioPlayerLayout: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedTab: InspectorTab = .chapters
 
     private var hasChapters: Bool {
@@ -568,15 +567,16 @@ private struct SplitAudioPlayerLayout: View {
         }
     }
 
-    @ViewBuilder
+    /// Keeps the pinned vertical layout whenever it fits the window height,
+    /// falling back to a scrollable container in short landscape windows or at
+    /// large accessibility text sizes so transport controls never clip.
     private var leftPaneContainer: some View {
-        if dynamicTypeSize.isAccessibilitySize {
+        ViewThatFits(in: .vertical) {
+            leftPane
             ScrollView(.vertical, showsIndicators: false) {
                 leftPane
             }
             .scrollBounceBehavior(.basedOnSize)
-        } else {
-            leftPane
         }
     }
 
@@ -947,7 +947,6 @@ private struct TabletopAudioPlayerLayout: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         GeometryReader { proxy in
@@ -963,15 +962,12 @@ private struct TabletopAudioPlayerLayout: View {
                 Spacer()
                     .frame(height: creaseGap)
 
-                Group {
-                    if dynamicTypeSize.isAccessibilitySize {
-                        ScrollView(.vertical, showsIndicators: false) {
-                            lowerDeck
-                        }
-                        .scrollBounceBehavior(.basedOnSize)
-                    } else {
+                ViewThatFits(in: .vertical) {
+                    lowerDeck
+                    ScrollView(.vertical, showsIndicators: false) {
                         lowerDeck
                     }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

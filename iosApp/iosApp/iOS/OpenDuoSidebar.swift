@@ -248,7 +248,6 @@ private struct OpenDuoSidebarPanel: View {
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.locale) private var locale
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var coreDestinations: [MainTabDestination] {
         var result: [MainTabDestination] = []
@@ -265,37 +264,37 @@ private struct OpenDuoSidebarPanel: View {
     }
 
     var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                // At accessibility text sizes, scroll the entire sidebar so
-                // Search, destinations, Now Playing, and footer actions all
-                // stay reachable even in short windows or the portrait overlay.
+        // Keep the header/search and footer pinned whenever there is room for
+        // at least ~120pt of scrollable destinations; otherwise scroll the
+        // entire sidebar panel so every action stays reachable in short
+        // windows and at large accessibility text sizes.
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                searchPill
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        header
-                        searchPill
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 10)
-                        destinationsList
-                        footerSection
-                    }
+                    destinationsList
                 }
                 .scrollBounceBehavior(.basedOnSize)
-            } else {
+                .frame(minHeight: 120)
+
+                footerSection
+            }
+
+            ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
                     searchPill
                         .padding(.horizontal, 12)
                         .padding(.bottom, 10)
-
-                    ScrollView(.vertical, showsIndicators: false) {
-                        destinationsList
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-
+                    destinationsList
                     footerSection
                 }
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
         .siloGlass(in: RoundedRectangle(cornerRadius: OpenDuoSidebarLayout.panelCornerRadius, style: .continuous))
         .overlay(
