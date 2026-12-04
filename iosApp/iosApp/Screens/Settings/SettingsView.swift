@@ -25,6 +25,8 @@ struct SettingsView: View {
     #if os(macOS)
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var accountSignIn = AccountSignInModel.live()
+    /// Set once the server reports the Not interested list.
+    @State private var showsNotInterested = false
     #endif
 
     var body: some View {
@@ -73,6 +75,13 @@ struct SettingsView: View {
             await viewModel.loadSettings()
         }
         .task { await accountSignIn.load() }
+        // An unanswered check keeps the entry as it was, so a dropped read
+        // never hides it while it is open.
+        .task {
+            if let supported = await SiloAPI.shared.notInterestedListSupported() {
+                showsNotInterested = supported
+            }
+        }
     }
 
     // MARK: - Sign-in
@@ -164,6 +173,18 @@ struct SettingsView: View {
                     color: .indigo,
                     value: uiCustomization.cardPresentation.posterSize.title
                 )
+            }
+
+            if showsNotInterested {
+                NavigationLink {
+                    NotInterestedSettingsView()
+                } label: {
+                    SettingsRowLabel(
+                        title: .settingsNotInterestedTitle,
+                        systemImage: "hand.thumbsdown.fill",
+                        color: .orange
+                    )
+                }
             }
 
             NavigationLink {
