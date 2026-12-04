@@ -1971,6 +1971,37 @@ final class PlayerSettingsFlushTests: XCTestCase {
                        "a resolved default is an answer, not a missing one")
     }
 
+    func testRefreshFromServerIfStaleReusesFreshScopeAndRefreshesWhenScopeChanges() async throws {
+        let suiteName = "player-settings-stale-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        let transport = FakeSettingsTransport()
+        transport.effective = [
+            .init(key: SettingKey.playbackAutoSkipCredits.rawValue, value: .bool(true), source: .scope(.profileDevice), scope: .profileDevice)
+        ]
+        var activeScope = "scope-a"
+        let settings = PlayerSettings(
+            defaults: defaults,
+            flusher: PlayerSettingsFlusher(transport: transport, debounce: .milliseconds(10)),
+            scopeIdentifier: { activeScope }
+        )
+
+        let first = await settings.refreshFromServerIfStale(maxAge: 300)
+        XCTAssertEqual(first, .refreshed)
+        let callsAfterFirst = transport.effectiveCalls().count
+        XCTAssertGreaterThan(callsAfterFirst, 0)
+
+        let second = await settings.refreshFromServerIfStale(maxAge: 300)
+        XCTAssertEqual(second, .refreshed)
+        XCTAssertEqual(transport.effectiveCalls().count, callsAfterFirst, "fresh scope must not hit the server again")
+
+        activeScope = "scope-b"
+        let third = await settings.refreshFromServerIfStale(maxAge: 300)
+        XCTAssertEqual(third, .refreshed)
+        XCTAssertGreaterThan(transport.effectiveCalls().count, callsAfterFirst, "scope change must refresh from server")
+    }
+
     func testRefreshResolvesTheQualityTierFromBothAxes() async throws {
         let harness = try PlayerSettingsHarness()
 

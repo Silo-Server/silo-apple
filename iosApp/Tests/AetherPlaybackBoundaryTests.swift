@@ -564,6 +564,10 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         XCTAssertFalse(spec.options.audioOnly)
         XCTAssertFalse(spec.options.autoplay)
         XCTAssertFalse(spec.options.nativeRemoteHLS)
+        XCTAssertTrue(spec.options.progressiveSegmentDelivery)
+        XCTAssertEqual(spec.options.probesize, 4 * 1024 * 1024)
+        XCTAssertEqual(spec.options.maxAnalyzeDuration, 2_000_000)
+        XCTAssertTrue(spec.options.skipsContainerAttachments)
     }
 
     func testServerHLSUsesAetherAuthenticatedRemoteBypass() throws {

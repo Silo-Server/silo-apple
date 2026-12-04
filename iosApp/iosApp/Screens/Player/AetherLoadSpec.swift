@@ -177,6 +177,26 @@ struct AetherLoadSpec {
     /// selection, and none needs a sidecar.
     let hlsSubtitleRenditions: [Int64: HLSSubtitleRenditionSlot]
 
+    /// Bounded demux probe limits for network VOD loads (4 MiB / 2 s). Keeps
+    /// `avformat_find_stream_info` from scanning up to 50 MiB / 60 s chasing
+    /// sparse bitmap subtitle tracks before first frame.
+    static let networkProbeSizeBytes: Int64 = 4 * 1024 * 1024
+    static let networkMaxAnalyzeDurationMicros: Int64 = 2 * 1_000_000
+
+    /// Whether an original-file load may need container-embedded font
+    /// attachments for ASS/SSA rendering. When false, opening with
+    /// `skipsContainerAttachments` avoids reading embedded fonts and cover art
+    /// before the first video packet.
+    static func needsContainerFontAttachments(for plan: PlaybackV3Plan) -> Bool {
+        guard plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP else { return false }
+        return plan.subtitle.inventory.contains { item in
+            guard item.source == "embedded" else { return false }
+            let codec = (item.codec ?? "").lowercased()
+            let isASS = codec == "ass" || codec == "ssa" || codec == "substation"
+            return isASS && item.fontBundleUrl == nil
+        }
+    }
+
     /// The bridge for codecs Aether cannot stream-copy, when a caller does not
     /// name one. Lossless rather than Aether's `.surroundCompat` default;
     /// `PlayerSettings.losslessAudioEnabled` overrides it.
@@ -298,6 +318,7 @@ struct AetherLoadSpec {
             preferredSubtitleLanguages: preferredSubtitleLanguages,
             externalSubtitles: externalSubtitles,
             forwardBufferSegments: forwardBufferSegments,
+            progressiveSegmentDelivery: !audioOnly,
             autoplay: false,
             deinterlaceMode: deinterlaceMode,
             deinterlaceFieldRate: deinterlaceFieldRate
@@ -380,10 +401,13 @@ struct AetherLoadSpec {
             prepareNativeSubtitles: true,
             eagerNativeSubtitleReaders: true,
             nativeSubtitlePreferredLanguages: preferredSubtitleLanguages,
+            probesize: Self.networkProbeSizeBytes,
+            maxAnalyzeDuration: Self.networkMaxAnalyzeDurationMicros,
             preferredAudioLanguages: preferredAudioLanguages,
             preferredSubtitleLanguages: preferredSubtitleLanguages,
             externalSubtitles: externalSubtitles,
             forwardBufferSegments: forwardBufferSegments,
+            progressiveSegmentDelivery: !audioOnly,
             autoplay: false,
             deinterlaceMode: deinterlaceMode,
             deinterlaceFieldRate: deinterlaceFieldRate
@@ -560,6 +584,7 @@ struct AetherLoadSpec {
             delivery: plan.delivery, hasVideo: plan.effectiveRecipe.videoCodec != nil
         )
         self.requestHeaderResolver = resolvesRequestCredentials && !isServerHLS ? requestHeaderResolver : nil
+        let hasVideo = plan.effectiveRecipe.videoCodec != nil
         var loadOptions = LoadOptions(
             httpHeaders: effectiveHeaders,
             httpRequestAuthorization: resolvesRequestCredentials ? requestAuthorization : nil,
@@ -568,7 +593,7 @@ struct AetherLoadSpec {
             panelIsInHDRMode: panelIsInHDRMode ?? AetherDisplayContext.panelIsInHDRMode,
             audioBridgeMode: audioBridgeMode,
             objectAudioRendering: objectAudioRendering,
-            audioOnly: plan.effectiveRecipe.videoCodec == nil,
+            audioOnly: !hasVideo,
             nativeRemoteHLS: isServerHLS,
             preserveASSMarkup: true,
             prepareNativeSubtitles: true,
@@ -577,10 +602,14 @@ struct AetherLoadSpec {
             // planning input, not permission for the engine to select a
             // different embedded or inventory track after the plan arrives.
             nativeSubtitlePreferredLanguages: [],
+            probesize: isServerHLS ? nil : Self.networkProbeSizeBytes,
+            maxAnalyzeDuration: isServerHLS ? nil : Self.networkMaxAnalyzeDurationMicros,
+            skipsContainerAttachments: !Self.needsContainerFontAttachments(for: plan),
             preferredAudioLanguages: preferredAudioLanguages,
             preferredSubtitleLanguages: [],
             externalSubtitles: externalSubtitles,
             forwardBufferSegments: forwardBufferSegments,
+            progressiveSegmentDelivery: !isServerHLS && hasVideo,
             autoplay: false,
             deinterlaceMode: deinterlaceMode,
             deinterlaceFieldRate: deinterlaceFieldRate

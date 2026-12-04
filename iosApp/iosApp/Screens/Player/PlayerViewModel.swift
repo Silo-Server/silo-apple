@@ -307,6 +307,12 @@ class PlayerViewModel {
     /// item and file they belong to.
     @ObservationIgnored
     private var serverTrickplayTask: Task<Void, Never>?
+    /// Prepared playback whose trickplay + catalog metadata fetches are
+    /// deferred until first frame so they do not compete with initial segments.
+    @ObservationIgnored
+    private var pendingStartupMetadataPrepared: PreparedPlayback?
+    @ObservationIgnored
+    private var pendingStartupCatalogDetail: WatchDetail?
     @ObservationIgnored
     private var serverTrickplayKey: String?
     var assSubtitles: ASSSubtitleSession { aetherPlaybackController.assSubtitles }
@@ -1920,7 +1926,7 @@ class PlayerViewModel {
         ]
         #endif
         settingsRefreshTask = Task { @MainActor [weak self] in
-            await self?.refreshSettingsFromServer()
+            await self?.refreshSettingsFromServerIfStale()
         }
         seekIntervalRefreshTask = Task { [seekIntervalPreferences] in
             await seekIntervalPreferences.refresh()
@@ -2409,10 +2415,20 @@ class PlayerViewModel {
             showNextUpScreen = false
             nextUpEpisode = nil
             nextUpOnDeckItems = []
+            pendingStartupCatalogDetail = nil
             if let detail = currentWatchDetail {
                 loadNextUpCandidate(for: detail)
                 loadNextUpOnDeckItems(for: detail)
             }
+        } else if let detail = pendingStartupCatalogDetail {
+            pendingStartupCatalogDetail = nil
+            pushNowPlayingArtwork(contentId: detail.contentId)
+            loadNextUpCandidate(for: detail)
+            loadNextUpOnDeckItems(for: detail)
+        }
+        if let prepared = pendingStartupMetadataPrepared {
+            pendingStartupMetadataPrepared = nil
+            loadServerTrickplay(for: prepared)
         }
         if activePreparedProtocolV3 != nil {
             pendingProtocolV3FirstFrameEpoch = epoch
@@ -4972,7 +4988,10 @@ class PlayerViewModel {
                     probe = try await Task.detached(priority: .userInitiated) {
                         try AetherEngine.probe(
                             url: sourceURL,
-                            options: LoadOptions(httpHeaders: sourceHeaders),
+                            options: LoadOptions(
+                                httpHeaders: sourceHeaders,
+                                skipsContainerAttachments: true
+                            ),
                             cancellation: cancellation
                         )
                     }.value
@@ -5194,7 +5213,11 @@ class PlayerViewModel {
         // settled and deferred track picks may drive the engine.
         establishedAetherLoadEpoch = loadEpoch
         scrubPreviewProvider.activate(spec)
-        loadServerTrickplay(for: prepared)
+        if startedAetherLoadEpoch == loadEpoch {
+            loadServerTrickplay(for: prepared)
+        } else {
+            pendingStartupMetadataPrepared = prepared
+        }
         adoptAetherInventory()
         reapplyAetherGain()
 
@@ -5592,6 +5615,11 @@ class PlayerViewModel {
 
     func refreshSettingsFromServer() async {
         await settings.refreshFromServer()
+        applySettingsToPlayer()
+    }
+
+    private func refreshSettingsFromServerIfStale() async {
+        await settings.refreshFromServerIfStale()
         applySettingsToPlayer()
     }
 
@@ -6694,14 +6722,16 @@ class PlayerViewModel {
                 // server to resolve a next episode against.
                 if request.offlineDownloadId == nil {
                     DownloadManager.shared.noteEffectiveSubtitlePrefs(prepared.watchDetail)
-                    self.pushNowPlayingArtwork(contentId: prepared.watchDetail.contentId)
-                    // The panel still describes the successor being loaded.
-                    // Fetch its following episode only once it has a picture,
-                    // otherwise the visible Play Now target can jump again.
+                    // Defer artwork, Next Up, and On Deck catalog fetches until
+                    // first frame so they do not contend with stream startup.
                     if !self.isNextUpTransitioning {
-                        self.loadNextUpCandidate(for: prepared.watchDetail)
-                        self.loadNextUpOnDeckItems(for: prepared.watchDetail)
+                        self.pendingStartupCatalogDetail = prepared.watchDetail
+                    } else {
+                        self.pendingStartupCatalogDetail = nil
+                        self.pushNowPlayingArtwork(contentId: prepared.watchDetail.contentId)
                     }
+                } else {
+                    self.pendingStartupCatalogDetail = nil
                 }
                 // The session and Next Up setup above reset these for a new item.
                 if let carriedViewerChoices { self.viewerChoices = carriedViewerChoices }
