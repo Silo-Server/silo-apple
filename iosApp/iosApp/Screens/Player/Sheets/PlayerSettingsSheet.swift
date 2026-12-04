@@ -39,6 +39,10 @@ struct PlayerSettingsSheet: View {
     /// action because the overlay itself has no dismiss affordance — this row
     /// is both the on and the off switch. Nil hides the row.
     var statsOverlayVisible: Binding<Bool>?
+    /// Optional explicit dismissal handler used when embedded in a non-blocking
+    /// trailing inspector drawer (Open iPhone Duo / wide landscape), where
+    /// `@Environment(\.dismiss)` would dismiss the parent player instead.
+    var onDismiss: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
@@ -55,7 +59,15 @@ struct PlayerSettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button { dismiss() } label: { Text(.commonDone) }
+                    Button {
+                        if let onDismiss {
+                            onDismiss()
+                        } else {
+                            dismiss()
+                        }
+                    } label: {
+                        Text(.commonDone)
+                    }
                 }
             }
         }

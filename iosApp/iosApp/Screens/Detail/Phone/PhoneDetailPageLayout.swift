@@ -169,6 +169,7 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
 
     @State private var contentScroll = ContentPaneScroll()
     @State private var leadEnd: CGFloat?
+    @State private var sidebarOwnsCover = false
     @Environment(\.detailPageTopSafeArea) private var topSafeArea
 
     /// Clears the floating Close and Remote buttons, which sit 9pt below the
@@ -182,27 +183,35 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
         let artworkHeight = page.artworkHeight
         // The sections begin where the artwork starts fading out, or higher
         // when the marked lead section would otherwise end below the window.
+        // When the sidebar itself holds the cover (audiobooks), the right pane
+        // starts cleanly at the top so Chapters and synopsis show immediately.
         let fadeTop = artworkHeight * 0.66
         let leadTop = leadEnd.map { page.size.height - Self.contentPaneBottomInset - $0 } ?? fadeTop
         let paneTop = (topSafeArea + Self.contentPaneTopInset).rounded(.up)
+        let coverContentTop = (topSafeArea + PhoneDetailHeroLayout.splitSidebarMargin + 10).rounded(.up)
         // Align to whole points so the top padding moves by whole pixels at
         // every display scale instead of oscillating against subpixel-rounded
         // coordinate-space measurements from `splitPaneLeadEnd()`.
-        let contentTop = max(paneTop, min(fadeTop, leadTop).rounded(.down))
+        let contentTop = sidebarOwnsCover
+            ? coverContentTop
+            : max(paneTop, min(fadeTop, leadTop).rounded(.down))
         return HStack(alignment: .top, spacing: 0) {
             ScrollView(.vertical, showsIndicators: false) {
                 paneSidebar()
                     .padding(.horizontal, 18)
-                    // Clears the Close button, which moves into the sidebar.
-                    .padding(.top, paneTop)
+                    // Clears Close + Remote, which sit 10pt inside the top of the sidebar.
+                    .padding(.top, Self.contentPaneTopInset)
                     .padding(.bottom, 20)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .onPreferenceChange(SplitSidebarOwnsCoverKey.self) { sidebarOwnsCover = $0 }
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: page.sidebarWidth)
             .clipShape(.rect(cornerRadius: 32, style: .continuous))
             .siloGlass(in: .rect(cornerRadius: 32, style: .continuous), tint: .black.opacity(0.32))
-            .padding(PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.horizontal, PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.bottom, PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.top, topSafeArea + PhoneDetailHeroLayout.splitSidebarMargin)
 
             ScrollView(.vertical, showsIndicators: false) {
                 paneContent()
@@ -574,6 +583,16 @@ extension View {
     }
 }
 
+/// Set by a split sidebar that embeds the cover itself (audiobooks), so the
+/// right pane starts near the top instead of leaving backdrop runway.
+struct SplitSidebarOwnsCoverKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 /// Set by artwork that draws a cover in `detailSplitCoverSlot`, so the split
 /// page keeps its lower shade off the cover.
 struct SplitCoverAboveSectionsKey: PreferenceKey {
@@ -621,7 +640,7 @@ private struct PageGeometry: Equatable {
     /// Wide enough for the five labelled actions in a row. On iPhone Duo the
     /// sidebar ends well before the fold.
     var sidebarWidth: CGFloat {
-        min(max(size.width * 0.37, 340), 400)
+        PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: size.width)
     }
 }
 #endif

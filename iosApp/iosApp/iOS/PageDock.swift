@@ -133,6 +133,8 @@ private struct FloatingPageDock<Model: PageDockModel>: ViewModifier {
     let model: Model
     let isShown: Bool
 
+    @Environment(\.statusColumn) private var statusColumn
+
     /// The tab bar's room at its largest, at `width`. A bar that later
     /// goes away (a now-playing card on iOS 18) leaves it larger than
     /// needed, which only adds room after the page's end.
@@ -146,30 +148,54 @@ private struct FloatingPageDock<Model: PageDockModel>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .safeAreaPadding(.bottom, isShown ? expandedBottom + dockHeight : 0)
-            .ignoresSafeArea(.container, edges: isShown ? .bottom : [])
-            .overlay(alignment: .bottom) {
-                if isShown {
-                    PageDock(model: model)
-                        .onGeometryChange(for: CGFloat.self) { proxy in
-                            proxy.size.height
-                        } action: { height in
-                            dockHeight = height
-                        }
+        if statusColumn != nil {
+            // Beside the folded iPhone Duo's status column there is no
+            // collapsing bottom tab bar; using a bottom safe-area inset floats
+            // the dock neatly above the home indicator and any Now Playing bar
+            // while giving vertical scroll views proper bottom runway.
+            content
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if isShown {
+                        PageDock(model: model)
+                            .background(alignment: .bottom) {
+                                LinearGradient(
+                                    colors: [.clear, Color.siloPageCanvas.opacity(0.92)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                .ignoresSafeArea(edges: .bottom)
+                                .allowsHitTesting(false)
+                            }
+                    }
                 }
-            }
-            .onGeometryChange(for: Room.self) { proxy in
-                Room(width: proxy.size.width, bottom: proxy.safeAreaInsets.bottom)
-            } action: { room in
-                // A new width (a rotation) has bars of its own height.
-                if abs(room.width - width) >= 0.5 {
-                    width = room.width
-                    expandedBottom = room.bottom
-                } else if room.bottom > expandedBottom {
-                    expandedBottom = room.bottom
+        } else {
+            content
+                .safeAreaPadding(.bottom, isShown ? expandedBottom + dockHeight : 0)
+                .ignoresSafeArea(.container, edges: isShown ? .bottom : [])
+                .overlay(alignment: .bottom) {
+                    if isShown {
+                        PageDock(model: model)
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.size.height
+                            } action: { height in
+                                if dockHeight != height {
+                                    dockHeight = height
+                                }
+                            }
+                    }
                 }
-            }
+                .onGeometryChange(for: Room.self) { proxy in
+                    Room(width: proxy.size.width, bottom: proxy.safeAreaInsets.bottom)
+                } action: { room in
+                    // A new width (a rotation) has bars of its own height.
+                    if abs(room.width - width) >= 0.5 {
+                        width = room.width
+                        expandedBottom = room.bottom
+                    } else if room.bottom > expandedBottom {
+                        expandedBottom = room.bottom
+                    }
+                }
+        }
     }
 }
 

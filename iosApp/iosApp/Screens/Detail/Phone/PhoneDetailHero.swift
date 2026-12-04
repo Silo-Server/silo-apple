@@ -372,7 +372,11 @@ enum PhoneDetailHeroPane {
 /// Shared with the floating top chrome, which times its backing strip to the
 /// hero it sits over.
 enum PhoneDetailHeroLayout {
-    static let expandedBreakpoint: CGFloat = 700
+    /// Width at which regular-width detail pages switch from the compact
+    /// phone hero stack to the editorial expanded layout. Lowered to 640pt so
+    /// Open iPhone Duo portrait (`669 x 951pt`) gets the expanded layout
+    /// instead of stretching the 540pt compact hero.
+    static let expandedBreakpoint: CGFloat = 640
 
     static func usesExpandedLayout(
         availableWidth: CGFloat,
@@ -395,6 +399,13 @@ enum PhoneDetailHeroLayout {
     /// both edges, so the 44pt button is concentric with the sidebar's 32pt
     /// corner (22 + 10).
     static let splitCloseButtonInset: CGFloat = splitSidebarMargin + 10
+
+    /// Width of the floating glass sidebar on a split detail page. Shared by
+    /// `PhoneDetailSplitPage` and `PhoneDetailTopChrome` so Close and Remote
+    /// stay concentric with the sidebar's top corners.
+    static func splitSidebarWidth(forPageWidth width: CGFloat) -> CGFloat {
+        min(max(width * 0.37, 340), 400)
+    }
 
     /// Narrowest page that splits into a hero pane and a content pane.
     static let splitMinimumWidth: CGFloat = 760
@@ -488,6 +499,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.detailSplitCoverSlot) private var splitCoverSlot
+    @Environment(\.detailPageTopSafeArea) private var detailPageTopSafeArea
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.locale) private var locale
     #if os(iOS)
@@ -636,8 +648,33 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
 
     /// The sidebar of a split page: title, facts, and actions, centred in
     /// the glass panel the page draws around them, as on the iPhone.
+    /// Cover-forward items (audiobooks) anchor their crisp cover right above
+    /// the title inside the sidebar so the right pane opens cleanly on
+    /// Chapters and synopsis instead of pushing them below a floating cover.
     private var paneSidebar: some View {
         VStack(spacing: 16) {
+            if case .cover(let aspectRatio, let placeholderSymbol) = artworkStyle {
+                let height: CGFloat = 148
+                let width = height * max(aspectRatio, 0.5)
+                AsyncImageView(
+                    url: resolvedArtworkURL ?? "",
+                    thumbhash: resolvedArtworkThumbhash,
+                    targetSize: CGSize(width: width, height: height),
+                    contentMode: .fill,
+                    placeholderStyle: .artwork,
+                    placeholderSymbol: placeholderSymbol,
+                    fallbackUrl: resolvedFallbackArtworkURL
+                )
+                .frame(width: width, height: height)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(0.42), radius: 18, y: 10)
+                .accessibilityHidden(true)
+            }
+
             // Smaller than the compact logo: the sidebar is narrow and shares
             // the display's height with the facts, actions, and selectors.
             titleBlock(textAlignment: .center, logoHeight: 84)
@@ -645,6 +682,12 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
             actions()
                 .padding(.top, 2)
         }
+        .preference(key: SplitSidebarOwnsCoverKey.self, value: isCoverArtwork)
+    }
+
+    private var isCoverArtwork: Bool {
+        if case .cover = artworkStyle { return true }
+        return false
     }
 
     /// The overview and credits, which open the content pane.
@@ -659,21 +702,19 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// edge under the sidebar and the content pane.
     private var paneArtwork: some View {
         Group {
-            if case .cover(let aspectRatio, let placeholderSymbol) = artworkStyle, let splitCoverSlot {
-                // A cover is the whole artwork, so it sits above the sections
-                // rather than fading under them as a backdrop does. A slot too
-                // short for a legible cover keeps only the wash.
-                let slotHeight = splitCoverSlot.upperBound - splitCoverSlot.lowerBound
+            if case .cover(let aspectRatio, let placeholderSymbol) = artworkStyle {
+                // The crisp cover lives inside `paneSidebar`, so the full-bleed
+                // background renders only the ambient cover wash while the
+                // right pane opens directly on Chapters and About.
                 PhoneDetailCoverArtwork(
                     url: resolvedArtworkURL,
                     thumbhash: resolvedArtworkThumbhash,
                     aspectRatio: aspectRatio,
                     placeholderSymbol: placeholderSymbol,
-                    coverHeight: slotHeight >= 80 ? slotHeight : 0,
-                    coverTopInset: splitCoverSlot.lowerBound,
+                    coverHeight: 0,
+                    coverTopInset: nil,
                     fallbackUrl: resolvedFallbackArtworkURL
                 )
-                .preference(key: SplitCoverAboveSectionsKey.self, value: true)
             } else {
                 artwork
             }
@@ -682,11 +723,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         .accessibilityHidden(true)
     }
 
-    // MARK: - Expanded iPad layout
+    // MARK: - Expanded iPad / Open Duo Portrait layout
 
     @ViewBuilder
     private var expandedHeader: some View {
-        if fitsRegularHeroToContent {
+        if case .cover(let aspectRatio, let placeholderSymbol) = artworkStyle {
+            expandedCoverHeader(aspectRatio: aspectRatio, placeholderSymbol: placeholderSymbol)
+        } else if fitsRegularHeroToContent {
             expandedText
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .background(alignment: .topLeading) { expandedArtwork(fillsHeight: true) }
@@ -699,6 +742,79 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
             .frame(maxWidth: .infinity, minHeight: 550, alignment: .topLeading)
             .modifier(DetailHeroTopCardClip())
         }
+    }
+
+    /// Editorial cover-forward header for Open Duo Portrait (`669pt`) and
+    /// iPad portrait: square cover beside title/metadata/actions over a soft
+    /// cover wash so chapters start cleanly above the fold.
+    private func expandedCoverHeader(aspectRatio: CGFloat, placeholderSymbol: String) -> some View {
+        let coverHeight: CGFloat = layoutWidth >= 780 ? 210 : 172
+        let coverWidth = coverHeight * max(aspectRatio, 0.5)
+        return HStack(alignment: .top, spacing: 24) {
+            AsyncImageView(
+                url: resolvedArtworkURL ?? "",
+                thumbhash: resolvedArtworkThumbhash,
+                targetSize: CGSize(width: coverWidth, height: coverHeight),
+                contentMode: .fill,
+                placeholderStyle: .artwork,
+                placeholderSymbol: placeholderSymbol,
+                fallbackUrl: resolvedFallbackArtworkURL
+            )
+            .frame(width: coverWidth, height: coverHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 22, y: 12)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 12) {
+                if let eyebrow, !eyebrow.isEmpty {
+                    Text(eyebrow.uppercased(with: locale))
+                        .siloScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
+                        .tracking(1.2)
+                        .foregroundStyle(Color.siloOnSurface.opacity(0.7))
+                }
+
+                titleBlock(textAlignment: .leading, logoHeight: 96)
+                metadataBlock(alignment: .leading, textAlignment: .leading, isCompact: false)
+                overviewBlock()
+                creditBlock(alignment: .leading)
+                belowOverview()
+                actions()
+                    .padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, expandedHorizontalPadding)
+        .padding(.top, max(76, detailPageTopSafeArea + 68))
+        .padding(.bottom, 28)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background {
+            PhoneDetailCoverArtwork(
+                url: resolvedArtworkURL,
+                thumbhash: resolvedArtworkThumbhash,
+                aspectRatio: aspectRatio,
+                placeholderSymbol: placeholderSymbol,
+                coverHeight: 0,
+                coverTopInset: nil,
+                fallbackUrl: resolvedFallbackArtworkURL
+            )
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: 0.72),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .allowsHitTesting(false)
+        }
+        .modifier(DetailHeroTopCardClip())
     }
 
     private var expandedText: some View {
@@ -723,7 +839,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         }
         .frame(maxWidth: expandedEditorialWidth, alignment: .leading)
         .padding(.leading, expandedHorizontalPadding)
-        .padding(.top, 88)
+        .padding(.top, max(88, detailPageTopSafeArea + 68))
         .padding(.bottom, 38)
     }
 
@@ -773,11 +889,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var expandedEditorialWidth: CGFloat {
-        min(max(layoutWidth * 0.47, 410), 560)
+        min(max(layoutWidth * 0.48, min(layoutWidth - expandedHorizontalPadding * 2, 360)), 560)
     }
 
     private var expandedHorizontalPadding: CGFloat {
-        layoutWidth >= 1_000 ? 56 : 40
+        if layoutWidth >= 1_000 { return 56 }
+        if layoutWidth >= 740 { return 40 }
+        return 28
     }
 
     #if os(macOS)
