@@ -142,6 +142,9 @@ final class NotInterestedListModelTests: XCTestCase {
         var parkClear = false
         private var gates: [String: CheckedContinuation<Void, Never>] = [:]
         private var clearGate: CheckedContinuation<Void, Never>?
+        /// A wait timed out: nothing parks from then on, so the test's
+        /// later awaits finish instead of hanging on a gate nobody opens.
+        private var abandoned = false
 
         func waitUntilClearParked(file: StaticString = #filePath, line: UInt = #line) async {
             await waitUntil("the clear to park", file: file, line: line) { clearGate != nil }
@@ -157,6 +160,7 @@ final class NotInterestedListModelTests: XCTestCase {
             while !condition() {
                 guard ContinuousClock.now < deadline else {
                     XCTFail("timed out waiting for \(what)", file: file, line: line)
+                    abandoned = true
                     return
                 }
                 await Task.yield()
@@ -170,7 +174,7 @@ final class NotInterestedListModelTests: XCTestCase {
 
         func clear(_ id: String) async -> PersonalStateOutcome {
             cleared.append(id)
-            if parkClear {
+            if parkClear, !abandoned {
                 parkClear = false
                 await withCheckedContinuation { clearGate = $0 }
             }
@@ -192,7 +196,7 @@ final class NotInterestedListModelTests: XCTestCase {
             reads.append(cursor)
             let key = cursor ?? ""
             let result = pages[key]
-            if parked.remove(key) != nil {
+            if parked.remove(key) != nil, !abandoned {
                 await withCheckedContinuation { gates[key] = $0 }
             }
             guard let result else { throw Failure() }
