@@ -14,12 +14,15 @@ struct SeriesPlaybackReturn: Equatable {
 
     /// The episode to select among `episodes`, which must be in play order.
     /// `nil` when the played episode is not in the list, or when it finished
-    /// and its successor is not loaded.
+    /// and its successor is not loaded. An episode a multi-episode video
+    /// plays (E16 of E15–E16) is found by the row that plays it.
     func episodeToSelect(in episodes: [EpisodeListItem]) -> String? {
-        guard let index = episodes.firstIndex(where: { $0.contentId == episodeContentId }) else {
+        guard let index = episodes.firstIndex(where: {
+            $0.contentId == episodeContentId || $0.folds(episodeContentId)
+        }) else {
             return nil
         }
-        guard completed else { return episodeContentId }
+        guard completed else { return episodes[index].contentId }
         let nextIndex = index + 1
         guard episodes.indices.contains(nextIndex) else { return nil }
         let next = episodes[nextIndex]

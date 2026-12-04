@@ -257,6 +257,9 @@ struct TVSeriesDetailView: View {
     @State private var preferredAction: TVDetailAction = .play
     @FocusState private var showActionRowFocused: Bool
     @FocusState private var focusedModeId: String?
+    /// The hero's episode tab of a multi-episode video; see `heroParts`.
+    @State private var selectedHeroPartId: String?
+    @FocusState private var focusedHeroPartId: String?
     @State private var userNavigated = false
     @State private var hierarchyRetryTask: Task<Void, Never>?
     @State private var isUpdatingWatched = false
@@ -324,6 +327,10 @@ struct TVSeriesDetailView: View {
                 .defaultFocus($focusedAction, preferredAction, priority: .userInitiated)
                 .onChange(of: detail.contentId) { _, _ in
                     collectionsModel = nil
+                }
+                // Another episode's video opens on its first episode's tab.
+                .onChange(of: displayedEpisode?.contentId) { _, _ in
+                    selectedHeroPartId = nil
                 }
                 .alert(
                     Text(.homeUpdateFailedTitle),
@@ -445,6 +452,9 @@ struct TVSeriesDetailView: View {
             metadataReservedHeight: 36,
             // Fits three 26-point synopsis lines plus line spacing.
             synopsisReservedHeight: 112,
+            // The rating editor must stay the only enabled control while it
+            // edits; an enabled tab above it would take focus and cancel the draft.
+            synopsisAccessory: heroPartTabs.map { AnyView($0.disabled(isRatingEditing)) },
             creditReservedHeight: 28,
             actionSpacing: 4,
             extendsBackdropFadeBelowHero: true,
@@ -452,6 +462,38 @@ struct TVSeriesDetailView: View {
                 showActionRow
             },
             belowSynopsis: { EmptyView() }
+        )
+    }
+
+    // MARK: - Multi-episode video
+
+    /// The episodes a multi-episode video plays, when their descriptions
+    /// differ: the hero then offers a tab per episode under the synopsis.
+    private var heroParts: [EpisodePart]? {
+        displayedEpisode?.tabbedParts
+    }
+
+    /// The episode tab chosen, the video's first episode by default.
+    private var heroSelectedPart: EpisodePart? {
+        displayedEpisode?.tabbedPart(selectedId: selectedHeroPartId)
+    }
+
+    /// "E4", "E5". Moving focus onto a tab selects it, so the synopsis
+    /// follows focus like the episode row does; Up and Down reach the
+    /// action row as usual.
+    private var heroPartTabs: TVHeroEpisodePartTabs? {
+        guard let parts = heroParts, let selected = heroSelectedPart else { return nil }
+        return TVHeroEpisodePartTabs(
+            parts: parts,
+            selectedId: selected.contentId,
+            focusedId: $focusedHeroPartId,
+            // Focus can land on a tab without a remote move (the focus
+            // engine's own choice), so selecting one does not count as the
+            // user navigating; the page's directional-move observer records
+            // real moves and keeps Play's initial focus intact otherwise.
+            onSelect: { id in
+                selectedHeroPartId = id
+            }
         )
     }
 
@@ -468,6 +510,11 @@ struct TVSeriesDetailView: View {
         let hidesOverview = [matchingPlaybackDetail?.userData, displayedEpisode?.userData]
             .allSatisfy { spoilers.hidesOverview(for: EpisodeWatchState($0)) }
         if hidesOverview { return nil }
+        if let part = heroSelectedPart, part.contentId != displayedEpisode?.contentId {
+            // A later episode's tab: its description arrives with the row.
+            guard let overview = part.overview, !overview.isEmpty else { return nil }
+            return (overview, part.machineTranslatedFields)
+        }
         if let episode = displayedEpisode, let overview = episode.overview, !overview.isEmpty {
             return (overview, episode.machineTranslatedFields)
         }
@@ -480,15 +527,27 @@ struct TVSeriesDetailView: View {
     private var heroSynopsisStatus: DescriptionTranslationStatus? {
         guard displayedEpisode != nil else { return synopsisStatus }
         guard let overview = heroEpisodeOverview else { return nil }
+        // A pending translation is known for the row's own (first episode's)
+        // description; a later episode's tab carries only its AI marker.
+        let showsLaterPart = heroSelectedPart.map { $0.contentId != displayedEpisode?.contentId } ?? false
         return .resolve(
-            translating: isTranslatingEpisodes && displayedEpisode?.pendingTranslationLanguage?.isEmpty == false,
+            translating: !showsLaterPart && isTranslatingEpisodes
+                && displayedEpisode?.pendingTranslationLanguage?.isEmpty == false,
             machineTranslatedFields: overview.machineTranslatedFields
         )
     }
 
     private var heroOverview: String? {
         guard displayedEpisode != nil else { return detail.overview }
-        let episodeTitle = matchingPlaybackDetail?.title
+        // A multi-episode video with tabs names the chosen tab's episode;
+        // without tabs it shows its first episode's title, as a single
+        // episode does, playback detail's title first. That detail describes
+        // the first episode, so an untitled later tab reads "Episode 5".
+        let partTitle = heroSelectedPart.map { $0.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        let laterPart = heroSelectedPart.flatMap { $0.contentId == displayedEpisode?.contentId ? nil : $0 }
+        let episodeTitle = partTitle.flatMap { $0.isEmpty ? nil : $0 }
+            ?? laterPart.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }
+            ?? matchingPlaybackDetail?.title
             ?? displayedEpisode?.title
             ?? displayedEpisode.map { AppLanguage.string(.detailEpisode(LocaleFormat.integer($0.episodeNumber, locale: locale)), locale: locale) }
         let overview = heroEpisodeOverview?.text
@@ -512,6 +571,14 @@ struct TVSeriesDetailView: View {
         // the air date, which replaces the synthetic season and episode.
         if EpisodeLabel.isNamedByDate(labels: detail.episodeLabels, airDate: episode.airDate) {
             return []
+        }
+        // A multi-episode video: "S1·E4–E5 · 2 episodes".
+        if let count = episode.rangeCountText(locale: locale) {
+            let code = EpisodeLabel.code(
+                season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                style: .dotted, locale: locale
+            )
+            return [code, count]
         }
         let season = AppLanguage.string(
             episode.seasonNumber == 0 ? .detailSpecials : .detailSeason(LocaleFormat.integer(episode.seasonNumber)),
@@ -631,10 +698,15 @@ struct TVSeriesDetailView: View {
             && DetailVersionSelection.savedPositionIsInEdition(
                 of: shown, in: nextUpVersions, userData: episode.userData
             )
-        // A date-labeled series (sports): "Play Nov 20, 2026".
-        if let date = EpisodeLabel.airDate(labels: detail.episodeLabels, airDate: episode.airDate, locale: locale) {
+        // A date-labeled series (sports): "Play Nov 20, 2026"; a
+        // multi-episode video: "Play S1·E4–E5".
+        if episode.isMultiEpisode || EpisodeLabel.isNamedByDate(labels: detail.episodeLabels, airDate: episode.airDate) {
+            let code = EpisodeLabel.text(
+                season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                style: .dotted, labels: detail.episodeLabels, airDate: episode.airDate, locale: locale
+            )
             return AppLanguage.string(
-                resumes ? .detailResumeEpisodeCode(date) : .detailPlayEpisodeCode(date),
+                resumes ? .detailResumeEpisodeCode(code) : .detailPlayEpisodeCode(code),
                 locale: locale
             )
         }
@@ -1032,11 +1104,13 @@ struct TVSeriesDetailView: View {
         return ShuffleAvailability.hasEnoughToShuffle(playableCount: playable.count) ? selectedSeason : nil
     }
 
-    /// "S1·E2", or the air date for a date-labeled series (sports).
+    /// "S1·E2" ("S1·E4–E5" for a multi-episode video, whose row marking
+    /// watched covers every episode), or the air date for a date-labeled
+    /// series (sports).
     private func episodeCode(for episode: EpisodeListItem) -> String {
         EpisodeLabel.text(
-            season: episode.seasonNumber, episode: episode.episodeNumber, style: .dotted,
-            labels: detail.episodeLabels, airDate: episode.airDate, locale: locale
+            season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+            style: .dotted, labels: detail.episodeLabels, airDate: episode.airDate, locale: locale
         )
     }
 
@@ -1329,8 +1403,9 @@ struct TVSeriesDetailView: View {
     }
 
     private var displayedEpisode: EpisodeListItem? {
+        // A folded episode (E16 of E15–E16) shows its row's video.
         if let activeEpisodeContentId,
-           let active = episodeWindow.episodes.first(where: { $0.contentId == activeEpisodeContentId }) {
+           let active = episodeWindow.episodes.row(for: activeEpisodeContentId) {
             return active
         }
         return suggestedEpisode
@@ -1542,14 +1617,17 @@ struct TVSeriesModeTab: View {
     let title: String
     let isSelected: Bool
     let rendersFocusedAppearance: Bool
+    /// The hero's episode tabs use a compact size that fits a synopsis line.
+    var fontSize: CGFloat = 22
+    var height: CGFloat = 52
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 22, weight: isSelected ? .semibold : .medium))
-                .padding(.horizontal, 24)
-                .frame(height: 52)
+                .font(.system(size: fontSize, weight: isSelected ? .semibold : .medium))
+                .padding(.horizontal, height < 52 ? 20 : 24)
+                .frame(height: height)
         }
         .buttonStyle(
             TVSeriesModeTabStyle(
@@ -1587,6 +1665,60 @@ private struct TVSeriesModeTabStyle: ButtonStyle {
                 value: rendersFocusedAppearance
             )
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isSelected)
+    }
+}
+/// A multi-episode video's episode tabs in the Series hero, under its
+/// synopsis. Focus selects: the hero shows the focused tab's episode.
+struct TVHeroEpisodePartTabs: View {
+    let parts: [EpisodePart]
+    let selectedId: String
+    let focusedId: FocusState<String?>.Binding
+    let onSelect: (String) -> Void
+
+    @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // A video can hold up to 11 episodes, more tabs than the hero's
+        // column fits, so the row scrolls like the season tabs do.
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(parts) { part in
+                        TVSeriesModeTab(
+                            title: AppLanguage.string(part.tabCode, locale: locale),
+                            isSelected: part.contentId == selectedId,
+                            rendersFocusedAppearance: focusedId.wrappedValue == part.contentId,
+                            fontSize: 20,
+                            height: 38,
+                            action: { onSelect(part.contentId) }
+                        )
+                        .id(part.contentId)
+                        .focused(focusedId, equals: part.contentId)
+                        .accessibilityLabel(part.tabSpoken(locale: locale))
+                        .accessibilityAddTraits(part.contentId == selectedId ? .isSelected : [])
+                    }
+                }
+            }
+            // The focused tab's lift draws past the row, as on the season tabs.
+            .scrollClipDisabled()
+            .focusSection()
+            // Focus entering the row lands on the selected tab, not the nearest
+            // one: focus selects, so landing elsewhere would switch the episode.
+            .defaultFocus(focusedId, selectedId, priority: .userInitiated)
+            .onAppear {
+                proxy.scrollTo(selectedId, anchor: .center)
+            }
+            .onChange(of: selectedId) { _, id in
+                withAnimation(reduceMotion ? nil : .easeOut(duration: SiloTheme.fastDuration)) {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
+            .onChange(of: focusedId.wrappedValue) { _, id in
+                guard let id, parts.contains(where: { $0.contentId == id }) else { return }
+                onSelect(id)
+            }
+        }
     }
 }
 #endif

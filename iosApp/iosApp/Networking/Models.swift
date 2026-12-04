@@ -1226,7 +1226,24 @@ struct EpisodeListItem: Codable, Identifiable, Hashable {
     /// This profile's metadata language when the episode's description is
     /// not in it yet. The season's translation job covers it.
     var pendingTranslationLanguage: String? = nil
+    /// The last episode this row's video plays when it holds several
+    /// consecutive episodes (a multi-episode file); nil for a single episode.
+    /// See `EpisodeRange`.
+    var episodeNumberEnd: Int? = nil
+    /// The later episodes the row's video also plays, in order. The season
+    /// list leaves them out as rows of their own.
+    var spannedEpisodes: [SpannedEpisode]? = nil
     var id: String { contentId }
+}
+
+/// A later episode a multi-episode row's video plays.
+struct SpannedEpisode: Codable, Hashable {
+    let contentId: String
+    let episodeNumber: Int
+    let title: String?
+    let overview: String?
+    /// This episode's fields machine-translated by AI (`overview`).
+    var machineTranslatedFields: [String]? = nil
 }
 
 struct EpisodeFile: Codable, Hashable {

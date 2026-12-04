@@ -549,7 +549,7 @@ private struct ItemDetailPhoneContent: View {
     ) -> Bool {
         guard viewModel.detail?.type == "series" else { return false }
         let episodes = viewModel.episodes
-        let episode = episodeContentId.flatMap { id in episodes.first { $0.contentId == id } }
+        let episode = episodeContentId.flatMap { episodes.row(for: $0) }
             ?? episodes.preferredResumeEpisode()
         guard let episode else { return false }
         let cached: WatchDetail? = ResponseCache.shared.get(
@@ -1662,13 +1662,13 @@ private struct ItemDetailPhoneContent: View {
     }
 
     /// The Series page's active episode: the user's card selection, else the
-    /// in-progress episode, else the first unwatched one.
+    /// in-progress episode, else the first unwatched one. A route to an
+    /// episode a multi-episode video plays (E16 of E15–E16) selects that
+    /// video's row, since the season list has no row of its own for it.
     private func playbackEpisode(for detail: ItemDetail) -> EpisodeListItem? {
         if detail.type == "series",
            let selectedSeriesEpisodeId,
-           let selected = viewModel.episodes.first(where: {
-               $0.contentId == selectedSeriesEpisodeId
-           }) {
+           let selected = viewModel.episodes.row(for: selectedSeriesEpisodeId) {
             return selected
         }
         return nextUpEpisode(for: detail)

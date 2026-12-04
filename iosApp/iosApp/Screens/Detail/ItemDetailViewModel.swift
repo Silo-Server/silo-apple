@@ -1318,7 +1318,9 @@ class ItemDetailViewModel {
         guard let playedIndex = ordered.firstIndex(where: { $0.seasonNumber == playback.seasonNumber }) else {
             return nil
         }
-        if !loadedSeriesEpisodes.contains(where: { $0.contentId == playback.episodeContentId }) {
+        // An episode a multi-episode video plays (E16 of E15–E16) counts as
+        // loaded when the row that plays it is.
+        if loadedSeriesEpisodes.row(for: playback.episodeContentId) == nil {
             // Autoplay can carry playback into a season the page is not showing.
             guard await selectSeasonForPlaybackReturn(ordered[playedIndex], fetchEpisodes: fetchEpisodes) else {
                 return nil
@@ -1332,8 +1334,7 @@ class ItemDetailViewModel {
         guard let next = ordered[(playedIndex + 1)...].first(where: {
             $0.episodeCount > 0 && !($0.isSpecials == true || $0.seasonNumber == 0)
         }) else {
-            return loadedSeriesEpisodes.contains(where: { $0.contentId == playback.episodeContentId })
-                ? playback.episodeContentId : nil
+            return loadedSeriesEpisodes.row(for: playback.episodeContentId)?.contentId
         }
         guard await selectSeasonForPlaybackReturn(next, fetchEpisodes: fetchEpisodes),
               let first = episodes.first,

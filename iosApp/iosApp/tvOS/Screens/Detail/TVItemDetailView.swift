@@ -470,6 +470,15 @@ struct TVItemDetailView: View {
                 canRate: viewModel.canRate,
                 onSetRating: { score in Task { await viewModel.setRating(score) } }
             )
+            // Each row's ID and its spanned episodes' IDs: a refresh can add
+            // spanned episodes to a row without changing the row's ID, while
+            // a watch-state refresh changes neither.
+            .onChange(of: seriesEpisodeFoldKey, initial: true) { _, _ in
+                selectFoldedEpisodeAnchor()
+            }
+            .onChange(of: activeSeriesEpisodeContentId) { _, _ in
+                selectFoldedEpisodeAnchor()
+            }
             .task(id: activeSeriesEpisodeContentId) {
                 guard let id = activeSeriesEpisodeContentId else { return }
                 do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
@@ -951,12 +960,29 @@ struct TVItemDetailView: View {
         TrackSelectionPersistence.saveSubtitle(prefKey: prefKey, request: request)
     }
 
+    /// Which episodes each loaded row folds in, anchor first.
+    private var seriesEpisodeFoldKey: [[String]] {
+        viewModel.seriesEpisodeWindow.episodes.map { row in
+            [row.contentId] + (row.spannedEpisodes ?? []).map(\.contentId)
+        }
+    }
+
+    /// A route to an episode a multi-episode video plays (E16 of E15–E16)
+    /// lands on that video's card: the season list has none of its own.
+    private func selectFoldedEpisodeAnchor() {
+        let episodes = viewModel.seriesEpisodeWindow.episodes
+        guard let id = activeSeriesEpisodeContentId,
+              let anchor = episodes.row(for: id), anchor.contentId != id else { return }
+        activeSeriesEpisodeContentId = anchor.contentId
+        seriesEpisodeSelectionRequest &+= 1
+    }
+
     private func seriesNextUpEpisode(for detail: ItemDetail) -> EpisodeListItem? {
         guard detail.type == "series" else { return nil }
+        // A folded episode (E16 of E15–E16) resolves to its row before
+        // `selectFoldedEpisodeAnchor` rewrites the active ID.
         if let activeSeriesEpisodeContentId,
-           let active = viewModel.seriesEpisodeWindow.episodes.first(where: {
-               $0.contentId == activeSeriesEpisodeContentId
-           }) {
+           let active = viewModel.seriesEpisodeWindow.episodes.row(for: activeSeriesEpisodeContentId) {
             return active
         }
         return viewModel.episodes.preferredResumeEpisode()
