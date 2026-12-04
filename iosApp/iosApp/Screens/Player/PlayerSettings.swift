@@ -868,6 +868,13 @@ final class PlayerSettings {
     /// The settings scope ``knownManifestRevision`` was read for ("" when no
     /// scope was active), or nil when no revision is known.
     private var manifestRevisionScopeID: String?
+    /// Last scope and timestamp of a completed `refreshFromServer()` read so
+    /// repeat playback starts can reuse fresh cached settings without blocking.
+    private var lastRefreshedScopeID: String?
+    private var lastRefreshedAt: Date?
+
+    /// Default freshness window for startup settings reads.
+    static let startupRefreshFreshnessWindow: TimeInterval = 300
 
     /// The server's settings answered that `playback.buffering_quality_mode`
     /// is not a key they define. Such a server plays `always`, so the player
@@ -888,6 +895,25 @@ final class PlayerSettings {
     var offersSubtitleTextOpacity: Bool {
         guard let knownManifestRevision else { return true }
         return knownManifestRevision >= SettingKey.subtitleTextOpacityRevision
+    }
+
+    /// Reuses recently fetched settings for the active scope when no local
+    /// writes or one-time migrations are owed; otherwise performs a full
+    /// server refresh.
+    @discardableResult
+    @MainActor
+    func refreshFromServerIfStale(maxAge: TimeInterval = PlayerSettings.startupRefreshFreshnessWindow) async -> RefreshResult {
+        let refreshScopeID = scopeIdentifier() ?? ""
+        if !refreshScopeID.isEmpty,
+           refreshScopeID == lastRefreshedScopeID,
+           let lastRefreshedAt,
+           Date().timeIntervalSince(lastRefreshedAt) < maxAge,
+           !flusher.hasPendingWrites,
+           !flusher.hasRevisionGatedWrites,
+           isMigrationComplete(for: refreshScopeID) {
+            return .refreshed
+        }
+        return await refreshFromServer()
     }
 
     /// Pull every synced setting from the server and adopt it.
@@ -940,9 +966,11 @@ final class PlayerSettings {
             manifestRevisionScopeID = knownManifestRevision != nil && scopeUnchanged ? refreshScopeID : nil
             var effectiveByKey = response.byKey
             // A failed cellular or buffering read keeps this device's values
-            // for those keys.
-            let cellular = (try? await cellularQualityValues(atRevision: response.revision)) ?? [:]
-            let buffering = await bufferingQualityValues()
+            // for those keys. Fetch both independent follow-ups concurrently.
+            async let cellularTask = cellularQualityValues(atRevision: response.revision)
+            async let bufferingTask = bufferingQualityValues()
+            let cellular = (try? await cellularTask) ?? [:]
+            let buffering = await bufferingTask
             // Applying caches under the scope active now. If it changed while
             // any read awaited, no response belongs to it, so nothing is
             // adopted; that scope's own refresh paints its values.
@@ -974,6 +1002,10 @@ final class PlayerSettings {
                 // Repaint with the offset this device now inherits. The clear
                 // is decided once per scope, so this does not recurse again.
                 await refreshFromServer()
+            }
+            if !refreshScopeID.isEmpty, (scopeIdentifier() ?? "") == refreshScopeID {
+                lastRefreshedScopeID = refreshScopeID
+                lastRefreshedAt = Date()
             }
             return .refreshed
         } catch SettingsAPIError.serverUpgradeRequired {
