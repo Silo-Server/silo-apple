@@ -237,16 +237,19 @@ final class NotInterestedListModel {
                 guard gen == generation else { return }
                 loaded = Self.appending(page.items, to: loaded)
                 for item in page.items where readOf[item.contentId] == nil { readOf[item.contentId] = seq }
+                // A clear that landed while this page was reading came after
+                // the earlier pages answered, so they may still list the
+                // title. Drop it before counting, so the read still covers
+                // as many titles as were shown.
+                loaded.removeAll { item in
+                    guard let clearedAt = clearedBeforeRead[item.contentId],
+                          let read = readOf[item.contentId], read <= clearedAt else { return false }
+                    readOf[item.contentId] = nil
+                    return true
+                }
                 cursor = page.nextCursor
                 pages += 1
             } while cursor != nil && loaded.count < shown && pages < Self.refreshPageBudget
-            // A clear that landed while a later page was reading came after
-            // the earlier pages answered, so they may still list the title.
-            loaded.removeAll { item in
-                guard let clearedAt = clearedBeforeRead[item.contentId],
-                      let read = readOf[item.contentId] else { return false }
-                return read <= clearedAt
-            }
             items = loaded
             nextCursor = cursor
             phase = .loaded

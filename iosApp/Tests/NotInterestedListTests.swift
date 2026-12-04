@@ -441,6 +441,31 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["b", "c"], "the page read before the clear can't bring it back")
     }
 
+    func testARefreshCountsOnlyTitlesThatSurviveAClear() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("b"), item("c")], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [item("d")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        await model.loadMore()
+        XCTAssertEqual(ids(model), ["b", "c", "d"])
+
+        // "a" was marked elsewhere. The refresh's first page lists it, and
+        // another client clears it while the second page is reading.
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "r2"))
+        server.pages["r2"] = .success(.init(items: [item("c")], nextCursor: "r3"))
+        server.pages["r3"] = .success(.init(items: [item("d")], nextCursor: nil))
+        server.park("r2")
+        let refresh = Task { await model.refresh() }
+        await server.waitUntilParked("r2")
+        model.clearedElsewhere(contentId: "a")
+        server.release("r2")
+        await refresh.value
+
+        XCTAssertEqual(ids(model), ["b", "c", "d"], "the cleared title doesn't count toward the rows shown")
+        XCTAssertFalse(model.hasMore)
+    }
+
     func testPagesThatAddNoRowKeepPaging() async {
         let server = Server()
         server.pages[""] = .success(.init(items: [], nextCursor: "c2"))
