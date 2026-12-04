@@ -240,6 +240,12 @@ struct MobilePlayerControls: View {
         .onChange(of: sheetCoversPlayer, initial: true) { _, covers in
             viewModel.playerSheetCoversPlayer(covers)
         }
+        .onDisappear {
+            // Unmounting controls (e.g. when Next Up replaces the overlay
+            // while an inspector is open) discards local sheet state; clear
+            // the view model pin so Keep Watching restores auto-hide.
+            viewModel.keepsControlsPinned = false
+        }
     }
 
     /// Floating trailing Liquid Glass inspector drawer for Track Selection and

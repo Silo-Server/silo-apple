@@ -242,5 +242,66 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         XCTAssertTrue(germanFacts.contains("8,4"), "Expected German decimal rating in '\(germanFacts)'")
         XCTAssertFalse(germanFacts.contains("8.4"), "Did not expect US decimal dot in '\(germanFacts)'")
     }
+
+    func testSearchOfflineResumeReconcilesSearchAndLocalProgressTimestamps() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var item = try decoder.decode(BrowseItem.self, from: Data(
+            """
+            {
+              "content_id": "movie-1",
+              "type": "movie",
+              "title": "Example Movie",
+              "position_seconds": 900,
+              "progress_updated_at": "2026-12-03T18:30:00.211273Z"
+            }
+            """.utf8
+        ))
+
+        let olderLocal = LocalProgressEntry(
+            position: 420,
+            duration: 5400,
+            completed: false,
+            updatedAt: try XCTUnwrap(Date("2026-12-03T18:00:00Z", strategy: .iso8601))
+        )
+        let newerLocal = LocalProgressEntry(
+            position: 1200,
+            duration: 5400,
+            completed: false,
+            updatedAt: try XCTUnwrap(Date("2026-12-03T19:00:00Z", strategy: .iso8601))
+        )
+        let sameTimestampLocal = LocalProgressEntry(
+            position: 900,
+            duration: 5400,
+            completed: false,
+            updatedAt: try XCTUnwrap(Date(
+                "2026-12-03T18:30:00.211273Z",
+                strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+            ))
+        )
+
+        // Newer timestamped search progress beats older or absent local progress.
+        XCTAssertEqual(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: olderLocal), 900)
+        XCTAssertEqual(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: nil), 900)
+
+        // Newer or equal local progress stays authoritative (nil defers to OfflinePlaybackBuilder).
+        XCTAssertNil(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: newerLocal))
+        XCTAssertNil(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: sameTimestampLocal))
+
+        // Whole-second ISO-8601 timestamps also parse cleanly.
+        item.progressUpdatedAt = "2026-12-03T19:30:00Z"
+        XCTAssertEqual(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: newerLocal), 900)
+
+        // Undated or invalid search progress never overrides local state.
+        item.progressUpdatedAt = nil
+        XCTAssertNil(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: olderLocal))
+        XCTAssertNil(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: nil))
+
+        item.progressUpdatedAt = "2026-12-03T20:00:00Z"
+        item.positionSeconds = -5
+        XCTAssertNil(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: olderLocal))
+        item.positionSeconds = .nan
+        XCTAssertNil(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: olderLocal))
+    }
 }
 #endif

@@ -105,9 +105,9 @@ enum SearchMasterDetailLayout {
         return overview
     }
 
-    /// Returns spoiler-safe Now Playing artwork hints for quick-play launch:
-    /// hidden unwatched episode stills substitute parent series art (or nil)
-    /// instead of passing raw still URLs.
+    /// Returns spoiler-safe artwork hints for quick-play launch: hidden
+    /// unwatched episode stills substitute parent series art (or nil) instead
+    /// of forwarding raw still URLs from search results.
     static func playerArtworkHints(
         for item: BrowseItem,
         spoilers: EpisodeSpoilerSettings
@@ -127,6 +127,43 @@ enum SearchMasterDetailLayout {
             item.backdropUrl ?? item.seriesBackdropUrl
         }
         return (posterURL, backdropURL)
+    }
+
+    /// Reconciles downloaded playback resume position between local progress
+    /// and a search result using their update timestamps. Returns the search
+    /// result's position only when it carries a valid timestamp strictly newer
+    /// than `localProgress` (or when no local entry exists); returns `nil`
+    /// otherwise so `OfflinePlaybackBuilder` uses authoritative local progress.
+    static func offlineResumePosition(
+        for item: BrowseItem,
+        localProgress: LocalProgressEntry?
+    ) -> Double? {
+        guard let position = item.positionSeconds,
+              position.isFinite,
+              position >= 0,
+              let updatedAtRaw = item.progressUpdatedAt,
+              let searchUpdatedAt = parseServerTimestamp(updatedAtRaw) else {
+            return nil
+        }
+        if let localProgress, localProgress.updatedAt >= searchUpdatedAt {
+            return nil
+        }
+        return position
+    }
+
+    private static func parseServerTimestamp(_ raw: String) -> Date? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let fractional = try? Date(
+            trimmed,
+            strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        ) {
+            return fractional
+        }
+        return try? Date(
+            trimmed,
+            strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+        )
     }
 
     /// Locale-aware metadata facts line for the Quick Preview card.
@@ -275,13 +312,15 @@ struct SearchView: View {
             presenting: offlinePlayChoice
         ) { choice in
             Button(choice.downloadedLabel) {
-                // Pass `nil` so offline playback resolves its authoritative
-                // local progress rather than a potentially stale search result.
+                let localProgress = DownloadManager.shared.localProgress(forMediaItemId: choice.leafContentId)
                 router.presentOfflinePlayer(
                     downloadId: choice.downloadId,
                     contentId: choice.leafContentId,
                     startFromBeginning: false,
-                    resumePosition: nil
+                    resumePosition: SearchMasterDetailLayout.offlineResumePosition(
+                        for: choice.item,
+                        localProgress: localProgress
+                    )
                 )
             }
             Button(.detailOfflineChoiceStream) {
@@ -464,11 +503,15 @@ struct SearchView: View {
         if let record = DownloadManager.shared.record(forContentId: item.contentId),
            record.isPlayableOffline {
             guard ConnectionMonitor.shared.isServerReachable else {
+                let localProgress = DownloadManager.shared.localProgress(forMediaItemId: record.leafMediaItemId)
                 router.presentOfflinePlayer(
                     downloadId: record.id,
                     contentId: record.leafMediaItemId,
                     startFromBeginning: false,
-                    resumePosition: nil
+                    resumePosition: SearchMasterDetailLayout.offlineResumePosition(
+                        for: item,
+                        localProgress: localProgress
+                    )
                 )
                 return
             }
@@ -494,9 +537,11 @@ struct SearchView: View {
             for: item,
             spoilers: EpisodeSpoilerPreferences.shared.settings
         )
+        // Leave `resumePosition` nil so `PlaybackSessionBridge` resolves live
+        // server progress from `watchDetail` rather than a stale search snapshot.
         router.presentPlayer(
             contentId: item.contentId,
-            resumePosition: item.positionSeconds,
+            resumePosition: nil,
             posterURL: hints.posterURL,
             backdropURL: hints.backdropURL
         )
