@@ -37,6 +37,18 @@ struct StatusColumnLayout: Equatable {
     /// The page side the column sits on.
     var edgeSet: Edge.Set { edge == .leading ? .leading : .trailing }
 
+    /// Content margins for a horizontal rail that bleeds under the status
+    /// column: the page side keeps `gutter`, while the column side adds the
+    /// column's width so the last card can still scroll clear of the glass rail.
+    func railContentMargins(gutter: CGFloat) -> (leading: CGFloat, trailing: CGFloat) {
+        switch edge {
+        case .leading:
+            (leading: gutter + width, trailing: gutter)
+        case .trailing:
+            (leading: gutter, trailing: gutter + width)
+        }
+    }
+
     /// The system centers the time, connection status, and its own vertical
     /// bar this far from the column's page-side edge, under the front
     /// camera rather than mid-column: 6pt toward the page in the folded
@@ -52,66 +64,108 @@ struct StatusColumnLayout: Equatable {
 }
 
 extension EnvironmentValues {
-    /// The status column beside the page, when there is one. Tab-root
-    /// headers leave out Search, Remote, and Profile, which the column
-    /// carries, and detail pages keep their controls clear of it.
+    /// The status column beside the page, when there is one. Horizontal rails
+    /// bleed underneath it, and detail pages keep their controls aligned with it.
     @Entry var statusColumn: StatusColumnLayout? = nil
+    /// Set by an expanded sidebar shell (Open iPhone Duo landscape) that
+    /// already hosts Search, Remote, and Profile in the sidebar itself, so
+    /// root headers don't duplicate them while the sidebar is open.
+    @Entry var hidesHeaderTopBarActions: Bool = false
 }
 
-/// Navigation for the status column: page actions in a pill stacked on the
-/// destinations pill, both along the bottom. The system's own vertical tab
-/// bar lists up to seven destinations and leaves no room for the page
-/// actions.
+/// Navigation for the status column: one clean bottom-anchored Liquid Glass
+/// capsule holding up to five destinations (or four plus a More menu), backed
+/// by a soft trailing gradient scrim so horizontal rails can bleed edge-to-edge
+/// underneath without fighting the icons or the system clock.
 ///
-/// The top of the column belongs to the system, and its height varies: a
-/// Live Activity such as Now Playing sits above the time and pushes the time
-/// and connection status well past where they usually end. Anchoring both
-/// pills to the bottom keeps them clear of it.
+/// Page actions (Search, Remote, Profile) stay in the page's top header beside
+/// the wordmark/title, keeping the column uncluttered and leaving the entire
+/// upper half open for the system clock and Live Activities.
 struct StatusColumnBar: View {
     let layout: StatusColumnLayout
     let destinations: [MainTabDestination]
     @Binding var selection: MainTabDestinationID
-    let topBarActions: TabTopBarActions
 
     @Namespace private var selectionNamespace
 
-    /// Clears the system time and connection indicators at the top of the
-    /// column when no Live Activity sits above them. iOS 27.1 starts its
-    /// vertical toolbar at the same height.
-    static let actionsTop: CGFloat = 168
+    /// Top zone of the folded iPhone Duo status column reserved for the
+    /// Dynamic Island (including active or stacked Live Activities), silent/
+    /// focus indicators, clock, battery, Wi-Fi, and cellular status. Measured
+    /// at ~232pt on hardware with a single active Live Activity, leaving
+    /// margin for taller or stacked Live Activities while remaining well
+    /// below a `.medium` sheet detent (~339pt on the 678pt cover screen).
+    ///
+    /// Custom status-column controls must anchor to the bottom using
+    /// `bottomMargin` instead of pinning below a fixed top offset, and sheets
+    /// only widen across the column once their top clears this zone.
+    static let systemStatusClearanceTop: CGFloat = 290
     static let bottomMargin: CGFloat = 26
-    static let pillSpacing: CGFloat = 12
-    private let pillWidth: CGFloat = 52
-    private let itemHeight: CGFloat = 50
+    static let pillWidth: CGFloat = 52
+    static let itemHeight: CGFloat = 50
+    static let pillVerticalPadding: CGFloat = 4
+
+    /// Maximum height of the bottom-anchored destinations capsule (5 slots).
+    static var maxDestinationsHeight: CGFloat {
+        CGFloat(StatusColumnLayout.maximumSlots) * itemHeight + pillVerticalPadding * 2
+    }
+
+    /// Total vertical footprint measured up from the bottom screen edge
+    /// (`284pt` on the `678pt` folded cover screen -> top at `y = 394pt`),
+    /// leaving the upper half open for the clock and Live Activities.
+    static var maxOccupiedBottomHeight: CGFloat {
+        maxDestinationsHeight + bottomMargin
+    }
+
+    /// Whether a presented sheet positioned at `sheetTop` (in window
+    /// coordinates) sits completely below the folded status column's system
+    /// status and Live Activity zone and may widen across the column.
+    static func sheetClearsSystemStatus(windowTopInset: CGFloat, sheetTop: CGFloat) -> Bool {
+        windowTopInset < 1 && sheetTop >= systemStatusClearanceTop
+    }
 
     var body: some View {
         let (primary, overflow) = StatusColumnLayout.split(destinations)
-        VStack(spacing: 0) {
-            Spacer(minLength: 0)
-
-            topBarActions
-                .padding(.vertical, 4)
-                .frame(width: pillWidth)
-                .siloGlass(in: Capsule())
-
-            Spacer().frame(height: Self.pillSpacing)
+        ZStack(alignment: .bottom) {
+            edgeScrim
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
             VStack(spacing: 0) {
-                ForEach(primary) { destination in
-                    destinationButton(destination)
+                Spacer(minLength: 0)
+
+                VStack(spacing: 0) {
+                    ForEach(primary) { destination in
+                        destinationButton(destination)
+                    }
+                    if !overflow.isEmpty {
+                        moreMenu(overflow)
+                    }
                 }
-                if !overflow.isEmpty {
-                    moreMenu(overflow)
-                }
+                .padding(.vertical, Self.pillVerticalPadding)
+                .frame(width: Self.pillWidth)
+                .siloGlass(in: Capsule())
+                .animation(.snappy(duration: 0.25), value: selection)
             }
-            .padding(.vertical, 4)
-            .frame(width: pillWidth)
-            .siloGlass(in: Capsule())
-            .animation(.snappy(duration: 0.25), value: selection)
+            .padding(.bottom, Self.bottomMargin)
+            .statusColumnCentered(layout)
+            .frame(maxHeight: .infinity)
         }
-        .padding(.bottom, Self.bottomMargin)
-        .statusColumnCentered(layout)
+        .frame(width: layout.width)
         .frame(maxHeight: .infinity)
+    }
+
+    /// Soft edge gradient beneath the translucent rail so cards bleeding past
+    /// the safe area glide behind the column with crisp icon legibility.
+    private var edgeScrim: some View {
+        LinearGradient(
+            stops: [
+                .init(color: Color.siloPageCanvas.opacity(0.0), location: 0.0),
+                .init(color: Color.siloPageCanvas.opacity(0.42), location: 0.45),
+                .init(color: Color.siloPageCanvas.opacity(0.78), location: 1.0)
+            ],
+            startPoint: layout.edge == .trailing ? .leading : .trailing,
+            endPoint: layout.edge == .trailing ? .trailing : .leading
+        )
     }
 
     private func destinationButton(_ destination: MainTabDestination) -> some View {
@@ -158,7 +212,7 @@ struct StatusColumnBar: View {
         Image(systemName: systemImage)
             .font(.system(size: 19, weight: .semibold))
             .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloOnSurface.opacity(0.72))
-            .frame(width: pillWidth - 8, height: itemHeight - 6)
+            .frame(width: Self.pillWidth - 8, height: Self.itemHeight - 6)
             .background {
                 if isSelected {
                     Capsule()
@@ -166,7 +220,7 @@ struct StatusColumnBar: View {
                         .matchedGeometryEffect(id: "selection", in: selectionNamespace)
                 }
             }
-            .frame(height: itemHeight)
+            .frame(height: Self.itemHeight)
             .contentShape(Rectangle())
     }
 }
@@ -183,6 +237,31 @@ extension View {
     /// keeps the whole column clear, though only its top holds anything.
     func statusColumnSheetWidth() -> some View {
         modifier(StatusColumnSheetWidthModifier())
+    }
+
+    /// Lets a horizontal rail extend under the iPhone Duo's folded status
+    /// column while adding the column width to that side's scroll margin so
+    /// trailing cards can still scroll clear of the glass rail.
+    func statusColumnRailBleed(gutter: CGFloat) -> some View {
+        modifier(StatusColumnRailBleedModifier(gutter: gutter))
+    }
+}
+
+private struct StatusColumnRailBleedModifier: ViewModifier {
+    let gutter: CGFloat
+    @Environment(\.statusColumn) private var statusColumn
+
+    func body(content: Content) -> some View {
+        if let statusColumn {
+            let margins = statusColumn.railContentMargins(gutter: gutter)
+            content
+                .contentMargins(.leading, margins.leading, for: .scrollContent)
+                .contentMargins(.trailing, margins.trailing, for: .scrollContent)
+                .padding(statusColumn.edgeSet, -statusColumn.width)
+        } else {
+            content
+                .contentMargins(.horizontal, gutter, for: .scrollContent)
+        }
     }
 }
 
@@ -228,7 +307,10 @@ private struct StatusColumnSheetWidth: UIViewRepresentable {
             guard let window, let controllers = controllersUpToSheet, let sheet = controllers.last else { return }
             let windowInsets = window.safeAreaInsets
             let sheetTop = sheet.view.convert(sheet.view.bounds, to: window).minY
-            let clearsStatus = windowInsets.top < 1 && sheetTop >= StatusColumnBar.actionsTop
+            let clearsStatus = StatusColumnBar.sheetClearsSystemStatus(
+                windowTopInset: windowInsets.top,
+                sheetTop: sheetTop
+            )
             let cancelsLeft = clearsStatus && windowInsets.left >= StatusColumnLayout.minimumWidth
             let cancelsRight = clearsStatus && windowInsets.right >= StatusColumnLayout.minimumWidth
             for controller in controllers.reversed() {

@@ -303055,6 +303055,246 @@
         }
       }
     },
+    "error.field.collection_not_live" : {
+      "comment" : "Error shown about allowing a profile a title or collection above its rating limit when the server reports the field-error code `collection_not_live`: the household manager tried to allow a collection that is not a manual collection they created, so it can't stay allowed as titles are added; copying its current titles still works. Clients show it instead of the server's English detail in a translated interface.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن السماح بمجموعة مع تغيّرها إلا إذا كانت مجموعة يدوية أنشأتها. انسخ عناوينها بدلًا من ذلك."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Само ръчна колекция, създадена от вас, може да остане разрешена, докато се променя. Вместо това копирайте заглавията ѝ."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Només es pot permetre a mesura que canvia una col·lecció manual que hagis creat tu. Copia’n els títols en lloc d’això."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I s budoucími změnami lze povolit jen ruční kolekci vytvořenou vámi. Místo toho zkopírujte její tituly."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kun en manuel samling, du selv har oprettet, kan tillades, mens den ændrer sig. Kopiér dens titler i stedet."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur eine manuelle Sammlung, die du erstellt hast, kann einschließlich künftiger Änderungen erlaubt werden. Kopiere stattdessen ihre Titel."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Μόνο μια μη αυτόματη συλλογή που δημιουργήσατε εσείς μπορεί να παραμένει επιτρεπτή καθώς αλλάζει. Αντί για αυτό, αντιγράψτε τους τίτλους της."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only a manual collection you created can be allowed as it changes. Copy its titles instead."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo una colección manual que hayas creado puede permitirse a medida que cambia. Copia sus títulos en su lugar."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nii, et luba kehtiks ka kollektsiooni muutudes, saab lubada ainult teie loodud käsitsi koostatud kollektsiooni. Kopeerige selle asemel kollektsiooni pealkirjad."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vain itse luomasi manuaalinen kokoelma voidaan sallia niin, että lupa kattaa myös myöhemmin lisätyt nimikkeet. Kopioi sen sijaan kokoelman nimikkeet."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seule une collection manuelle que vous avez créée peut rester autorisée à mesure qu’elle évolue. Copiez plutôt ses titres."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אפשר להתיר באופן שמתעדכן עם השינויים רק אוסף ידני שיצרת. במקום זאת, אפשר להעתיק את הפריטים שבו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "सिर्फ़ आपके बनाए मैन्युअल कलेक्शन को ही ऐसी अनुमति दी जा सकती है जो उसके बदलने पर भी लागू रहे। इसके बजाय इसके टाइटल कॉपी करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Samo ručna kolekcija koju ste stvorili može ostati dopuštena dok se mijenja. Umjesto toga kopirajte njezine naslove."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A változásaival együtt csak olyan kézi gyűjtemény engedélyezhető, amelyet Ön hozott létre. Helyette másolja át a benne lévő címeket."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hanya koleksi manual yang Anda buat yang dapat tetap diizinkan saat isinya berubah. Salin judul di koleksi ini sebagai gantinya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo una raccolta manuale creata da te può restare consentita mentre cambia. Copia invece i suoi titoli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容の変化に合わせて許可できるのは、自分で作成した手動コレクションのみです。代わりに、コレクション内の作品をコピーしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "직접 만든 수동 컬렉션만 작품이 바뀌어도 계속 허용할 수 있어요. 대신 이 컬렉션의 작품을 복사하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leidžiama, kad leidimas galiotų ir jai keičiantis, tik jūsų sukurtai rankinei kolekcijai. Vietoj to nukopijuokite jos elementus."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atļaut kopā ar visām turpmākajām izmaiņām var tikai jūsu izveidotu manuālo kolekciju. Tā vietā kopējiet tās vienumus."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hanya koleksi manual yang anda cipta boleh dibenarkan semasa kandungannya berubah. Salin tajuk dalam koleksi itu sebagai gantinya."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bare en manuell samling du har opprettet, kan tillates etter hvert som den endres. Kopier titlene i den i stedet."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen een handmatige collectie die je zelf hebt gemaakt, blijft toegestaan als ze verandert. Kopieer in plaats daarvan de titels ervan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwolenie obejmujące przyszłe zmiany jest możliwe tylko dla kolekcji ręcznej utworzonej przez ciebie. Zamiast tego skopiuj jej tytuły."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só uma coleção manual criada por você pode ser liberada conforme muda. Copie os títulos dela em vez disso."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só uma coleção manual criada por si pode ser permitida à medida que muda. Em alternativa, copie os títulos dessa coleção."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doar o colecție manuală pe care ați creat-o poate fi permisă pe măsură ce se modifică. Copiați în schimb titlurile din ea."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить с учётом будущих изменений можно только созданную вами коллекцию, составленную вручную. Вместо этого скопируйте её фильмы и сериалы."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povoliť aj so zmenami, ktoré v nej nastanú, možno iba ručnú kolekciu, ktorú ste vytvorili. Namiesto toho skopírujte jej tituly."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le ročno zbirko, ki ste jo ustvarili, je mogoče dovoliti skupaj z njenimi poznejšimi spremembami. Namesto tega kopirajte njene naslove."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bara en manuell samling som du har skapat kan förbli tillåten när den ändras. Kopiera samlingens titlar i stället."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อนุญาตคอลเลกชันให้มีผลตามการเปลี่ยนแปลงได้เฉพาะคอลเลกชันแบบจัดเองที่คุณสร้างเท่านั้น โปรดคัดลอกเรื่องทั้งหมดในคอลเลกชันนี้แทน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca kendi oluşturduğunuz manuel bir koleksiyon, içeriği değiştikçe izinli kalabilir. Bunun yerine koleksiyondaki içerikleri kopyalayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволити разом з усіма майбутніми змінами можна лише ручну колекцію, яку створили ви. Натомість скопіюйте її фільми й серіали."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ bộ sưu tập thủ công do bạn tạo mới có thể tiếp tục được cho phép khi bộ sưu tập thay đổi. Thay vào đó, sao chép các tựa trong bộ sưu tập này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有你创建的手动合集才能在内容变化时保持允许。请改为复制其中的作品。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只有你建立的手動合輯，才能在內容變動時持續允許觀看。請改為複製其中的作品。"
+          }
+        }
+      }
+    },
     "error.field.duplicate" : {
       "comment" : "Error shown next to or about one request field when the server reports the field-error code `duplicate`: the value, such as a name, is already taken by another item of the same kind. Clients show it instead of the server's English detail in a translated interface.",
       "extractionState" : "manual",
@@ -305691,6 +305931,726 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "缺少此值。"
+          }
+        }
+      }
+    },
+    "error.field.no_library_access" : {
+      "comment" : "Error shown about allowing a profile a title or collection above its rating limit when the server reports the field-error code `no_library_access`: the profile has no access to the library that holds the title, so allowing it would change nothing. Clients show it instead of the server's English detail in a translated interface.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يستطيع هذا الملف الشخصي رؤية المكتبة التي تحتوي على هذا العنوان."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Този профил няма достъп до библиотеката, в която се намира това заглавие."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquest perfil no pot veure la biblioteca on és aquest títol."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento profil nevidí knihovnu, ve které je tento titul."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne profil kan ikke se det bibliotek, titlen ligger i."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Profil hat keinen Zugriff auf die Mediathek, in der sich dieser Titel befindet."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αυτό το προφίλ δεν έχει πρόσβαση στη βιβλιοθήκη όπου βρίσκεται αυτός ο τίτλος."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This profile can’t see the library this title is in."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este perfil no puede ver la biblioteca en la que está este título."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See profiil ei näe meediakogu, milles see pealkiri asub."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tämä profiili ei näe kirjastoa, jossa tämä nimike on."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce profil n’a pas accès à la bibliothèque qui contient ce titre."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אין לפרופיל הזה גישה לספרייה שבה נמצא הפריט הזה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस प्रोफ़ाइल को वह लाइब्रेरी नहीं दिखती जिसमें यह टाइटल है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj profil ne vidi medijateku u kojoj se nalazi ovaj naslov."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ez a profil nem látja azt a könyvtárat, amelyben ez a cím található."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil ini tidak dapat melihat perpustakaan tempat judul ini berada."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo profilo non può vedere la libreria che contiene questo titolo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプロフィールは、この作品があるライブラリにアクセスできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프로필은 이 작품이 있는 라이브러리를 볼 수 없어요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šis profilis nemato bibliotekos, kurioje yra šis elementas."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šis profils neredz bibliotēku, kurā atrodas šis vienums."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil ini tidak dapat melihat pustaka yang mengandungi tajuk ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne profilen kan ikke se biblioteket denne tittelen ligger i."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit profiel kan de bibliotheek waarin deze titel staat niet zien."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten profil nie ma dostępu do biblioteki, w której jest ten tytuł."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este perfil não tem acesso à biblioteca em que este título está."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este perfil não consegue ver a biblioteca onde este título se encontra."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acest profil nu poate vedea biblioteca în care se află acest titlu."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У этого профиля нет доступа к медиатеке, в которой находится этот фильм или сериал."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento profil nevidí knižnicu, v ktorej je tento titul."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta profil ne vidi knjižnice, v kateri je ta naslov."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här profilen kan inte se biblioteket som titeln finns i."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โปรไฟล์นี้มองไม่เห็นคลังที่มีเรื่องนี้อยู่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu profil, bu içeriğin bulunduğu kitaplığı göremiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей профіль не бачить бібліотеку, у якій міститься цей фільм чи серіал."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hồ sơ này không xem được thư viện chứa tựa này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此个人资料无法查看此作品所在的媒体库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此個人檔案無法查看這部作品所在的媒體庫。"
+          }
+        }
+      }
+    },
+    "error.field.no_maturity_limits" : {
+      "comment" : "Error shown about allowing a profile a title or collection above its rating limit when the server reports the field-error code `no_maturity_limits`: the profile has no content rating or advisory-age limit, so there is nothing to allow above. Clients show it instead of the server's English detail in a translated interface.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ليس لهذا الملف الشخصي حد للتصنيف العمري أو للعمر يمكن إجراء استثناء منه."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Този профил няма ограничение по класификация на съдържанието или по възраст, от което да се направи изключение."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquest perfil no té cap límit de qualificació ni d’edat al qual fer una excepció."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento profil nemá žádné omezení klasifikace ani věku, ke kterému by šlo udělat výjimku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne profil har ingen aldersgrænse, der kan gøres en undtagelse fra."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Profil hat keine Beschränkung nach Altersfreigabe oder Alter, für die eine Ausnahme nötig wäre."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Αυτό το προφίλ δεν έχει όριο καταλληλότητας ή ηλικίας στο οποίο να γίνει εξαίρεση."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This profile has no rating or age limit to make an exception to."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este perfil no tiene ningún límite de clasificación ni de edad al que hacer una excepción."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sellel profiilil pole sisu klassifikatsiooni ega vanusepiirangut, millest erandit teha."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tällä profiililla ei ole luokitus- tai ikärajaa, josta voisi tehdä poikkeuksen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce profil n’a aucune limite de classification ni d’âge à laquelle faire exception."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אין לפרופיל הזה מגבלת סיווג או מגבלת גיל שאפשר להגדיר לה חריגה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस प्रोफ़ाइल के लिए कोई आयु रेटिंग या उम्र की सीमा तय नहीं है, जिसमें छूट दी जा सके।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ovaj profil nema ograničenje dobne oznake ni dobi na koje bi se odnosila iznimka."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ennél a profilnál nincs korhatár-besorolási vagy életkori korlátozás, amely alól kivételt lehetne tenni."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil ini tidak memiliki batas rating atau usia untuk diberi pengecualian."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo profilo non ha limiti di classificazione o di età a cui fare un’eccezione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このプロフィールには、例外の対象となるレーティング制限や年齢制限がありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 프로필에는 예외를 적용할 관람 등급이나 연령 제한이 없어요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šiam profiliui nenustatyta jokia amžiaus cenzo ar amžiaus riba, kuriai būtų galima daryti išimtį."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Šim profilam nav satura vērtējuma vai vecuma ierobežojuma, kuram varētu noteikt izņēmumu."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Profil ini tiada had penarafan atau had umur untuk diberikan pengecualian."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne profilen har ingen klassifiserings- eller aldersgrense å gjøre et unntak fra."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit profiel heeft geen limiet voor leeftijdsclassificatie of leeftijd waarop je een uitzondering kunt maken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten profil nie ma limitu kategorii wiekowej ani wieku, od którego można by zrobić wyjątek."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este perfil não tem limite de classificação indicativa ou de idade para abrir uma exceção."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este perfil não tem nenhum limite de classificação etária ou de idade ao qual abrir uma exceção."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acest profil nu are nicio limită de clasificare sau de vârstă pentru care să se facă o excepție."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для этого профиля не заданы ограничения по рейтингу или возрасту, для которых можно сделать исключение."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tento profil nemá žiadne obmedzenie podľa klasifikácie ani veku, z ktorého by sa dala urobiť výnimka."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta profil nima omejitve glede ocene vsebine ali starosti, za katero bi lahko naredili izjemo."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här profilen har ingen klassnings- eller åldersgräns att göra ett undantag från."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "โปรไฟล์นี้ไม่มีขีดจำกัดเรตหรืออายุให้ยกเว้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu profilin, istisna yapılabilecek bir içerik derecelendirmesi veya yaş sınırı yok."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей профіль не має обмежень за віковим рейтингом чи віком, для яких можна зробити виняток."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hồ sơ này không có giới hạn xếp hạng hoặc độ tuổi nào để tạo ngoại lệ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此个人资料没有可设例外的分级或年龄限制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此個人檔案沒有可設定例外的分級或年齡限制。"
+          }
+        }
+      }
+    },
+    "error.field.not_a_title" : {
+      "comment" : "Error shown about allowing a profile a title or collection above its rating limit when the server reports the field-error code `not_a_title`: the item is an episode or season; allowing its series covers them. Clients show it instead of the server's English detail in a translated interface.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن السماح بالأفلام والمسلسلات فقط. اسمح بالمسلسل ليشمل مواسمه وحلقاته."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Могат да се разрешават само филми и сериали. Разрешете сериала, за да обхванете сезоните и епизодите му."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Només es poden permetre pel·lícules i sèries. Permet la sèrie per incloure’n les temporades i els episodis."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povolit lze jen filmy a seriály. Povolením seriálu povolíte i všechny jeho řady a díly."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kun film og serier kan tillades. Tillad serien for at dække dens sæsoner og afsnit."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur Filme und Serien können erlaubt werden. Erlaube die Serie, um ihre Staffeln und Folgen einzuschließen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Μόνο ταινίες και σειρές μπορούν να επιτραπούν. Επιτρέψτε τη σειρά για να συμπεριληφθούν οι σεζόν και τα επεισόδιά της."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only movies and series can be allowed. Allow the series to cover its seasons and episodes."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se pueden permitir películas y series. Permite la serie para incluir sus temporadas y episodios."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lubada saab ainult filme ja sarju. Hooaegade ja osade lubamiseks lubage sari."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vain elokuvia ja sarjoja voi sallia. Salli sarja, niin lupa kattaa sen kaudet ja jaksot."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seuls les films et les séries peuvent être autorisés. Autorisez la série pour couvrir ses saisons et ses épisodes."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אפשר להתיר רק סרטים וסדרות. כדי לכלול את העונות והפרקים של סדרה, יש להתיר את הסדרה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "सिर्फ़ फ़िल्मों और सीरीज़ को अनुमति दी जा सकती है। किसी सीरीज़ के सीज़न और एपिसोड शामिल करने के लिए उस सीरीज़ को अनुमति दें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopustiti se mogu samo filmovi i serije. Dopustite seriju da biste obuhvatili njezine sezone i epizode."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Csak filmek és sorozatok engedélyezhetők. Az évadokra és epizódokra kiterjedő engedélyhez a sorozatot engedélyezze."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hanya film dan serial yang dapat diizinkan. Izinkan serial untuk mencakup semua musim dan episodenya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si possono consentire solo film e serie. Consenti la serie per includerne stagioni ed episodi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可できるのは映画とシリーズのみです。シーズンやエピソードを含めるには、シリーズを許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영화와 시리즈만 허용할 수 있어요. 시즌과 에피소드까지 포함하려면 시리즈를 허용하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leisti galima tik filmus ir serialus. Leiskite serialą, kad leidimas apimtų jo sezonus ir epizodus."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atļaut var tikai filmas un seriālus. Atļaujiet seriālu, lai iekļautu tā sezonas un epizodes."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hanya filem dan siri boleh dibenarkan. Benarkan siri untuk merangkumi semua musim dan episodnya."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bare filmer og serier kan tillates. Tillat serien for å dekke sesongene og episodene i den."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen films en series kunnen worden toegestaan. Sta de serie toe; dat geldt dan ook voor de seizoenen en afleveringen ervan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwolić można tylko na filmy i seriale. Zezwól na serial, aby objąć jego sezony i odcinki."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só filmes e séries podem ser liberados. Libere a série para incluir as temporadas e os episódios dela."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só podem ser permitidos filmes e séries. Permita a série para abranger as respetivas temporadas e episódios."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pot fi permise doar filmele și serialele. Permiteți serialul pentru a include sezoanele și episoadele acestuia."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить можно только фильмы и сериалы. Чтобы разрешить сезоны и серии, разрешите весь сериал."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povoliť možno iba filmy a seriály. Ak chcete zahrnúť jeho série a epizódy, povoľte seriál."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dovoliti je mogoče samo filme in serije. Dovolite serijo, da zajamete njene sezone in epizode."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bara filmer och serier kan tillåtas. Tillåt serien så att den omfattar dess säsonger och avsnitt."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อนุญาตได้เฉพาะภาพยนตร์และซีรีส์เท่านั้น โปรดอนุญาตซีรีส์เพื่อให้ครอบคลุมซีซั่นและตอนของซีรีส์นั้น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca filmlere ve dizilere izin verilebilir. Sezonlarını ve bölümlerini kapsamak için diziye izin verin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволити можна лише фільми й серіали. Дозвольте серіал, щоб охопити його сезони й епізоди."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ có thể cho phép phim và phim bộ. Cho phép phim bộ để áp dụng cho các mùa và tập của phim bộ đó."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能允许电影和剧集。允许剧集即可涵盖其所有季和集。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能允許電影和影集。允許影集即可涵蓋其所有季和集。"
           }
         }
       }

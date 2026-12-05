@@ -39,7 +39,11 @@ struct HomeCollectionsRow: View {
                 .phoneMediaRailBounds()
                 .mouseDragScrolling()
             }
+            #if os(iOS)
+            .statusColumnRailBleed(gutter: HomeFeedMetrics.gutter)
+            #else
             .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)
+            #endif
             .scrollClipDisabled()
             .mediaRailScrolling()
         }

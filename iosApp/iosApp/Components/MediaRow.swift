@@ -486,7 +486,13 @@ struct MediaRow: View {
             .mouseDragScrolling()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        #if !os(tvOS)
+        #if os(iOS)
+        // A content margin, not padding, so settled cards keep the gutter,
+        // and rails bleed smoothly under the folded iPhone Duo status column.
+        .statusColumnRailBleed(gutter: SiloTheme.safePadding)
+        .scrollClipDisabled()
+        .mediaRailScrolling()
+        #elseif !os(tvOS)
         // A content margin, not padding, so settled cards keep the gutter.
         .contentMargins(.horizontal, SiloTheme.safePadding, for: .scrollContent)
         .mediaRailScrolling()

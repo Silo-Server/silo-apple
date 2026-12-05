@@ -9882,6 +9882,10 @@ class PlayerViewModel {
     }
 
     func toggleControls() {
+        if keepsControlsPinned {
+            pinControlsVisible()
+            return
+        }
         // A tap aimed at a button can land beside it. Just after a tap brought
         // the controls up, another keeps them and restarts the auto-hide,
         // unless a scrub or an open sheet has suspended it.
@@ -11624,15 +11628,18 @@ class PlayerViewModel {
     /// When a tap last brought the controls up.
     @ObservationIgnored private var controlsRevealedByTapAt: ContinuousClock.Instant?
 
+    /// When true (for example during iPhone Duo half-open tabletop playback or
+    /// while a player sheet/drawer is open), transport interactions such as
+    /// play/pause or scrubbing keep `showControls` pinned instead of re-arming
+    /// the auto-hide timer.
+    @ObservationIgnored var keepsControlsPinned = false
+
     private func scheduleHideControls() {
-        // The HUD pins its host visible (`pinControlsVisible` in `openHUD`).
-        // Actions taken from inside it — track selection, remote play/pause —
+        // The HUD (or a pinned posture/sheet) keeps its host visible.
+        // Actions taken while pinned — track selection, play/pause, scrubbing —
         // funnel through here and must not re-arm the auto-hide out from
-        // under the open HUD: on tvOS the hide swaps the press-capture sink
-        // in beneath it, splitting remote presses across two owners.
-        // `closeHUD()` calls back in after clearing the flag, which restores
-        // the normal auto-hide lifecycle.
-        if isHUDPresented {
+        // under the visible deck or open HUD.
+        if isHUDPresented || keepsControlsPinned {
             pinControlsVisible()
             return
         }

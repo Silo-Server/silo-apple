@@ -321,7 +321,14 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         selectedSeason: selectedSeason,
                         episode: nextUpEpisode,
                         // The version the page shows, including an automatic pick.
-                        episodeFileId: nextUpEpisode.flatMap(playbackFileId(for:)) ?? effectiveNextUpVersion?.fileId
+                        episodeFileId: downloadEpisodeFileId,
+                        versions: matchingNextUpWatchDetail?.versions ?? [],
+                        selectedVersionFileId: matchingNextUpSelectedFileId,
+                        selectedEditionId: matchingNextUpEditionId,
+                        lastVersionFileId: matchingNextUpWatchDetail?.userData?.lastFileId,
+                        lastFileInProgress: matchingNextUpWatchDetail?.userData?.hasResumePoint ?? false,
+                        lastEditionKey: matchingNextUpWatchDetail?.userData?.lastEditionKey,
+                        variants: matchingNextUpWatchDetail?.playbackVariants
                     )
                 } else if DownloadManager.shared.downloadsRestricted {
                     DownloadUnavailableButton()
@@ -338,7 +345,19 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             AutoDownloadBanner(
                 seriesId: detail.seriesId ?? detail.contentId,
                 seriesTitle: detail.title,
-                seasons: seasons
+                seasons: seasons,
+                selectedSeason: selectedSeason,
+                episode: nextUpEpisode,
+                episodeFileId: downloadEpisodeFileId,
+                versions: matchingNextUpWatchDetail?.versions ?? [],
+                selectedVersionFileId: matchingNextUpSelectedFileId,
+                selectedEditionId: matchingNextUpEditionId,
+                lastVersionFileId: matchingNextUpWatchDetail?.userData?.lastFileId,
+                lastFileInProgress: matchingNextUpWatchDetail?.userData?.hasResumePoint ?? false,
+                lastEditionKey: matchingNextUpWatchDetail?.userData?.lastEditionKey,
+                variants: matchingNextUpWatchDetail?.playbackVariants,
+                posterThumbhash: detail.posterThumbhash,
+                episodeLabels: detail.episodeLabels
             )
 
             if let trailerStatusMessage {
@@ -367,6 +386,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             if let effectiveNextUpVersion {
                 PhonePlaybackSelectorRow(
                     versions: nextUpVersions,
+                    variants: nextUpWatchDetail?.playbackVariants,
                     currentVersion: effectiveNextUpVersion,
                     selectedVersionFileId: selectedNextUpFileId,
                     selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
@@ -621,6 +641,33 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
         guard (episode.files ?? []).contains(where: { $0.fileId == selectedNextUpFileId }) else { return nil }
         return selectedNextUpFileId
+    }
+
+    /// The selected episode's watch detail, only once it matches
+    /// `nextUpEpisode` so a previous episode's versions never leak across a
+    /// selection change.
+    private var matchingNextUpWatchDetail: WatchDetail? {
+        guard let episode = nextUpEpisode,
+              nextUpWatchDetail?.contentId == episode.contentId else { return nil }
+        return nextUpWatchDetail
+    }
+
+    private var matchingNextUpEditionId: String? {
+        matchingNextUpWatchDetail == nil ? nil : selectedNextUpEditionId
+    }
+
+    private var matchingNextUpSelectedFileId: Int? {
+        guard let episode = nextUpEpisode else { return nil }
+        return DownloadVersionOptions.validatedEpisodeFileId(
+            selectedNextUpFileId,
+            watchDetailVersions: matchingNextUpWatchDetail?.versions,
+            episodeFiles: episode.files
+        )
+    }
+
+    private var downloadEpisodeFileId: Int? {
+        guard let episode = nextUpEpisode else { return nil }
+        return matchingNextUpSelectedFileId ?? shownVersion(for: episode)?.fileId
     }
 
     private var nextUpVersions: [FileVersion] {

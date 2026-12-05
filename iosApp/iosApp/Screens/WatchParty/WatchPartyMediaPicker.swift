@@ -415,7 +415,7 @@ struct WatchPartyMediaPicker: View {
                     focusRequest: feedFocusRequest,
                     isTopMenuFocused: chromeHasFocus,
                     onTopMenuFocusRequest: { chromeFocus = .search },
-                    onItemTap: { _, item in openSection(item) }
+                    onItemTap: { _, item, _ in openSection(item) }
                 )
             }
             tvChrome

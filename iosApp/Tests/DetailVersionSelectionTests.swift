@@ -284,7 +284,7 @@ final class DetailVersionSelectionTests: XCTestCase {
         )
     }
 
-    func testAutoDisplayPrefersBestVersionOverFirstReturnedVersion() {
+    func testAutoDisplayPreservesServerVersionOrder() {
         let versions = [
             version(fileId: 10, resolution: "1080p"),
             version(fileId: 20, resolution: "4K")
@@ -297,9 +297,10 @@ final class DetailVersionSelectionTests: XCTestCase {
             lastFileInProgress: false
         )
 
-        XCTAssertTrue(
-            selected?.fileId == 20,
-            "Auto should display the best version playback will choose; got \(selected?.fileId.description ?? "nil")"
+        XCTAssertEqual(
+            selected?.fileId,
+            10,
+            "Auto should honor server order without re-sorting; got \(selected?.fileId.description ?? "nil")"
         )
     }
 
@@ -310,8 +311,8 @@ final class DetailVersionSelectionTests: XCTestCase {
         let versions = decodedVersions("""
         [
           { "file_id": 1, "edition_raw": "Extended", "edition_key": "extended", "resolution": "2160p" },
-          { "file_id": 2, "edition_raw": "Theatrical", "edition_key": "theatrical", "resolution": "720p" },
-          { "file_id": 3, "edition_raw": "Theatrical", "edition_key": "theatrical", "resolution": "1080p" }
+          { "file_id": 3, "edition_raw": "Theatrical", "edition_key": "theatrical", "resolution": "1080p" },
+          { "file_id": 2, "edition_raw": "Theatrical", "edition_key": "theatrical", "resolution": "720p" }
         ]
         """)
 

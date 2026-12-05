@@ -112,6 +112,12 @@ final class ProfileLaunchPreferences {
         state.requiresSelectionAfterBackground(at: now)
     }
 
+    /// A profile is active, nothing is playing, and the configured away
+    /// interval has already expired.
+    func awayTimeoutExpired(hasProfile: Bool, isPlaying: Bool, at now: Date = .now) -> Bool {
+        hasProfile && !isPlaying && requiresSelectionAfterBackground(at: now)
+    }
+
     @discardableResult
     func remember(
         profileID: String,
@@ -137,13 +143,18 @@ final class ProfileLaunchPreferences {
     }
 
     /// Persist the start of a real background interval. Inactive transitions
-    /// such as alerts and Control Center never call this path.
+    /// such as alerts and Control Center never call this path. An already-
+    /// expired interval is kept intact so a later disconnect cannot reset the
+    /// lock clock forward.
     @discardableResult
     func markBackgrounded(at date: Date = .now) -> Bool {
         guard behavior != .automatic else {
             return clearBackgroundedAt()
         }
         return update { state in
+            if state.requiresSelectionAfterBackground(at: date) {
+                return true
+            }
             let previousState = state
             state.backgroundedAt = date
             guard persist(state) else {
