@@ -17,6 +17,14 @@ final class DetailPlayLabelTests: XCTestCase {
         XCTAssertEqual(DetailPlayLabel.episode(try episode(position: 31, duration: 3000)), "Resume S1·E2")
     }
 
+    /// A video that holds several episodes names its whole range.
+    func testAMultiEpisodeVideoReadsItsRange() throws {
+        var range = try episode(position: nil, duration: nil)
+        range.episodeNumberEnd = 3
+        range.spannedEpisodes = [SpannedEpisode(contentId: "episode-1-3", episodeNumber: 3, title: "Third", overview: nil)]
+        XCTAssertEqual(DetailPlayLabel.episode(range), "Play S1·E2–E3")
+    }
+
     func testMovieLabelFollowsTheSameRule() throws {
         XCTAssertEqual(DetailPlayLabel.item(try userData(position: 1200, duration: 7200)), "Resume")
         XCTAssertEqual(DetailPlayLabel.item(try userData(position: 10, duration: 7200)), "Play")

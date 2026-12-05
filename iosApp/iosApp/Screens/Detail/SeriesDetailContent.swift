@@ -588,9 +588,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// then fall back to the first episode we have.
     private var nextUpEpisode: EpisodeListItem? {
         if let selectedEpisodeContentId,
-           let selected = episodes.first(where: {
-               $0.contentId == selectedEpisodeContentId
-           }) {
+           let selected = episodes.row(for: selectedEpisodeContentId) {
             return selected
         }
         return episodes.preferredResumeEpisode()

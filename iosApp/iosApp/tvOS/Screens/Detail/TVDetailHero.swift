@@ -130,6 +130,10 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// This keeps the selector and season tabs from moving when summaries have
     /// different lengths.
     var synopsisReservedHeight: CGFloat = 0
+    /// A row drawn as the synopsis block's last line, in place of its third
+    /// line of text, so it moves nothing below it: a multi-episode video's
+    /// episode tabs.
+    var synopsisAccessory: AnyView? = nil
     /// Keeps the playback summary on one baseline whether the Show credit is
     /// present or the focused episode has no credit of its own.
     var creditReservedHeight: CGFloat = 0
@@ -350,13 +354,23 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     @ViewBuilder
     private var synopsisBlock: some View {
         if synopsisReservedHeight > 0 {
-            Group {
+            synopsisContent
+                .frame(height: synopsisReservedHeight, alignment: .topLeading)
+                .clipped()
+        } else {
+            synopsisContent
+        }
+    }
+
+    @ViewBuilder
+    private var synopsisContent: some View {
+        if let synopsisAccessory {
+            VStack(alignment: .leading, spacing: 8) {
                 if let overview, !overview.isEmpty {
-                    TVHeroSynopsis(overview: overview, status: synopsisStatus)
+                    TVHeroSynopsis(overview: overview, status: synopsisStatus, maxLines: 2)
                 }
+                synopsisAccessory
             }
-            .frame(height: synopsisReservedHeight, alignment: .topLeading)
-            .clipped()
         } else if let overview, !overview.isEmpty {
             TVHeroSynopsis(overview: overview, status: synopsisStatus)
         }
