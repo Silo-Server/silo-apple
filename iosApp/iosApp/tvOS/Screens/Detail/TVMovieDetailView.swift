@@ -56,129 +56,123 @@ struct TVMovieDetailView: View {
     var onSetRating: ((Int?) -> Void)? = nil
 
     @Namespace private var detailFocusNamespace
-    @FocusState private var focusedAction: TVDetailAction?
-    @State private var preferredAction: TVDetailAction = .play
-    /// True while focus sits anywhere in the hero's primary action row —
-    /// drives the scroll back to the page-entry (hero at top) framing.
-    @FocusState private var actionRowFocused: Bool
-    /// Whole poster rail focus (box set, collections, recommendations), used only to keep
-    /// the rail's heading and focused poster comfortably framed during native
-    /// vertical reveal.
-    @FocusState private var boxSetRailFocused: Bool
-    @FocusState private var collectionsRailFocused: Bool
-    @FocusState private var similarRailFocused: Bool
+    /// Moves the page as focus changes region. Held by reference, so those
+    /// moves never re-evaluate the page.
+    @State private var pageScroller = TVDetailPageScroller()
     /// True while the star button edits; the page below the action row is
     /// disabled meanwhile so remote presses have nowhere else to go.
     @State private var isRatingEditing = false
     @State private var collectionsModel: AddToCollectionModel?
-    private let heroScrollId = "detail-hero"
-    private let boxSetSectionScrollId = "detail-box-set-section"
-    private let collectionsSectionScrollId = "detail-collections-section"
-    private let similarSectionScrollId = "detail-similar-section"
     @ObservedObject private var profilePrefsStore = ProfilePrefsStore.shared
     @Environment(\.locale) private var locale
 
     var body: some View {
         TVDetailPageSurface(backdropURL: detail.backdropUrl) {
-            ScrollViewReader { scrollProxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        TVDetailHero(
-                            title: detail.title,
-                            logoUrl: detail.logoUrl,
-                            backdropUrl: detail.backdropUrl,
-                            backdropThumbhash: detail.backdropThumbhash,
-                            eyebrow: nil,
-                            sourceTokens: TVHeroMetadata.movieSourceTokens(from: detail, locale: locale),
-                            ratingChip: TVHeroMetadata.contentRatingChip(from: detail),
-                            overlayData: OverlayData.from(detail),
-                            overview: detail.overview,
-                            synopsisStatus: synopsisStatus,
-                            factsLine: TVHeroMetadata.movieFactsLine(from: detail, version: currentVersion),
-                            ratings: detail.displayRatings,
-                            personalRating: TVHeroPersonalRating(score: userRating, isSeries: false),
-                            starringText: TVHeroMetadata.starringText(from: detail, locale: locale),
-                            playbackSummary: TVPlaybackSelectionSummary.make(
-                                currentVersion: currentVersion,
-                                selectedVersionFileId: selectedVersionFileId,
-                                selectedAudioTrackIndex: selectedAudioTrackIndex,
-                                selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-                                subtitleMode: subtitleOverrideCleared
-                                    ? nil
-                                    : detail.effectiveSubtitleMode,
-                                subtitleSignature: subtitleOverrideCleared
-                                    ? nil
-                                    : detail.effectiveSubtitleTrackSignature,
-                                preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
-                                showForcedSubtitles: detail.showsForcedSubtitles,
-                                locale: locale
-                            ),
-                            actions: { actionColumn },
-                            belowSynopsis: { EmptyView() }
-                        )
-                        .id(heroScrollId)
-
-                        VStack(alignment: .leading, spacing: TVDetailLayout.bodySectionSpacing) {
-                            if let cast = detail.cast, !cast.isEmpty {
-                                castSection(cast: cast)
-                            }
-                            trailersSection
-                            if let boxSet {
-                                TVBoxSetRow(boxSet: boxSet, currentContentId: detail.contentId)
-                                    .focused($boxSetRailFocused)
-                                    .id(boxSetSectionScrollId)
-                            }
-                            if let collections = ItemCollectionsRowContent(itemCollections) {
-                                TVItemCollectionsRow(content: collections)
-                                    .focused($collectionsRailFocused)
-                                    .id(collectionsSectionScrollId)
-                            }
-                            similarSection
-                                .focused($similarRailFocused)
-                                .id(similarSectionScrollId)
-                            detailsSection
-                        }
-                        .padding(.horizontal, TVDetailLayout.horizontalInset)
-                        .padding(.bottom, TVDetailLayout.pageBottomPadding)
-                        .disabled(isRatingEditing)
-                    }
-                }
-                .ignoresSafeArea()
-                .focusScope(detailFocusNamespace)
-                .defaultFocus($focusedAction, preferredAction, priority: .userInitiated)
-                .detailFocusScroll(
-                    proxy: scrollProxy,
-                    actionRowFocused: actionRowFocused,
-                    heroId: heroScrollId,
-                    focusedPosterRailId: focusedPosterRailId
-                )
-                .tvActionPopoverHost()
-                .onChange(of: detail.contentId) { _, _ in
-                    collectionsModel = nil
-                }
-                .alert(
-                    Text(.homeUpdateFailedTitle),
-                    isPresented: Binding(
-                        get: { collectionsModel?.errorMessage != nil && collectionsModel?.hasMutationError == true },
-                        set: { if !$0 { collectionsModel?.clearError() } }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    TVDetailHero(
+                        title: detail.title,
+                        logoUrl: detail.logoUrl,
+                        backdropUrl: detail.backdropUrl,
+                        backdropThumbhash: detail.backdropThumbhash,
+                        eyebrow: nil,
+                        sourceTokens: TVHeroMetadata.movieSourceTokens(from: detail, locale: locale),
+                        ratingChip: TVHeroMetadata.contentRatingChip(from: detail),
+                        overlayData: OverlayData.from(detail),
+                        overview: detail.overview,
+                        synopsisStatus: synopsisStatus,
+                        factsLine: TVHeroMetadata.movieFactsLine(from: detail, version: currentVersion),
+                        ratings: detail.displayRatings,
+                        personalRating: TVHeroPersonalRating(score: userRating, isSeries: false),
+                        starringText: TVHeroMetadata.starringText(from: detail, locale: locale),
+                        playbackSummary: TVPlaybackSelectionSummary.make(
+                            currentVersion: currentVersion,
+                            selectedVersionFileId: selectedVersionFileId,
+                            selectedAudioTrackIndex: selectedAudioTrackIndex,
+                            selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
+                            subtitleMode: subtitleOverrideCleared
+                                ? nil
+                                : detail.effectiveSubtitleMode,
+                            subtitleSignature: subtitleOverrideCleared
+                                ? nil
+                                : detail.effectiveSubtitleTrackSignature,
+                            preferredSubtitleLanguage: profilePrefsStore.preferredSubtitleLanguage,
+                            showForcedSubtitles: detail.showsForcedSubtitles,
+                            locale: locale
+                        ),
+                        actions: { actionColumn },
+                        belowSynopsis: { EmptyView() }
                     )
-                ) {
-                    Button(.homeUpdateFailedOk, role: .cancel) {}
-                } message: {
-                    if let error = collectionsModel?.errorMessage {
-                        Text(verbatim: error)
+
+                    VStack(alignment: .leading, spacing: TVDetailLayout.bodySectionSpacing) {
+                        if let cast = detail.cast, !cast.isEmpty {
+                            castSection(cast: cast)
+                        }
+                        trailersSection
+                        if let boxSet {
+                            TVBoxSetRow(
+                                boxSet: boxSet,
+                                currentContentId: detail.contentId,
+                                onFocusChange: centerOnFocus(ScrollSection.boxSet)
+                            )
+                            .tvDetailScrollAnchor(pageScroller, id: ScrollSection.boxSet)
+                        }
+                        if let collections = ItemCollectionsRowContent(itemCollections) {
+                            TVItemCollectionsRow(
+                                content: collections,
+                                onFocusChange: centerOnFocus(ScrollSection.collections)
+                            )
+                            .tvDetailScrollAnchor(pageScroller, id: ScrollSection.collections)
+                        }
+                        similarSection
+                        detailsSection
                     }
+                    .padding(.horizontal, TVDetailLayout.horizontalInset)
+                    .padding(.bottom, TVDetailLayout.pageBottomPadding)
+                    .disabled(isRatingEditing)
+                }
+                .tvDetailPageScroller(pageScroller)
+            }
+            .ignoresSafeArea()
+            .focusScope(detailFocusNamespace)
+            .tvActionPopoverHost()
+            .onChange(of: detail.contentId) { _, _ in
+                collectionsModel = nil
+            }
+            .alert(
+                Text(.homeUpdateFailedTitle),
+                isPresented: Binding(
+                    get: { collectionsModel?.errorMessage != nil && collectionsModel?.hasMutationError == true },
+                    set: { if !$0 { collectionsModel?.clearError() } }
+                )
+            ) {
+                Button(.homeUpdateFailedOk, role: .cancel) {}
+            } message: {
+                if let error = collectionsModel?.errorMessage {
+                    Text(verbatim: error)
                 }
             }
         }
+        .onDisappear { pageScroller.detach() }
     }
 
-    /// The poster rail section holding focus, which the page centers.
-    private var focusedPosterRailId: String? {
-        if boxSetRailFocused { return boxSetSectionScrollId }
-        if collectionsRailFocused { return collectionsSectionScrollId }
-        if similarRailFocused { return similarSectionScrollId }
-        return nil
+    /// Anchor ids of the sections the page centers when they take focus, as
+    /// the series page centers Cast.
+    private enum ScrollSection {
+        static let cast = "movie-cast"
+        static let trailers = "movie-trailers"
+        static let boxSet = "movie-box-set"
+        static let collections = "movie-collections"
+        static let similar = "movie-similar"
+    }
+
+    /// A rail's focus callback that centers its section when focus enters
+    /// it. Centering keeps the section's heading and the focused card's lift
+    /// on screen, which a native reveal sometimes cut off at the top edge.
+    private func centerOnFocus(_ section: String) -> (Bool) -> Void {
+        { [pageScroller] focused in
+            if focused { pageScroller.center(section) }
+        }
     }
 
     // MARK: - Hero actions
@@ -198,14 +192,14 @@ struct TVMovieDetailView: View {
             focusResetKey: detail.contentId,
             initialFocusScope: .page,
             focusNamespace: detailFocusNamespace,
-            focusedAction: $focusedAction,
-            preferredAction: $preferredAction,
-            rowFocused: $actionRowFocused,
             stabilizesFocusMotion: true,
             primaryButtonWidth: 340,
             rating: ratingInput,
             isRatingEditing: $isRatingEditing,
-            playbackSelectors: { focusedAction in
+            onFocusChange: { focused in
+                if focused { pageScroller.scrollToTop() }
+            },
+            playbackSelectors: { focus in
                 TVPlaybackActionSelectors(
                     versions: availableVersions,
                     variants: detail.playbackVariants,
@@ -225,7 +219,7 @@ struct TVMovieDetailView: View {
                     onSelectEdition: onSelectEdition,
                     onSelectAudioTrack: onSelectAudioTrack,
                     onSelectSubtitleTrack: onSelectSubtitleTrack,
-                    focusedAction: focusedAction
+                    focus: focus
                 )
             },
             moreMenu: { moreMenu }
@@ -451,8 +445,10 @@ struct TVMovieDetailView: View {
         TVSimilarRail(
             contentId: detail.contentId,
             title: AppLanguage.string(.detailRelatedMovies, locale: locale),
-            onSelect: onNavigateToItem
+            onSelect: onNavigateToItem,
+            onFocusChange: centerOnFocus(ScrollSection.similar)
         )
+        .tvDetailScrollAnchor(pageScroller, id: ScrollSection.similar)
     }
 
     // MARK: - Trailers & More
@@ -463,8 +459,10 @@ struct TVMovieDetailView: View {
         TVTrailersRail(
             entries: trailerEntries,
             onSelect: onSelectTrailer,
-            focusScale: 1.0
+            focusScale: 1.0,
+            onFocusChange: centerOnFocus(ScrollSection.trailers)
         )
+        .tvDetailScrollAnchor(pageScroller, id: ScrollSection.trailers)
     }
 
     // MARK: - Cast
@@ -473,8 +471,13 @@ struct TVMovieDetailView: View {
     private func castSection(cast: [CastMember]) -> some View {
         VStack(alignment: .leading, spacing: TVDetailLayout.sectionHeaderSpacing) {
             TVSectionHeader(title: AppLanguage.string(.detailCast, locale: locale))
-            TVDetailCastRail(cast: cast, onTap: onPersonTap)
+            TVDetailCastRail(
+                cast: cast,
+                onTap: onPersonTap,
+                onFocusChange: centerOnFocus(ScrollSection.cast)
+            )
         }
+        .tvDetailScrollAnchor(pageScroller, id: ScrollSection.cast)
     }
 
     // MARK: - Details section
