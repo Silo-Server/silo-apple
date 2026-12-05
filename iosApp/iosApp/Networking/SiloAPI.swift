@@ -614,6 +614,37 @@ actor SiloAPI {
         return list
     }
 
+    /// One page of the acting profile's Not interested titles, newest mark
+    /// first; nil `cursor` reads the first page.
+    func notInterestedPage(cursor: String?) async throws -> NotInterestedPage {
+        let auth = try await detailReadAuth()
+        let page = try await apiV2Client.notInterestedPage(
+            artwork: await artworkQuery(.lists), cursor: cursor, auth: auth
+        )
+        try await requireCurrentOwner(auth)
+        return page
+    }
+
+    /// Whether this server lists the profile's Not interested titles: true
+    /// or false on a definite answer (the capability's state, or a server
+    /// that has no such route), nil when the question went unanswered (a
+    /// cancelled or failed read, or an owner change), so callers keep the
+    /// answer they already have.
+    func notInterestedListSupported() async -> Bool? {
+        do {
+            let auth = try await detailReadAuth()
+            let capability = try await apiV2Client.notInterestedCapability(auth: auth)
+            try await requireCurrentOwner(auth)
+            return capability.isAvailable
+        } catch APIv2Error.httpStatus(404), APIv2Error.serverUpdateRequired {
+            return false
+        } catch APIv2Error.problem(let problem) where problem.status == 404 {
+            return false
+        } catch {
+            return nil
+        }
+    }
+
     // --- Collections (personal) ---
 
     /// The acting profile's collections and the account's groups. A list read

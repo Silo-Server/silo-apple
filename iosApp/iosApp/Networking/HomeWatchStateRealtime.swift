@@ -2,12 +2,17 @@ import Foundation
 
 /// Profile events invalidate Home; the section response still owns the rows
 /// and their resume positions. Each subscription also covers any missed events.
+/// Settings' Not interested list uses the same socket, narrowed to the
+/// `not_interested` change.
 @MainActor
 enum HomeWatchStateRealtime {
     private static let wireProtocol = "silo.events.v2"
     private static let channel = "user_state"
 
-    static func observe(onChange: () -> Void) async {
+    /// `changes` narrows the events to those `user_state.changed` kinds
+    /// (`data.change`); nil passes every one. `onChange` gets the event's
+    /// data, or nil when a new subscription starts and may have missed some.
+    static func observe(changes: Set<String>? = nil, onChange: (Frame.Change?) -> Void) async {
         let tokens = TokenStore.shared
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -49,9 +54,9 @@ enum HomeWatchStateRealtime {
                         } else if frame.type == "subscribed", frame.channels?.contains(channel) == true, !subscribed {
                             subscribed = true
                             retrySeconds = 1
-                            onChange()
-                        } else if subscribed, frame.isWatchStateChange(profileID: profileID) {
-                            onChange()
+                            onChange(nil)
+                        } else if subscribed, frame.isWatchStateChange(profileID: profileID, changes: changes) {
+                            onChange(frame.data)
                         }
                     }
                 } onCancel: {
@@ -68,7 +73,16 @@ enum HomeWatchStateRealtime {
     struct Frame: Decodable {
         struct Change: Decodable {
             let profileID: String
-            enum CodingKeys: String, CodingKey { case profileID = "profile_id" }
+            let change: String?
+            let contentID: String?
+            /// Present with change `not_interested`: the title's new state.
+            let notInterested: Bool?
+            enum CodingKeys: String, CodingKey {
+                case profileID = "profile_id"
+                case change
+                case contentID = "content_id"
+                case notInterested = "not_interested"
+            }
         }
 
         let type: String
@@ -83,9 +97,11 @@ enum HomeWatchStateRealtime {
             case requiredAction = "required_action"
         }
 
-        func isWatchStateChange(profileID: String) -> Bool {
-            type == "event" && channel == "user_state" && event == "user_state.changed"
-                && data?.profileID == profileID
+        func isWatchStateChange(profileID: String, changes: Set<String>? = nil) -> Bool {
+            guard type == "event", channel == "user_state", event == "user_state.changed",
+                  data?.profileID == profileID else { return false }
+            guard let changes else { return true }
+            return data?.change.map(changes.contains) == true
         }
     }
 

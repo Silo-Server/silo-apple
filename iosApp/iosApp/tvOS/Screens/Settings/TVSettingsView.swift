@@ -19,6 +19,12 @@ struct TVSettingsView: View {
     @State private var viewModel = SettingsViewModel()
     @State private var diagnosticsModel = DiagnosticsViewModel()
     @State private var experimental = ExperimentalFeatures.shared
+    @State private var notInterested = NotInterestedListModel()
+    /// Set once the server reports the Not interested list.
+    @State private var showsNotInterested = false
+    /// The row a title was opened from in the Not interested pane, to focus
+    /// again when that title's page pops back to Settings.
+    @State private var notInterestedReturn: NotInterestedReturn?
     @State private var showPrivacyPolicy = false
     @State private var showOpenSourceAcknowledgements = false
     @State private var selectedCategory: TVSettingsCategory = .general
@@ -73,10 +79,17 @@ struct TVSettingsView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onAppear(perform: focusGeneralOnEntry)
+        .onAppear(perform: focusOnEntry)
         .task {
             await viewModel.loadSettings()
             await diagnosticsModel.load(profile: viewModel.activeProfile)
+        }
+        // An unanswered check keeps the entry as it was, so a dropped read
+        // never hides it while it is open.
+        .task {
+            if let supported = await SiloAPI.shared.notInterestedListSupported() {
+                showsNotInterested = supported
+            }
         }
         .onChange(of: railFocus) { _, focus in
             if let focus,
@@ -110,6 +123,32 @@ struct TVSettingsView: View {
                 selectedCategory = .general
             }
         }
+        // Right from the rail enters the list's first control, which only
+        // exists once the list has loaded.
+        .onChange(of: notInterestedEntryFocus) { _, entry in
+            if selectedCategory == .notInterested, preferredFocusOwner == .rail {
+                preferredDetailFocus = entry ?? .top
+            }
+        }
+        // The server stopped offering the list: leave its category the way
+        // Diagnostics does.
+        .onChange(of: showsNotInterested) { _, isVisible in
+            guard !isVisible else { return }
+            notInterestedReturn = nil
+            if preferredRailFocus == .category(.notInterested) {
+                preferredRailFocus = .category(.general)
+            }
+            if selectedCategory == .notInterested {
+                selectedCategory = .general
+                if preferredFocusOwner == .detail {
+                    preferredFocusOwner = .rail
+                    detailFocus = nil
+                    railFocus = .category(.general)
+                } else if railFocus == .category(.notInterested) {
+                    railFocus = .category(.general)
+                }
+            }
+        }
     }
 
     /// A picker or full-screen overlay owns focus. The sign-out
@@ -118,6 +157,46 @@ struct TVSettingsView: View {
     /// Sign Out (the rail's remembered control).
     private var isModalPresented: Bool {
         activePicker != nil || showPrivacyPolicy || showOpenSourceAcknowledgements
+    }
+
+    /// Returning from a title opened in the Not interested pane lands on its
+    /// row again; every other entry goes through General.
+    /// A return is honoured only at the stack depth the title was opened
+    /// from, so Settings reached again any other way starts at General.
+    private func focusOnEntry() {
+        let pending = notInterestedReturn
+        notInterestedReturn = nil
+        guard let pending, showsNotInterested, router.path.count == pending.depth else {
+            focusGeneralOnEntry()
+            return
+        }
+        selectedCategory = .notInterested
+        preferredRailFocus = .category(.notInterested)
+        // The title may have been cleared from its own page meanwhile.
+        guard let target = notInterestedReturnTarget(pending) else {
+            preferredFocusOwner = .rail
+            preferredDetailFocus = .top
+            detailFocus = nil
+            railFocus = .category(.notInterested)
+            return
+        }
+        preferredFocusOwner = .detail
+        preferredDetailFocus = target
+        railFocus = nil
+        restoreDetailFocus(to: target)
+    }
+
+    /// The opened row if it is still listed, else the row now in its place
+    /// (or the last row), else the pane's Retry, else nil for the rail.
+    private func notInterestedReturnTarget(_ pending: NotInterestedReturn) -> TVSettingsDetailFocus? {
+        let items = notInterested.items
+        if items.contains(where: { $0.contentId == pending.contentId }) {
+            return .notInterestedOpen(pending.contentId)
+        }
+        if !items.isEmpty {
+            return .notInterestedOpen(items[min(pending.index, items.count - 1)].contentId)
+        }
+        return notInterestedEntryFocus
     }
 
     /// Settings always enters through General. Assign the concrete rail focus
@@ -286,6 +365,8 @@ struct TVSettingsView: View {
     }
 
     private func enterDetailPane(for category: TVSettingsCategory) {
+        // Nothing to focus while the list loads or is empty.
+        if category == .notInterested, notInterestedEntryFocus == nil { return }
         selectedCategory = category
         preferredFocusOwner = .detail
         let initialFocus = initialDetailFocus(for: category)
@@ -317,7 +398,37 @@ struct TVSettingsView: View {
            viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance {
             return .subtitleUseDeviceSettings
         }
+        if category == .notInterested {
+            return notInterestedEntryFocus ?? .top
+        }
         return .top
+    }
+
+    /// The Not interested pane's first control, nil when it has none.
+    private var notInterestedEntryFocus: TVSettingsDetailFocus? {
+        if let first = notInterested.items.first { return .notInterestedOpen(first.contentId) }
+        if notInterested.phase == .failed { return .notInterestedRetry }
+        if notInterested.loadMoreFailed { return .notInterestedLoadMore }
+        return nil
+    }
+
+    private func openNotInterestedTitle(_ item: BrowseItem) {
+        notInterestedReturn = NotInterestedReturn(
+            contentId: item.contentId,
+            index: notInterested.items.firstIndex(where: { $0.contentId == item.contentId }) ?? 0,
+            depth: router.path.count
+        )
+        router.navigate(to: .itemDetail(browseItem: item))
+    }
+
+    /// The focused Not interested row left the list.
+    private func moveNotInterestedFocus(to target: TVSettingsDetailFocus?) {
+        guard let target else {
+            returnFocusToRail()
+            return
+        }
+        preferredDetailFocus = target
+        restoreDetailFocus(to: target)
     }
 
     private func returnFocusToRail() {
@@ -491,6 +602,16 @@ struct TVSettingsView: View {
                 detailFocus: $detailFocus,
                 presentPicker: presentPicker
             )
+        case .notInterested:
+            TVNotInterestedSettingsPane(
+                model: notInterested,
+                detailFocus: $detailFocus,
+                // A title opened from the pane covers it; `focusOnEntry` places
+                // focus when that title pops back.
+                ownsFocus: preferredFocusOwner == .detail && notInterestedReturn == nil,
+                open: openNotInterestedTitle,
+                moveFocus: moveNotInterestedFocus
+            )
         case .diagnostics:
             TVDiagnosticsSettingsPane(model: diagnosticsModel, detailFocus: $detailFocus)
         case .server:
@@ -592,9 +713,22 @@ struct TVSettingsView: View {
         case detail
     }
 
+    private struct NotInterestedReturn {
+        let contentId: String
+        /// The row's place when it was opened, for the neighbour that takes
+        /// its place if it was cleared.
+        let index: Int
+        /// `router.path.count` with Settings on top.
+        let depth: Int
+    }
+
     private var visibleCategories: [TVSettingsCategory] {
         TVSettingsCategory.allCases.filter { category in
-            category != .diagnostics || diagnosticsModel.shouldShowSettings
+            switch category {
+            case .diagnostics: diagnosticsModel.shouldShowSettings
+            case .notInterested: showsNotInterested
+            default: true
+            }
         }
     }
 
@@ -649,12 +783,17 @@ enum TVSettingsDetailFocus: Hashable {
     case serverPrivacyPolicy
     case serverOpenSourceLicenses
     case serverExperimental(ExperimentalFeature)
+    case notInterestedOpen(String)
+    case notInterestedRestore(String)
+    case notInterestedRetry
+    case notInterestedLoadMore
 }
 
 // MARK: - Categories
 
 enum TVSettingsCategory: String, CaseIterable, Identifiable {
     case general
+    case notInterested
     case playback
     case subtitles
     case diagnostics
@@ -665,6 +804,7 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
     var title: LocalizedStringResource {
         switch self {
         case .general: return .settingsGeneral
+        case .notInterested: return .settingsNotInterestedTitle
         case .playback: return .settingsPlayback
         case .subtitles: return .settingsSubtitles
         case .diagnostics: return .settingsDiagnostics
@@ -675,6 +815,7 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .general: return "gearshape"
+        case .notInterested: return "hand.thumbsdown"
         case .playback: return "play.rectangle"
         case .subtitles: return "captions.bubble"
         case .diagnostics: return "stethoscope"
@@ -686,6 +827,8 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
         switch self {
         case .general:
             return .settingsBlurbGeneralAppleTv
+        case .notInterested:
+            return .settingsNotInterestedDescription
         case .playback:
             return .settingsBlurbPlaybackAppleTv
         case .subtitles:
@@ -700,6 +843,7 @@ enum TVSettingsCategory: String, CaseIterable, Identifiable {
     var railDescription: LocalizedStringResource {
         switch self {
         case .general: return .settingsRailGeneral
+        case .notInterested: return .settingsNotInterestedSummary
         case .playback: return .settingsRailDescriptionPlayback
         case .subtitles: return .settingsRailSubtitles
         case .diagnostics: return .settingsRailDiagnostics
