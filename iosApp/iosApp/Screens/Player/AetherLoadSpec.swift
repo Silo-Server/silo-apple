@@ -400,10 +400,7 @@ struct AetherLoadSpec {
         externalSubtitleAppTrackIDs = sidecars.map { sidecar -> Int64? in
             SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: sidecar.index)
         }
-        let boundsProbe = Self.boundsDemuxProbe(
-            sourceURL: directURL,
-            container: directURL.pathExtension.isEmpty ? nil : directURL.pathExtension
-        )
+        // No container is known here (online loads take a v3 plan); keep the default probe.
         options = LoadOptions(
             httpHeaders: headers,
             dolbyVisionHandling: dolbyVisionHandling,
@@ -415,8 +412,6 @@ struct AetherLoadSpec {
             prepareNativeSubtitles: true,
             eagerNativeSubtitleReaders: true,
             nativeSubtitlePreferredLanguages: preferredSubtitleLanguages,
-            probesize: boundsProbe ? Self.networkProbeSizeBytes : nil,
-            maxAnalyzeDuration: boundsProbe ? Self.networkMaxAnalyzeDurationMicros : nil,
             preferredAudioLanguages: preferredAudioLanguages,
             preferredSubtitleLanguages: preferredSubtitleLanguages,
             externalSubtitles: externalSubtitles,
