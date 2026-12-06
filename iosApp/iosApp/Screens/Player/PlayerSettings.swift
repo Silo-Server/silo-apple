@@ -868,10 +868,12 @@ final class PlayerSettings {
     /// The settings scope ``knownManifestRevision`` was read for ("" when no
     /// scope was active), or nil when no revision is known.
     private var manifestRevisionScopeID: String?
-    /// Last scope and timestamp of a completed `refreshFromServer()` read so
-    /// repeat playback starts can reuse fresh cached settings without blocking.
+    /// Last scope and time of a `refreshFromServer()` whose every read
+    /// answered, so repeat playback starts can reuse fresh cached settings
+    /// without blocking. Monotonic, so a wall-clock change cannot keep a
+    /// stamp fresh.
     private var lastRefreshedScopeID: String?
-    private var lastRefreshedAt: Date?
+    private var lastRefreshedAt: ContinuousClock.Instant?
 
     /// Default freshness window for startup settings reads.
     static let startupRefreshFreshnessWindow: TimeInterval = 300
@@ -907,7 +909,7 @@ final class PlayerSettings {
         if !refreshScopeID.isEmpty,
            refreshScopeID == lastRefreshedScopeID,
            let lastRefreshedAt,
-           Date().timeIntervalSince(lastRefreshedAt) < maxAge,
+           ContinuousClock.now - lastRefreshedAt < .seconds(maxAge),
            !flusher.hasPendingWrites,
            !flusher.hasRevisionGatedWrites,
            isMigrationComplete(for: refreshScopeID) {
@@ -945,6 +947,13 @@ final class PlayerSettings {
         // the bitrate half before migration can preserve it.
         let legacySnapshot = legacySnapshot()
         applyCachedSettingsForCurrentScope()
+        // The live values are now this scope's cache. A stamp for another
+        // scope no longer describes them, so returning to that scope after
+        // this refresh fails must not count as fresh.
+        if lastRefreshedScopeID != refreshScopeID {
+            lastRefreshedScopeID = nil
+            lastRefreshedAt = nil
+        }
         // Anything a previous run left owed is picked up before the effective
         // read, so an edit that never reached the server is *sent* rather than
         // being overwritten below by the stale value it was meant to replace.
@@ -969,8 +978,13 @@ final class PlayerSettings {
             // for those keys. Fetch both independent follow-ups concurrently.
             async let cellularTask = cellularQualityValues(atRevision: response.revision)
             async let bufferingTask = bufferingQualityValues()
-            let cellular = (try? await cellularTask) ?? [:]
+            let cellularRead = try? await cellularTask
+            let cellular = cellularRead ?? [:]
             let buffering = await bufferingTask
+            // Only a refresh whose every read answered may let the next Play
+            // skip its own.
+            var readEverything = cellularRead != nil
+            if case .unread = buffering { readEverything = false }
             // Applying caches under the scope active now. If it changed while
             // any read awaited, no response belongs to it, so nothing is
             // adopted; that scope's own refresh paints its values.
@@ -1001,11 +1015,11 @@ final class PlayerSettings {
             if await clearLeftoverDeviceSubtitleOffsetIfNeeded(scopeID: refreshScopeID) {
                 // Repaint with the offset this device now inherits. The clear
                 // is decided once per scope, so this does not recurse again.
-                await refreshFromServer()
+                if await refreshFromServer() != .refreshed { readEverything = false }
             }
-            if !refreshScopeID.isEmpty, (scopeIdentifier() ?? "") == refreshScopeID {
+            if readEverything, !refreshScopeID.isEmpty, (scopeIdentifier() ?? "") == refreshScopeID {
                 lastRefreshedScopeID = refreshScopeID
-                lastRefreshedAt = Date()
+                lastRefreshedAt = ContinuousClock.now
             }
             return .refreshed
         } catch SettingsAPIError.serverUpgradeRequired {

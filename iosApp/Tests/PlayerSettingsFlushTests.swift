@@ -2002,6 +2002,56 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertGreaterThan(transport.effectiveCalls().count, callsAfterFirst, "scope change must refresh from server")
     }
 
+    /// A refresh that left a read unanswered, or that put another scope's
+    /// cache on screen, leaves nothing for the next Play to reuse.
+    func testRefreshFromServerIfStaleRereadsAfterAnIncompleteOrForeignRefresh() async throws {
+        let suiteName = "player-settings-stale-incomplete-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        let transport = FakeSettingsTransport()
+        transport.effective = [
+            .init(key: SettingKey.playbackAutoSkipCredits.rawValue, value: .bool(true), source: .scope(.profileDevice), scope: .profileDevice)
+        ]
+        let scope = LockedScopeValue("scope-a")
+        let settings = PlayerSettings(
+            defaults: defaults,
+            flusher: PlayerSettingsFlusher(transport: transport, debounce: .milliseconds(10)),
+            scopeIdentifier: { scope.value }
+        )
+
+        // The buffering batch fails, so this refresh is not a fresh answer.
+        transport.onEffectiveValues = { keys in
+            if keys == SettingKey.playerBufferingQualitySettings {
+                transport.effectiveError = .transport(description: "offline")
+            }
+        }
+        let incomplete = await settings.refreshFromServerIfStale(maxAge: 300)
+        XCTAssertEqual(incomplete, .refreshed)
+        transport.onEffectiveValues = nil
+        transport.effectiveError = nil
+        var calls = transport.effectiveCalls().count
+        let afterIncomplete = await settings.refreshFromServerIfStale(maxAge: 300)
+        XCTAssertEqual(afterIncomplete, .refreshed)
+        XCTAssertGreaterThan(transport.effectiveCalls().count, calls, "an unanswered read must be asked again")
+
+        calls = transport.effectiveCalls().count
+        _ = await settings.refreshFromServerIfStale(maxAge: 300)
+        XCTAssertEqual(transport.effectiveCalls().count, calls, "a complete refresh is reused")
+
+        // Scope B's failed refresh puts B's cache on screen; A must be read
+        // again rather than trusting A's stamp.
+        scope.value = "scope-b"
+        transport.effectiveError = .transport(description: "offline")
+        let failedB = await settings.refreshFromServer()
+        XCTAssertEqual(failedB, .unavailable)
+        transport.effectiveError = nil
+        scope.value = "scope-a"
+        calls = transport.effectiveCalls().count
+        _ = await settings.refreshFromServerIfStale(maxAge: 300)
+        XCTAssertGreaterThan(transport.effectiveCalls().count, calls, "A's values are no longer the live ones")
+    }
+
     func testRefreshResolvesTheQualityTierFromBothAxes() async throws {
         let harness = try PlayerSettingsHarness()
 
