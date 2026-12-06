@@ -947,13 +947,12 @@ final class PlayerSettings {
         // the bitrate half before migration can preserve it.
         let legacySnapshot = legacySnapshot()
         applyCachedSettingsForCurrentScope()
-        // The live values are now this scope's cache. A stamp for another
-        // scope no longer describes them, so returning to that scope after
-        // this refresh fails must not count as fresh.
-        if lastRefreshedScopeID != refreshScopeID {
-            lastRefreshedScopeID = nil
-            lastRefreshedAt = nil
-        }
+        // A refresh that starts retires the stamp until it completes: the live
+        // values are now this scope's cache, and if any read below fails,
+        // neither this scope nor one the device switches back to may count as
+        // fresh.
+        lastRefreshedScopeID = nil
+        lastRefreshedAt = nil
         // Anything a previous run left owed is picked up before the effective
         // read, so an edit that never reached the server is *sent* rather than
         // being overwritten below by the stale value it was meant to replace.
@@ -1014,8 +1013,9 @@ final class PlayerSettings {
             }
             if await clearLeftoverDeviceSubtitleOffsetIfNeeded(scopeID: refreshScopeID) {
                 // Repaint with the offset this device now inherits. The clear
-                // is decided once per scope, so this does not recurse again.
-                if await refreshFromServer() != .refreshed { readEverything = false }
+                // is decided once per scope, so this does not recurse again,
+                // and the repaint's own reads decide whether it is fresh.
+                return await refreshFromServer()
             }
             if readEverything, !refreshScopeID.isEmpty, (scopeIdentifier() ?? "") == refreshScopeID {
                 lastRefreshedScopeID = refreshScopeID
