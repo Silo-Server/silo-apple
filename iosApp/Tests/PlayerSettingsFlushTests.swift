@@ -2052,6 +2052,44 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertGreaterThan(transport.effectiveCalls().count, calls, "A's values are no longer the live ones")
     }
 
+    /// A Play that starts while the same scope's refresh is still reading
+    /// waits for that refresh instead of sending its own.
+    func testRefreshFromServerIfStaleWaitsForARefreshAlreadyRunning() async throws {
+        let suiteName = "player-settings-stale-overlap-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults().removePersistentDomain(forName: suiteName) }
+
+        let transport = FakeSettingsTransport()
+        transport.effective = [
+            .init(key: SettingKey.playbackAutoSkipCredits.rawValue, value: .bool(true), source: .scope(.profileDevice), scope: .profileDevice)
+        ]
+        let gate = SettingsWriteGate()
+        transport.effectiveGate = gate
+        await gate.block()
+        let settings = PlayerSettings(
+            defaults: defaults,
+            flusher: PlayerSettingsFlusher(transport: transport, debounce: .milliseconds(10)),
+            scopeIdentifier: { "scope-a" }
+        )
+
+        let running = Task { await settings.refreshFromServer() }
+        await gate.waitUntilEntered()
+        let play = Task { await settings.refreshFromServerIfStale(maxAge: 300) }
+        await Task.yield()
+        await gate.release()
+
+        let runningResult = await running.value
+        let playResult = await play.value
+        XCTAssertEqual(runningResult, .refreshed)
+        XCTAssertEqual(playResult, .refreshed)
+        XCTAssertEqual(transport.effectiveCalls().filter { $0 == SettingKey.playerReadSettings }.count, 1,
+                       "the running refresh answers the Play")
+
+        let calls = transport.effectiveCalls().count
+        _ = await settings.refreshFromServerIfStale(maxAge: 300)
+        XCTAssertEqual(transport.effectiveCalls().count, calls, "the shared refresh stamped the scope fresh")
+    }
+
     func testRefreshResolvesTheQualityTierFromBothAxes() async throws {
         let harness = try PlayerSettingsHarness()
 
@@ -2647,6 +2685,9 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     /// Invoked as each delete is attempted, before its outcome is decided.
     var onDelete: ((Delete) -> Void)?
     let writeGate = SettingsWriteGate()
+    /// When set, each `effectiveValues` call waits here first, so a test can
+    /// hold a refresh mid-read.
+    var effectiveGate: SettingsWriteGate?
 
     private let lock = NSLock()
     private var recordedWrites: [Write] = []
@@ -2722,6 +2763,7 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     // MARK: PlayerSettingsTransport
 
     func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
+        if let effectiveGate { await effectiveGate.waitIfBlocked() }
         onEffectiveValues?(keys)
         lock.lock()
         recordedEffectiveCalls.append(keys)

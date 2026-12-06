@@ -874,6 +874,14 @@ final class PlayerSettings {
     /// stamp fresh.
     private var lastRefreshedScopeID: String?
     private var lastRefreshedAt: ContinuousClock.Instant?
+    /// Bumped by every `refreshFromServer()`. Only the newest refresh may
+    /// apply what it read or stamp freshness, so an older one that finishes
+    /// later cannot overwrite or vouch for a newer one's partial results.
+    private var refreshGeneration = 0
+    /// The newest refresh and the scope it started in. Kept after it finishes
+    /// so a refresh it superseded can return its answer.
+    private var latestRefresh: (scopeID: String, task: Task<RefreshResult, Never>)?
+    private var latestRefreshRunning = false
 
     /// Default freshness window for startup settings reads.
     static let startupRefreshFreshnessWindow: TimeInterval = 300
@@ -906,7 +914,13 @@ final class PlayerSettings {
     @MainActor
     func refreshFromServerIfStale(maxAge: TimeInterval = PlayerSettings.startupRefreshFreshnessWindow) async -> RefreshResult {
         let refreshScopeID = scopeIdentifier() ?? ""
+        // A refresh already under way for this scope is the read this Play
+        // needs; wait for it rather than starting a second one.
+        if latestRefreshRunning, let latestRefresh, latestRefresh.scopeID == refreshScopeID {
+            _ = await latestRefresh.task.value
+        }
         if !refreshScopeID.isEmpty,
+           (scopeIdentifier() ?? "") == refreshScopeID,
            refreshScopeID == lastRefreshedScopeID,
            let lastRefreshedAt,
            ContinuousClock.now - lastRefreshedAt < .seconds(maxAge),
@@ -927,6 +941,26 @@ final class PlayerSettings {
     @discardableResult
     @MainActor
     func refreshFromServer() async -> RefreshResult {
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        let task = Task { @MainActor in
+            let result = await self.performRefresh(generation: generation)
+            if self.refreshGeneration == generation {
+                self.latestRefreshRunning = false
+            }
+            return result
+        }
+        latestRefresh = (scopeIdentifier() ?? "", task)
+        latestRefreshRunning = true
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    @MainActor
+    private func performRefresh(generation: Int) async -> RefreshResult {
         // This instance survives server and profile switches, so a revision
         // confirmed for the previous scope must not leak into the next one.
         // Until this scope's read records its own, a write whose payload
@@ -988,6 +1022,11 @@ final class PlayerSettings {
             // any read awaited, no response belongs to it, so nothing is
             // adopted; that scope's own refresh paints its values.
             guard (scopeIdentifier() ?? "") == refreshScopeID else { return .unavailable }
+            // A newer refresh started while this one awaited; its reads are the
+            // ones to apply, so this caller gets its answer.
+            if generation != refreshGeneration, let latestRefresh {
+                return await latestRefresh.task.value
+            }
             effectiveByKey.merge(cellular) { _, cellularValue in cellularValue }
             effectiveByKey.merge(adopt(buffering) ?? [:]) { _, bufferingValue in bufferingValue }
             applyEffectiveSettings(overlayingUnsettledValues(on: effectiveByKey))
@@ -1017,7 +1056,8 @@ final class PlayerSettings {
                 // and the repaint's own reads decide whether it is fresh.
                 return await refreshFromServer()
             }
-            if readEverything, !refreshScopeID.isEmpty, (scopeIdentifier() ?? "") == refreshScopeID {
+            if readEverything, generation == refreshGeneration,
+               !refreshScopeID.isEmpty, (scopeIdentifier() ?? "") == refreshScopeID {
                 lastRefreshedScopeID = refreshScopeID
                 lastRefreshedAt = ContinuousClock.now
             }
