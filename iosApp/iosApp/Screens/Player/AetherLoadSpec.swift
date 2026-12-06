@@ -177,6 +177,36 @@ struct AetherLoadSpec {
     /// selection, and none needs a sidecar.
     let hlsSubtitleRenditions: [Int64: HLSSubtitleRenditionSlot]
 
+    /// Bounded demux probe limits for network VOD loads (4 MiB / 2 s). Keeps
+    /// `avformat_find_stream_info` from scanning up to 50 MiB / 60 s chasing
+    /// sparse bitmap subtitle tracks before first frame.
+    static let networkProbeSizeBytes: Int64 = 4 * 1024 * 1024
+    static let networkMaxAnalyzeDurationMicros: Int64 = 2 * 1_000_000
+
+    /// Whether a load may take the bounded probe. Only a network source whose
+    /// container header describes every stream (Matroska, MP4/MOV) does: an
+    /// MPEG-TS or M2TS source states its stream parameters only in packets,
+    /// and a local file has no network cost to save. An unknown container
+    /// keeps the engine default.
+    static func boundsDemuxProbe(sourceURL: URL, container: String?) -> Bool {
+        guard !sourceURL.isFileURL, let container else { return false }
+        return ["mkv", "matroska", "webm", "mp4", "m4v", "mov"].contains(container.lowercased())
+    }
+
+    /// Whether an original-file load may need container-embedded font
+    /// attachments for ASS/SSA rendering. When false, opening with
+    /// `skipsContainerAttachments` avoids reading embedded fonts and cover art
+    /// before the first video packet.
+    static func needsContainerFontAttachments(for plan: PlaybackV3Plan) -> Bool {
+        guard plan.delivery == PlaybackProtocolV3.PlanDelivery.originalHTTP else { return false }
+        return plan.subtitle.inventory.contains { item in
+            guard item.source == "embedded" else { return false }
+            let codec = (item.codec ?? "").lowercased()
+            let isASS = codec == "ass" || codec == "ssa" || codec == "substation"
+            return isASS && item.fontBundleUrl == nil
+        }
+    }
+
     /// The bridge for codecs Aether cannot stream-copy, when a caller does not
     /// name one. Lossless rather than Aether's `.surroundCompat` default;
     /// `PlayerSettings.losslessAudioEnabled` overrides it.
@@ -298,6 +328,7 @@ struct AetherLoadSpec {
             preferredSubtitleLanguages: preferredSubtitleLanguages,
             externalSubtitles: externalSubtitles,
             forwardBufferSegments: forwardBufferSegments,
+            progressiveSegmentDelivery: !audioOnly,
             autoplay: false,
             deinterlaceMode: deinterlaceMode,
             deinterlaceFieldRate: deinterlaceFieldRate
@@ -369,6 +400,7 @@ struct AetherLoadSpec {
         externalSubtitleAppTrackIDs = sidecars.map { sidecar -> Int64? in
             SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: sidecar.index)
         }
+        // No container is known here (online loads take a v3 plan); keep the default probe.
         options = LoadOptions(
             httpHeaders: headers,
             dolbyVisionHandling: dolbyVisionHandling,
@@ -384,6 +416,7 @@ struct AetherLoadSpec {
             preferredSubtitleLanguages: preferredSubtitleLanguages,
             externalSubtitles: externalSubtitles,
             forwardBufferSegments: forwardBufferSegments,
+            progressiveSegmentDelivery: !audioOnly,
             autoplay: false,
             deinterlaceMode: deinterlaceMode,
             deinterlaceFieldRate: deinterlaceFieldRate
@@ -560,6 +593,10 @@ struct AetherLoadSpec {
             delivery: plan.delivery, hasVideo: plan.effectiveRecipe.videoCodec != nil
         )
         self.requestHeaderResolver = resolvesRequestCredentials && !isServerHLS ? requestHeaderResolver : nil
+        let hasVideo = plan.effectiveRecipe.videoCodec != nil
+        // Server HLS is opened by AVPlayer, not probed by Aether's demuxer.
+        let boundsProbe = !isServerHLS
+            && Self.boundsDemuxProbe(sourceURL: sourceURL, container: plan.stream.container)
         var loadOptions = LoadOptions(
             httpHeaders: effectiveHeaders,
             httpRequestAuthorization: resolvesRequestCredentials ? requestAuthorization : nil,
@@ -568,7 +605,7 @@ struct AetherLoadSpec {
             panelIsInHDRMode: panelIsInHDRMode ?? AetherDisplayContext.panelIsInHDRMode,
             audioBridgeMode: audioBridgeMode,
             objectAudioRendering: objectAudioRendering,
-            audioOnly: plan.effectiveRecipe.videoCodec == nil,
+            audioOnly: !hasVideo,
             nativeRemoteHLS: isServerHLS,
             preserveASSMarkup: true,
             prepareNativeSubtitles: true,
@@ -577,10 +614,14 @@ struct AetherLoadSpec {
             // planning input, not permission for the engine to select a
             // different embedded or inventory track after the plan arrives.
             nativeSubtitlePreferredLanguages: [],
+            probesize: boundsProbe ? Self.networkProbeSizeBytes : nil,
+            maxAnalyzeDuration: boundsProbe ? Self.networkMaxAnalyzeDurationMicros : nil,
+            skipsContainerAttachments: !Self.needsContainerFontAttachments(for: plan),
             preferredAudioLanguages: preferredAudioLanguages,
             preferredSubtitleLanguages: [],
             externalSubtitles: externalSubtitles,
             forwardBufferSegments: forwardBufferSegments,
+            progressiveSegmentDelivery: !isServerHLS && hasVideo,
             autoplay: false,
             deinterlaceMode: deinterlaceMode,
             deinterlaceFieldRate: deinterlaceFieldRate
