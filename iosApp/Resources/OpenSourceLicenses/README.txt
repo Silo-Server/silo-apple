@@ -6,15 +6,15 @@ texts are bundled beside this file and are available from Settings > About >
 Acknowledgements.
 
 AetherEngine
-  Revision: f470d8dc610537929c83ef31877287e9d2ad9d28 (upstream release
+  Revision: db3125af433a443f85f9914b211dd9b3dbc1e4c3 (upstream release
   7.56.0 and upstream main through commit a6fbf0a1, plus Silo patches for
   subtitle renditions, source timing, primary ASS routing with normalized
   secondary/PiP text, refreshable authorization for native HLS, sidecar
   subtitles and fonts, truncated sidecar refetch, dense subtitle catch-up,
-  audio-switch tracking, playback recovery, and resuming forward-only
-  sources)
+  audio-switch tracking, playback recovery, resuming forward-only
+  sources, relayed media timing, and faster cold starts)
   License: GNU LGPL version 3 with the upstream Apple Store / DRM exception
-  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/f470d8dc610537929c83ef31877287e9d2ad9d28
+  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/db3125af433a443f85f9914b211dd9b3dbc1e4c3
   Upstream base: https://github.com/superuser404notfound/AetherEngine/tree/a6fbf0a1c469df98df66d886482b9f062cdab7f8
   Rebuild: the Package.swift and source tree at that revision, with its
   default package traits, which leave every optional component out: TrueHD
