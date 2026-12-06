@@ -307,10 +307,14 @@ class PlayerViewModel {
     /// item and file they belong to.
     @ObservationIgnored
     private var serverTrickplayTask: Task<Void, Never>?
-    /// Prepared playback whose trickplay + catalog metadata fetches are
-    /// deferred until first frame so they do not compete with initial segments.
+    /// Prepared playback whose trickplay fetch waits for its own load's first
+    /// frame so it does not compete with initial segments. Keyed by that
+    /// load's epoch: a load replaced before its first frame never fetches.
     @ObservationIgnored
-    private var pendingStartupMetadataPrepared: PreparedPlayback?
+    private var pendingStartupMetadataPrepared: (epoch: AetherPlaybackController.LoadEpoch, prepared: PreparedPlayback)?
+    /// The item whose artwork, Next Up and On Deck fetches wait for first
+    /// frame. Kept across a route recovery of the same item, which reaches
+    /// that frame on a later epoch; every fresh load replaces it.
     @ObservationIgnored
     private var pendingStartupCatalogDetail: WatchDetail?
     @ObservationIgnored
@@ -333,6 +337,7 @@ class PlayerViewModel {
         establishedAetherLoadEpoch = nil
         committedProtocolV3LoadEpoch = nil
         pendingProtocolV3FirstFrameEpoch = nil
+        pendingStartupMetadataPrepared = nil
         pendingProtocolV3SeekReanchorPosition = nil
         pendingProtocolV3TrackChange = nil
         pendingProtocolV3SubtitleReport = nil
@@ -2426,9 +2431,9 @@ class PlayerViewModel {
             loadNextUpCandidate(for: detail)
             loadNextUpOnDeckItems(for: detail)
         }
-        if let prepared = pendingStartupMetadataPrepared {
+        if let pending = pendingStartupMetadataPrepared {
             pendingStartupMetadataPrepared = nil
-            loadServerTrickplay(for: prepared)
+            if pending.epoch == epoch { loadServerTrickplay(for: pending.prepared) }
         }
         if activePreparedProtocolV3 != nil {
             pendingProtocolV3FirstFrameEpoch = epoch
@@ -5216,7 +5221,7 @@ class PlayerViewModel {
         if startedAetherLoadEpoch == loadEpoch {
             loadServerTrickplay(for: prepared)
         } else {
-            pendingStartupMetadataPrepared = prepared
+            pendingStartupMetadataPrepared = (loadEpoch, prepared)
         }
         adoptAetherInventory()
         reapplyAetherGain()
