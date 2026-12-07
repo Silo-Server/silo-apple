@@ -1,11 +1,51 @@
 #if os(tvOS)
 import Foundation
 
+/// Active remote-playback start or item switch on Apple TV. Lives on
+/// `TVControlReceiver` so it renders immediately (no 500ms stall-spinner
+/// delay) and bridges cross-profile player swaps without flashing Home or
+/// idle Standby in between.
+struct TVRemotePlaybackTransition: Equatable {
+    enum Kind: Equatable {
+        case starting
+        case switching
+    }
+
+    let id: UUID
+    let kind: Kind
+    var title: String?
+    let controllerName: String?
+    var contentId: String?
+
+    init(
+        id: UUID = UUID(),
+        kind: Kind,
+        title: String? = nil,
+        controllerName: String? = nil,
+        contentId: String? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.controllerName = controllerName
+        self.contentId = contentId
+    }
+}
+
 struct TVControlStandbyState: Equatable {
+    struct Preparing: Equatable {
+        let title: String?
+        let controllerName: String?
+        let isSwitching: Bool
+    }
+
     var controllerName: String?
     var serverName: String?
     /// Other controllers also waiting, besides `controllerName`.
     var otherControllerCount = 0
+    /// Non-nil while a phone is starting or switching playback and no player
+    /// is presenting yet.
+    var preparing: Preparing? = nil
 
     /// The waiting controller's name, "iPhone" when it sent none.
     var displayName: String {

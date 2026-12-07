@@ -33,6 +33,11 @@ final class SiloControlClient {
         didSet { if state == nil { volumeReconciler.clear() } }
     }
     private(set) var isConnecting = false
+    /// Non-nil from the user's Play / Next tap until the TV begins presenting
+    /// the target item (or reports an error / cancels). Keeps the remote and
+    /// mini-bar responsive while connect, profile handoff, and initial stream
+    /// loading are in flight.
+    private(set) var pendingLaunch: SiloControlPendingLaunch?
     var errorMessage: String?
     var isShowingRemoteControl = false
     /// A launch waiting for the user to agree to replace another profile's
@@ -114,6 +119,27 @@ final class SiloControlClient {
     /// frames (and presenting the player twice) for the same in-flight
     /// connection.
     private var launchInFlight = false
+    private var pendingLaunchTimeoutTask: Task<Void, Never>?
+    private var pendingLaunchMetadataTask: Task<Void, Never>?
+    private struct CachedOfferedEndpoints {
+        let key: String
+        let endpoints: [ServerEndpoint]?
+        let fetchedAt: Date
+    }
+    private var offeredEndpointsCache: CachedOfferedEndpoints?
+    private var offeredEndpointsPrefetchTask: Task<Void, Never>?
+    private static let offeredEndpointsTTL: TimeInterval = 5 * 60
+    /// How long an uncached connections read may delay an offer when the TV is
+    /// already on the same server or reusing an active identity.
+    private static let sameServerEndpointsWait: Duration = .milliseconds(250)
+    /// How long an uncached connections read may delay a cross-server offer.
+    private static let crossServerEndpointsWait: Duration = .seconds(2)
+    /// Safety cap for a sent launch or Next command before clearing the
+    /// switching overlay if the TV never reports the item.
+    private static let launchStartTimeout: Duration = .seconds(20)
+    /// Grace window for a same-item restart if an older TV never emits a
+    /// loading frame before continuing playback.
+    private static let sameItemReloadSettle: Duration = .seconds(2.5)
     private var missedHeartbeats = 0
     private(set) var lastTarget: SiloControlTarget?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
@@ -310,6 +336,9 @@ final class SiloControlClient {
         if connected, targetsActiveServer {
             persistLastTarget(target)
         }
+        if connected, let server = ServerRegistry.shared.activeServer {
+            prefetchOfferedEndpoints(for: server)
+        }
         return connected
     }
 
@@ -347,21 +376,65 @@ final class SiloControlClient {
     }
 
     func play(on target: SiloControlTarget, request: SiloControlPlaybackRequest) async {
-        // Sending content to a TV always opens the remote — show it up front so
-        // the connect handshake renders inside the cover, not behind a mini-bar.
-        isShowingRemoteControl = true
-        guard await connect(to: target, allowCrossServer: true) else { return }
-        await launch(request)
+        await play(on: target, request: request, presentRemote: true)
     }
 
-    func launch(_ request: SiloControlPlaybackRequest, replaceConsent: SiloControlReplaceConsent? = nil) async {
+    /// Starts connecting (if needed) and launching `request` on `target`,
+    /// seeding `pendingLaunch` synchronously so the remote opens with the
+    /// incoming item's artwork and animated feedback right away.
+    func play(
+        on target: SiloControlTarget,
+        request: SiloControlPlaybackRequest,
+        presentRemote: Bool
+    ) async {
+        let alreadyConnected = activeTarget?.id == target.id && session != nil
+        let isSwitching = alreadyConnected && hasRemotePlayback
+        beginPendingLaunch(
+            contentId: request.contentId,
+            isSwitching: isSwitching,
+            replacingContentId: isSwitching ? state?.contentId : nil,
+            phase: alreadyConnected ? .preparing : .connecting
+        )
+        if activeTarget == nil {
+            activeTarget = target
+        }
+        lastTarget = target
+        if presentRemote {
+            isShowingRemoteControl = true
+        }
+        guard await connect(to: target, allowCrossServer: true) else {
+            clearPendingLaunch()
+            return
+        }
+        await launch(request, presentRemote: presentRemote)
+    }
+
+    /// Fire-and-forget entry point for sheets (like the TV picker) that want
+    /// to dismiss immediately while connect + handoff run in parallel.
+    func startPlay(
+        on target: SiloControlTarget,
+        request: SiloControlPlaybackRequest,
+        presentRemote: Bool
+    ) {
+        Task { @MainActor [weak self] in
+            await self?.play(on: target, request: request, presentRemote: presentRemote)
+        }
+    }
+
+    func launch(
+        _ request: SiloControlPlaybackRequest,
+        replaceConsent: SiloControlReplaceConsent? = nil,
+        presentRemote: Bool = true
+    ) async {
         guard let activeServer = ServerRegistry.shared.activeServer,
               let profileId = ServerRegistry.shared.activeProfileId,
               !profileId.isEmpty else {
+            clearPendingLaunch()
             errorMessage = AppLanguage.string(.castRemoteErrorChooseServer)
             return
         }
         guard let session, activeTarget != nil else {
+            clearPendingLaunch()
             errorMessage = AppLanguage.string(.remoteErrorChooseTvFirst)
             return
         }
@@ -371,10 +444,24 @@ final class SiloControlClient {
         launchInFlight = true
         defer { launchInFlight = false }
 
+        if pendingLaunch?.contentId == request.contentId {
+            pendingLaunch?.phase = .preparing
+        } else {
+            let isSwitching = hasRemotePlayback
+            beginPendingLaunch(
+                contentId: request.contentId,
+                isSwitching: isSwitching,
+                replacingContentId: isSwitching ? state?.contentId : nil,
+                phase: .preparing
+            )
+        }
+
         isConnecting = true
         errorMessage = nil
         pendingReplace = nil
-        isShowingRemoteControl = true
+        if presentRemote {
+            isShowingRemoteControl = true
+        }
         // Sending a title is engaging with the TV, even on a session that
         // attached silently; the TV hears it through `presence`.
         sessionIsAutoResumed = false
@@ -406,13 +493,22 @@ final class SiloControlClient {
                 throw SiloControlHandoffError.invalidResponse
             }
             adoptEffectiveTarget(server: activeServer)
+            // Mark `.starting` before sending so an immediate state reply from
+            // the TV on LAN is reconciled against the sent launch.
+            if pendingLaunch?.contentId == request.contentId {
+                pendingLaunch?.phase = .starting
+            }
             try await session.send(.launch(SiloControlLaunchRequest(serverId: activeServer.id, playback: playback)))
             isConnecting = false
+            if let currentPending = pendingLaunch, currentPending.contentId == request.contentId {
+                armPendingLaunchTimeout(for: currentPending)
+            }
         } catch SiloControlHandoffError.replaceConfirmationRequired(let nowPlaying, let message) {
             // Nothing changed on the TV; the session stays up while the user
             // decides.
             guard self.connectionId == connectionId else { return }
             isConnecting = false
+            clearPendingLaunch()
             pendingReplace = SiloControlPendingReplace(
                 request: request, nowPlaying: nowPlaying,
                 tvName: activeTarget?.name, fallbackMessage: message
@@ -424,8 +520,10 @@ final class SiloControlClient {
             // superseded it. Report it; the session stays.
             guard self.connectionId == connectionId else { return }
             isConnecting = false
+            clearPendingLaunch()
             errorMessage = message
         } catch {
+            clearPendingLaunch()
             fail(error.localizedDescription, connectionId: connectionId)
         }
     }
@@ -474,10 +572,13 @@ final class SiloControlClient {
         handshake: SiloControlHandshake
     ) async throws -> SiloControlHandoffReady {
         let tvId = activeTarget?.id
+        let resumeToken = tvId.flatMap { resumeTokens.token(tvId: $0, serverId: server.id, profileId: profileId) }
+        let preferFastOffer = activeTarget?.targetsActiveServer == true || resumeToken != nil
         // The deployment's other addresses let a TV that can't reach the
-        // phone's URL still prepare the profile. Best effort: without them
-        // the TV uses `serverURL` as-is. Fetched while the version settles.
-        async let endpointsFetch = Self.offeredEndpoints(for: server)
+        // phone's URL still prepare the profile. Served from our warm cache
+        // when fresh; otherwise bounded so a slow read never stalls launching
+        // on a same-server or already-handed-off TV.
+        async let endpointsFetch = offeredEndpoints(for: server, fast: preferFastOffer)
         async let titleFetch = Self.offerTitle(contentId: contentId)
         guard let version = try await handshake.negotiatedVersion(within: Self.helloWait), version >= 2 else {
             throw SiloControlHandoffError.updateRequired
@@ -509,7 +610,7 @@ final class SiloControlClient {
             title: title,
             serverIdentity: server.verifiedServerId,
             serverEndpoints: endpoints,
-            resumeToken: tvId.flatMap { resumeTokens.token(tvId: $0, serverId: server.id, profileId: profileId) },
+            resumeToken: resumeToken,
             replaceConfirmed: replaceConsent != nil ? true : nil,
             replacingContentId: replaceConsent?.contentId
         )))
@@ -543,6 +644,12 @@ final class SiloControlClient {
             try await api.decideDeviceLogin(code: challenge.userCode, approveHandoff: true, identity: identity,
                 expectedAccount: auth.account, expectedAuth: auth)
 
+            // Tell the TV immediately over LAN so it polls for tokens right
+            // away instead of sleeping through a `pending` poll interval.
+            if handshake.tvSupports(SiloControlFeature.handoffApproved) {
+                session.enqueue(.handoffApproved(SiloControlHandoffApproved(requestId: requestId)))
+            }
+
             let ready = try await handshake.ready(for: requestId, within: Self.handoffReplyWait)
             guard await TokenStore.shared.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
                 throw SiloControlHandoffError.identityChanged
@@ -570,10 +677,55 @@ final class SiloControlClient {
             && lookup.temporary == true
     }
 
+    /// Warm the server's connections document in the background after
+    /// connecting so the first launch doesn't pay an extra serial round-trip.
+    private func prefetchOfferedEndpoints(for server: ServerEntry) {
+        let key = Self.endpointsCacheKey(for: server)
+        if let cached = offeredEndpointsCache,
+           cached.key == key,
+           Date().timeIntervalSince(cached.fetchedAt) < Self.offeredEndpointsTTL {
+            return
+        }
+        offeredEndpointsPrefetchTask?.cancel()
+        offeredEndpointsPrefetchTask = Task { @MainActor [weak self] in
+            let endpoints = await Self.fetchOfferedEndpoints(for: server)
+            guard !Task.isCancelled, let self else { return }
+            self.offeredEndpointsCache = CachedOfferedEndpoints(key: key, endpoints: endpoints, fetchedAt: Date())
+        }
+    }
+
+    private func offeredEndpoints(for server: ServerEntry, fast: Bool) async -> [ServerEndpoint]? {
+        guard server.verifiedServerId != nil else { return nil }
+        let key = Self.endpointsCacheKey(for: server)
+        if let cached = offeredEndpointsCache,
+           cached.key == key,
+           Date().timeIntervalSince(cached.fetchedAt) < Self.offeredEndpointsTTL {
+            return cached.endpoints
+        }
+        let wait = fast ? Self.sameServerEndpointsWait : Self.crossServerEndpointsWait
+        return await withCheckedContinuation { continuation in
+            let first = FirstResult<[ServerEndpoint]?>(continuation)
+            let lookup = Task { @MainActor [weak self] in
+                let endpoints = await Self.fetchOfferedEndpoints(for: server)
+                self?.offeredEndpointsCache = CachedOfferedEndpoints(key: key, endpoints: endpoints, fetchedAt: Date())
+                first.resume(endpoints)
+            }
+            Task {
+                try? await Task.sleep(for: wait)
+                first.resume(nil)
+                _ = lookup
+            }
+        }
+    }
+
+    private static func endpointsCacheKey(for server: ServerEntry) -> String {
+        "\(server.id)|\(server.url)|\(server.verifiedServerId ?? "")"
+    }
+
     /// The addresses the server offers besides the phone's own, from its
     /// connections document. Empty (nil) when the server predates the
     /// contract, the phone has no identity for it, or the read fails.
-    private static func offeredEndpoints(for server: ServerEntry) async -> [ServerEndpoint]? {
+    private static func fetchOfferedEndpoints(for server: ServerEntry) async -> [ServerEndpoint]? {
         guard server.verifiedServerId != nil,
               let token = await TokenStore.shared.getAccessToken(for: server.id), !token.isEmpty,
               let document = await ServerIdentityResolver().fetchConnections(
@@ -595,7 +747,7 @@ final class SiloControlClient {
         }
         let wait = offerTitleWait
         return await withCheckedContinuation { continuation in
-            let first = FirstResult(continuation)
+            let first = FirstResult<String?>(continuation)
             let lookup = Task {
                 first.resume((try? await SiloAPI.shared.itemDetail(contentId: contentId)).flatMap(SiloControlOfferTitle.make(for:)))
             }
@@ -608,19 +760,103 @@ final class SiloControlClient {
     }
 
     /// Resumes a continuation with whichever result arrives first.
-    private final class FirstResult: Sendable {
-        private let continuation: OSAllocatedUnfairLock<CheckedContinuation<String?, Never>?>
+    private final class FirstResult<Value: Sendable>: Sendable {
+        private let continuation: OSAllocatedUnfairLock<CheckedContinuation<Value, Never>?>
 
-        init(_ continuation: CheckedContinuation<String?, Never>) {
+        init(_ continuation: CheckedContinuation<Value, Never>) {
             self.continuation = OSAllocatedUnfairLock(initialState: continuation)
         }
 
-        func resume(_ value: String?) {
+        func resume(_ value: Value) {
             continuation.withLock { pending in
                 pending?.resume(returning: value)
                 pending = nil
             }
         }
+    }
+
+    private func beginPendingLaunch(
+        contentId: String?,
+        title: String? = nil,
+        isSwitching: Bool,
+        isNextEpisode: Bool = false,
+        replacingContentId: String?,
+        phase: SiloControlPendingLaunch.Phase
+    ) {
+        pendingLaunchTimeoutTask?.cancel()
+        pendingLaunchTimeoutTask = nil
+        pendingLaunchMetadataTask?.cancel()
+        pendingLaunchMetadataTask = nil
+
+        var pending = SiloControlPendingLaunch(
+            contentId: contentId,
+            title: title,
+            isSwitching: isSwitching,
+            isNextEpisode: isNextEpisode,
+            replacingContentId: replacingContentId,
+            phase: phase
+        )
+        var needsAsyncMetadata = false
+        if let contentId, !contentId.isEmpty {
+            if let cached: ItemDetail = ResponseCache.shared.get(CacheKey.itemDetail(contentId)) {
+                let seriesPoster = cached.seriesId.flatMap {
+                    (ResponseCache.shared.get(CacheKey.itemDetail($0)) as ItemDetail?)?.posterUrl
+                }
+                pending.apply(.from(cached, seriesPosterURL: seriesPoster))
+            } else {
+                needsAsyncMetadata = true
+            }
+        }
+        pendingLaunch = pending
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+        if needsAsyncMetadata, let contentId {
+            let launchId = pending.id
+            pendingLaunchMetadataTask = Task { @MainActor [weak self] in
+                guard let detail = try? await SiloAPI.shared.itemDetail(contentId: contentId),
+                      !Task.isCancelled,
+                      let self,
+                      self.pendingLaunch?.id == launchId else { return }
+                let seriesPoster = detail.seriesId.flatMap {
+                    (ResponseCache.shared.get(CacheKey.itemDetail($0)) as ItemDetail?)?.posterUrl
+                }
+                self.pendingLaunch?.apply(.from(detail, seriesPosterURL: seriesPoster))
+            }
+        }
+    }
+
+    private func armPendingLaunchTimeout(for pending: SiloControlPendingLaunch) {
+        pendingLaunchTimeoutTask?.cancel()
+        let launchId = pending.id
+        let isSameItemReload = pending.contentId != nil && pending.contentId == pending.replacingContentId
+        pendingLaunchTimeoutTask = Task { @MainActor [weak self] in
+            if isSameItemReload {
+                try? await Task.sleep(for: Self.sameItemReloadSettle)
+                guard !Task.isCancelled, let self,
+                      let current = self.pendingLaunch, current.id == launchId else { return }
+                // If an older TV never emitted a loading tick for a same-item
+                // restart but is actively playing the item, settle cleanly.
+                if !current.hasSeenTargetLoading,
+                   self.state?.contentId == current.contentId,
+                   self.state?.isLoading == false {
+                    self.clearPendingLaunch()
+                    return
+                }
+                try? await Task.sleep(for: Self.launchStartTimeout - Self.sameItemReloadSettle)
+            } else {
+                try? await Task.sleep(for: Self.launchStartTimeout)
+            }
+            guard !Task.isCancelled, let self, self.pendingLaunch?.id == launchId else { return }
+            self.clearPendingLaunch()
+        }
+    }
+
+    private func clearPendingLaunch() {
+        pendingLaunchTimeoutTask?.cancel()
+        pendingLaunchTimeoutTask = nil
+        pendingLaunchMetadataTask?.cancel()
+        pendingLaunchMetadataTask = nil
+        pendingLaunch = nil
     }
 
     private func ensureActiveIdentity(serverId: String, profileId: String) throws {
@@ -650,6 +886,9 @@ final class SiloControlClient {
     }
 
     func send(_ command: SiloControlCommand) {
+        if command.name == .stop {
+            clearPendingLaunch()
+        }
         // Any outbound command counts as user engagement — the session is no
         // longer a passive auto-resume attachment after this.
         sessionIsAutoResumed = false
@@ -669,7 +908,22 @@ final class SiloControlClient {
         send(.seek(seconds: seconds))
     }
 
-    func playNext() { send(.playNext) }
+    func playNext() {
+        if hasActiveSession {
+            beginPendingLaunch(
+                contentId: nil,
+                title: state?.nextEpisodeTitle,
+                isSwitching: true,
+                isNextEpisode: true,
+                replacingContentId: state?.contentId,
+                phase: .starting
+            )
+            if let currentPending = pendingLaunch {
+                armPendingLaunchTimeout(for: currentPending)
+            }
+        }
+        send(.playNext)
+    }
 
     /// Shows the requested level immediately and holds it until the TV reports
     /// it — see ``RemoteVolumeReconciler`` for why absolute volume commands need
@@ -720,7 +974,7 @@ final class SiloControlClient {
     }
 
     func showRemoteControl() {
-        guard hasActiveSession || isReconnecting else { return }
+        guard hasActiveSession || isReconnecting || pendingLaunch != nil else { return }
         sessionIsAutoResumed = false
         isShowingRemoteControl = true
     }
@@ -896,6 +1150,14 @@ final class SiloControlClient {
             self.state = state
             clock.ingest(state)
             updateNowPlaying(for: state)
+            if let pending = pendingLaunch {
+                let nextPending = SiloControlLaunchTransition.reconcile(pending, with: state)
+                if nextPending == nil {
+                    clearPendingLaunch()
+                } else {
+                    pendingLaunch = nextPending
+                }
+            }
             isConnecting = false
             errorMessage = nil
             let isIdle = (state.contentId ?? "").isEmpty
@@ -914,6 +1176,7 @@ final class SiloControlClient {
                 quietDisconnect()
                 return
             }
+            clearPendingLaunch()
             errorMessage = error.message
             isConnecting = false
         case .close(let reason):
@@ -944,7 +1207,7 @@ final class SiloControlClient {
         case .unsupported(let type):
             // A newer TV sent a message type this build predates.
             Self.logger.info("control: ignoring unsupported message type \(type, privacy: .public)")
-        case .launch, .control, .unsupportedControl, .handoffOffer, .presence:
+        case .launch, .control, .unsupportedControl, .handoffOffer, .handoffApproved, .presence:
             break
         }
     }
@@ -1109,6 +1372,7 @@ final class SiloControlClient {
         // target stays; `clearSession` is the full reset.
         tearDown(.session)
         state = nil
+        clearPendingLaunch()
         isConnecting = false
         isAutoResuming = false
         sessionIsAutoResumed = false
@@ -1118,6 +1382,7 @@ final class SiloControlClient {
         tearDown(.session, goodbye: goodbye)
         reconnectTask?.cancel(); reconnectTask = nil
         cancelAutoResumeProbe()
+        clearPendingLaunch()
         isReconnecting = false
         isAutoResuming = false
         sessionIsAutoResumed = false

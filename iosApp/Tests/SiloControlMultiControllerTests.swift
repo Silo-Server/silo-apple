@@ -91,19 +91,112 @@ final class SiloControlMultiControllerTests: XCTestCase {
 
     func testReplacementKeepsOnlyThePlayerThatOwnsTheActiveHandoff() {
         let current = UUID()
-        func canReplace(_ player: UUID?, _ active: UUID?, disposed: Bool = false, party: Bool = false) -> Bool {
+        func canReplace(
+            _ player: UUID?,
+            _ active: UUID?,
+            disposed: Bool = false,
+            party: Bool = false,
+            ownIdentity: Bool = false
+        ) -> Bool {
             Policy.canReplaceInPlayer(
                 playerGeneration: player, activeGeneration: active,
-                playerIsDisposed: disposed, playerIsWatchParty: party
+                playerIsDisposed: disposed, playerIsWatchParty: party,
+                launchUsesOwnIdentity: ownIdentity
             )
         }
         XCTAssertTrue(canReplace(current, current))
+        XCTAssertTrue(canReplace(nil, nil, ownIdentity: true), "own-identity launch replaces TV's own player in place")
         XCTAssertFalse(canReplace(current, UUID()), "another profile requires a fresh player")
         XCTAssertFalse(canReplace(nil, current), "a local player does not own the phone's profile")
+        XCTAssertFalse(canReplace(current, nil, ownIdentity: true), "a borrowed player must not be replaced by own identity")
         XCTAssertFalse(canReplace(current, nil))
         XCTAssertFalse(canReplace(nil, nil))
         XCTAssertFalse(canReplace(current, current, disposed: true))
+        XCTAssertFalse(canReplace(nil, nil, disposed: true, ownIdentity: true))
         XCTAssertFalse(canReplace(current, current, party: true))
+        XCTAssertFalse(canReplace(nil, nil, party: true, ownIdentity: true))
+    }
+
+    func testOwnIdentityFastPathAdmitsMatchingServerAndProfileWithoutTemporaryIdentity() {
+        let srv = ServerRegistry.serverId(for: "https://media.example")
+        let otherSrv = ServerRegistry.serverId(for: "https://other.example")
+        XCTAssertTrue(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: false, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+        // Different URL of the same deployment still matches via verified identity.
+        XCTAssertTrue(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: false, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: otherSrv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+        // Negative guards: borrowed identity active, different profile, unsigned, unauthorized.
+        XCTAssertFalse(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: true, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+        XCTAssertFalse(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: false, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p2"
+        ))
+        XCTAssertFalse(Policy.canUseOwnIdentity(
+            authorizedAtHello: true, holdsTemporaryIdentity: false, signedIn: false,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+        XCTAssertFalse(Policy.canUseOwnIdentity(
+            authorizedAtHello: false, holdsTemporaryIdentity: false, signedIn: true,
+            ownServerId: srv, ownServerIdentity: "dep-1", ownProfileId: "p1",
+            offerServerId: srv, offerServerIdentity: "dep-1", offerProfileId: "p1"
+        ))
+    }
+
+    func testCanLaunchAdmitsOwnIdentityOnlyWhileProfileIsUnchangedAndNoTemporaryIdentityIsActive() {
+        let gen = UUID()
+        XCTAssertTrue(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: nil,
+            ownIdentityProfileId: "p1", currentOwnProfileId: "p1"
+        ))
+        XCTAssertFalse(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: nil,
+            ownIdentityProfileId: "p1", currentOwnProfileId: "p2"
+        ))
+        XCTAssertFalse(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: gen,
+            ownIdentityProfileId: "p1", currentOwnProfileId: "p1"
+        ))
+        XCTAssertTrue(Policy.canLaunch(
+            readyGeneration: gen, activeGeneration: gen,
+            ownIdentityProfileId: nil, currentOwnProfileId: "p2"
+        ))
+    }
+
+    @MainActor
+    func testHandoffApprovalSignalWakesWaitImmediatelyAndConsumesEdgeOnce() async throws {
+        let signal = SiloControlHandoffApprovalSignal()
+        let start = ContinuousClock.now
+        let waker = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(40))
+            signal.signalApproved()
+        }
+        try await signal.wait(upTo: .seconds(5))
+        let elapsed = ContinuousClock.now - start
+        await waker.value
+        XCTAssertLessThan(elapsed, .seconds(1), "handoff_approved must wake the poll wait immediately")
+
+        // Signal already arriving before wait returns immediately once.
+        signal.signalApproved()
+        let immediateStart = ContinuousClock.now
+        try await signal.wait(upTo: .seconds(5))
+        XCTAssertLessThan(ContinuousClock.now - immediateStart, .milliseconds(250))
+
+        // Edge was consumed, so a subsequent wait actually waits its timeout.
+        let consumedStart = ContinuousClock.now
+        try await signal.wait(upTo: .milliseconds(80))
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - consumedStart, .milliseconds(60))
     }
 
     /// A launch that lands while the previous title's cover is closing

@@ -54,11 +54,15 @@ final class SiloControlTests: XCTestCase {
             reason: "denied",
             message: "The handoff was denied."
         )
+        let approved = SiloControlHandoffApproved(requestId: "request-1")
 
         XCTAssertEqual(try roundTrip(.handoffOffer(offer)), .handoffOffer(offer))
         XCTAssertEqual(try roundTrip(.handoffChallenge(challenge)), .handoffChallenge(challenge))
         XCTAssertEqual(try roundTrip(.handoffReady(ready)), .handoffReady(ready))
         XCTAssertEqual(try roundTrip(.handoffCancel(cancel)), .handoffCancel(cancel))
+        XCTAssertEqual(try roundTrip(.handoffApproved(approved)), .handoffApproved(approved))
+        XCTAssertTrue(SiloControlFeature.receiverFeatures.contains(SiloControlFeature.handoffApproved))
+        XCTAssertTrue(SiloControlFeature.phoneFeatures.contains(SiloControlFeature.handoffApproved))
     }
 
     /// The phone approves only the request the TV challenged with: same
@@ -408,6 +412,134 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         contentId: "c2", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
         startFromBeginning: false, resumePosition: nil
     )
+
+    // MARK: - Pending launch transition reconciliation
+
+    func testLaunchTransitionHoldsBeforeStartingAndIgnoresOutgoingTitleFrames() {
+        let stateA = SiloControlPlaybackState(
+            contentId: "item-a", sessionId: "s-a", title: "Movie A", subtitle: nil,
+            isPlaying: true, isLoading: false, isBuffering: false,
+            currentTime: 120, duration: 3600,
+            audioTracks: [], subtitleTracks: [],
+            selectedAudioTrackId: nil, selectedSubtitleTrackId: nil,
+            qualityOptions: [], activeQualityId: "auto", isQualitySwitching: false,
+            playbackSpeed: 1.0, videoGravity: "fit", hdrEnabled: false,
+            supportsVideoGravity: true, volume: 1.0, isMuted: false,
+            hasNextEpisode: false, nextEpisodeTitle: nil, error: nil
+        )
+        let preparing = SiloControlPendingLaunch(
+            contentId: "item-b", title: "Movie B", isSwitching: true,
+            replacingContentId: "item-a", phase: .preparing
+        )
+        XCTAssertEqual(SiloControlLaunchTransition.reconcile(preparing, with: stateA), preparing)
+
+        var starting = preparing
+        starting.phase = .starting
+        // Stale frame from Item A must not dismiss Item B's switching state.
+        XCTAssertEqual(SiloControlLaunchTransition.reconcile(starting, with: stateA), starting)
+
+        // Item B loading frame keeps the switching state active and adopts real metadata.
+        let loadingB = SiloControlPlaybackState(
+            contentId: "item-b", sessionId: "s-b", title: "Movie B Extended", subtitle: "2026",
+            isPlaying: false, isLoading: true, isBuffering: false,
+            currentTime: 0, duration: 5400,
+            audioTracks: [], subtitleTracks: [],
+            selectedAudioTrackId: nil, selectedSubtitleTrackId: nil,
+            qualityOptions: [], activeQualityId: "auto", isQualitySwitching: false,
+            playbackSpeed: 1.0, videoGravity: "fit", hdrEnabled: false,
+            supportsVideoGravity: true, volume: 1.0, isMuted: false,
+            hasNextEpisode: false, nextEpisodeTitle: nil, error: nil
+        )
+        let afterLoading = SiloControlLaunchTransition.reconcile(starting, with: loadingB)
+        XCTAssertEqual(afterLoading?.hasSeenTargetLoading, true)
+        XCTAssertEqual(afterLoading?.title, "Movie B Extended")
+        XCTAssertEqual(afterLoading?.subtitle, "2026")
+
+        // First playing frame for Item B completes the transition.
+        let playingB = SiloControlPlaybackState(
+            contentId: "item-b", sessionId: "s-b", title: "Movie B Extended", subtitle: "2026",
+            isPlaying: true, isLoading: false, isBuffering: false,
+            currentTime: 0.2, duration: 5400,
+            audioTracks: [], subtitleTracks: [],
+            selectedAudioTrackId: nil, selectedSubtitleTrackId: nil,
+            qualityOptions: [], activeQualityId: "auto", isQualitySwitching: false,
+            playbackSpeed: 1.0, videoGravity: "fit", hdrEnabled: false,
+            supportsVideoGravity: true, volume: 1.0, isMuted: false,
+            hasNextEpisode: false, nextEpisodeTitle: nil, error: nil
+        )
+        XCTAssertNil(SiloControlLaunchTransition.reconcile(afterLoading!, with: playingB))
+    }
+
+    func testLaunchTransitionSameItemReloadWaitsForLoadingAckAndClearsOnError() {
+        let playingA = SiloControlPlaybackState(
+            contentId: "item-a", sessionId: "s-a", title: "Movie A", subtitle: nil,
+            isPlaying: true, isLoading: false, isBuffering: false,
+            currentTime: 600, duration: 3600,
+            audioTracks: [], subtitleTracks: [],
+            selectedAudioTrackId: nil, selectedSubtitleTrackId: nil,
+            qualityOptions: [], activeQualityId: "auto", isQualitySwitching: false,
+            playbackSpeed: 1.0, videoGravity: "fit", hdrEnabled: false,
+            supportsVideoGravity: true, volume: 1.0, isMuted: false,
+            hasNextEpisode: false, nextEpisodeTitle: nil, error: nil
+        )
+        let reload = SiloControlPendingLaunch(
+            contentId: "item-a", title: "Movie A", isSwitching: true,
+            replacingContentId: "item-a", phase: .starting
+        )
+        // Stale pre-reload frame before TV flips `isLoading` keeps the pending state.
+        let stillWaiting = SiloControlLaunchTransition.reconcile(reload, with: playingA)
+        XCTAssertNotNil(stillWaiting)
+        XCTAssertEqual(stillWaiting?.hasSeenTargetLoading, false)
+
+        let erroredA = SiloControlPlaybackState(
+            contentId: "item-a", sessionId: nil, title: "Movie A", subtitle: nil,
+            isPlaying: false, isLoading: false, isBuffering: false,
+            currentTime: 0, duration: 0,
+            audioTracks: [], subtitleTracks: [],
+            selectedAudioTrackId: nil, selectedSubtitleTrackId: nil,
+            qualityOptions: [], activeQualityId: "auto", isQualitySwitching: false,
+            playbackSpeed: 1.0, videoGravity: "fit", hdrEnabled: false,
+            supportsVideoGravity: true, volume: 1.0, isMuted: false,
+            hasNextEpisode: false, nextEpisodeTitle: nil, error: "Stream failed"
+        )
+        XCTAssertNil(SiloControlLaunchTransition.reconcile(reload, with: erroredA))
+    }
+
+    func testLaunchTransitionPlayNextAdoptsIncomingEpisodeId() {
+        let playNext = SiloControlPendingLaunch(
+            contentId: nil, title: "Episode 2", isSwitching: true,
+            replacingContentId: "ep-1", phase: .starting
+        )
+        let ep1Playing = SiloControlPlaybackState(
+            contentId: "ep-1", sessionId: "s1", title: "Episode 1", subtitle: nil,
+            isPlaying: true, isLoading: false, isBuffering: false,
+            currentTime: 1800, duration: 2400,
+            audioTracks: [], subtitleTracks: [],
+            selectedAudioTrackId: nil, selectedSubtitleTrackId: nil,
+            qualityOptions: [], activeQualityId: "auto", isQualitySwitching: false,
+            playbackSpeed: 1.0, videoGravity: "fit", hdrEnabled: false,
+            supportsVideoGravity: true, volume: 1.0, isMuted: false,
+            hasNextEpisode: true, nextEpisodeTitle: "Episode 2", error: nil
+        )
+        XCTAssertEqual(SiloControlLaunchTransition.reconcile(playNext, with: ep1Playing), playNext)
+
+        let ep2Loading = SiloControlPlaybackState(
+            contentId: "ep-2", sessionId: nil, title: "Loading", subtitle: nil,
+            isPlaying: false, isLoading: true, isBuffering: false,
+            currentTime: 0, duration: 0,
+            audioTracks: [], subtitleTracks: [],
+            selectedAudioTrackId: nil, selectedSubtitleTrackId: nil,
+            qualityOptions: [], activeQualityId: "auto", isQualitySwitching: false,
+            playbackSpeed: 1.0, videoGravity: "fit", hdrEnabled: false,
+            supportsVideoGravity: true, volume: 1.0, isMuted: false,
+            hasNextEpisode: false, nextEpisodeTitle: nil, error: nil
+        )
+        let adopted = SiloControlLaunchTransition.reconcile(playNext, with: ep2Loading)
+        XCTAssertEqual(adopted?.contentId, "ep-2")
+        // Placeholder "Loading" must not overwrite the known next episode title.
+        XCTAssertEqual(adopted?.title, "Episode 2")
+        XCTAssertEqual(adopted?.hasSeenTargetLoading, true)
+    }
 }
 
 /// Finding and dialing a Roku (silo-roku `docs/silocontrol.md` sections 4.4,
