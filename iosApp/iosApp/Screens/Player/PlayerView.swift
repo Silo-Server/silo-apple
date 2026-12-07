@@ -54,6 +54,8 @@ struct PlayerView: View {
     #if os(tvOS)
     /// The buffering prompt's buttons mirror in RTL; remote presses don't.
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private let controlReceiver = TVControlReceiver.shared
     @State private var remoteIdentityNotice: RemotePlaybackIdentityManager.ActiveIdentity?
     @State private var isTimelinePreviewVisible = false
     @State private var timelineSelectionRequest: UUID?
@@ -337,6 +339,11 @@ struct PlayerView: View {
                     // above that screen's video preview. The buffering pill
                     // shares the notice stack, in its top-trailing corner and
                     // below any notice.
+                    #if os(tvOS)
+                    // Below PlayerNoticeStack so buffering recovery prompts and
+                    // identity notices remain visible during slow remote starts.
+                    remotePlaybackTransitionOverlay
+                    #endif
                     #if os(tvOS)
                     // Below the player menu's panel while it is open, so the
                     // pill never covers its tabs.
@@ -771,11 +778,52 @@ struct PlayerView: View {
     }
     #endif
 
+    #if os(tvOS)
+    /// Active remote start/switch overlay when a phone is starting or switching
+    /// playback on this TV. Renders immediately (bypassing the 500ms stall
+    /// spinner delay) and dissolves as soon as the first frame renders.
+    private var activeRemoteTransition: TVRemotePlaybackTransition? {
+        guard viewModel.error == nil,
+              !viewModel.showNextUpScreen,
+              let transition = controlReceiver.remoteTransition else { return nil }
+        if transition.contentId == nil { return transition }
+        if transition.contentId != viewModel.currentRemoteContentId { return transition }
+        return viewModel.isAwaitingFirstFrame ? transition : nil
+    }
+
+    private var remotePlaybackTransitionOverlay: some View {
+        ZStack {
+            if let transition = activeRemoteTransition {
+                let verifiedIncomingTitle: String? = {
+                    guard let targetId = transition.contentId,
+                          targetId == viewModel.currentRemoteContentId else {
+                        return nil
+                    }
+                    return viewModel.title
+                }()
+                TVRemotePlaybackTransitionOverlay(
+                    transition: transition,
+                    verifiedIncomingTitle: verifiedIncomingTitle
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+                .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: activeRemoteTransition != nil)
+        .allowsHitTesting(false)
+    }
+    #endif
+
     // MARK: - Loading spinner
 
-    /// Over playback only: the Next Up screen shows its own progress.
+    /// Over playback only: the Next Up screen shows its own progress. On tvOS
+    /// the remote playback transition overlay takes its place while active.
     private var isLoadingSpinnerActive: Bool {
-        viewModel.isWaitingToPlay && !viewModel.showNextUpScreen
+        #if os(tvOS)
+        if activeRemoteTransition != nil { return false }
+        #endif
+        return viewModel.isWaitingToPlay && !viewModel.showNextUpScreen
     }
 
     #if os(iOS)

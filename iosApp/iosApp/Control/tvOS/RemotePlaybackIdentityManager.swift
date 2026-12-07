@@ -159,11 +159,21 @@ final class RemotePlaybackIdentityManager {
     /// current identity and playback alone. `allowReuse` gates answering a
     /// matching offer from the active identity without a new approval; the
     /// receiver decides it (`SiloControlReceiverPolicy.mayReuseIdentity`).
+    /// How long `awaitApproval` waits for a phone that advertises
+    /// `handoff_approved` before sending its first poll as a safety fallback.
+    static let handoffApprovedInitialWait: Duration = .seconds(2)
+    /// Brief head-start before the first poll for older phones that don't
+    /// send `handoff_approved`, so a fast LAN approval lands on poll #1
+    /// instead of sleeping through the server's 3-second `poll_after`.
+    static let legacyHandoffInitialWait: Duration = .milliseconds(350)
+
     func prepare(
         offer: SiloControlHandoffOffer,
         controllerDeviceId: String,
         controllerDeviceName: String?,
         allowReuse: Bool,
+        approvalSignal: SiloControlHandoffApprovalSignal? = nil,
+        onFullHandoff: () -> Void = {},
         beforeActivation: () async throws -> Void = {},
         onChallenge: @escaping (SiloControlHandoffChallenge) async throws -> Void
     ) async throws -> SiloControlHandoffReady {
@@ -184,6 +194,8 @@ final class RemotePlaybackIdentityManager {
                 reused: true
             )
         }
+
+        onFullHandoff()
 
         // With a deployment identity the phone's URL is one candidate among
         // the deployment's addresses; the first that answers with the same
@@ -213,7 +225,7 @@ final class RemotePlaybackIdentityManager {
             expiresAt: Self.iso8601(started.expiresAt)
         ))
 
-        let poll = try await Self.awaitApproval(of: started) { [api] in
+        let poll = try await Self.awaitApproval(of: started, approvalSignal: approvalSignal) { [api] in
             try await api.poll(serverURL: normalizedURL, deviceCode: started.deviceCode)
         }
         try Task.checkCancellation()
@@ -260,13 +272,28 @@ final class RemotePlaybackIdentityManager {
     /// or an update requirement's error unchanged.
     static func awaitApproval(
         of started: DeviceLoginStartResponse,
+        approvalSignal: SiloControlHandoffApprovalSignal? = nil,
         poll: () async throws -> APIv2DevicePoll
     ) async throws -> APIv2DevicePoll {
         do {
             return try await DeviceLoginPoller.waitForApproval(
                 interval: started.interval,
                 expiresIn: started.expiresIn,
-                poll: poll
+                beforeFirstPoll: {
+                    if let approvalSignal {
+                        try await approvalSignal.wait(upTo: Self.handoffApprovedInitialWait)
+                    } else {
+                        try await Task.sleep(for: Self.legacyHandoffInitialWait)
+                    }
+                },
+                poll: poll,
+                sleep: { seconds in
+                    if let approvalSignal {
+                        try await approvalSignal.wait(upTo: .seconds(seconds))
+                    } else {
+                        try await Task.sleep(for: .seconds(seconds))
+                    }
+                }
             )
         } catch DeviceLoginPoller.Failure.denied {
             throw HandoffError.denied

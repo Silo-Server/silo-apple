@@ -116,6 +116,44 @@ final class PlayerStopAndCloseTests: XCTestCase {
         XCTAssertTrue(prepared.isPlaying)
     }
 
+    func testNextUpAutoplayFailureClearsFirstFrameLoadingState() {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        XCTAssertTrue(player.isAwaitingFirstFrame)
+
+        player.isLoading = false
+        player.nextUpStartError = "Next episode unavailable"
+        player.nextUpScreenVideoEnded = true
+
+        XCTAssertFalse(player.isAwaitingFirstFrame)
+        let state = player.makeSiloControlPlaybackState(contentId: "ep-2")
+        XCTAssertFalse(state.isLoading)
+    }
+
+    func testSameItemRemoteReplacementStaysAwaitingFirstFrameWhilePlaying() {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.loadAndPlay(contentId: "same", startFromBeginning: false)
+        player.isLoading = false
+        player.isPlaying = true
+
+        var sawAwaitingInCallback = false
+        player.onSiloControlStateChange = {
+            sawAwaitingInCallback = player.isAwaitingFirstFrame
+        }
+
+        player.replaceSiloControlPlayback(SiloControlPlaybackRequest(
+            contentId: "same", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
+            startFromBeginning: true, resumePosition: nil
+        ))
+
+        XCTAssertTrue(sawAwaitingInCallback, "same-item reload must stay awaiting first frame during synchronous callback")
+        XCTAssertTrue(player.isAwaitingFirstFrame)
+        let state = player.makeSiloControlPlaybackState(contentId: "same")
+        XCTAssertTrue(state.isLoading)
+        XCTAssertFalse(state.isPlaying)
+    }
+
     func testStopsAtOnceWithoutWaitingForTheViewToDisappear() {
         let player = PlayerViewModel()
         player.stopAndClose()

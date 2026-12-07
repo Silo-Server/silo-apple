@@ -115,6 +115,258 @@ enum SiloControlRokuLaunch {
     }
 }
 
+/// One resolved remote-artwork slot paired with the episode watch state and
+/// provenance needed to enforce `EpisodeSpoilerPreferences`.
+struct SiloControlArtworkSlot: Equatable, Sendable {
+    let url: String
+    let isEpisode: Bool
+    let watchState: EpisodeWatchState?
+    let isEpisodeStill: Bool?
+
+    func hidesSpoiler(with settings: EpisodeSpoilerSettings) -> Bool {
+        guard isEpisode, let watchState else { return false }
+        return settings.hidesImage(for: watchState, isEpisodeStill: isEpisodeStill)
+    }
+}
+
+/// A title on its way to the TV, from the moment the user taps Play (or Next)
+/// until the TV reports the item playing or fails. Drives immediate loading
+/// and switching feedback on the phone remote and mini-bar without letting
+/// stale ticks from an outgoing title overwrite it.
+struct SiloControlPendingLaunch: Equatable, Sendable {
+    enum Phase: Equatable, Sendable {
+        case connecting
+        case preparing
+        case starting
+    }
+
+    let id: UUID
+    var contentId: String?
+    var title: String?
+    var subtitle: String?
+    var posterSlot: SiloControlArtworkSlot?
+    var backdropSlot: SiloControlArtworkSlot?
+    var tilePosterSlot: SiloControlArtworkSlot?
+    var posterURL: String? { posterSlot?.url }
+    var backdropURL: String? { backdropSlot?.url }
+    var tilePosterURL: String? { tilePosterSlot?.url }
+    var posterAspectRatio: Double?
+    /// True when the TV was already playing another title (or advancing via
+    /// Next Episode), so the UI announces a switch rather than a fresh start.
+    let isSwitching: Bool
+    /// The `contentId` on screen before this launch started, used to ignore
+    /// stale ticks from the outgoing title while the switch is in flight.
+    let replacingContentId: String?
+    var phase: Phase
+    /// True once the TV has emitted a loading state for the incoming title,
+    /// distinguishing a same-title reload from stale pre-launch ticks.
+    var hasSeenTargetLoading: Bool = false
+
+    init(
+        id: UUID = UUID(),
+        contentId: String?,
+        title: String? = nil,
+        subtitle: String? = nil,
+        posterSlot: SiloControlArtworkSlot? = nil,
+        backdropSlot: SiloControlArtworkSlot? = nil,
+        tilePosterSlot: SiloControlArtworkSlot? = nil,
+        posterAspectRatio: Double? = nil,
+        isSwitching: Bool,
+        replacingContentId: String?,
+        phase: Phase,
+        hasSeenTargetLoading: Bool = false
+    ) {
+        self.id = id
+        self.contentId = contentId
+        self.title = title
+        self.subtitle = subtitle
+        self.posterSlot = posterSlot
+        self.backdropSlot = backdropSlot
+        self.tilePosterSlot = tilePosterSlot
+        self.posterAspectRatio = posterAspectRatio
+        self.isSwitching = isSwitching
+        self.replacingContentId = replacingContentId
+        self.phase = phase
+        self.hasSeenTargetLoading = hasSeenTargetLoading
+    }
+
+    /// Display metadata extracted from a cached or freshly fetched `ItemDetail`
+    /// so the remote immediately shows the incoming item's real title and art.
+    struct MetadataSeed: Equatable, Sendable {
+        let title: String?
+        let subtitle: String?
+        let posterSlot: SiloControlArtworkSlot?
+        let backdropSlot: SiloControlArtworkSlot?
+        let tilePosterSlot: SiloControlArtworkSlot?
+        let posterAspectRatio: Double
+
+        static func aspectRatio(for detail: ItemDetail) -> Double {
+            let hasPoster = detail.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let hasBackdrop = detail.backdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            if SiloMediaType.isEpisode(detail.type) {
+                return (hasPoster || hasBackdrop) ? 16.0 / 9.0 : 2.0 / 3.0
+            }
+            if hasPoster {
+                return SiloMediaType.isAudiobook(detail.type) ? 1.0 : 2.0 / 3.0
+            }
+            if hasBackdrop {
+                return 16.0 / 9.0
+            }
+            return 2.0 / 3.0
+        }
+
+        static func from(_ detail: ItemDetail, seriesPosterURL: String? = nil) -> MetadataSeed {
+            func clean(_ text: String?) -> String? {
+                guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !trimmed.isEmpty else { return nil }
+                return trimmed
+            }
+
+            let isEpisode = SiloMediaType.isEpisode(detail.type)
+            let watchState: EpisodeWatchState? = isEpisode
+                ? EpisodeWatchState(detail.userData, playedOverride: detail.userData?.played ?? detail.userState?.played)
+                : nil
+            let subtitle: String?
+            if isEpisode {
+                let tag: String?
+                if let date = EpisodeLabel.airDate(labels: detail.episodeLabels, airDate: detail.airDate) {
+                    tag = date
+                } else {
+                    let parts = [
+                        detail.seasonNumber.map { "S\($0)" },
+                        detail.episodeNumber.map { "E\($0)" },
+                    ].compactMap { $0 }
+                    tag = parts.isEmpty ? nil : parts.joined(separator: " · ")
+                }
+                let line = [clean(detail.seriesTitle), tag].compactMap { $0 }.joined(separator: " · ")
+                subtitle = line.isEmpty ? nil : line
+            } else {
+                subtitle = nil
+            }
+
+            let posterSlot = clean(detail.posterUrl).map {
+                SiloControlArtworkSlot(
+                    url: $0,
+                    isEpisode: isEpisode,
+                    watchState: watchState,
+                    isEpisodeStill: isEpisode ? detail.posterIsEpisodeStill : false
+                )
+            }
+            let backdropSlot = clean(detail.backdropUrl).map {
+                SiloControlArtworkSlot(
+                    url: $0,
+                    isEpisode: isEpisode,
+                    watchState: watchState,
+                    isEpisodeStill: isEpisode ? detail.backdropIsEpisodeStill : false
+                )
+            }
+            let resolvedSeriesPoster = clean(seriesPosterURL) ?? clean(detail.seriesPosterUrl)
+            let tilePosterSlot: SiloControlArtworkSlot?
+            if isEpisode, let seriesPoster = resolvedSeriesPoster {
+                tilePosterSlot = SiloControlArtworkSlot(
+                    url: seriesPoster,
+                    isEpisode: true,
+                    watchState: watchState,
+                    isEpisodeStill: false
+                )
+            } else {
+                tilePosterSlot = posterSlot
+            }
+
+            return MetadataSeed(
+                title: clean(detail.title),
+                subtitle: subtitle,
+                posterSlot: posterSlot,
+                backdropSlot: backdropSlot,
+                tilePosterSlot: tilePosterSlot,
+                posterAspectRatio: aspectRatio(for: detail)
+            )
+        }
+    }
+
+    mutating func apply(_ seed: MetadataSeed) {
+        if let title = seed.title { self.title = title }
+        if let subtitle = seed.subtitle { self.subtitle = subtitle }
+        if let posterSlot = seed.posterSlot { self.posterSlot = posterSlot }
+        if let backdropSlot = seed.backdropSlot { self.backdropSlot = backdropSlot }
+        if let tilePosterSlot = seed.tilePosterSlot { self.tilePosterSlot = tilePosterSlot }
+        self.posterAspectRatio = seed.posterAspectRatio
+    }
+}
+
+/// Pure reconciliation between an in-flight phone launch and inbound TV
+/// `SiloControlPlaybackState` snapshots.
+enum SiloControlLaunchTransition {
+    /// Returns the updated pending launch to keep showing, or `nil` once the
+    /// TV has started playing the target item (or surfaced an error for it).
+    static func reconcile(
+        _ pending: SiloControlPendingLaunch,
+        with state: SiloControlPlaybackState
+    ) -> SiloControlPendingLaunch? {
+        // Before `.launch` (or `.playNext`) has been sent, every inbound state
+        // belongs to the outgoing session or an idle TV.
+        guard pending.phase == .starting else { return pending }
+
+        let stateError = state.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasError = stateError?.isEmpty == false
+
+        // Known target item (`.launch`).
+        if let targetId = pending.contentId, !targetId.isEmpty {
+            guard state.contentId == targetId else {
+                return pending
+            }
+            if hasError { return nil }
+
+            let isSameItemReload = pending.replacingContentId == targetId
+            var updated = pending
+            adoptDisplayMetadata(from: state, into: &updated)
+
+            if state.isLoading && !state.isPlaying {
+                updated.hasSeenTargetLoading = true
+                return updated
+            }
+            if isSameItemReload && !updated.hasSeenTargetLoading {
+                // Ignore stale pre-launch ticks from the title being restarted
+                // until the TV acknowledges the reload with a loading frame.
+                return updated
+            }
+            // The TV is presenting the target item (playing or settled paused).
+            return nil
+        }
+
+        // Unknown target item (`.playNext`): wait until the TV leaves the
+        // outgoing episode.
+        if let incomingId = state.contentId, !incomingId.isEmpty,
+           incomingId != pending.replacingContentId {
+            if hasError { return nil }
+            var updated = pending
+            updated.contentId = incomingId
+            adoptDisplayMetadata(from: state, into: &updated)
+            if state.isLoading && !state.isPlaying {
+                updated.hasSeenTargetLoading = true
+                return updated
+            }
+            return nil
+        }
+        if hasError { return nil }
+        return pending
+    }
+
+    private static func adoptDisplayMetadata(
+        from state: SiloControlPlaybackState,
+        into pending: inout SiloControlPendingLaunch
+    ) {
+        let trimmedTitle = state.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty, trimmedTitle != "Loading", trimmedTitle != "Ready" {
+            pending.title = trimmedTitle
+        }
+        if let subtitle = state.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !subtitle.isEmpty {
+            pending.subtitle = subtitle
+        }
+    }
+}
+
 /// Resume tokens the TVs issued this phone, held in memory only. A token
 /// lets a later connection to the same TV reuse the profile it already
 /// holds for this phone without a new approval, as after a Wi-Fi change.

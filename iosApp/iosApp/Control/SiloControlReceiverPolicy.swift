@@ -61,6 +61,42 @@ enum SiloControlReceiverPolicy {
             .map(\.id)
     }
 
+    /// Whether a handoff offer targets the server and profile this TV already
+    /// has open, so playback can run under the TV's own identity with no
+    /// device-login round-trip. Never applies while a borrowed temporary
+    /// identity is active: ending that identity first stays the handoff's job.
+    static func canUseOwnIdentity(
+        authorizedAtHello: Bool,
+        holdsTemporaryIdentity: Bool,
+        signedIn: Bool,
+        ownServerId: String?,
+        ownServerIdentity: String?,
+        ownProfileId: String?,
+        offerServerId: String,
+        offerServerIdentity: String?,
+        offerProfileId: String
+    ) -> Bool {
+        guard authorizedAtHello,
+              !holdsTemporaryIdentity,
+              signedIn,
+              let ownProfileId, !ownProfileId.isEmpty,
+              ownProfileId == offerProfileId else { return false }
+        return ServerRegistry.serversMatch(
+            serverId: ownServerId, verifiedServerId: ownServerIdentity,
+            serverId: offerServerId, verifiedServerId: offerServerIdentity
+        )
+    }
+
+    /// Server and profile bound when a handoff offer qualified for the TV's
+    /// own open identity. Verified again against both current server and
+    /// profile at launch time so a server switch with a colliding profile ID
+    /// cannot reuse stale readiness.
+    struct OwnIdentityApproval: Equatable, Sendable {
+        let serverId: String
+        let serverIdentity: String?
+        let profileId: String
+    }
+
     /// A v2 launch plays under the temporary identity, so it is allowed only
     /// for the controller whose handoff produced the identity now active.
     /// Another controller's later handoff replaces the identity and with it
@@ -70,15 +106,46 @@ enum SiloControlReceiverPolicy {
         return readyGeneration == activeGeneration
     }
 
+    /// Same check, also admitting a launch that was approved on the TV's own
+    /// open profile (no temporary identity active, and the TV is still signed
+    /// into that exact server and profile).
+    static func canLaunch(
+        readyGeneration: UUID?,
+        activeGeneration: UUID?,
+        ownIdentityApproval: OwnIdentityApproval?,
+        currentOwnServerId: String?,
+        currentOwnServerIdentity: String?,
+        currentOwnProfileId: String?
+    ) -> Bool {
+        if canLaunch(readyGeneration: readyGeneration, activeGeneration: activeGeneration) {
+            return true
+        }
+        guard activeGeneration == nil,
+              let approval = ownIdentityApproval,
+              !approval.profileId.isEmpty,
+              let currentOwnProfileId, !currentOwnProfileId.isEmpty,
+              approval.profileId == currentOwnProfileId else { return false }
+        return ServerRegistry.serversMatch(
+            serverId: approval.serverId, verifiedServerId: approval.serverIdentity,
+            serverId: currentOwnServerId, verifiedServerId: currentOwnServerIdentity
+        )
+    }
+
     /// Keep the presented player when a phone replaces a title under the
-    /// same handoff. Rebuilding its view would run the outgoing player's
-    /// identity teardown while the replacement is starting.
+    /// same handoff (or when both the player and the incoming launch run on
+    /// the TV's own identity). Rebuilding its view would flash behind the
+    /// cover or run the outgoing player's identity teardown while the
+    /// replacement is starting.
     static func canReplaceInPlayer(
         playerGeneration: UUID?, activeGeneration: UUID?,
-        playerIsDisposed: Bool, playerIsWatchParty: Bool
+        playerIsDisposed: Bool, playerIsWatchParty: Bool,
+        launchUsesOwnIdentity: Bool = false
     ) -> Bool {
-        !playerIsDisposed && !playerIsWatchParty
-            && canLaunch(readyGeneration: playerGeneration, activeGeneration: activeGeneration)
+        guard !playerIsDisposed, !playerIsWatchParty else { return false }
+        if canLaunch(readyGeneration: playerGeneration, activeGeneration: activeGeneration) {
+            return true
+        }
+        return launchUsesOwnIdentity && playerGeneration == nil && activeGeneration == nil
     }
 
     /// What becomes of the phone's identity when a player leaves the screen.
@@ -178,5 +245,60 @@ enum SiloControlReceiverPolicy {
             tokens -= 1
             return true
         }
+    }
+}
+
+/// Wakes a handoff's poll loop as soon as the phone signals `handoff_approved`
+/// over LAN instead of sleeping through the server's `poll_after` interval.
+/// Consumes the wakeup edge once so a still-pending server response never
+/// spins in a tight loop. Kept outside `#if os(tvOS)` so iOS unit tests cover
+/// the timing and cancellation rules.
+@MainActor
+final class SiloControlHandoffApprovalSignal {
+    private var hasPendingWake = false
+    private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+
+    /// Records the phone's `handoff_approved` signal and wakes any parked wait.
+    func signalApproved() {
+        hasPendingWake = true
+        let current = waiters
+        waiters.removeAll()
+        for continuation in current.values {
+            continuation.resume()
+        }
+    }
+
+    /// Waits up to `timeout` for `signalApproved()`, returning immediately if
+    /// the signal already arrived. Consumes the wakeup edge when it fires.
+    func wait(upTo timeout: Duration) async throws {
+        try Task.checkCancellation()
+        if hasPendingWake {
+            hasPendingWake = false
+            return
+        }
+        let id = UUID()
+        let timer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled else { return }
+            self?.resumeWaiter(id)
+        }
+        defer { timer.cancel() }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                waiters[id] = continuation
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.resumeWaiter(id)
+            }
+        }
+        try Task.checkCancellation()
+        if hasPendingWake {
+            hasPendingWake = false
+        }
+    }
+
+    private func resumeWaiter(_ id: UUID) {
+        waiters.removeValue(forKey: id)?.resume()
     }
 }

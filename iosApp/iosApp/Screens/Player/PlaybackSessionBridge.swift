@@ -886,10 +886,17 @@ actor PlaybackSessionBridge {
         allowAlternateVersions: Bool? = nil,
         // The viewer picked `preferredFileId` in a version picker.
         pinsVersion: Bool = false,
-        startsAtFirstPart: Bool = false
+        startsAtFirstPart: Bool = false,
+        prefetchedWatchDetail: WatchDetail? = nil
     ) async throws -> PreparedPlayback {
-        logger.info("Fetching watch detail for \(contentId, privacy: .public)")
-        let watchDetail = try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId)
+        let watchDetail: WatchDetail
+        if let prefetchedWatchDetail {
+            logger.info("Using prefetched watch detail for \(contentId, privacy: .public)")
+            watchDetail = prefetchedWatchDetail
+        } else {
+            logger.info("Fetching watch detail for \(contentId, privacy: .public)")
+            watchDetail = try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId)
+        }
         logger.info("Got \(watchDetail.versions.count) versions, type=\(watchDetail.type, privacy: .public)")
 
         guard !watchDetail.versions.isEmpty else {
