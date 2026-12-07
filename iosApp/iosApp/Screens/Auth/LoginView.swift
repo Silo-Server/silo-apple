@@ -297,7 +297,7 @@ struct LoginView: View {
             MarqueeFieldGroup(isError: viewModel.error != nil) {
                 MarqueeTextField(
                     systemImage: "person",
-                    placeholder: AppLanguage.string(.tvSignInFormUsernamePlaceholder),
+                    placeholder: AppLanguage.string(.signInForgotLoginPlaceholder),
                     text: $viewModel.username,
                     focus: $focusedField,
                     equals: .username,
