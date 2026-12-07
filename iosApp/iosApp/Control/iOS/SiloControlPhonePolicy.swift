@@ -115,6 +115,20 @@ enum SiloControlRokuLaunch {
     }
 }
 
+/// One resolved remote-artwork slot paired with the episode watch state and
+/// provenance needed to enforce `EpisodeSpoilerPreferences`.
+struct SiloControlArtworkSlot: Equatable, Sendable {
+    let url: String
+    let isEpisode: Bool
+    let watchState: EpisodeWatchState?
+    let isEpisodeStill: Bool?
+
+    func hidesSpoiler(with settings: EpisodeSpoilerSettings) -> Bool {
+        guard isEpisode, let watchState else { return false }
+        return settings.hidesImage(for: watchState, isEpisodeStill: isEpisodeStill)
+    }
+}
+
 /// A title on its way to the TV, from the moment the user taps Play (or Next)
 /// until the TV reports the item playing or fails. Drives immediate loading
 /// and switching feedback on the phone remote and mini-bar without letting
@@ -130,9 +144,12 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     var contentId: String?
     var title: String?
     var subtitle: String?
-    var posterURL: String?
-    var backdropURL: String?
-    var tilePosterURL: String?
+    var posterSlot: SiloControlArtworkSlot?
+    var backdropSlot: SiloControlArtworkSlot?
+    var tilePosterSlot: SiloControlArtworkSlot?
+    var posterURL: String? { posterSlot?.url }
+    var backdropURL: String? { backdropSlot?.url }
+    var tilePosterURL: String? { tilePosterSlot?.url }
     var posterAspectRatio: Double?
     /// True when the TV was already playing another title (or advancing via
     /// Next Episode), so the UI announces a switch rather than a fresh start.
@@ -153,9 +170,9 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
         contentId: String?,
         title: String? = nil,
         subtitle: String? = nil,
-        posterURL: String? = nil,
-        backdropURL: String? = nil,
-        tilePosterURL: String? = nil,
+        posterSlot: SiloControlArtworkSlot? = nil,
+        backdropSlot: SiloControlArtworkSlot? = nil,
+        tilePosterSlot: SiloControlArtworkSlot? = nil,
         posterAspectRatio: Double? = nil,
         isSwitching: Bool,
         isNextEpisode: Bool = false,
@@ -167,9 +184,9 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
         self.contentId = contentId
         self.title = title
         self.subtitle = subtitle
-        self.posterURL = posterURL
-        self.backdropURL = backdropURL
-        self.tilePosterURL = tilePosterURL
+        self.posterSlot = posterSlot
+        self.backdropSlot = backdropSlot
+        self.tilePosterSlot = tilePosterSlot
         self.posterAspectRatio = posterAspectRatio
         self.isSwitching = isSwitching
         self.isNextEpisode = isNextEpisode
@@ -183,9 +200,9 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     struct MetadataSeed: Equatable, Sendable {
         let title: String?
         let subtitle: String?
-        let posterURL: String?
-        let backdropURL: String?
-        let tilePosterURL: String?
+        let posterSlot: SiloControlArtworkSlot?
+        let backdropSlot: SiloControlArtworkSlot?
+        let tilePosterSlot: SiloControlArtworkSlot?
         let posterAspectRatio: Double
 
         static func aspectRatio(for detail: ItemDetail) -> Double {
@@ -211,6 +228,9 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
             }
 
             let isEpisode = SiloMediaType.isEpisode(detail.type)
+            let watchState: EpisodeWatchState? = isEpisode
+                ? EpisodeWatchState(detail.userData, playedOverride: detail.userData?.played ?? detail.userState?.played)
+                : nil
             let subtitle: String?
             if isEpisode {
                 let tag: String?
@@ -229,17 +249,41 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
                 subtitle = nil
             }
 
-            let poster = clean(detail.posterUrl)
-            let backdrop = clean(detail.backdropUrl)
+            let posterSlot = clean(detail.posterUrl).map {
+                SiloControlArtworkSlot(
+                    url: $0,
+                    isEpisode: isEpisode,
+                    watchState: watchState,
+                    isEpisodeStill: isEpisode ? detail.posterIsEpisodeStill : false
+                )
+            }
+            let backdropSlot = clean(detail.backdropUrl).map {
+                SiloControlArtworkSlot(
+                    url: $0,
+                    isEpisode: isEpisode,
+                    watchState: watchState,
+                    isEpisodeStill: isEpisode ? detail.backdropIsEpisodeStill : false
+                )
+            }
             let resolvedSeriesPoster = clean(seriesPosterURL) ?? clean(detail.seriesPosterUrl)
-            let tilePoster = isEpisode ? (resolvedSeriesPoster ?? poster) : poster
+            let tilePosterSlot: SiloControlArtworkSlot?
+            if isEpisode, let seriesPoster = resolvedSeriesPoster {
+                tilePosterSlot = SiloControlArtworkSlot(
+                    url: seriesPoster,
+                    isEpisode: true,
+                    watchState: watchState,
+                    isEpisodeStill: false
+                )
+            } else {
+                tilePosterSlot = posterSlot
+            }
 
             return MetadataSeed(
                 title: clean(detail.title),
                 subtitle: subtitle,
-                posterURL: poster,
-                backdropURL: backdrop,
-                tilePosterURL: tilePoster,
+                posterSlot: posterSlot,
+                backdropSlot: backdropSlot,
+                tilePosterSlot: tilePosterSlot,
                 posterAspectRatio: aspectRatio(for: detail)
             )
         }
@@ -248,9 +292,9 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     mutating func apply(_ seed: MetadataSeed) {
         if let title = seed.title { self.title = title }
         if let subtitle = seed.subtitle { self.subtitle = subtitle }
-        if let posterURL = seed.posterURL { self.posterURL = posterURL }
-        if let backdropURL = seed.backdropURL { self.backdropURL = backdropURL }
-        if let tilePosterURL = seed.tilePosterURL { self.tilePosterURL = tilePosterURL }
+        if let posterSlot = seed.posterSlot { self.posterSlot = posterSlot }
+        if let backdropSlot = seed.backdropSlot { self.backdropSlot = backdropSlot }
+        if let tilePosterSlot = seed.tilePosterSlot { self.tilePosterSlot = tilePosterSlot }
         self.posterAspectRatio = seed.posterAspectRatio
     }
 }

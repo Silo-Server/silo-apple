@@ -9,6 +9,7 @@ struct SiloControlMiniBar: View {
     let controller: SiloControlClient
     var style: NowPlayingBarStyle = .card
     @State private var artwork = SiloControlArtworkResolver()
+    @State private var spoilers = EpisodeSpoilerPreferences.shared
     /// `.inline` is the minimized-tab-bar slot — collapse to a single line so the
     /// bar fits the compact pill without truncating.
     @Environment(\.nowPlayingAccessoryIsInline) private var isInline
@@ -36,15 +37,21 @@ struct SiloControlMiniBar: View {
         controller.pendingLaunch?.contentId ?? controller.state?.contentId
     }
 
-    private var displayedTilePosterURL: String? {
+    private var displayedTilePosterSlot: SiloControlArtworkSlot? {
         if let pending = controller.pendingLaunch {
-            if let url = pending.tilePosterURL ?? pending.posterURL { return url }
-            guard displayedContentId == nil || artwork.resolvedContentId == displayedContentId else {
+            if let slot = pending.tilePosterSlot ?? pending.posterSlot { return slot }
+            guard pending.isNextEpisode
+                    || (pending.contentId != nil && artwork.artworkContentId == pending.contentId) else {
                 return nil
             }
-            return artwork.tilePosterURL
+            return artwork.tilePosterSlot
         }
-        return artwork.tilePosterURL
+        guard let stateId = controller.state?.contentId,
+              !stateId.isEmpty,
+              artwork.artworkContentId == stateId else {
+            return nil
+        }
+        return artwork.tilePosterSlot
     }
 
     var body: some View {
@@ -173,8 +180,9 @@ struct SiloControlMiniBar: View {
     @ViewBuilder
     private var thumb: some View {
         let shape = RoundedRectangle(cornerRadius: style == .accessory ? 4 : 6, style: .continuous)
-        if let url = displayedTilePosterURL, !url.isEmpty {
-            AsyncImageView(url: url, contentMode: .fill)
+        if let slot = displayedTilePosterSlot, !slot.url.isEmpty {
+            AsyncImageView(url: slot.url, contentMode: .fill)
+                .episodeSpoilerBlur(slot.hidesSpoiler(with: spoilers.settings))
                 .frame(width: thumbSize.width, height: thumbSize.height)
                 .clipShape(shape)
         } else {

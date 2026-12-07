@@ -42,6 +42,7 @@ struct SiloControlRemoteView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var artwork = SiloControlArtworkResolver()
+    @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var isShowingPicker = false
     @State private var volumeButtons = RemoteHardwareVolumeInterceptor()
 
@@ -57,30 +58,30 @@ struct SiloControlRemoteView: View {
 
     private var artworkMatchesDisplayedContent: Bool {
         if controller.pendingLaunch?.isNextEpisode == true { return true }
-        guard let displayedContentId, !displayedContentId.isEmpty else { return true }
-        return artwork.resolvedContentId == displayedContentId
+        guard let displayedContentId, !displayedContentId.isEmpty else { return false }
+        return artwork.artworkContentId == displayedContentId
     }
 
-    private var backgroundArtworkURL: String? {
+    private var backgroundArtworkSlot: SiloControlArtworkSlot? {
         if let pending = controller.pendingLaunch {
-            if let url = pending.backdropURL ?? pending.posterURL { return url }
-            return artworkMatchesDisplayedContent ? (artwork.backdropURL ?? artwork.posterURL) : nil
+            if let slot = pending.backdropSlot ?? pending.posterSlot { return slot }
+            return artworkMatchesDisplayedContent ? (artwork.backdropSlot ?? artwork.posterSlot) : nil
         }
-        return artwork.backdropURL ?? artwork.posterURL
+        return artworkMatchesDisplayedContent ? (artwork.backdropSlot ?? artwork.posterSlot) : nil
     }
 
-    private var foregroundPosterURL: String? {
+    private var foregroundPosterSlot: SiloControlArtworkSlot? {
         if let pending = controller.pendingLaunch {
-            if let url = pending.posterURL ?? pending.backdropURL { return url }
-            return artworkMatchesDisplayedContent ? (artwork.posterURL ?? artwork.backdropURL) : nil
+            if let slot = pending.posterSlot ?? pending.backdropSlot { return slot }
+            return artworkMatchesDisplayedContent ? (artwork.posterSlot ?? artwork.backdropSlot) : nil
         }
-        return artwork.posterURL ?? artwork.backdropURL
+        return artworkMatchesDisplayedContent ? (artwork.posterSlot ?? artwork.backdropSlot) : nil
     }
 
     private var foregroundPosterAspectRatio: CGFloat {
         if let pending = controller.pendingLaunch {
             if let ratio = pending.posterAspectRatio { return CGFloat(ratio) }
-            if pending.posterURL == nil, pending.backdropURL != nil { return 16.0 / 9.0 }
+            if pending.posterSlot == nil, pending.backdropSlot != nil { return 16.0 / 9.0 }
             if artworkMatchesDisplayedContent { return CGFloat(artwork.posterAspectRatio) }
             return 2.0 / 3.0
         }
@@ -96,7 +97,8 @@ struct SiloControlRemoteView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 SiloControlArtworkBackground(
-                    urlString: backgroundArtworkURL,
+                    urlString: backgroundArtworkSlot?.url,
+                    hidesSpoiler: backgroundArtworkSlot?.hidesSpoiler(with: spoilers.settings) == true,
                     isTransitioning: isTransitioningPlayback
                 )
                 content
@@ -196,7 +198,8 @@ struct SiloControlRemoteView: View {
                 pendingLaunch: controller.pendingLaunch,
                 clock: controller.clock,
                 targetName: controller.engagedTargetName,
-                posterURL: foregroundPosterURL,
+                posterURL: foregroundPosterSlot?.url,
+                hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
                 posterAspectRatio: foregroundPosterAspectRatio,
                 errorMessage: controller.errorMessage,
                 onCommand: { controller.send($0) },
@@ -297,6 +300,7 @@ private struct RemoteNowPlayingContent: View {
     let clock: RemotePlaybackClock
     let targetName: String?
     let posterURL: String?
+    var hidesPosterSpoiler: Bool = false
     var posterAspectRatio: CGFloat = 2.0 / 3.0
     var errorMessage: String? = nil
     let onCommand: (SiloControlCommand) -> Void
@@ -423,6 +427,7 @@ private struct RemoteNowPlayingContent: View {
             Group {
                 if let posterURL, !posterURL.isEmpty {
                     AsyncImageView(url: posterURL, contentMode: .fill)
+                        .episodeSpoilerBlur(hidesPosterSpoiler)
                 } else {
                     Rectangle()
                         .fill(Color.siloSurfaceElevated)

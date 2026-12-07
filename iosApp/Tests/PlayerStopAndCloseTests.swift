@@ -116,6 +116,20 @@ final class PlayerStopAndCloseTests: XCTestCase {
         XCTAssertTrue(prepared.isPlaying)
     }
 
+    func testNextUpAutoplayFailureClearsFirstFrameLoadingState() {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        XCTAssertTrue(player.isAwaitingFirstFrame)
+
+        player.isLoading = false
+        player.nextUpStartError = "Next episode unavailable"
+        player.nextUpScreenVideoEnded = true
+
+        XCTAssertFalse(player.isAwaitingFirstFrame)
+        let state = player.makeSiloControlPlaybackState(contentId: "ep-2")
+        XCTAssertFalse(state.isLoading)
+    }
+
     func testStopsAtOnceWithoutWaitingForTheViewToDisappear() {
         let player = PlayerViewModel()
         player.stopAndClose()

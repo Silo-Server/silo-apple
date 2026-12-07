@@ -540,6 +540,61 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertEqual(adopted?.title, "Episode 2")
         XCTAssertEqual(adopted?.hasSeenTargetLoading, true)
     }
+
+    func testMetadataSeedPreservesEpisodeSpoilerProvenancePerSlot() throws {
+        let hideSpoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
+        let decoder = HTTPClient.makeJSONDecoder()
+        let episodeJSON = #"""
+            {
+                "content_id": "ep-42",
+                "type": "episode",
+                "title": "The Reveal",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "series_title": "Mystery Show",
+                "season_number": 2,
+                "episode_number": 5,
+                "poster_url": "https://img.example/ep42-still.jpg",
+                "poster_is_episode_still": true,
+                "backdrop_url": "https://img.example/ep42-backdrop.jpg",
+                "backdrop_is_episode_still": false,
+                "series_poster_url": "https://img.example/series-poster.jpg"
+            }
+            """#
+        let wire = try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(episodeJSON.utf8))
+        let unwatchedEpisode = try ItemDetail(catalog: wire)
+        let seed = SiloControlPendingLaunch.MetadataSeed.from(unwatchedEpisode)
+
+        XCTAssertEqual(seed.posterSlot?.hidesSpoiler(with: hideSpoilers), true)
+        XCTAssertEqual(seed.posterSlot?.hidesSpoiler(with: .off), false)
+        // Backdrop explicitly marked non-still and series poster tile stay visible.
+        XCTAssertEqual(seed.backdropSlot?.hidesSpoiler(with: hideSpoilers), false)
+        XCTAssertEqual(seed.tilePosterSlot?.url, "https://img.example/series-poster.jpg")
+        XCTAssertEqual(seed.tilePosterSlot?.hidesSpoiler(with: hideSpoilers), false)
+
+        // A watched episode still is never hidden.
+        let watchedSlot = SiloControlArtworkSlot(
+            url: "https://img.example/ep42-still.jpg",
+            isEpisode: true,
+            watchState: EpisodeWatchState(played: true),
+            isEpisodeStill: true
+        )
+        XCTAssertFalse(watchedSlot.hidesSpoiler(with: hideSpoilers))
+
+        // Movie artwork is never hidden.
+        let movieSlot = SiloControlArtworkSlot(
+            url: "https://img.example/movie.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        XCTAssertFalse(movieSlot.hidesSpoiler(with: hideSpoilers))
+    }
 }
 
 /// Finding and dialing a Roku (silo-roku `docs/silocontrol.md` sections 4.4,

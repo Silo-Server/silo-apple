@@ -14,6 +14,7 @@ struct TVRemotePlaybackTransition: Equatable {
     let id: UUID
     let kind: Kind
     var title: String?
+    let controllerId: UUID?
     let controllerName: String?
     var contentId: String?
 
@@ -21,12 +22,14 @@ struct TVRemotePlaybackTransition: Equatable {
         id: UUID = UUID(),
         kind: Kind,
         title: String? = nil,
+        controllerId: UUID? = nil,
         controllerName: String? = nil,
         contentId: String? = nil
     ) {
         self.id = id
         self.kind = kind
         self.title = title
+        self.controllerId = controllerId
         self.controllerName = controllerName
         self.contentId = contentId
     }

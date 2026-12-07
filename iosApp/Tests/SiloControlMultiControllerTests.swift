@@ -154,23 +154,47 @@ final class SiloControlMultiControllerTests: XCTestCase {
         ))
     }
 
-    func testCanLaunchAdmitsOwnIdentityOnlyWhileProfileIsUnchangedAndNoTemporaryIdentityIsActive() {
+    func testCanLaunchAdmitsOwnIdentityOnlyWhileServerAndProfileAreUnchangedAndNoTemporaryIdentityIsActive() {
         let gen = UUID()
+        let srvA = ServerRegistry.serverId(for: "https://a.example")
+        let srvAAlt = ServerRegistry.serverId(for: "https://a-lan.example")
+        let srvB = ServerRegistry.serverId(for: "https://b.example")
+        let approval = Policy.OwnIdentityApproval(
+            serverId: srvA,
+            serverIdentity: "dep-a",
+            profileId: "p1"
+        )
         XCTAssertTrue(Policy.canLaunch(
             readyGeneration: nil, activeGeneration: nil,
-            ownIdentityProfileId: "p1", currentOwnProfileId: "p1"
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvA, currentOwnServerIdentity: "dep-a", currentOwnProfileId: "p1"
+        ))
+        // Same deployment reached via another URL still matches on verified server identity.
+        XCTAssertTrue(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: nil,
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvAAlt, currentOwnServerIdentity: "dep-a", currentOwnProfileId: "p1"
+        ))
+        // Switching servers must invalidate own-identity readiness even when the profile ID collides.
+        XCTAssertFalse(Policy.canLaunch(
+            readyGeneration: nil, activeGeneration: nil,
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvB, currentOwnServerIdentity: "dep-b", currentOwnProfileId: "p1"
         ))
         XCTAssertFalse(Policy.canLaunch(
             readyGeneration: nil, activeGeneration: nil,
-            ownIdentityProfileId: "p1", currentOwnProfileId: "p2"
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvA, currentOwnServerIdentity: "dep-a", currentOwnProfileId: "p2"
         ))
         XCTAssertFalse(Policy.canLaunch(
             readyGeneration: nil, activeGeneration: gen,
-            ownIdentityProfileId: "p1", currentOwnProfileId: "p1"
+            ownIdentityApproval: approval,
+            currentOwnServerId: srvA, currentOwnServerIdentity: "dep-a", currentOwnProfileId: "p1"
         ))
         XCTAssertTrue(Policy.canLaunch(
             readyGeneration: gen, activeGeneration: gen,
-            ownIdentityProfileId: nil, currentOwnProfileId: "p2"
+            ownIdentityApproval: nil,
+            currentOwnServerId: srvB, currentOwnServerIdentity: "dep-b", currentOwnProfileId: "p2"
         ))
     }
 

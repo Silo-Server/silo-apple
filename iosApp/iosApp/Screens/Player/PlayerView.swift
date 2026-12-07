@@ -340,6 +340,11 @@ struct PlayerView: View {
                     // shares the notice stack, in its top-trailing corner and
                     // below any notice.
                     #if os(tvOS)
+                    // Below PlayerNoticeStack so buffering recovery prompts and
+                    // identity notices remain visible during slow remote starts.
+                    remotePlaybackTransitionOverlay
+                    #endif
+                    #if os(tvOS)
                     // Below the player menu's panel while it is open, so the
                     // pill never covers its tabs.
                     PlayerNoticeStack(pillMinY: viewModel.isHUDPresented ? Self.playerMenuPanelBottom : SiloTheme.safePadding) {
@@ -382,10 +387,6 @@ struct PlayerView: View {
                     #endif
 
                     loadingSpinner
-
-                    #if os(tvOS)
-                    remotePlaybackTransitionOverlay
-                    #endif
 
                     // A party wait names its reason in the corner. The buffering
                     // pill, which already says playback is buffering, takes its
@@ -786,22 +787,23 @@ struct PlayerView: View {
               !viewModel.showNextUpScreen,
               let transition = controlReceiver.remoteTransition else { return nil }
         if transition.contentId == nil { return transition }
+        if transition.contentId != viewModel.currentRemoteContentId { return transition }
         return viewModel.isAwaitingFirstFrame ? transition : nil
     }
 
     private var remotePlaybackTransitionOverlay: some View {
         ZStack {
             if let transition = activeRemoteTransition {
-                let fallbackTitle: String = {
+                let verifiedIncomingTitle: String? = {
                     guard let targetId = transition.contentId,
                           targetId == viewModel.currentRemoteContentId else {
-                        return ""
+                        return nil
                     }
                     return viewModel.title
                 }()
                 TVRemotePlaybackTransitionOverlay(
                     transition: transition,
-                    fallbackTitle: fallbackTitle
+                    verifiedIncomingTitle: verifiedIncomingTitle
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()

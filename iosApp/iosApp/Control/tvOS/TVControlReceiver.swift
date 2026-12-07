@@ -36,9 +36,10 @@ final class TVControlReceiver {
         /// The temporary identity generation this controller's handoff
         /// produced. A v2 launch needs it to equal the active generation.
         var readyGeneration: UUID?
-        /// Set when an offer matched the TV's own open profile, skipping
-        /// device-login handoff. Verified again at launch time.
-        var ownIdentityProfileId: String?
+        /// Server and profile bound when an offer matched the TV's own open
+        /// identity, skipping device-login handoff. Verified again against
+        /// both active server and profile at launch time.
+        var ownIdentityApproval: SiloControlReceiverPolicy.OwnIdentityApproval?
         /// Display title from the controller's latest handoff offer, carried
         /// into the upcoming launch so the TV names the title immediately.
         var pendingOfferTitle: String?
@@ -317,7 +318,8 @@ final class TVControlReceiver {
             self?.playerStateDidChange()
         }
         if let transition = remoteTransition,
-           transition.contentId == nil || transition.contentId == contentId,
+           let targetContentId = transition.contentId,
+           targetContentId == contentId,
            !viewModel.isAwaitingFirstFrame {
             clearRemoteTransition()
         }
@@ -475,15 +477,19 @@ final class TVControlReceiver {
                 sendError(code: "unauthorized", message: "Connect with a matching Silo account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
                 return
             }
-            if (controller.negotiatedVersion ?? 0) >= 2,
-               !SiloControlReceiverPolicy.canLaunch(
-                   readyGeneration: controller.readyGeneration,
-                   activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
-                   ownIdentityProfileId: controller.ownIdentityProfileId,
-                   currentOwnProfileId: ServerRegistry.shared.activeProfileId
-               ) {
-                sendError(code: "handoff_required", message: "Prepare the phone profile before playing.", to: controller) // i18n-ignore: sent to the phone, English (D44)
-                return
+            if (controller.negotiatedVersion ?? 0) >= 2 {
+                let ownServer = ServerRegistry.shared.activeServer
+                guard SiloControlReceiverPolicy.canLaunch(
+                    readyGeneration: controller.readyGeneration,
+                    activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
+                    ownIdentityApproval: controller.ownIdentityApproval,
+                    currentOwnServerId: ownServer?.id,
+                    currentOwnServerIdentity: ownServer?.verifiedServerId,
+                    currentOwnProfileId: ServerRegistry.shared.activeProfileId
+                ) else {
+                    sendError(code: "handoff_required", message: "Prepare the phone profile before playing.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+                    return
+                }
             }
             handleLaunch(launch, from: controller)
         case .control(let command):
@@ -649,20 +655,25 @@ final class TVControlReceiver {
                     return
                 }
                 let ownServer = ServerRegistry.shared.activeServer
-                if SiloControlReceiverPolicy.canUseOwnIdentity(
-                    authorizedAtHello: liveController.isAuthorized,
-                    holdsTemporaryIdentity: manager.activeIdentity != nil || hasTempScope,
-                    signedIn: isSignedIn,
-                    ownServerId: ownServer?.id,
-                    ownServerIdentity: ownServer?.verifiedServerId,
-                    ownProfileId: ServerRegistry.shared.activeProfileId,
-                    offerServerId: offer.serverId,
-                    offerServerIdentity: offer.serverIdentity,
-                    offerProfileId: offer.profileId
-                ) {
+                let authorizedOnOwnServer = liveController.isAuthorized && ServerRegistry.serversMatch(
+                    serverId: liveController.serverId, verifiedServerId: liveController.serverIdentity,
+                    serverId: ownServer?.id, verifiedServerId: ownServer?.verifiedServerId
+                )
+                if let ownServer,
+                   SiloControlReceiverPolicy.canUseOwnIdentity(
+                       authorizedAtHello: authorizedOnOwnServer,
+                       holdsTemporaryIdentity: manager.activeIdentity != nil || hasTempScope,
+                       signedIn: isSignedIn,
+                       ownServerId: ownServer.id,
+                       ownServerIdentity: ownServer.verifiedServerId,
+                       ownProfileId: ServerRegistry.shared.activeProfileId,
+                       offerServerId: offer.serverId,
+                       offerServerIdentity: offer.serverIdentity,
+                       offerProfileId: offer.profileId
+                   ) {
                     self.pendingHandoff = nil
                     self.handoffTask = nil
-                    self.completeOwnIdentityHandoff(offer: offer, for: liveController)
+                    self.completeOwnIdentityHandoff(offer: offer, ownServer: ownServer, for: liveController)
                     return
                 }
 
@@ -679,6 +690,7 @@ final class TVControlReceiver {
                             TVRemotePlaybackTransition(
                                 kind: self.isTitleOnScreen ? .switching : .starting,
                                 title: cleanOfferTitle,
+                                controllerId: controllerId,
                                 controllerName: controllerName,
                                 contentId: nil
                             ),
@@ -756,13 +768,21 @@ final class TVControlReceiver {
         }
     }
 
-    private func completeOwnIdentityHandoff(offer: SiloControlHandoffOffer, for controller: Controller) {
+    private func completeOwnIdentityHandoff(
+        offer: SiloControlHandoffOffer,
+        ownServer: ServerEntry,
+        for controller: Controller
+    ) {
         for other in controllers.values where other.id != controller.id {
             other.readyGeneration = nil
-            other.ownIdentityProfileId = nil
+            other.ownIdentityApproval = nil
         }
         controller.readyGeneration = nil
-        controller.ownIdentityProfileId = offer.profileId
+        controller.ownIdentityApproval = SiloControlReceiverPolicy.OwnIdentityApproval(
+            serverId: ownServer.id,
+            serverIdentity: ownServer.verifiedServerId,
+            profileId: offer.profileId
+        )
         let expiresAt = Date().addingTimeInterval(24 * 60 * 60).ISO8601Format()
         controller.session.enqueue(.handoffReady(SiloControlHandoffReady(
             requestId: offer.requestId,
@@ -783,10 +803,10 @@ final class TVControlReceiver {
         // launch must never play under this profile.
         for other in controllers.values where other.id != controller.id {
             other.readyGeneration = nil
-            other.ownIdentityProfileId = nil
+            other.ownIdentityApproval = nil
         }
         controller.readyGeneration = generation
-        controller.ownIdentityProfileId = nil
+        controller.ownIdentityApproval = nil
         controller.isAuthorized = true
 
         var resumeToken: String?
@@ -980,15 +1000,28 @@ final class TVControlReceiver {
 
         let playback = launch.playback
         let generation = RemotePlaybackIdentityManager.shared.activeIdentity?.generationID
-        let launchUsesOwnIdentity = generation == nil
-            && controller.ownIdentityProfileId != nil
-            && controller.ownIdentityProfileId == ServerRegistry.shared.activeProfileId
+        let ownServer = ServerRegistry.shared.activeServer
+        let launchUsesOwnIdentity = SiloControlReceiverPolicy.canLaunch(
+            readyGeneration: nil,
+            activeGeneration: generation,
+            ownIdentityApproval: controller.ownIdentityApproval,
+            currentOwnServerId: ownServer?.id,
+            currentOwnServerIdentity: ownServer?.verifiedServerId,
+            currentOwnProfileId: ServerRegistry.shared.activeProfileId
+        )
         let offeredTitle = controller.pendingOfferTitle
         controller.pendingOfferTitle = nil
         let cachedDetail: ItemDetail? = ResponseCache.shared.get(CacheKey.itemDetail(playback.contentId))
+        let transitionTitleForThisLaunch: String? = {
+            guard let current = remoteTransition else { return nil }
+            if let existingContentId = current.contentId {
+                return existingContentId == playback.contentId ? current.title : nil
+            }
+            return current.controllerId == controller.id ? current.title : nil
+        }()
         let resolvedTitle = offeredTitle
             ?? cachedDetail.flatMap(Self.cachedDisplayTitle(for:))
-            ?? remoteTransition?.title
+            ?? transitionTitleForThisLaunch
         let wasPlayingOrSwitching = isTitleOnScreen
             || isSwappingIdentityForHandoff
             || remoteTransition?.kind == .switching
@@ -997,6 +1030,7 @@ final class TVControlReceiver {
             TVRemotePlaybackTransition(
                 kind: wasPlayingOrSwitching ? .switching : .starting,
                 title: resolvedTitle,
+                controllerId: controller.id,
                 controllerName: controller.deviceName,
                 contentId: playback.contentId
             ),
@@ -1147,18 +1181,16 @@ final class TVControlReceiver {
     /// playing, or error state so the phone updates without waiting for the
     /// 500ms tick and the TV dismisses its remote transition overlay on frame 1.
     private func playerStateDidChange() {
-        if let player = playerViewModel, var transition = remoteTransition {
-            if player.error != nil {
+        if let player = playerViewModel, var transition = remoteTransition,
+           let targetContentId = transition.contentId,
+           targetContentId == player.currentRemoteContentId {
+            if player.error != nil || !player.isAwaitingFirstFrame {
                 clearRemoteTransition()
-            } else if transition.contentId == nil || transition.contentId == player.currentRemoteContentId {
-                if !player.isAwaitingFirstFrame {
-                    clearRemoteTransition()
-                } else {
-                    let loadedTitle = player.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if (transition.title ?? "").isEmpty, !loadedTitle.isEmpty, loadedTitle != "Loading" {
-                        transition.title = loadedTitle
-                        remoteTransition = transition
-                    }
+            } else {
+                let loadedTitle = player.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if (transition.title ?? "").isEmpty, !loadedTitle.isEmpty, loadedTitle != "Loading" {
+                    transition.title = loadedTitle
+                    remoteTransition = transition
                 }
             }
         }
@@ -1253,8 +1285,20 @@ final class TVControlReceiver {
             if controller.readyGeneration != activeGeneration {
                 controller.readyGeneration = nil
             }
-            if activeGeneration != nil {
-                controller.ownIdentityProfileId = nil
+            if let approval = controller.ownIdentityApproval {
+                let ownServer = ServerRegistry.shared.activeServer
+                let stillMatchesOwn = activeGeneration == nil
+                    && SiloControlReceiverPolicy.canLaunch(
+                        readyGeneration: nil,
+                        activeGeneration: nil,
+                        ownIdentityApproval: approval,
+                        currentOwnServerId: ownServer?.id,
+                        currentOwnServerIdentity: ownServer?.verifiedServerId,
+                        currentOwnProfileId: ServerRegistry.shared.activeProfileId
+                    )
+                if !stillMatchesOwn {
+                    controller.ownIdentityApproval = nil
+                }
             }
             guard controller.didReceiveHello else { continue }
             let wasAuthorized = controller.isAuthorized

@@ -143,7 +143,9 @@ struct TVControlStandbyView: View {
 /// of the incoming title renders.
 struct TVRemotePlaybackTransitionOverlay: View {
     let transition: TVRemotePlaybackTransition
-    let fallbackTitle: String
+    /// Title resolved from the player only after confirming the player is
+    /// already loading `transition.contentId`; never pass an outgoing title.
+    let verifiedIncomingTitle: String?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -152,9 +154,9 @@ struct TVRemotePlaybackTransitionOverlay: View {
            !title.isEmpty, title != "Loading" {
             return title
         }
-        let fallback = fallbackTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !fallback.isEmpty, fallback != "Loading" {
-            return fallback
+        if let incoming = verifiedIncomingTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !incoming.isEmpty, incoming != "Loading" {
+            return incoming
         }
         return nil
     }

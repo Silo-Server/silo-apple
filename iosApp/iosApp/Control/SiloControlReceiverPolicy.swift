@@ -87,6 +87,16 @@ enum SiloControlReceiverPolicy {
         )
     }
 
+    /// Server and profile bound when a handoff offer qualified for the TV's
+    /// own open identity. Verified again against both current server and
+    /// profile at launch time so a server switch with a colliding profile ID
+    /// cannot reuse stale readiness.
+    struct OwnIdentityApproval: Equatable, Sendable {
+        let serverId: String
+        let serverIdentity: String?
+        let profileId: String
+    }
+
     /// A v2 launch plays under the temporary identity, so it is allowed only
     /// for the controller whose handoff produced the identity now active.
     /// Another controller's later handoff replaces the identity and with it
@@ -97,21 +107,28 @@ enum SiloControlReceiverPolicy {
     }
 
     /// Same check, also admitting a launch that was approved on the TV's own
-    /// open profile (no temporary identity active, and the TV is still on that
-    /// profile).
+    /// open profile (no temporary identity active, and the TV is still signed
+    /// into that exact server and profile).
     static func canLaunch(
         readyGeneration: UUID?,
         activeGeneration: UUID?,
-        ownIdentityProfileId: String?,
+        ownIdentityApproval: OwnIdentityApproval?,
+        currentOwnServerId: String?,
+        currentOwnServerIdentity: String?,
         currentOwnProfileId: String?
     ) -> Bool {
         if canLaunch(readyGeneration: readyGeneration, activeGeneration: activeGeneration) {
             return true
         }
         guard activeGeneration == nil,
-              let ownIdentityProfileId, !ownIdentityProfileId.isEmpty,
-              let currentOwnProfileId, !currentOwnProfileId.isEmpty else { return false }
-        return ownIdentityProfileId == currentOwnProfileId
+              let approval = ownIdentityApproval,
+              !approval.profileId.isEmpty,
+              let currentOwnProfileId, !currentOwnProfileId.isEmpty,
+              approval.profileId == currentOwnProfileId else { return false }
+        return ServerRegistry.serversMatch(
+            serverId: approval.serverId, verifiedServerId: approval.serverIdentity,
+            serverId: currentOwnServerId, verifiedServerId: currentOwnServerIdentity
+        )
     }
 
     /// Keep the presented player when a phone replaces a title under the

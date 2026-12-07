@@ -448,12 +448,29 @@ class PlayerViewModel {
     /// the spinner and a way out. Loading after it is a stall, which keeps
     /// the controls.
     var isStartingPlayback: Bool { isLoading && !hasStartedPlayback }
-    /// True while a freshly launched or switched item has not yet rendered its
-    /// first frame (and has neither started playing nor ended/failed). Keeps
-    /// the tvOS remote transition overlay and iOS remote loading state steady
-    /// across initial seek/preroll phases before `handleFileLoaded()`.
+    /// True while a load is still waiting for its first rendered frame (or a
+    /// same-item reload is still loading) and has neither failed nor ended.
+    /// Keeps the tvOS remote transition overlay and iOS remote loading state
+    /// steady across Aether's `.playing` intent and initial seek/preroll
+    /// phases until `handleAetherStartupMilestone` / `handleFileLoaded()`.
     var isAwaitingFirstFrame: Bool {
-        error == nil && !isDisposed && !hasReachedEndOfFile && !isPlaying && (isLoading || !hasStartedPlayback)
+        guard error == nil,
+              nextUpStartError == nil,
+              !nextUpScreenVideoEnded,
+              !isDisposed,
+              !hasReachedEndOfFile else {
+            return false
+        }
+        // An active Aether load whose startup milestone (`.firstFrame` for
+        // video, `.playing` for audio-only) has not yet fired is still waiting
+        // for frame 1 even if the engine already published `.playing` intent.
+        if let activeEpoch = activeAetherLoadEpoch, startedAetherLoadEpoch != activeEpoch {
+            return true
+        }
+        if isLoading && !isPlaying {
+            return true
+        }
+        return !hasStartedPlayback && !isPlaying && freshLoadTask != nil
     }
     /// Loading, a stall or a reconnect, with no error on screen: what the
     /// loading spinner shows.
@@ -6587,6 +6604,13 @@ class PlayerViewModel {
             // session's stop (when switching titles) and with the init-time
             // settings refresh (on cold start). Same-item reloads skip the
             // prefetch so they read fresh resume state after stop/progress.
+            // Capture the active server/profile/temporary-scope tuple so a
+            // scope switch during teardown discards the prefetched detail.
+            let prefetchScope: (serverId: String?, profileId: String?, tempGeneration: UUID?) = (
+                ServerRegistry.shared.activeServer?.id,
+                ServerRegistry.shared.activeProfileId,
+                await TokenStore.shared.getTemporaryScope()?.credentialGenerationID
+            )
             let watchDetailPrefetch: Task<WatchDetail, Error>? =
                 request.offlineDownloadId == nil && previousContentId != request.contentId
                 ? Task {
@@ -6724,6 +6748,7 @@ class PlayerViewModel {
                         // A Restore this start displaced: its clear rides here.
                         learnedLimit: self.takeOwedBufferingLearnedLimitClear(),
                         watchDetailPrefetch: watchDetailPrefetch,
+                        watchDetailPrefetchScope: prefetchScope,
                         timeout: origin == .userInitiated || origin == .resumeAfterEnd
                             ? nil : Self.autoplayStartSessionTimeout
                     )
@@ -6958,6 +6983,7 @@ class PlayerViewModel {
         probeEstimateKbps: Int?,
         learnedLimit: String?,
         watchDetailPrefetch: Task<WatchDetail, Error>? = nil,
+        watchDetailPrefetchScope: (serverId: String?, profileId: String?, tempGeneration: UUID?)? = nil,
         timeout: TimeInterval?
     ) async throws -> PreparedPlayback {
         let initialSubtitlePreferences: PlaybackSessionBridge.InitialProtocolV3SubtitlePreferences? = {
@@ -6994,10 +7020,29 @@ class PlayerViewModel {
         let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
             if let watchDetailPrefetch {
-                prefetchedDetail = try await withTaskCancellationHandler {
+                let candidate = try? await withTaskCancellationHandler {
                     try await watchDetailPrefetch.value
                 } onCancel: {
                     watchDetailPrefetch.cancel()
+                }
+                let currentScope = await MainActor.run {
+                    (
+                        serverId: ServerRegistry.shared.activeServer?.id,
+                        profileId: ServerRegistry.shared.activeProfileId
+                    )
+                }
+                let currentTempGen = await TokenStore.shared.getTemporaryScope()?.credentialGenerationID
+                let scopeMatches = watchDetailPrefetchScope.map {
+                    $0.serverId == currentScope.serverId
+                        && $0.profileId == currentScope.profileId
+                        && $0.tempGeneration == currentTempGen
+                } ?? true
+                if let candidate,
+                   scopeMatches,
+                   candidate.contentId == request.contentId {
+                    prefetchedDetail = candidate
+                } else {
+                    prefetchedDetail = nil
                 }
             } else {
                 prefetchedDetail = nil
@@ -7137,6 +7182,7 @@ class PlayerViewModel {
                     duration: 6
                 )
             }
+            onSiloControlStateChange?()
         case .recovery:
             let logMessage = MediaLogRedactor.sanitize(diagnosticMessage)
             Self.logger.warning(
@@ -7154,6 +7200,7 @@ class PlayerViewModel {
                 tone: .warning,
                 duration: 6
             )
+            onSiloControlStateChange?()
         case .reconnect:
             guard reconnectCycle.isActive else {
                 // The start was answered with a plan, so the reconnect is
@@ -11985,7 +12032,7 @@ extension PlayerViewModel {
             sessionId: hasPreparedContent ? activePlaybackSessionId : nil,
             title: titleText.isEmpty ? "Loading" : titleText, // i18n-ignore: Remote Control state sent to the phone (D44)
             subtitle: subtitleText.isEmpty ? nil : subtitleText,
-            isPlaying: hasPreparedContent && isPlaying,
+            isPlaying: hasPreparedContent && !isAwaitingFirstFrame && isPlaying,
             isLoading: isAwaitingFirstFrame || isLoading,
             isBuffering: hasPreparedContent && isBuffering,
             currentTime: hasPreparedContent ? currentTime : 0,
