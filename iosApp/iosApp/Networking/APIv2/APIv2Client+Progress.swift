@@ -141,16 +141,23 @@ extension APIv2Client {
 
     /// Classifies a thrown dispatch error. A problem document or HTTP status
     /// is a definite answer: `deferred` when the server applied nothing and
-    /// the batch may be sent later, `rejected` otherwise. An owner change is
-    /// `notSent` when it refused the request before it reached the URL
-    /// session (the fence's entry check or HTTPClient's dispatch gate;
-    /// `dispatched` is false). A transport error is `notSent` only when the
-    /// connection was never established; every other failure after dispatch,
-    /// including an owner change noticed on the way back, is uncertain.
+    /// the batch may be sent later, `rejected` otherwise. An owner change,
+    /// transport error, or cancellation is `notSent` when it refused the
+    /// request before it reached the URL session (`dispatched` is false). A
+    /// transport failure on `/api/v2/auth/refresh` after a 401 is `deferred`;
+    /// a transport failure on the progress request itself is `notSent` only
+    /// when the connection was never established. Every other failure after
+    /// dispatch, including an owner change noticed on the way back, is
+    /// uncertain.
     static func progressSyncFailure(_ error: Error, dispatched: Bool = true) -> ProgressSyncOutcome {
         switch error {
-        case HTTPError.requestIdentityChanged where !dispatched, HTTPError.authorityChanged where !dispatched:
+        case HTTPError.requestIdentityChanged where !dispatched,
+             HTTPError.authorityChanged where !dispatched,
+             HTTPError.network where !dispatched,
+             is CancellationError where !dispatched:
             return .notSent(error)
+        case HTTPError.network(_, true):
+            return .deferred(error)
         case APIv2Error.serverUpdateRequired:
             return .deferred(error)
         case APIv2Error.problem(let problem):
@@ -160,7 +167,7 @@ extension APIv2Client {
             return .rejected(error)
         case APIv2Error.httpStatus(let status):
             return deferredStatuses.contains(status) ? .deferred(error) : .rejected(error)
-        case HTTPError.network(let underlying as URLError) where Self.neverConnected.contains(underlying.code):
+        case HTTPError.network(let underlying as URLError, _) where Self.neverConnected.contains(underlying.code):
             return .notSent(error)
         case HTTPError.serverUrlNotConfigured, HTTPError.invalidURL:
             return .notSent(error)
