@@ -2370,7 +2370,7 @@ final class DownloadManager {
     /// timed out, or was never made) rather than being answered or cancelled.
     nonisolated static func isTransientPipelineFailure(_ error: Error) -> Bool {
         var transport = error
-        if case HTTPError.network(let underlying) = error { transport = underlying }
+        if case HTTPError.network(let underlying, _) = error { transport = underlying }
         guard let urlError = transport as? URLError else { return false }
         return urlError.code != .cancelled
     }

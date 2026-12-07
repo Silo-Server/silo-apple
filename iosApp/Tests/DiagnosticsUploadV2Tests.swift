@@ -75,6 +75,8 @@ final class DiagnosticsUploadV2Tests: XCTestCase {
             HTTPError.network(underlying: URLError(.cannotConnectToHost))), .retryable("cannot_connect_to_host"))
         XCTAssertEqual(DiagnosticsAPI.nonRetryableFailure(
             HTTPError.network(underlying: URLError(.notConnectedToInternet))), .retryable("not_connected_to_internet"))
+        XCTAssertEqual(DiagnosticsAPI.nonRetryableFailure(
+            HTTPError.network(underlying: URLError(.timedOut), duringRefresh: true)), .retryable("timed_out"))
     }
 
     // MARK: - Decoding

@@ -241,10 +241,14 @@ struct DiagnosticsAPI: Sendable {
         if let apiError = error as? APIv2Error {
             return mapUploadError(apiError)
         }
-        if case HTTPError.network(let underlying) = error,
-           let urlError = underlying as? URLError,
-           APIv2Client.neverConnected.contains(urlError.code) {
-            return .retryable(HTTPDiagnosticsErrorCode.classify(transport: urlError))
+        if case HTTPError.network(let underlying, let duringRefresh) = error {
+            if duringRefresh {
+                return .retryable(HTTPDiagnosticsErrorCode.classify(transport: underlying))
+            }
+            if let urlError = underlying as? URLError,
+               APIv2Client.neverConnected.contains(urlError.code) {
+                return .retryable(HTTPDiagnosticsErrorCode.classify(transport: urlError))
+            }
         }
         return .deliveryUncertain
     }
@@ -258,7 +262,7 @@ struct DiagnosticsAPI: Sendable {
         if let apiError = error as? APIv2Error {
             return mapUploadError(apiError)
         }
-        if case HTTPError.network(let underlying) = error {
+        if case HTTPError.network(let underlying, _) = error {
             return .retryable(HTTPDiagnosticsErrorCode.classify(transport: underlying))
         }
         return .underlying(String(describing: error))

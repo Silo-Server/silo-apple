@@ -25,6 +25,8 @@ final class APIv2MutationOutcomeTests: XCTestCase {
         }
         for code in [URLError.Code.timedOut, .networkConnectionLost, .cancelled] {
             XCTAssertEqual(APIv2MutationOutcome(HTTPError.network(underlying: URLError(code))), .uncertain, "\(code)")
+            XCTAssertEqual(APIv2MutationOutcome(HTTPError.network(underlying: URLError(code), duringRefresh: true)),
+                           .notSent, "\(code) during refresh")
         }
         XCTAssertEqual(APIv2MutationOutcome(HTTPError.serverUrlNotConfigured), .notSent)
         XCTAssertEqual(APIv2MutationOutcome(HTTPError.invalidURL("x")), .notSent)

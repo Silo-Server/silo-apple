@@ -1486,7 +1486,7 @@ final class AudioPlayerViewModel {
             return true
         case let urlError as URLError where urlError.code == .cancelled:
             return true
-        case HTTPError.network(let underlying as URLError) where underlying.code == .cancelled:
+        case HTTPError.network(let underlying as URLError, _) where underlying.code == .cancelled:
             return true
         default:
             return false

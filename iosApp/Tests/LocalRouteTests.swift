@@ -208,7 +208,7 @@ final class LocalRouteTests: XCTestCase {
         do {
             _ = try await http.requestData(method: "POST", path: "/api/v2/playback/progress", body: Data("{}".utf8))
             XCTFail("expected the timeout to surface")
-        } catch HTTPError.network(let underlying) {
+        } catch HTTPError.network(let underlying, _) {
             XCTAssertEqual((underlying as? URLError)?.code, .timedOut)
         }
         XCTAssertEqual(stub.requests.count, 1)

@@ -287,6 +287,7 @@ final class RefreshSessionV2Tests: XCTestCase {
         addTeardownBlock {
             _ = await tokens.clearTokens()
             UserDefaults().removePersistentDomain(forName: name)
+            await MainActor.run { ConnectionMonitor.shared.noteServerResponded() }
         }
         await tokens.switchActiveServer(serverId: Self.serverId)
         await tokens.setServerUrl(Self.serverURL)
@@ -324,8 +325,9 @@ final class RefreshSessionV2Tests: XCTestCase {
             do {
                 _ = try await h.send(flow)
                 XCTFail("expected a network error: \(flow)")
-            } catch HTTPError.network(let underlying) {
+            } catch HTTPError.network(let underlying, let duringRefresh) {
                 XCTAssertEqual((underlying as? URLError)?.code, .cannotConnectToHost, "\(flow)")
+                XCTAssertTrue(duringRefresh, "\(flow)")
             } catch {
                 XCTFail("expected HTTPError.network, got \(error): \(flow)")
             }
@@ -399,8 +401,9 @@ final class RefreshSessionV2Tests: XCTestCase {
             do {
                 _ = try await live.value
                 XCTFail("expected a network error: \(flow)")
-            } catch HTTPError.network(let underlying) {
+            } catch HTTPError.network(let underlying, let duringRefresh) {
                 XCTAssertEqual((underlying as? URLError)?.code, .cannotConnectToHost, "\(flow)")
+                XCTAssertTrue(duringRefresh, "\(flow)")
             } catch {
                 XCTFail("expected HTTPError.network, got \(error): \(flow)")
             }

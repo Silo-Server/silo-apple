@@ -186,7 +186,7 @@ actor HTTPClient {
             switch self {
             case .updateRequired(let requirement): return requirement
             case .unavailable(let body): return HTTPError.http(statusCode: 503, body: body)
-            case .network(let error): return HTTPError.network(underlying: error)
+            case .network(let error): return HTTPError.network(underlying: error, duringRefresh: true)
             }
         }
     }
@@ -2599,7 +2599,7 @@ actor HTTPClient {
     /// or a transport failure reaching the refresh endpoint).
     private static func isOutageRefresh(_ error: Error) -> Bool {
         switch error {
-        case HTTPError.network:
+        case HTTPError.network(_, true):
             return true
         case HTTPError.http(let statusCode, let body):
             return isRefreshOutage(statusCode: statusCode, body: body ?? "")
@@ -2716,7 +2716,11 @@ enum HTTPError: LocalizedError, CustomStringConvertible {
     case authorityChanged
     case invalidURL(String)
     case invalidResponse
-    case network(underlying: Error)
+    /// A transport-layer failure. `duringRefresh` is true when the failure
+    /// happened reaching `/api/v2/auth/refresh` rather than sending the
+    /// caller's request, so mutation delivery classifiers know the caller's
+    /// operation did not apply.
+    case network(underlying: Error, duringRefresh: Bool = false)
     case decodingFailed(type: String, underlying: Error)
     case http(statusCode: Int, body: String?)
 
@@ -2732,7 +2736,7 @@ enum HTTPError: LocalizedError, CustomStringConvertible {
             return AppLanguage.string(.errorsAppleHttpInvalidUrl(url))
         case .invalidResponse:
             return AppLanguage.string(.errorsAppleHttpInvalidResponse)
-        case .network(let error):
+        case .network(let error, _):
             return AppLanguage.string(.errorsAppleHttpNetwork(error.localizedDescription))
         case .decodingFailed(let type, let error):
             return AppLanguage.string(.errorsAppleHttpDecodingFailed(type, error.localizedDescription))
