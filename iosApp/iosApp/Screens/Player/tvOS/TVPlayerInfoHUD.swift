@@ -1557,6 +1557,167 @@ private struct SubtitleAppearanceDialog: View {
     }
 }
 
+private struct SubtitleBrightnessDialog: View {
+    let viewModel: PlayerViewModel
+    let onClose: () -> Void
+
+    @Environment(\.locale) private var locale
+
+    @State private var activePicker: HUDPickerPresentation?
+    @State private var pickerReturnField: Field?
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case close
+        case deviceOverride
+        case range(SubtitleDynamicRange)
+    }
+
+    private var orderedRanges: [SubtitleDynamicRange] {
+        let active = viewModel.activeDynamicRange
+        return [active] + SubtitleDynamicRange.allCases.filter { $0 != active }
+    }
+
+    private var matchesSystem: Bool {
+        viewModel.settings.subtitleMatchesSystemAppearance
+    }
+
+    var body: some View {
+        ZStack {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 20) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(.playerSubtitlesBrightness)
+                            .font(.system(size: 14, weight: .semibold))
+                            .tracking(1.6)
+                            .foregroundStyle(.white.opacity(0.55))
+                            .textCase(.uppercase)
+                        Text(.playerSubtitlesBrightnessActiveRange(
+                            AppLanguage.string(viewModel.activeDynamicRange.shortLabelResource, locale: locale)
+                        ))
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(.white)
+                    }
+                    Spacer()
+                    closeButton
+                }
+
+                ScrollView(showsIndicators: true) {
+                    VStack(spacing: 2) {
+                        ForEach(orderedRanges) { range in
+                            let isActive = range == viewModel.activeDynamicRange
+                            let rangeLabel = AppLanguage.string(range.shortLabelResource, locale: locale)
+                            let title: LocalizedStringResource = isActive
+                                ? .playerSubtitlesBrightnessActiveRange(rangeLabel)
+                                : range.settingsLabelResource
+                            HUDSettingRow(
+                                label: title,
+                                value: matchesSystem
+                                    ? AppLanguage.string(.playerSubtitlesUsingDevice, locale: locale)
+                                    : LocaleFormat.percent(viewModel.settings.subtitleBrightness[range])
+                            ) {
+                                guard !matchesSystem else { return }
+                                presentPicker(
+                                    for: .range(range),
+                                    HUDPickerPresentation(
+                                        title: title,
+                                        options: Self.brightnessOptions(current: viewModel.settings.subtitleBrightness[range]),
+                                        selection: String(viewModel.settings.subtitleBrightness[range]),
+                                        onSelect: { value in
+                                            if let percent = Int(value) {
+                                                viewModel.updateSubtitleBrightness { $0[range] = percent }
+                                            }
+                                        }
+                                    )
+                                )
+                            }
+                            .disabled(matchesSystem)
+                            .opacity(matchesSystem ? 0.45 : 1)
+                            .focused($focusedField, equals: .range(range))
+                            .id(Field.range(range))
+                        }
+
+                        HUDToggleRow(
+                            label: .playerHudOnlyOnThisAppleTv,
+                            isOn: viewModel.settings.subtitleUsesDeviceBrightnessOverride
+                        ) { enabled in
+                            Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+                        }
+                        .disabled(matchesSystem)
+                        .opacity(matchesSystem ? 0.45 : 1)
+                        .focused($focusedField, equals: .deviceOverride)
+                        .id(Field.deviceOverride)
+
+                        Text(matchesSystem
+                             ? LocalizedStringResource.playerSubtitlesDeviceStyleNote
+                             : .playerSubtitlesBrightnessNote)
+                            .font(.system(size: 17))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.top, 10)
+                    }
+                    .padding(.trailing, 8)
+                }
+                .frame(maxHeight: 500)
+            }
+            .padding(.horizontal, 34)
+            .padding(.vertical, 28)
+            .frame(width: 720, alignment: .topLeading)
+            .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(Color.white.opacity(0.18), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.6), radius: 26, y: 14)
+            .focusSection()
+            .defaultFocus($focusedField, matchesSystem ? .close : .range(viewModel.activeDynamicRange))
+            .disabled(activePicker != nil)
+            .opacity(activePicker != nil ? 0.28 : 1)
+
+            if let activePicker {
+                HUDPickerDialog(
+                    title: activePicker.title,
+                    options: activePicker.options,
+                    selection: activePicker.selection,
+                    onSelect: activePicker.onSelect,
+                    onClose: closePicker
+                )
+            }
+        }
+        .animation(.easeOut(duration: SiloTheme.fastDuration), value: activePicker?.id)
+        .onExitCommand(perform: activePicker == nil ? onClose : closePicker)
+    }
+
+    private var closeButton: some View {
+        Button(action: onClose) {
+            HUDCloseButtonLabel()
+        }
+        .buttonStyle(HUDCircleButtonStyle())
+        .focused($focusedField, equals: .close)
+        .accessibilityLabel(Text(.commonDone))
+    }
+
+    private func presentPicker(for field: Field, _ presentation: HUDPickerPresentation) {
+        pickerReturnField = field
+        activePicker = presentation
+    }
+
+    private func closePicker() {
+        let field = pickerReturnField
+        activePicker = nil
+        if let field {
+            focusedField = field
+        }
+    }
+
+    private static func brightnessOptions(current: Int) -> [HUDDropdownOption] {
+        SubtitleBrightness.pickerValues(current: current, step: 10)
+            .map { .init(id: String($0), label: LocaleFormat.percent($0)) }
+    }
+}
+
 private struct HUDCircleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         HUDCircleButtonBody(configuration: configuration)
@@ -1626,6 +1787,7 @@ private struct SubtitlesPane: View {
     @Binding var showSubtitleSearchMenu: Bool
     @Binding var showAITranslateMenu: Bool
     @State private var showAppearanceDialog = false
+    @State private var showBrightnessDialog = false
     @State private var activePicker: HUDPickerPresentation?
     @State private var pickerReturnField: Option?
     @FocusState private var focusedOption: Option?
@@ -1642,10 +1804,11 @@ private struct SubtitlesPane: View {
         case delay
         case save
         case appearance
+        case brightness
     }
 
     private var hasPresentedOverlay: Bool {
-        showAppearanceDialog || activePicker != nil || showAITranslateMenu
+        showAppearanceDialog || showBrightnessDialog || activePicker != nil || showAITranslateMenu
             || showSubtitleSearchMenu
     }
 
@@ -1674,6 +1837,14 @@ private struct SubtitlesPane: View {
                 .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
 
+            if showBrightnessDialog {
+                SubtitleBrightnessDialog(
+                    viewModel: viewModel,
+                    onClose: closeBrightnessDialog
+                )
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
+            }
+
             if let activePicker {
                 HUDPickerDialog(
                     title: activePicker.title,
@@ -1686,6 +1857,7 @@ private struct SubtitlesPane: View {
 
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showAppearanceDialog)
+        .animation(.easeOut(duration: SiloTheme.fastDuration), value: showBrightnessDialog)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: activePicker?.id)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showAITranslateMenu)
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: showSubtitleSearchMenu)
@@ -1776,6 +1948,25 @@ private struct SubtitlesPane: View {
     private func closeAppearanceDialog() {
         showAppearanceDialog = false
         focusedOption = .appearance
+    }
+
+    private func closeBrightnessDialog() {
+        showBrightnessDialog = false
+        focusedOption = .brightness
+    }
+
+    private var brightnessSummary: String {
+        if viewModel.settings.subtitleMatchesSystemAppearance {
+            return AppLanguage.string(.playerSubtitlesUsingDevice, locale: locale)
+        }
+        let range = viewModel.activeDynamicRange
+        let rangeLabel = AppLanguage.string(range.shortLabelResource, locale: locale)
+        return "\(rangeLabel) · \(LocaleFormat.percent(viewModel.settings.subtitleBrightness[range]))"
+    }
+
+    private var showsSubtitleBrightness: Bool {
+        viewModel.backendCapabilities.supportsSubtitleBrightness
+            && viewModel.settings.offersSubtitleBrightness
     }
 
     @ViewBuilder
@@ -1975,7 +2166,7 @@ private struct SubtitlesPane: View {
                         }
                     }
                 }
-                if viewModel.backendCapabilities.supportsSubtitleStyling {
+                if viewModel.backendCapabilities.supportsSubtitleStyling || showsSubtitleBrightness {
                     PaneColumn(.playerHudStyle) {
                         VStack(spacing: 2) { styleRows }
                     }
@@ -2045,28 +2236,42 @@ private struct SubtitlesPane: View {
     /// whether that style is this Apple TV's own.
     @ViewBuilder
     private var styleRows: some View {
-        // The summary goes under the label: three settings do not fit the
-        // trailing value slot.
-        HUDSettingRow(
-            label: .playerHudSubtitleAppearance,
-            value: "",
-            detail: appearanceSummary,
-            systemImage: "textformat"
-        ) {
-            showAppearanceDialog = true
-        }
-        .focused($focusedOption, equals: .appearance)
-        .id(Option.appearance)
-        HUDToggleRow(
-            label: .playerHudOnlyOnThisAppleTv,
-            isOn: viewModel.settings.subtitleUsesDeviceAppearanceOverride
-        ) { enabled in
-            Task {
-                await viewModel.setSubtitleDeviceOverrideEnabled(enabled)
+        if viewModel.backendCapabilities.supportsSubtitleStyling {
+            // The summary goes under the label: three settings do not fit the
+            // trailing value slot.
+            HUDSettingRow(
+                label: .playerHudSubtitleAppearance,
+                value: "",
+                detail: appearanceSummary,
+                systemImage: "textformat"
+            ) {
+                showAppearanceDialog = true
             }
+            .focused($focusedOption, equals: .appearance)
+            .id(Option.appearance)
+            HUDToggleRow(
+                label: .playerHudOnlyOnThisAppleTv,
+                isOn: viewModel.settings.subtitleUsesDeviceAppearanceOverride
+            ) { enabled in
+                Task {
+                    await viewModel.setSubtitleDeviceOverrideEnabled(enabled)
+                }
+            }
+            .focused($focusedOption, equals: .save)
+            .id(Option.save)
         }
-        .focused($focusedOption, equals: .save)
-        .id(Option.save)
+        if showsSubtitleBrightness {
+            HUDSettingRow(
+                label: .playerSubtitlesBrightness,
+                value: "",
+                detail: brightnessSummary,
+                systemImage: "sun.max"
+            ) {
+                showBrightnessDialog = true
+            }
+            .focused($focusedOption, equals: .brightness)
+            .id(Option.brightness)
+        }
     }
 
     private var delayText: String {

@@ -1266,7 +1266,11 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     private static func orderedKeys(
         in writes: [SettingKey: PendingSettingWrite]
     ) -> [SettingKey] {
-        let preferred = (SettingKey.playerDeviceSettings + SettingKey.playerCellularQualitySettings)
+        let preferred = (
+            SettingKey.playerDeviceSettings
+                + SettingKey.playerCellularQualitySettings
+                + SettingKey.playerSubtitleBrightnessSettings
+        )
             .filter { writes[$0] != nil }
         let preferredSet = Set(preferred)
         let remaining = writes.keys

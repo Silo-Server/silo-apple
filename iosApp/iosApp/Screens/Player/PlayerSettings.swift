@@ -177,6 +177,10 @@ extension SettingKey {
     /// `playback.buffering_quality_mode`, read in a batch of its own like the
     /// cellular pair: it arrived in manifest revision 23.
     static let playerBufferingQualitySettings: [SettingKey] = [.playbackBufferingQualityMode]
+
+    /// `playback.subtitle_brightness`, read in a rev-32 gated batch of its own
+    /// so servers older than revision 32 never reject `playerReadSettings`.
+    static let playerSubtitleBrightnessSettings: [SettingKey] = [.playbackSubtitleBrightness]
 }
 
 /// A Playback setting the profile can hold as well as this device, so the
@@ -231,6 +235,7 @@ private extension SettingKey {
     static var autoPlayNext: SettingKey { .playbackAutoPlayNext }
     static var nextUpPromptSeconds: SettingKey { .playbackNextUpPromptSeconds }
     static var subtitleAppearance: SettingKey { .playbackSubtitleAppearance }
+    static var subtitleBrightness: SettingKey { .playbackSubtitleBrightness }
     static var hdrEnabled: SettingKey { .playerHdrEnabled }
     static var dolbyVisionEnabled: SettingKey { .playerDolbyVisionEnabled }
     static var seekCacheEnabled: SettingKey { .playerSeekCacheEnabled }
@@ -652,6 +657,63 @@ final class PlayerSettings {
         subtitleUsesDeviceAppearanceOverride ? .profileDevice : .profile
     }
 
+    /// This device's own subtitle brightness (`profile_device`), used while
+    /// ``subtitleUsesDeviceBrightnessOverride`` is on.
+    private(set) var deviceSubtitleBrightness: SubtitleBrightness {
+        didSet {
+            guard !isLoadingCache else { return }
+            defaults.set(
+                deviceSubtitleBrightness.sanitized().jsonString,
+                forKey: Self.cacheKey(Keys.subtitleBrightness)
+            )
+        }
+    }
+
+    /// The profile's subtitle brightness (or the contract default), which every
+    /// device of the profile uses unless it keeps its own.
+    private var inheritedSubtitleBrightness: SubtitleBrightness {
+        didSet {
+            guard !isLoadingCache else { return }
+            defaults.set(
+                inheritedSubtitleBrightness.sanitized().jsonString,
+                forKey: Self.cacheKey(Keys.inheritedSubtitleBrightness)
+            )
+        }
+    }
+
+    /// Whether this device holds its own `playback.subtitle_brightness` value,
+    /// tracked independently of ``subtitleUsesDeviceAppearanceOverride`` so a TV
+    /// can adjust HDR/Dolby Vision brightness without detaching from the
+    /// profile's font, size, outline, and position.
+    private(set) var subtitleUsesDeviceBrightnessOverride: Bool {
+        didSet {
+            guard !isLoadingCache else { return }
+            defaults.set(
+                subtitleUsesDeviceBrightnessOverride,
+                forKey: Self.cacheKey(Keys.subtitleUsesDeviceBrightnessOverride)
+            )
+        }
+    }
+
+    /// The Silo subtitle brightness in effect on this device: its own while
+    /// the brightness device override is on, otherwise the profile's.
+    var subtitleBrightness: SubtitleBrightness {
+        subtitleUsesDeviceBrightnessOverride ? deviceSubtitleBrightness : inheritedSubtitleBrightness
+    }
+
+    /// Effective subtitle brightness (10...100) for `range`. Strict "Use Device
+    /// Settings": when matching OS caption settings, OS captions stay in full
+    /// control at 100%.
+    func effectiveSubtitleBrightness(for range: SubtitleDynamicRange) -> Int {
+        subtitleMatchesSystemAppearance ? SubtitleBrightness.maxPercent : subtitleBrightness[range]
+    }
+
+    /// Where a subtitle brightness edit is saved: this device only while its
+    /// brightness override is on, otherwise the profile.
+    var subtitleBrightnessWriteScope: PlayerSettingWriteScope {
+        subtitleUsesDeviceBrightnessOverride ? .profileDevice : .profile
+    }
+
     private(set) var subtitleSyncMs: Int {
         didSet {
             guard !isLoadingCache else { return }
@@ -813,6 +875,17 @@ final class PlayerSettings {
             key: Keys.subtitleMatchesSystemAppearance,
             defaultValue: false
         )
+        deviceSubtitleBrightness = SubtitleBrightness.decode(
+            from: defaults.string(forKey: Self.cacheKey(Keys.subtitleBrightness))
+        )
+        inheritedSubtitleBrightness = SubtitleBrightness.decode(
+            from: defaults.string(forKey: Self.cacheKey(Keys.inheritedSubtitleBrightness))
+        )
+        subtitleUsesDeviceBrightnessOverride = Self.cachedBool(
+            defaults,
+            key: Keys.subtitleUsesDeviceBrightnessOverride,
+            defaultValue: false
+        )
         subtitleSyncMs = defaults.integer(forKey: Self.cacheKey(Keys.subtitleSyncMs))
         playbackSpeed = Self.cachedDouble(defaults, key: Keys.playbackSpeed, defaultValue: 1.0)
         videoGravity = VideoGravity(rawValue: defaults.string(forKey: Self.cacheKey(Keys.videoGravity)) ?? VideoGravity.fit.rawValue) ?? .fit
@@ -905,6 +978,13 @@ final class PlayerSettings {
     var offersSubtitleTextOpacity: Bool {
         guard let knownManifestRevision else { return true }
         return knownManifestRevision >= SettingKey.subtitleTextOpacityRevision
+    }
+
+    /// Whether to offer per-dynamic-range subtitle brightness controls. Hidden
+    /// only when the server is known to predate manifest revision 32.
+    var offersSubtitleBrightness: Bool {
+        guard let knownManifestRevision else { return true }
+        return SettingKey.playbackSubtitleBrightness.isServed(atRevision: knownManifestRevision)
     }
 
     /// Reuses recently fetched settings for the active scope when no local
@@ -1007,16 +1087,20 @@ final class PlayerSettings {
             let scopeUnchanged = (scopeIdentifier() ?? "") == refreshScopeID
             manifestRevisionScopeID = knownManifestRevision != nil && scopeUnchanged ? refreshScopeID : nil
             var effectiveByKey = response.byKey
-            // A failed cellular or buffering read keeps this device's values
-            // for those keys. Fetch both independent follow-ups concurrently.
+            // A failed cellular, buffering, or brightness read keeps this
+            // device's values for those keys. Fetch independent follow-ups
+            // concurrently.
             async let cellularTask = cellularQualityValues(atRevision: response.revision)
             async let bufferingTask = bufferingQualityValues()
+            async let brightnessTask = subtitleBrightnessValues(atRevision: response.revision)
             let cellularRead = try? await cellularTask
             let cellular = cellularRead ?? [:]
             let buffering = await bufferingTask
+            let brightnessRead = try? await brightnessTask
+            let brightness = brightnessRead ?? [:]
             // Only a refresh whose every read answered may let the next Play
             // skip its own.
-            var readEverything = cellularRead != nil
+            var readEverything = cellularRead != nil && brightnessRead != nil
             if case .unread = buffering { readEverything = false }
             // Applying caches under the scope active now. If it changed while
             // any read awaited, no response belongs to it, so nothing is
@@ -1029,7 +1113,11 @@ final class PlayerSettings {
             }
             effectiveByKey.merge(cellular) { _, cellularValue in cellularValue }
             effectiveByKey.merge(adopt(buffering) ?? [:]) { _, bufferingValue in bufferingValue }
-            applyEffectiveSettings(overlayingUnsettledValues(on: effectiveByKey))
+            effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
+            applyEffectiveSettings(
+                overlayingUnsettledValues(on: effectiveByKey),
+                subtitleBrightnessReadSucceeded: brightnessRead != nil
+            )
 
             if let scopeID, !isMigrationComplete(for: scopeID) {
                 let imported = await importLegacySettingsIfNeeded(
@@ -1079,6 +1167,17 @@ final class PlayerSettings {
         let keys = SettingKey.playerCellularQualitySettings
         guard Self.offersCellularQuality,
               keys.allSatisfy({ $0.isServed(atRevision: revision) }) else {
+            return [:]
+        }
+        return try await flusher.effectiveValues(keys: keys).byKey.filter { keys.contains($0.key) }
+    }
+
+    /// `playback.subtitle_brightness`'s row, read in a rev-32 gated batch so
+    /// servers older than revision 32 never reject `playerReadSettings`.
+    @MainActor
+    private func subtitleBrightnessValues(atRevision revision: Int) async throws -> [SettingKey: EffectiveSettingValue] {
+        let keys = SettingKey.playerSubtitleBrightnessSettings
+        guard keys.allSatisfy({ $0.isServed(atRevision: revision) }) else {
             return [:]
         }
         return try await flusher.effectiveValues(keys: keys).byKey.filter { keys.contains($0.key) }
@@ -1326,6 +1425,49 @@ final class PlayerSettings {
         await flushPendingDeviceSettings()
     }
 
+    /// Applies a subtitle brightness edit and queues it for the server; the
+    /// flusher's debounce sends it. `setSubtitleBrightness(_:)` is this plus
+    /// an immediate flush.
+    ///
+    /// Saved for the profile unless this device keeps its own brightness
+    /// override (`subtitleUsesDeviceBrightnessOverride`).
+    func stageSubtitleBrightness(_ brightness: SubtitleBrightness) {
+        let sanitized = brightness.sanitized()
+        subtitleMatchesSystemAppearance = false
+        if subtitleUsesDeviceBrightnessOverride {
+            deviceSubtitleBrightness = sanitized
+        } else {
+            inheritedSubtitleBrightness = sanitized
+        }
+        enqueueSubtitleBrightness(sanitized, scope: subtitleBrightnessWriteScope)
+    }
+
+    @MainActor
+    func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
+        stageSubtitleBrightness(brightness)
+        await flushPendingDeviceSettings()
+    }
+
+    /// Turn this device's own subtitle brightness override on or off,
+    /// independently of ``subtitleUsesDeviceAppearanceOverride``.
+    @MainActor
+    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
+        guard enabled != subtitleUsesDeviceBrightnessOverride else { return }
+        if enabled {
+            let current = inheritedSubtitleBrightness.sanitized()
+            deviceSubtitleBrightness = current
+            subtitleUsesDeviceBrightnessOverride = true
+            enqueueSubtitleBrightness(current, scope: .profileDevice)
+            await flushPendingDeviceSettings()
+            return
+        }
+
+        subtitleUsesDeviceBrightnessOverride = false
+        enqueueDeviceClear(.subtitleBrightness)
+        await flushPendingDeviceSettings()
+        await refreshFromServer()
+    }
+
     /// Toggle mirroring the device's Subtitles & Captioning accessibility
     /// preferences. Purely local; the saved Silo appearance is untouched
     /// so switching back restores it.
@@ -1462,7 +1604,9 @@ final class PlayerSettings {
     /// goes back to its default rather than to a profile value.
     var deviceChangesIncludeDeviceOnlySettings: Bool {
         let profileBacked = Set(
-            ProfileBackedPlaybackSetting.allCases.flatMap(\.keys) + SettingKey.playerFollowedSettings
+            ProfileBackedPlaybackSetting.allCases.flatMap(\.keys)
+                + SettingKey.playerFollowedSettings
+                + SettingKey.playerSubtitleBrightnessSettings
         )
         return changedDeviceLocalPreferenceCount > 0
             || deviceOverriddenKeys.contains { !profileBacked.contains($0) }
@@ -1597,6 +1741,9 @@ final class PlayerSettings {
         for key in SettingKey.playerBufferingQualitySettings {
             enqueueDeviceClear(key)
         }
+        for key in SettingKey.playerSubtitleBrightnessSettings {
+            enqueueDeviceClear(key)
+        }
         await flushPendingDeviceSettings()
         if await refreshFromServer() == .serverUpgradeRequired {
             // A pre-contract server has no inherited canonical rows to read
@@ -1690,11 +1837,16 @@ final class PlayerSettings {
         guard scopeIdentifier() == discardScopeID, let buffering = adopt(bufferingRead) else {
             return false
         }
+        guard let subtitleBrightness = try? await subtitleBrightnessValues(atRevision: response.revision),
+              scopeIdentifier() == discardScopeID else {
+            return false
+        }
         flusher.discardHeldChanges()
         applyEffectiveSettings(overlayingUnsettledValues(
             on: response.byKey
                 .merging(cellular) { _, cellularValue in cellularValue }
                 .merging(buffering) { _, bufferingValue in bufferingValue }
+                .merging(subtitleBrightness) { _, brightnessValue in brightnessValue }
         ))
         return true
     }
@@ -1742,6 +1894,16 @@ final class PlayerSettings {
         }
     }
 
+    private func enqueueSubtitleBrightness(_ brightness: SubtitleBrightness, scope: PlayerSettingWriteScope) {
+        guard let value = try? SettingJSONValue.encoding(brightness.sanitized()) else {
+            return
+        }
+        switch scope {
+        case .profile: enqueueProfileValue(.subtitleBrightness, value: value)
+        case .profileDevice: enqueueDeviceValue(.subtitleBrightness, value: value)
+        }
+    }
+
     /// Adopt a batched resolution from the server.
     ///
     /// Every fallback here is the value the generated contract declares. The
@@ -1749,7 +1911,10 @@ final class PlayerSettings {
     /// stored a value for (`source == "default"`), so a fallback is reached
     /// only when the row is missing entirely — a server whose contract predates
     /// this key.
-    private func applyEffectiveSettings(_ effectiveByKey: [SettingKey: EffectiveSettingValue]) {
+    private func applyEffectiveSettings(
+        _ effectiveByKey: [SettingKey: EffectiveSettingValue],
+        subtitleBrightnessReadSucceeded: Bool = true
+    ) {
         // Adopted as the pair the server actually stores, not as a tier id.
         // Round-tripping through this client's ladder here would quantize a
         // web- or Android-authored pair onto the nearest Apple rung and then
@@ -1809,17 +1974,27 @@ final class PlayerSettings {
         ) ?? .landscapeLocked
 
         applyEffectiveSubtitleAppearance(effectiveByKey[.subtitleAppearance])
+        applyEffectiveSubtitleBrightness(
+            effectiveByKey[.subtitleBrightness],
+            readSucceeded: subtitleBrightnessReadSucceeded
+        )
 
         // A clear still on its way has not reached the server, whose answer
         // therefore still shows the device value being removed.
         let clearing = flusher.unsettledClears
-        // A cellular or buffering key with no row keeps what this device last
-        // knew, like its value above, unless the server doesn't define it:
-        // then this device has no value of its own there.
-        var unreadGated = Set(SettingKey.playerCellularQualitySettings + SettingKey.playerBufferingQualitySettings)
-            .subtracting(effectiveByKey.keys)
+        // A cellular, buffering, or brightness key with no row keeps what this
+        // device last knew, like its value above, unless the server doesn't
+        // define it: then this device has no value of its own there.
+        var unreadGated = Set(
+            SettingKey.playerCellularQualitySettings
+                + SettingKey.playerBufferingQualitySettings
+                + SettingKey.playerSubtitleBrightnessSettings
+        ).subtracting(effectiveByKey.keys)
         if serverLacksBufferingQualityMode {
             unreadGated.subtract(SettingKey.playerBufferingQualitySettings)
+        }
+        if !offersSubtitleBrightness || subtitleBrightnessReadSucceeded {
+            unreadGated.subtract(SettingKey.playerSubtitleBrightnessSettings)
         }
         deviceOverriddenKeys = Set(
             effectiveByKey.compactMap { key, entry in
@@ -1856,6 +2031,33 @@ final class PlayerSettings {
             deviceSubtitleAppearance = appearance
         } else {
             inheritedSubtitleAppearance = appearance
+        }
+    }
+
+    private func applyEffectiveSubtitleBrightness(_ entry: EffectiveSettingValue?, readSucceeded: Bool) {
+        if !offersSubtitleBrightness {
+            subtitleUsesDeviceBrightnessOverride = false
+            inheritedSubtitleBrightness = .default
+            return
+        }
+        guard let entry else {
+            if readSucceeded {
+                subtitleUsesDeviceBrightnessOverride = false
+                inheritedSubtitleBrightness = .default
+            }
+            return
+        }
+        let hasDeviceOverride = entry.scope == .profileDevice
+        if hasDeviceOverride && flusher.unsettledClears.contains(.subtitleBrightness) {
+            subtitleUsesDeviceBrightnessOverride = false
+            return
+        }
+        subtitleUsesDeviceBrightnessOverride = hasDeviceOverride
+        let brightness = ((try? entry.value.decoded(as: SubtitleBrightness.self)) ?? .default).sanitized()
+        if hasDeviceOverride {
+            deviceSubtitleBrightness = brightness
+        } else {
+            inheritedSubtitleBrightness = brightness
         }
     }
 
@@ -2062,6 +2264,17 @@ final class PlayerSettings {
         deviceSubtitleAppearance = SubtitleAppearance.decode(from: defaults.string(forKey: Self.cacheKey(Keys.subtitleAppearance)))
         inheritedSubtitleAppearance = SubtitleAppearance.decode(
             from: defaults.string(forKey: Self.cacheKey(Keys.inheritedSubtitleAppearance))
+        )
+        subtitleUsesDeviceBrightnessOverride = Self.cachedBool(
+            defaults,
+            key: Keys.subtitleUsesDeviceBrightnessOverride,
+            defaultValue: false
+        )
+        deviceSubtitleBrightness = SubtitleBrightness.decode(
+            from: defaults.string(forKey: Self.cacheKey(Keys.subtitleBrightness))
+        )
+        inheritedSubtitleBrightness = SubtitleBrightness.decode(
+            from: defaults.string(forKey: Self.cacheKey(Keys.inheritedSubtitleBrightness))
         )
         deviceOverriddenKeys = Self.cachedOverriddenKeys(defaults)
     }
@@ -2456,6 +2669,9 @@ final class PlayerSettings {
             forKey: key(Keys.inheritedSubtitleAppearance)
         )
         defaults.set(false, forKey: key(Keys.subtitleUsesDeviceAppearanceOverride))
+        defaults.set(SubtitleBrightness.default.jsonString, forKey: key(Keys.subtitleBrightness))
+        defaults.set(SubtitleBrightness.default.jsonString, forKey: key(Keys.inheritedSubtitleBrightness))
+        defaults.set(false, forKey: key(Keys.subtitleUsesDeviceBrightnessOverride))
         defaults.set([String](), forKey: key(Keys.deviceOverriddenKeys))
     }
 
@@ -2650,6 +2866,9 @@ final class PlayerSettings {
         static let subtitleAppearance = "player.subtitleAppearance"
         static let inheritedSubtitleAppearance = "player.inheritedSubtitleAppearance"
         static let subtitleUsesDeviceAppearanceOverride = "player.subtitleUsesDeviceAppearanceOverride"
+        static let subtitleBrightness = "player.subtitleBrightness"
+        static let inheritedSubtitleBrightness = "player.inheritedSubtitleBrightness"
+        static let subtitleUsesDeviceBrightnessOverride = "player.subtitleUsesDeviceBrightnessOverride"
         static let subtitleMatchesSystemAppearance = "player.subtitleMatchesSystemAppearance"
         static let subtitleSyncMs = "player.subtitleSyncMs"
         static let playbackSpeed = "player.playbackSpeed"

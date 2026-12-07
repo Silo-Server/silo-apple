@@ -13,6 +13,7 @@ struct TVSubtitleSettingsPane: View {
     /// The app language, so a switch re-renders the labels.
     @Environment(\.locale) private var locale
     @State private var showResetConfirmation = false
+    @State private var previewRange: SubtitleDynamicRange = .sdr
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -21,6 +22,9 @@ struct TVSubtitleSettingsPane: View {
                 metadataLanguageSection
             }
             appearanceSection
+            if viewModel.offersSubtitleBrightness {
+                brightnessSection
+            }
         }
         .alert(Text(.settingsSubtitlesResetTitleApple), isPresented: $showResetConfirmation) {
             Button(.settingsSubtitlesResetConfirm, role: .destructive) {
@@ -105,12 +109,18 @@ struct TVSubtitleSettingsPane: View {
     private var appearanceSection: some View {
         TVSettingsSectionHeader(.settingsSubtitlesTvHeaderAppearance)
 
-        TVSettingsSubtitlePreview(appearance: viewModel.effectiveSubtitleAppearance)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 8)
+        TVSettingsSubtitlePreview(
+            appearance: viewModel.effectiveSubtitleAppearance,
+            brightnessPercent: viewModel.effectiveSubtitleBrightness(for: previewRange)
+        )
+        .padding(.horizontal, 24)
+        .padding(.bottom, 8)
 
         if !viewModel.subtitleMatchesSystemAppearance
-            && viewModel.subtitleAppearance.isLowLegibilityRisk {
+            && (
+                viewModel.subtitleAppearance.isLowLegibilityRisk
+                    || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk)
+            ) {
             TVSettingsFooter(.settingsSubtitlesLowLegibility)
         }
 
@@ -217,6 +227,77 @@ struct TVSubtitleSettingsPane: View {
         }
 
         TVSettingsFooter(.verbatim(appearanceFooterText))
+    }
+
+    @ViewBuilder
+    private var brightnessSection: some View {
+        TVSettingsSectionHeader(.settingsSubtitlesTvHeaderBrightness)
+
+        TVSettingsToggleRow(
+            title: .settingsSubtitlesOnlyOnThisAppleTv,
+            isOn: viewModel.subtitleUsesDeviceBrightnessOverride
+        ) {
+            let enabled = !viewModel.subtitleUsesDeviceBrightnessOverride
+            Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+        }
+        .disabled(viewModel.subtitleMatchesSystemAppearance)
+
+        TVSettingsNestedGroup(
+            enabled: appearanceEditable,
+            disabledHint: .settingsSubtitlesUseDeviceSettingsLockedHint
+        ) {
+            TVSettingsPickerRow(
+                title: .settingsSubtitlesBrightnessSdr,
+                value: .verbatim(LocaleFormat.percent(viewModel.subtitleBrightness.sdr))
+            ) {
+                guard appearanceEditable else { return }
+                previewRange = .sdr
+                showPicker(.brightnessSdr)
+            }
+            .focused(detailFocus, equals: .subtitleBrightnessSdr)
+
+            TVSettingsPickerRow(
+                title: .settingsSubtitlesBrightnessHdr,
+                value: .verbatim(LocaleFormat.percent(viewModel.subtitleBrightness.hdr))
+            ) {
+                guard appearanceEditable else { return }
+                previewRange = .hdr
+                showPicker(.brightnessHdr)
+            }
+            .focused(detailFocus, equals: .subtitleBrightnessHdr)
+
+            TVSettingsPickerRow(
+                title: .settingsSubtitlesBrightnessDolbyVision,
+                value: .verbatim(LocaleFormat.percent(viewModel.subtitleBrightness.dolbyVision))
+            ) {
+                guard appearanceEditable else { return }
+                previewRange = .dolbyVision
+                showPicker(.brightnessDolbyVision)
+            }
+            .focused(detailFocus, equals: .subtitleBrightnessDolbyVision)
+
+            Button(.settingsSubtitlesResetBrightness, role: .destructive) {
+                guard appearanceEditable else { return }
+                Task { await viewModel.setSubtitleBrightness(.default) }
+            }
+            .buttonStyle(TVSettingsPaneRowStyle(isDestructive: true))
+        }
+
+        TVSettingsFooter(.verbatim(brightnessFooterText))
+    }
+
+    private var brightnessFooterText: String {
+        let source: LocalizedStringResource
+        if viewModel.subtitleMatchesSystemAppearance {
+            source = .settingsSubtitlesFollowsSystemAppearanceAppleTv
+        } else if viewModel.subtitleUsesDeviceBrightnessOverride {
+            source = .settingsSubtitlesBrightnessScopeDeviceOnlyAppleTv
+        } else {
+            source = .settingsSubtitlesBrightnessScopeProfile
+        }
+        return AppLanguage.string(source, locale: locale)
+            + " "
+            + AppLanguage.string(.settingsSubtitlesBrightnessFooter, locale: locale)
     }
 
     /// Appearance edits save for the profile, or for this Apple TV while its
@@ -380,6 +461,27 @@ struct TVSubtitleSettingsPane: View {
                 selection: appearanceEnumBinding(\.position, SubtitlePositionPreset.self),
                 returnFocus: kind.returnFocus
             )
+        case .brightnessSdr:
+            TVSettingsPickerRequest(
+                title: .settingsSubtitlesBrightnessSdr,
+                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness.sdr),
+                selection: brightnessBinding(for: .sdr),
+                returnFocus: kind.returnFocus
+            )
+        case .brightnessHdr:
+            TVSettingsPickerRequest(
+                title: .settingsSubtitlesBrightnessHdr,
+                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness.hdr),
+                selection: brightnessBinding(for: .hdr),
+                returnFocus: kind.returnFocus
+            )
+        case .brightnessDolbyVision:
+            TVSettingsPickerRequest(
+                title: .settingsSubtitlesBrightnessDolbyVision,
+                options: TVSettingsOptions.brightness(current: viewModel.subtitleBrightness.dolbyVision),
+                selection: brightnessBinding(for: .dolbyVision),
+                returnFocus: kind.returnFocus
+            )
         }
     }
 
@@ -396,6 +498,9 @@ struct TVSubtitleSettingsPane: View {
         case backgroundOpacity
         case backgroundColor
         case position
+        case brightnessSdr
+        case brightnessHdr
+        case brightnessDolbyVision
 
         var returnFocus: TVSettingsDetailFocus {
             switch self {
@@ -411,6 +516,9 @@ struct TVSubtitleSettingsPane: View {
             case .backgroundOpacity: .subtitleBackgroundOpacity
             case .backgroundColor: .subtitleBackgroundColor
             case .position: .subtitlePosition
+            case .brightnessSdr: .subtitleBrightnessSdr
+            case .brightnessHdr: .subtitleBrightnessHdr
+            case .brightnessDolbyVision: .subtitleBrightnessDolbyVision
             }
         }
     }
@@ -513,6 +621,19 @@ struct TVSubtitleSettingsPane: View {
                 var next = viewModel.subtitleAppearance
                 next[keyPath: keyPath] = value
                 Task { await viewModel.setSubtitleAppearance(next) }
+            }
+        )
+    }
+
+    private func brightnessBinding(for range: SubtitleDynamicRange) -> Binding<String> {
+        Binding(
+            get: { String(viewModel.subtitleBrightness[range]) },
+            set: { rawValue in
+                guard let percent = Int(rawValue) else { return }
+                previewRange = range
+                var next = viewModel.subtitleBrightness
+                next[range] = percent
+                Task { await viewModel.setSubtitleBrightness(next) }
             }
         )
     }

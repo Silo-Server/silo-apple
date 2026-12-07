@@ -1383,6 +1383,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         switchingBatches.append(SettingKey.playerCellularQualitySettings)
         #endif
         switchingBatches.append(SettingKey.playerBufferingQualitySettings)
+        switchingBatches.append(SettingKey.playerSubtitleBrightnessSettings)
         for batch in switchingBatches {
             scope.value = "scope-a"
             transport.onEffectiveValues = { keys in
@@ -1431,6 +1432,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         switchingBatches.append(SettingKey.playerCellularQualitySettings)
         #endif
         switchingBatches.append(SettingKey.playerBufferingQualitySettings)
+        switchingBatches.append(SettingKey.playerSubtitleBrightnessSettings)
         for batch in switchingBatches {
             scope.value = "scope-a"
             transport.onEffectiveValues = { keys in
@@ -2129,9 +2131,13 @@ final class PlayerSettingsFlushTests: XCTestCase {
         // the whole first batch over it.
         let calls = harness.transport.effectiveCalls()
         let cellular = PlayerSettings.offersCellularQuality ? [SettingKey.playerCellularQualitySettings] : []
-        XCTAssertEqual(calls.count, 2 + cellular.count, "a refresh must be batched, not one call per key")
+        let expectedFollowUps = cellular + [
+            SettingKey.playerBufferingQualitySettings,
+            SettingKey.playerSubtitleBrightnessSettings,
+        ]
+        XCTAssertEqual(calls.count, 1 + expectedFollowUps.count, "a refresh must be batched, not one call per key")
         XCTAssertEqual(Set(calls[0]), Set(SettingKey.playerReadSettings))
-        XCTAssertEqual(Array(calls.dropFirst()), cellular + [SettingKey.playerBufferingQualitySettings])
+        XCTAssertEqual(Set(calls.dropFirst().map(Set.init)), Set(expectedFollowUps.map(Set.init)))
     }
 
     /// Apple has no player setting for recaps: the player follows the
@@ -2303,7 +2309,12 @@ final class PlayerSettingsFlushTests: XCTestCase {
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         XCTAssertEqual(
             Set(harness.transport.deletes()),
-            Set(SettingKey.playerReadSettings + cellular + SettingKey.playerBufferingQualitySettings)
+            Set(
+                SettingKey.playerReadSettings
+                    + cellular
+                    + SettingKey.playerBufferingQualitySettings
+                    + SettingKey.playerSubtitleBrightnessSettings
+            )
         )
     }
 

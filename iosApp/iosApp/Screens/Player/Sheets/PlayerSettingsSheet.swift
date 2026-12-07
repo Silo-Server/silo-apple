@@ -158,7 +158,10 @@ struct PlayerSettingsSheet: View {
 
     @ViewBuilder
     private var subtitlesSection: some View {
+        let showsBrightness = viewModel.backendCapabilities.supportsSubtitleBrightness
+            && viewModel.settings.offersSubtitleBrightness
         if viewModel.backendCapabilities.supportsSubtitleStyling
+            || showsBrightness
             || viewModel.backendCapabilities.supportsSubtitleDelay {
             Section {
                 if viewModel.backendCapabilities.supportsSubtitleStyling {
@@ -169,6 +172,18 @@ struct PlayerSettingsSheet: View {
                             Text(appearanceSummary)
                         } label: {
                             Text(.playerHudSubtitleAppearance)
+                        }
+                    }
+                }
+
+                if showsBrightness {
+                    NavigationLink {
+                        subtitleBrightnessPage
+                    } label: {
+                        LabeledContent {
+                            Text(brightnessSummary)
+                        } label: {
+                            Text(.playerSubtitlesBrightness)
                         }
                     }
                 }
@@ -191,6 +206,16 @@ struct PlayerSettingsSheet: View {
         }
     }
 
+    private var brightnessSummary: String {
+        if viewModel.settings.subtitleMatchesSystemAppearance {
+            return AppLanguage.string(.playerSubtitlesUsingDevice, locale: locale)
+        }
+        let range = viewModel.activeDynamicRange
+        let rangeLabel = AppLanguage.string(range.shortLabelResource, locale: locale)
+        let percent = LocaleFormat.percent(viewModel.settings.subtitleBrightness[range])
+        return "\(rangeLabel) · \(percent)"
+    }
+
     /// "Large · Box · Bottom"-style value label for the Appearance row.
     private var appearanceSummary: String {
         if viewModel.settings.subtitleMatchesSystemAppearance {
@@ -208,8 +233,11 @@ struct PlayerSettingsSheet: View {
         let matchesSystem = viewModel.settings.subtitleMatchesSystemAppearance
         return List {
             Section {
-                SubtitleAppearancePreview(appearance: viewModel.settings.effectiveSubtitleAppearance)
-                    .listRowInsets(EdgeInsets())
+                SubtitleAppearancePreview(
+                    appearance: viewModel.settings.effectiveSubtitleAppearance,
+                    brightnessPercent: viewModel.activeSubtitleBrightness
+                )
+                .listRowInsets(EdgeInsets())
             } footer: {
                 if !matchesSystem && viewModel.settings.subtitleAppearance.isLowLegibilityRisk {
                     Text(.playerSubtitlesLowLegibility)
@@ -330,6 +358,80 @@ struct PlayerSettingsSheet: View {
         }
         .navigationTitle(Text(.playerSubtitlesAppearanceTitle))
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var subtitleBrightnessPage: some View {
+        let matchesSystem = viewModel.settings.subtitleMatchesSystemAppearance
+        let activeRange = viewModel.activeDynamicRange
+        let otherRanges = SubtitleDynamicRange.allCases.filter { $0 != activeRange }
+        return List {
+            Section {
+                SubtitleAppearancePreview(
+                    appearance: viewModel.settings.effectiveSubtitleAppearance,
+                    brightnessPercent: viewModel.activeSubtitleBrightness
+                )
+                .listRowInsets(EdgeInsets())
+            } footer: {
+                if !matchesSystem && viewModel.settings.subtitleBrightness.isLowLegibilityRisk(for: activeRange) {
+                    Text(.playerSubtitlesLowLegibility)
+                }
+            }
+
+            Section {
+                Toggle(isOn: Binding(
+                    get: { viewModel.settings.subtitleUsesDeviceBrightnessOverride },
+                    set: { enabled in
+                        Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+                    }
+                )) {
+                    Text(.playerSubtitlesOnlyOnThisDevice)
+                }
+                .tint(.siloSwitchOn)
+                .disabled(matchesSystem)
+            } footer: {
+                Text(matchesSystem
+                     ? LocalizedStringResource.playerSubtitlesDeviceStyleNote
+                     : (viewModel.settings.subtitleUsesDeviceBrightnessOverride
+                        ? .settingsSubtitlesBrightnessScopeDeviceOnly
+                        : .settingsSubtitlesBrightnessScopeProfile))
+            }
+
+            Section {
+                brightnessField(
+                    for: activeRange,
+                    label: AppLanguage.string(
+                        .playerSubtitlesBrightnessActiveRange(
+                            AppLanguage.string(activeRange.shortLabelResource, locale: locale)
+                        ),
+                        locale: locale
+                    )
+                )
+
+                ForEach(otherRanges) { range in
+                    brightnessField(
+                        for: range,
+                        label: AppLanguage.string(range.settingsLabelResource, locale: locale)
+                    )
+                }
+            } footer: {
+                Text(.playerSubtitlesBrightnessNote)
+            }
+            .disabled(matchesSystem)
+        }
+        .navigationTitle(Text(.playerSubtitlesBrightness))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func brightnessField(for range: SubtitleDynamicRange, label: String) -> some View {
+        PercentField(
+            label: label,
+            accessibilityLabelText: label,
+            min: SubtitleBrightness.minPercent,
+            value: viewModel.settings.subtitleBrightness[range]
+        ) { newValue in
+            guard viewModel.settings.subtitleBrightness[range] != newValue else { return }
+            viewModel.updateSubtitleBrightness { $0[range] = newValue }
+        }
     }
 
     private var appearanceOpacityRow: some View {

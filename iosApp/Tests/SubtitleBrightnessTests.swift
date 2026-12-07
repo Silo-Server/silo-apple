@@ -1,0 +1,251 @@
+import AetherEngine
+import AVFoundation
+import CoreMedia
+import Foundation
+import XCTest
+@testable import Silo
+
+@MainActor
+final class SubtitleBrightnessTests: XCTestCase {
+
+    // MARK: - Model & Sparse Decoding
+
+    func testSparsePayloadMergesMissingRangesOverOneHundred() throws {
+        let data = Data(#"{"hdr": 70}"#.utf8)
+        let decoded = try JSONDecoder().decode(SubtitleBrightness.self, from: data)
+        XCTAssertEqual(decoded, SubtitleBrightness(sdr: 100, hdr: 70, dolbyVision: 100))
+
+        let dvOnly = SubtitleBrightness.decode(from: #"{"dolbyVision": 55}"#)
+        XCTAssertEqual(dvOnly, SubtitleBrightness(sdr: 100, hdr: 100, dolbyVision: 55))
+    }
+
+    func testClampsOutOfRangeValuesAndComputesScales() {
+        let clamped = SubtitleBrightness(sdr: 0, hdr: 150, dolbyVision: 50)
+        XCTAssertEqual(clamped, SubtitleBrightness(sdr: 10, hdr: 100, dolbyVision: 50))
+        XCTAssertEqual(SubtitleBrightness.scale(forPercent: 100), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(SubtitleBrightness.scale(forPercent: 50), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(SubtitleBrightness.scale(forPercent: 5), 0.1, accuracy: 0.0001)
+        XCTAssertEqual(SubtitleBrightness.byteScale(forPercent: 100), 255)
+        XCTAssertEqual(SubtitleBrightness.byteScale(forPercent: 50), 128)
+        XCTAssertEqual(SubtitleBrightness.byteScale(forPercent: 10), 26)
+    }
+
+    func testLowLegibilityThresholdAndPickerPreservesOffStepValue() {
+        XCTAssertTrue(SubtitleBrightness(sdr: 29, hdr: 100, dolbyVision: 100).isLowLegibilityRisk)
+        XCTAssertFalse(SubtitleBrightness(sdr: 30, hdr: 30, dolbyVision: 30).isLowLegibilityRisk)
+        XCTAssertEqual(
+            SubtitleBrightness.pickerValues(current: 63, step: 10),
+            [10, 20, 30, 40, 50, 60, 63, 70, 80, 90, 100]
+        )
+    }
+
+    // MARK: - Dynamic Range Resolution
+
+    func testDynamicRangeResolutionCoversConfirmedUnconfirmedAndServerToneMap() {
+        XCTAssertEqual(
+            SubtitleDynamicRange.resolve(
+                engineState: .confirmed(.sdr),
+                plannedSourceDynamicRange: nil,
+                plannedOutputDynamicRange: nil
+            ),
+            .sdr
+        )
+        for hdrFormat in [VideoFormat.hdr10, .hdr10Plus, .hlg] {
+            XCTAssertEqual(
+                SubtitleDynamicRange.resolve(
+                    engineState: .confirmed(hdrFormat),
+                    plannedSourceDynamicRange: "hdr10",
+                    plannedOutputDynamicRange: "hdr10"
+                ),
+                .hdr
+            )
+        }
+        XCTAssertEqual(
+            SubtitleDynamicRange.resolve(
+                engineState: .unconfirmedSent(.dolbyVision),
+                plannedSourceDynamicRange: nil,
+                plannedOutputDynamicRange: nil
+            ),
+            .dolbyVision
+        )
+        // Server tone-mapped HDR10 -> SDR overrides engine state with the
+        // delivered SDR bucket.
+        XCTAssertEqual(
+            SubtitleDynamicRange.resolve(
+                engineState: .confirmed(.hdr10),
+                plannedSourceDynamicRange: "hdr10",
+                plannedOutputDynamicRange: "sdr"
+            ),
+            .sdr
+        )
+    }
+
+    // MARK: - Rev-32 Gating & Independent Device Override
+
+    func testRevision31ServerDoesNotReadOrOfferSubtitleBrightness() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.revision = SettingKey.subtitleBrightnessRevision - 1
+
+        await harness.settings.refreshFromServer()
+
+        XCTAssertFalse(harness.settings.offersSubtitleBrightness)
+        XCTAssertFalse(
+            harness.transport.effectiveCalls().contains(SettingKey.playerSubtitleBrightnessSettings),
+            "a server older than revision 32 must not receive a brightness batch read"
+        )
+        XCTAssertEqual(harness.settings.subtitleBrightness, .default)
+    }
+
+    func testBrightnessDeviceOverrideIsIndependentOfAppearanceOverride() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleAppearance.rawValue,
+                value: ["fontSize": "xlarge"],
+                source: .scope(.profile),
+                scope: .profile
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["hdr": 65, "dolbyVision": 55],
+                source: .scope(.profile),
+                scope: .profile
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+        XCTAssertTrue(harness.settings.offersSubtitleBrightness)
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceBrightnessOverride)
+        XCTAssertEqual(harness.settings.subtitleBrightness, SubtitleBrightness(sdr: 100, hdr: 65, dolbyVision: 55))
+
+        // Enabling device override for brightness must NOT flip appearance override.
+        harness.transport.reset()
+        await harness.settings.setSubtitleBrightnessDeviceOverrideEnabled(true)
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackSubtitleBrightness]?.scope, .profileDevice)
+        XCTAssertNil(harness.transport.writesByKey()[.playbackSubtitleAppearance])
+
+        // Editing brightness writes only profile_device; editing appearance still writes profile.
+        harness.transport.reset()
+        var nextBrightness = harness.settings.subtitleBrightness
+        nextBrightness.dolbyVision = 45
+        await harness.settings.setSubtitleBrightness(nextBrightness)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackSubtitleBrightness]?.scope, .profileDevice)
+        XCTAssertEqual(harness.settings.effectiveSubtitleBrightness(for: .dolbyVision), 45)
+
+        // Turning "Use Device Settings" on keeps OS captions at 100% brightness.
+        harness.settings.setSubtitleMatchesSystemAppearance(true)
+        XCTAssertEqual(harness.settings.effectiveSubtitleBrightness(for: .dolbyVision), 100)
+        harness.settings.setSubtitleMatchesSystemAppearance(false)
+        XCTAssertEqual(harness.settings.effectiveSubtitleBrightness(for: .dolbyVision), 45)
+
+        // Turning brightness device override off clears only playback.subtitle_brightness.
+        harness.transport.reset()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["hdr": 75],
+                source: .scope(.profile),
+                scope: .profile
+            ),
+        ]
+        await harness.settings.setSubtitleBrightnessDeviceOverrideEnabled(false)
+        XCTAssertEqual(harness.transport.deletes(), [.playbackSubtitleBrightness])
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceBrightnessOverride)
+        XCTAssertEqual(harness.settings.subtitleBrightness, SubtitleBrightness(sdr: 100, hdr: 75, dolbyVision: 100))
+    }
+
+    // MARK: - Capabilities, Native HLS, and Stats Projection
+
+    func testNativeHLSSupportsBrightnessEvenWithoutOverlayStyling() {
+        let nativeHLS = PlayerBackendCapabilities.aether(
+            subtitleOverlayControls: false,
+            hasTextSubtitleTrack: true,
+            supportsSubtitleBrightness: true
+        )
+        XCTAssertFalse(nativeHLS.supportsSubtitleStyling)
+        XCTAssertTrue(nativeHLS.supportsSubtitleBrightness)
+
+        let serverBurnIn = PlayerBackendCapabilities.aether(
+            subtitleOverlayControls: false,
+            hasTextSubtitleTrack: false,
+            supportsSubtitleBrightness: false
+        )
+        XCTAssertFalse(serverBurnIn.supportsSubtitleBrightness)
+    }
+
+    func testHLSRenditionTextStyleScalesRGBAndPreservesAlpha() throws {
+        var appearance = SubtitleAppearance.default
+        appearance.fontColor = "#ffffff"
+        appearance.backgroundColor = "#204080"
+        appearance.backgroundStyle = .box
+        appearance.backgroundOpacity = 75
+        let style = AetherSubtitleRenderStyle(appearance: appearance)
+
+        let dimmed = HLSRenditionTextStyle.attributes(for: style, brightnessPercent: 50)
+        let fg = try XCTUnwrap(dimmed[kCMTextMarkupAttribute_ForegroundColorARGB as String] as? [Double])
+        XCTAssertEqual(fg[0], 1.0, accuracy: 0.001, "alpha must remain unchanged")
+        XCTAssertEqual(fg[1], 0.5, accuracy: 0.001)
+        XCTAssertEqual(fg[2], 0.5, accuracy: 0.001)
+        XCTAssertEqual(fg[3], 0.5, accuracy: 0.001)
+
+        let bg = try XCTUnwrap(dimmed[kCMTextMarkupAttribute_CharacterBackgroundColorARGB as String] as? [Double])
+        XCTAssertEqual(bg[0], 0.75, accuracy: 0.001, "box alpha must remain unchanged")
+        XCTAssertEqual(bg[1], (0x20 / 255.0) * 0.5, accuracy: 0.001)
+        XCTAssertEqual(bg[2], (0x40 / 255.0) * 0.5, accuracy: 0.001)
+        XCTAssertEqual(bg[3], (0x80 / 255.0) * 0.5, accuracy: 0.001)
+
+        XCTAssertNil(
+            HLSRenditionTextStyle.rules(
+                appearance: appearance,
+                matchesSystemAppearance: true,
+                brightnessPercent: 50
+            )
+        )
+    }
+
+    func testStatsProjectionUsesRouteDrivenDynamicRangeState() {
+        let strippedProfile82 = AetherPlaybackStatsSnapshot(
+            route: .loopback,
+            phase: .playing,
+            sourceVideoFormat: .dolbyVision,
+            outputVideoFormat: .dolbyVision,
+            dynamicRangeState: .confirmed(.sdr),
+            sourceDVProfile: 8,
+            sourceVideoWidth: 3840,
+            sourceVideoHeight: 2160
+        )
+        let stats = AetherPlaybackStatsProjection.make(
+            snapshot: strippedProfile82,
+            source: AetherPlaybackStatsSourceMetadata(
+                sourceURL: nil,
+                delivery: "original_http",
+                container: "mkv",
+                playbackRate: 1
+            )
+        )
+        XCTAssertEqual(stats.dynamicRange, "Dolby Vision Profile 8 → SDR")
+
+        let unconfirmedTV = AetherPlaybackStatsSnapshot(
+            route: .loopback,
+            phase: .playing,
+            sourceVideoFormat: .dolbyVision,
+            outputVideoFormat: .sdr,
+            dynamicRangeState: .unconfirmedSent(.dolbyVision),
+            sourceDVProfile: 5,
+            sourceVideoWidth: 3840,
+            sourceVideoHeight: 2160
+        )
+        let tvStats = AetherPlaybackStatsProjection.make(
+            snapshot: unconfirmedTV,
+            source: AetherPlaybackStatsSourceMetadata(
+                sourceURL: nil,
+                delivery: "original_http",
+                container: "mkv",
+                playbackRate: 1
+            )
+        )
+        XCTAssertEqual(tvStats.dynamicRange, "Dolby Vision Profile 5 (unconfirmed)")
+    }
+}
