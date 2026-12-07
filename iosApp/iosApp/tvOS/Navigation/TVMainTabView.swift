@@ -428,9 +428,10 @@ struct TVMainTabView: View {
         // A phone's Play on TV can arrive under the startup splash; the
         // player waits for it to lift instead of covering it.
         .fullScreenCover(item: Binding(
-            get: { isStartupSplashVisible ? nil : router.presentedPlayer },
-            set: { router.presentedPlayer = $0 }
-        )) { payload in
+            get: { isStartupSplashVisible ? nil : router.presentedPlayer.map(AppRouter.PlayerCover.init) },
+            set: { router.presentedPlayer = $0?.presentation }
+        )) { cover in
+            let payload = cover.presentation
             PlayerView(
                 contentId: payload.contentId,
                 libraryId: payload.libraryId,
