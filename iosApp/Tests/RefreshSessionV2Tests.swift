@@ -47,29 +47,13 @@ final class RefreshSessionV2Tests: XCTestCase {
         refresh: StubURLProtocol.Response,
         rejection: StubURLProtocol.Response = .status(401)
     ) async throws -> Harness {
-        let name = "RefreshSessionV2Tests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite))
-        addTeardownBlock {
-            _ = await tokens.clearTokens()
-            UserDefaults().removePersistentDomain(forName: name)
-        }
-        await tokens.switchActiveServer(serverId: Self.serverId)
-        await tokens.setServerUrl(Self.serverURL)
-        await tokens.setProfileId("profile")
-        let saved = await tokens.saveTokens(accessToken: "access", refreshToken: "refresh")
-        XCTAssertTrue(saved)
-
-        let stub = StubURLProtocol.Handler()
-        stub.route(StubURLProtocol.method("POST", path: HTTPClient.refreshPath)) { _ in refresh }
-        stub.route(StubURLProtocol.path(Self.resourcePath)) { request in
-            request.header("Authorization") == "Bearer new-access" ? .json("{}") : rejection
-        }
-        let identity = HTTPRequestIdentity(serverId: Self.serverId, serverURL: Self.serverURL,
-            profileId: "profile", clientFamily: "mobile")
-        return Harness(tokens: tokens, http: HTTPClient(session: stub.makeSession(), tokenStore: tokens),
-            stub: stub, identity: identity)
+        try await harness(
+            accessToken: "access",
+            refreshReply: { _ in refresh },
+            resourceReply: { request in
+                request.header("Authorization") == "Bearer new-access" ? .json("{}") : rejection
+            }
+        )
     }
 
     private func observeSessionExpiry() -> (count: ExpiryCounter, token: NSObjectProtocol) {
@@ -276,6 +260,219 @@ final class RefreshSessionV2Tests: XCTestCase {
         XCTAssertFalse(monitor.isServerUpdateRequired)
         let access = await h.tokens.getAccessToken()
         XCTAssertEqual(access, "access")
+    }
+
+    // MARK: Unreachable refresh
+
+    /// A JWT-shaped token whose `exp` is `expiresIn` seconds from now.
+    private static func jwt(_ label: String, expiresIn: TimeInterval) -> String {
+        let exp = Date().timeIntervalSince1970 + expiresIn
+        let payload = try! JSONSerialization.data(withJSONObject: ["exp": exp, "iat": exp - 3600, "sub": label])
+        let encoded = payload.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return "h.\(encoded).s"
+    }
+
+    private func harness(
+        accessToken: String,
+        refreshReply: @escaping StubURLProtocol.Reply,
+        resourceReply: @escaping StubURLProtocol.Reply = { _ in .json("{}") },
+        refreshFlightJoinObserver: (@Sendable (RefreshFlightJoinKind) -> Void)? = nil
+    ) async throws -> Harness {
+        let name = "RefreshSessionV2Tests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+            defaults: SharedDefaults(suite: suite, standard: suite))
+        addTeardownBlock {
+            _ = await tokens.clearTokens()
+            UserDefaults().removePersistentDomain(forName: name)
+        }
+        await tokens.switchActiveServer(serverId: Self.serverId)
+        await tokens.setServerUrl(Self.serverURL)
+        await tokens.setProfileId("profile")
+        let saved = await tokens.saveTokens(accessToken: accessToken, refreshToken: "refresh")
+        XCTAssertTrue(saved)
+
+        let stub = StubURLProtocol.Handler()
+        stub.route(StubURLProtocol.method("POST", path: HTTPClient.refreshPath), refreshReply)
+        stub.route(StubURLProtocol.path(Self.resourcePath), resourceReply)
+        let identity = HTTPRequestIdentity(serverId: Self.serverId, serverURL: Self.serverURL,
+            profileId: "profile", clientFamily: "mobile")
+        let http = HTTPClient(
+            session: stub.makeSession(),
+            tokenStore: tokens,
+            refreshFlightJoinObserver: refreshFlightJoinObserver
+        )
+        return Harness(tokens: tokens, http: http, stub: stub, identity: identity)
+    }
+
+    /// When the access token has expired and refresh fails because the server
+    /// is unreachable, the request must surface the network error instead of
+    /// synthesizing a 401 ("Session expired"), and the saved session must stay.
+    func testUnreachableRefreshWithExpiredBearerSurfacesNetworkErrorAndKeepsSession() async throws {
+        let (expiry, observer) = observeSessionExpiry()
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let expired = Self.jwt("expired", expiresIn: -60)
+
+        for flow in Flow.allCases {
+            let h = try await harness(
+                accessToken: expired,
+                refreshReply: { _ in throw URLError(.cannotConnectToHost) }
+            )
+
+            do {
+                _ = try await h.send(flow)
+                XCTFail("expected a network error: \(flow)")
+            } catch HTTPError.network(let underlying) {
+                XCTAssertEqual((underlying as? URLError)?.code, .cannotConnectToHost, "\(flow)")
+            } catch {
+                XCTFail("expected HTTPError.network, got \(error): \(flow)")
+            }
+
+            XCTAssertEqual(h.stub.requests.map(\.path), ["/api/v2/auth/refresh"], "\(flow)")
+            let access = await h.tokens.getAccessToken()
+            let refresh = await h.tokens.getRefreshToken()
+            XCTAssertEqual(access, expired, "\(flow)")
+            XCTAssertEqual(refresh, "refresh", "\(flow)")
+        }
+        XCTAssertEqual(expiry.value, 0)
+    }
+
+    /// A still-valid bearer inside the proactive refresh margin must still be
+    /// sent when the proactive refresh hits a transport error.
+    func testUnreachableRefreshWithValidNearExpiryBearerStillSendsRequest() async throws {
+        let closing = Self.jwt("closing", expiresIn: 20)
+
+        for flow in Flow.allCases {
+            let h = try await harness(
+                accessToken: closing,
+                refreshReply: { _ in throw URLError(.timedOut) },
+                resourceReply: { request in
+                    request.header("Authorization") == "Bearer \(closing)" ? .json("{}") : .status(401)
+                }
+            )
+
+            let response = try await h.send(flow)
+            XCTAssertEqual(response.statusCode, 200, "\(flow)")
+            XCTAssertEqual(h.stub.requests.map(\.path), ["/api/v2/auth/refresh", Self.resourcePath], "\(flow)")
+            let access = await h.tokens.getAccessToken()
+            XCTAssertEqual(access, closing, "\(flow)")
+        }
+    }
+
+    /// A cancelled waiter sharing a failing refresh flight must throw
+    /// `CancellationError`, while the live waiter still gets the network error.
+    func testCancelledWaiterOnFailingSharedRefreshThrowsCancellation() async throws {
+        let expired = Self.jwt("expired", expiresIn: -60)
+
+        for flow in Flow.allCases {
+            let refreshStarted = AsyncGate()
+            let releaseRefresh = AsyncGate()
+            let joined = AsyncGate()
+            let h = try await harness(
+                accessToken: expired,
+                refreshReply: { _ in
+                    refreshStarted.signal()
+                    await releaseRefresh.wait()
+                    throw URLError(.cannotConnectToHost)
+                },
+                refreshFlightJoinObserver: { _ in joined.signal() }
+            )
+
+            let live = Task { try await h.send(flow) }
+            await refreshStarted.wait()
+            let cancelled = Task { try await h.send(flow) }
+            await joined.wait()
+            cancelled.cancel()
+            releaseRefresh.signal()
+
+            do {
+                _ = try await cancelled.value
+                XCTFail("expected cancellation: \(flow)")
+            } catch is CancellationError {
+                // Expected.
+            } catch {
+                XCTFail("expected CancellationError, got \(error): \(flow)")
+            }
+
+            do {
+                _ = try await live.value
+                XCTFail("expected a network error: \(flow)")
+            } catch HTTPError.network(let underlying) {
+                XCTAssertEqual((underlying as? URLError)?.code, .cannotConnectToHost, "\(flow)")
+            } catch {
+                XCTFail("expected HTTPError.network, got \(error): \(flow)")
+            }
+        }
+    }
+
+    /// If an identity transition starts while a refresh flight is failing, the
+    /// waiting request must see `requestIdentityChanged` rather than the old
+    /// server's network error.
+    func testSupersededRefreshFlightThrowsIdentityChangedInsteadOfNetworkError() async throws {
+        let expired = Self.jwt("expired", expiresIn: -60)
+
+        for flow in Flow.allCases {
+            let refreshStarted = AsyncGate()
+            let releaseRefresh = AsyncGate()
+            let h = try await harness(
+                accessToken: expired,
+                refreshReply: { _ in
+                    refreshStarted.signal()
+                    await releaseRefresh.wait()
+                    throw URLError(.cannotConnectToHost)
+                }
+            )
+
+            let request = Task { try await h.send(flow) }
+            await refreshStarted.wait()
+            let startedLease = await h.http.beginIdentityTransition()
+            let lease = try XCTUnwrap(startedLease, "\(flow)")
+            releaseRefresh.signal()
+
+            do {
+                _ = try await request.value
+                XCTFail("expected requestIdentityChanged: \(flow)")
+            } catch HTTPError.requestIdentityChanged {
+                // Expected.
+            } catch {
+                XCTFail("expected HTTPError.requestIdentityChanged, got \(error): \(flow)")
+            }
+            await h.http.endIdentityTransition(lease)
+        }
+    }
+}
+
+private final class AsyncGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var signaled = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func signal() {
+        let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            guard !signaled else { return [] }
+            signaled = true
+            let current = waiters
+            waiters.removeAll()
+            return current
+        }
+        for continuation in pending {
+            continuation.resume()
+        }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let alreadySignaled = lock.withLock { () -> Bool in
+                if signaled { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if alreadySignaled {
+                continuation.resume()
+            }
+        }
     }
 }
 
