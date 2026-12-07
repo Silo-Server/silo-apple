@@ -225,6 +225,13 @@ final class ProgressSyncV2Tests: XCTestCase {
         ) else {
             return XCTFail("expected deferred for post-401 refresh timeout")
         }
+
+        guard case .notSent = APIv2Client.progressSyncFailure(CancellationError(), dispatched: false) else {
+            return XCTFail("expected notSent for pre-dispatch cancellation")
+        }
+        guard case .uncertain = APIv2Client.progressSyncFailure(CancellationError(), dispatched: true) else {
+            return XCTFail("expected uncertain for post-dispatch cancellation")
+        }
     }
 
     func testAnswerThatDoesNotMatchTheBatchIsUncertain() async throws {

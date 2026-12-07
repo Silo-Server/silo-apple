@@ -8,6 +8,9 @@ struct APIv2OwnerChangedBeforeDispatch: LocalizedError, Sendable {
     }
 }
 
+/// A v2 request was cancelled before it reached the URL session. Nothing was sent.
+struct APIv2CancelledBeforeDispatch: Error, Sendable {}
+
 /// Errors raised by the v2 request layer.
 enum APIv2Error: LocalizedError, Sendable {
     /// The connected server is v1-only: the recorded `APIv2Probe` verdict
@@ -1612,6 +1615,8 @@ struct APIv2Client: Sendable {
             throw APIv2OwnerChangedBeforeDispatch()
         } catch HTTPError.authorityChanged where !dispatch.didDispatch {
             throw APIv2OwnerChangedBeforeDispatch()
+        } catch is CancellationError where !dispatch.didDispatch {
+            throw APIv2CancelledBeforeDispatch()
         }
     }
 

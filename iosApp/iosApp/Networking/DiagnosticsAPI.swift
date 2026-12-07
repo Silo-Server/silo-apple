@@ -238,6 +238,9 @@ struct DiagnosticsAPI: Sendable {
         if error is APIv2OwnerChangedBeforeDispatch {
             return .retryable(destinationChanged)
         }
+        if error is APIv2CancelledBeforeDispatch {
+            return .retryable("cancelled")
+        }
         if let apiError = error as? APIv2Error {
             return mapUploadError(apiError)
         }
@@ -258,6 +261,9 @@ struct DiagnosticsAPI: Sendable {
     static func definiteFailure(_ error: Error) -> DiagnosticsUploadError {
         if let uploadError = error as? DiagnosticsUploadError {
             return uploadError
+        }
+        if error is APIv2CancelledBeforeDispatch {
+            return .retryable("cancelled")
         }
         if let apiError = error as? APIv2Error {
             return mapUploadError(apiError)

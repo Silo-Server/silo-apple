@@ -31,6 +31,7 @@ final class APIv2MutationOutcomeTests: XCTestCase {
         XCTAssertEqual(APIv2MutationOutcome(HTTPError.serverUrlNotConfigured), .notSent)
         XCTAssertEqual(APIv2MutationOutcome(HTTPError.invalidURL("x")), .notSent)
         XCTAssertEqual(APIv2MutationOutcome(HTTPError.invalidResponse), .uncertain)
+        XCTAssertEqual(APIv2MutationOutcome(APIv2CancelledBeforeDispatch()), .notSent)
         XCTAssertEqual(APIv2MutationOutcome(CancellationError()), .uncertain)
     }
 

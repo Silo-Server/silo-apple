@@ -141,18 +141,20 @@ extension APIv2Client {
 
     /// Classifies a thrown dispatch error. A problem document or HTTP status
     /// is a definite answer: `deferred` when the server applied nothing and
-    /// the batch may be sent later, `rejected` otherwise. An owner change or
-    /// transport error is `notSent` when it refused the request before it
-    /// reached the URL session (`dispatched` is false). A transport failure on
-    /// `/api/v2/auth/refresh` after a 401 is `deferred`; a transport failure
-    /// on the progress request itself is `notSent` only when the connection
-    /// was never established. Every other failure after dispatch, including an
-    /// owner change noticed on the way back, is uncertain.
+    /// the batch may be sent later, `rejected` otherwise. An owner change,
+    /// transport error, or cancellation is `notSent` when it refused the
+    /// request before it reached the URL session (`dispatched` is false). A
+    /// transport failure on `/api/v2/auth/refresh` after a 401 is `deferred`;
+    /// a transport failure on the progress request itself is `notSent` only
+    /// when the connection was never established. Every other failure after
+    /// dispatch, including an owner change noticed on the way back, is
+    /// uncertain.
     static func progressSyncFailure(_ error: Error, dispatched: Bool = true) -> ProgressSyncOutcome {
         switch error {
         case HTTPError.requestIdentityChanged where !dispatched,
              HTTPError.authorityChanged where !dispatched,
-             HTTPError.network where !dispatched:
+             HTTPError.network where !dispatched,
+             is CancellationError where !dispatched:
             return .notSent(error)
         case HTTPError.network(_, true):
             return .deferred(error)
