@@ -40,8 +40,9 @@ struct SiloControlMiniBar: View {
     private var displayedTilePosterSlot: SiloControlArtworkSlot? {
         if let pending = controller.pendingLaunch {
             if let slot = pending.tilePosterSlot ?? pending.posterSlot { return slot }
-            guard pending.isNextEpisode
-                    || (pending.contentId != nil && artwork.artworkContentId == pending.contentId) else {
+            guard let contentId = pending.contentId,
+                  !contentId.isEmpty,
+                  artwork.artworkContentId == contentId else {
                 return nil
             }
             return artwork.tilePosterSlot

@@ -30,20 +30,25 @@ final class SiloControlArtworkResolver {
     private var requestedContentId: String?
     private var resolveGeneration: Int = 0
 
-    func resolve(contentId: String?, keepPreviousWhileLoading: Bool = false) async {
+    func resolve(contentId: String?) async {
         resolveGeneration &+= 1
         let generation = resolveGeneration
         let normalizedId = contentId?.isEmpty == false ? contentId : nil
         requestedContentId = normalizedId
         let capturedServerId = ServerRegistry.shared.activeServer?.id
-        let capturedProfileId = ServerRegistry.shared.activeProfileId
+        let capturedAccountId = AuthService.shared.accountID
+        let capturedOwner = TokenStore.shared.ownerSnapshot
+        let capturedCacheToken = ResponseCache.shared.writeToken
+        let detailKey = normalizedId.map { CacheKey.itemDetail($0) }
 
         func isStillCurrent() -> Bool {
             !Task.isCancelled
                 && resolveGeneration == generation
                 && requestedContentId == normalizedId
                 && ServerRegistry.shared.activeServer?.id == capturedServerId
-                && ServerRegistry.shared.activeProfileId == capturedProfileId
+                && AuthService.shared.accountID == capturedAccountId
+                && TokenStore.shared.ownerSnapshot == capturedOwner
+                && detailKey.map { !ResponseCache.shared.wasInvalidated($0, after: capturedCacheToken) } != false
         }
 
         guard let contentId = normalizedId else {
@@ -61,15 +66,13 @@ final class SiloControlArtworkResolver {
         if let cached: ItemDetail = ResponseCache.shared.get(CacheKey.itemDetail(contentId)) {
             detail = cached
         } else {
-            if !keepPreviousWhileLoading {
-                // Drop the previous title's artwork while this one loads.
-                posterSlot = nil
-                backdropSlot = nil
-                tilePosterSlot = nil
-                posterAspectRatio = 2.0 / 3.0
-                artworkContentId = nil
-                resolvedContentId = nil
-            }
+            // Drop the previous title's artwork while this one loads.
+            posterSlot = nil
+            backdropSlot = nil
+            tilePosterSlot = nil
+            posterAspectRatio = 2.0 / 3.0
+            artworkContentId = nil
+            resolvedContentId = nil
             do {
                 detail = try await SiloAPI.shared.itemDetail(contentId: contentId)
                 guard isStillCurrent() else { return }
@@ -80,9 +83,6 @@ final class SiloControlArtworkResolver {
         }
         guard isStillCurrent() else { return }
         let seed = SiloControlPendingLaunch.MetadataSeed.from(detail)
-        // Drop any prior `resolvedContentId` (kept when `keepPreviousWhileLoading`
-        // was true) as soon as incoming slots replace it, so returning to the
-        // previous item while the series-poster lookup is in flight reloads it.
         resolvedContentId = nil
         posterSlot = seed.posterSlot
         backdropSlot = seed.backdropSlot

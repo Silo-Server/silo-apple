@@ -826,7 +826,6 @@ final class SiloControlClient {
         contentId: String?,
         title: String? = nil,
         isSwitching: Bool,
-        isNextEpisode: Bool = false,
         replacingContentId: String?,
         phase: SiloControlPendingLaunch.Phase
     ) -> UUID {
@@ -839,7 +838,6 @@ final class SiloControlClient {
             contentId: contentId,
             title: title,
             isSwitching: isSwitching,
-            isNextEpisode: isNextEpisode,
             replacingContentId: replacingContentId,
             phase: phase
         )
@@ -860,7 +858,10 @@ final class SiloControlClient {
         if needsAsyncMetadata, let contentId {
             let launchId = pending.id
             let capturedServerId = ServerRegistry.shared.activeServer?.id
-            let capturedProfileId = ServerRegistry.shared.activeProfileId
+            let capturedAccountId = AuthService.shared.accountID
+            let capturedOwner = TokenStore.shared.ownerSnapshot
+            let capturedCacheToken = ResponseCache.shared.writeToken
+            let detailKey = CacheKey.itemDetail(contentId)
             pendingLaunchMetadataTask = Task { @MainActor [weak self] in
                 guard let detail = try? await SiloAPI.shared.itemDetail(contentId: contentId),
                       !Task.isCancelled,
@@ -868,7 +869,9 @@ final class SiloControlClient {
                       self.pendingLaunch?.id == launchId,
                       self.pendingLaunch?.contentId == contentId,
                       ServerRegistry.shared.activeServer?.id == capturedServerId,
-                      ServerRegistry.shared.activeProfileId == capturedProfileId else { return }
+                      AuthService.shared.accountID == capturedAccountId,
+                      TokenStore.shared.ownerSnapshot == capturedOwner,
+                      !ResponseCache.shared.wasInvalidated(detailKey, after: capturedCacheToken) else { return }
                 let seriesPoster = detail.seriesId.flatMap {
                     (ResponseCache.shared.get(CacheKey.itemDetail($0)) as ItemDetail?)?.posterUrl
                 }
@@ -968,7 +971,6 @@ final class SiloControlClient {
                 contentId: nil,
                 title: state?.nextEpisodeTitle,
                 isSwitching: true,
-                isNextEpisode: true,
                 replacingContentId: state?.contentId,
                 phase: .starting
             )

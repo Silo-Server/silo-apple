@@ -467,6 +467,13 @@ class PlayerViewModel {
         if let activeEpoch = activeAetherLoadEpoch, startedAetherLoadEpoch != activeEpoch {
             return true
         }
+        // A fresh load in flight before Aether attaches (including same-item
+        // remote reloads where `hasStartedPlayback` and `isPlaying` are still
+        // true from the outgoing stream) must stay awaiting its replacement
+        // first frame.
+        if freshLoadTask != nil, activeAetherLoadEpoch == nil, isLoading {
+            return true
+        }
         if isLoading && !isPlaying {
             return true
         }
@@ -6604,12 +6611,15 @@ class PlayerViewModel {
             // session's stop (when switching titles) and with the init-time
             // settings refresh (on cold start). Same-item reloads skip the
             // prefetch so they read fresh resume state after stop/progress.
-            // Capture the active server/profile/temporary-scope tuple so a
-            // scope switch during teardown discards the prefetched detail.
-            let prefetchScope: (serverId: String?, profileId: String?, tempGeneration: UUID?) = (
-                ServerRegistry.shared.activeServer?.id,
-                ServerRegistry.shared.activeProfileId,
-                await TokenStore.shared.getTemporaryScope()?.credentialGenerationID
+            // Capture the active auth owner, account/server scope, and cache
+            // invalidation token so a login replacement or scope switch away
+            // and back discards the prefetched detail.
+            let prefetchFence = WatchDetailPrefetchFence(
+                serverId: ServerRegistry.shared.activeServer?.id,
+                accountId: AuthService.shared.accountID,
+                owner: TokenStore.shared.ownerSnapshot,
+                cacheToken: ResponseCache.shared.writeToken,
+                cacheKey: CacheKey.itemWatchDetail(request.contentId, libraryId: request.libraryId)
             )
             let watchDetailPrefetch: Task<WatchDetail, Error>? =
                 request.offlineDownloadId == nil && previousContentId != request.contentId
@@ -6748,7 +6758,7 @@ class PlayerViewModel {
                         // A Restore this start displaced: its clear rides here.
                         learnedLimit: self.takeOwedBufferingLearnedLimitClear(),
                         watchDetailPrefetch: watchDetailPrefetch,
-                        watchDetailPrefetchScope: prefetchScope,
+                        watchDetailPrefetchFence: prefetchFence,
                         timeout: origin == .userInitiated || origin == .resumeAfterEnd
                             ? nil : Self.autoplayStartSessionTimeout
                     )
@@ -6976,6 +6986,14 @@ class PlayerViewModel {
     /// `BeginFreshLoadError.startSessionTimeout` for the caller's catch block.
     /// If the surrounding `freshLoadTask` itself is cancelled (e.g. user
     /// navigated away), we propagate the cancellation unchanged.
+    private struct WatchDetailPrefetchFence: Equatable, Sendable {
+        let serverId: String?
+        let accountId: String?
+        let owner: CredentialOwnerSnapshot
+        let cacheToken: UInt64
+        let cacheKey: String
+    }
+
     private func runStartSession(
         request: LoadRequest,
         resumePosition: Double?,
@@ -6983,7 +7001,7 @@ class PlayerViewModel {
         probeEstimateKbps: Int?,
         learnedLimit: String?,
         watchDetailPrefetch: Task<WatchDetail, Error>? = nil,
-        watchDetailPrefetchScope: (serverId: String?, profileId: String?, tempGeneration: UUID?)? = nil,
+        watchDetailPrefetchFence: WatchDetailPrefetchFence? = nil,
         timeout: TimeInterval?
     ) async throws -> PreparedPlayback {
         let initialSubtitlePreferences: PlaybackSessionBridge.InitialProtocolV3SubtitlePreferences? = {
@@ -7025,20 +7043,15 @@ class PlayerViewModel {
                 } onCancel: {
                     watchDetailPrefetch.cancel()
                 }
-                let currentScope = await MainActor.run {
-                    (
-                        serverId: ServerRegistry.shared.activeServer?.id,
-                        profileId: ServerRegistry.shared.activeProfileId
-                    )
+                let fenceMatches: Bool = await MainActor.run {
+                    guard let fence = watchDetailPrefetchFence else { return true }
+                    return ServerRegistry.shared.activeServer?.id == fence.serverId
+                        && AuthService.shared.accountID == fence.accountId
+                        && TokenStore.shared.ownerSnapshot == fence.owner
+                        && !ResponseCache.shared.wasInvalidated(fence.cacheKey, after: fence.cacheToken)
                 }
-                let currentTempGen = await TokenStore.shared.getTemporaryScope()?.credentialGenerationID
-                let scopeMatches = watchDetailPrefetchScope.map {
-                    $0.serverId == currentScope.serverId
-                        && $0.profileId == currentScope.profileId
-                        && $0.tempGeneration == currentTempGen
-                } ?? true
                 if let candidate,
-                   scopeMatches,
+                   fenceMatches,
                    candidate.contentId == request.contentId {
                     prefetchedDetail = candidate
                 } else {

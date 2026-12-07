@@ -130,6 +130,30 @@ final class PlayerStopAndCloseTests: XCTestCase {
         XCTAssertFalse(state.isLoading)
     }
 
+    func testSameItemRemoteReplacementStaysAwaitingFirstFrameWhilePlaying() {
+        let player = PlayerViewModel()
+        defer { player.cleanup() }
+        player.loadAndPlay(contentId: "same", startFromBeginning: false)
+        player.isLoading = false
+        player.isPlaying = true
+
+        var sawAwaitingInCallback = false
+        player.onSiloControlStateChange = {
+            sawAwaitingInCallback = player.isAwaitingFirstFrame
+        }
+
+        player.replaceSiloControlPlayback(SiloControlPlaybackRequest(
+            contentId: "same", fileId: nil, audioTrackIndex: nil, subtitleTrackIndex: nil,
+            startFromBeginning: true, resumePosition: nil
+        ))
+
+        XCTAssertTrue(sawAwaitingInCallback, "same-item reload must stay awaiting first frame during synchronous callback")
+        XCTAssertTrue(player.isAwaitingFirstFrame)
+        let state = player.makeSiloControlPlaybackState(contentId: "same")
+        XCTAssertTrue(state.isLoading)
+        XCTAssertFalse(state.isPlaying)
+    }
+
     func testStopsAtOnceWithoutWaitingForTheViewToDisappear() {
         let player = PlayerViewModel()
         player.stopAndClose()

@@ -154,9 +154,6 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
     /// True when the TV was already playing another title (or advancing via
     /// Next Episode), so the UI announces a switch rather than a fresh start.
     let isSwitching: Bool
-    /// True when triggered via Next Episode on the same series, so the remote
-    /// keeps the series artwork anchored while the next episode's still loads.
-    let isNextEpisode: Bool
     /// The `contentId` on screen before this launch started, used to ignore
     /// stale ticks from the outgoing title while the switch is in flight.
     let replacingContentId: String?
@@ -175,7 +172,6 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
         tilePosterSlot: SiloControlArtworkSlot? = nil,
         posterAspectRatio: Double? = nil,
         isSwitching: Bool,
-        isNextEpisode: Bool = false,
         replacingContentId: String?,
         phase: Phase,
         hasSeenTargetLoading: Bool = false
@@ -189,7 +185,6 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
         self.tilePosterSlot = tilePosterSlot
         self.posterAspectRatio = posterAspectRatio
         self.isSwitching = isSwitching
-        self.isNextEpisode = isNextEpisode
         self.replacingContentId = replacingContentId
         self.phase = phase
         self.hasSeenTargetLoading = hasSeenTargetLoading

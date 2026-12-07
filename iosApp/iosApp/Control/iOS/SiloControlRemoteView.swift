@@ -57,7 +57,6 @@ struct SiloControlRemoteView: View {
     }
 
     private var artworkMatchesDisplayedContent: Bool {
-        if controller.pendingLaunch?.isNextEpisode == true { return true }
         guard let displayedContentId, !displayedContentId.isEmpty else { return false }
         return artwork.artworkContentId == displayedContentId
     }
@@ -162,10 +161,7 @@ struct SiloControlRemoteView: View {
         .onChange(of: hasActivePlayback) { updateVolumeInterception() }
         .onChange(of: controller.volumeIsMuteOnly) { updateVolumeInterception() }
         .task(id: displayedContentId) {
-            await artwork.resolve(
-                contentId: displayedContentId,
-                keepPreviousWhileLoading: controller.pendingLaunch?.isNextEpisode == true
-            )
+            await artwork.resolve(contentId: displayedContentId)
         }
     }
 
