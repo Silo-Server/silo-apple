@@ -2700,7 +2700,7 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     /// hold a refresh mid-read.
     var effectiveGate: SettingsWriteGate?
 
-    private let lock = NSLock()
+    private let lock = NSRecursiveLock()
     private var recordedWrites: [Write] = []
     private var recordedDeletes: [Delete] = []
     private var recordedEffectiveCalls: [[SettingKey]] = []
@@ -2775,8 +2775,10 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
 
     func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
         if let effectiveGate { await effectiveGate.waitIfBlocked() }
-        onEffectiveValues?(keys)
         lock.lock()
+        // Run inside the lock so concurrent refresh batches do not race on
+        // mutating and reading `effectiveError` across tasks.
+        onEffectiveValues?(keys)
         recordedEffectiveCalls.append(keys)
         let requested = Set(keys.map(\.rawValue))
         let settings = effective.filter { requested.contains($0.key) }
