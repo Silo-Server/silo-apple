@@ -147,6 +147,70 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleBrightness, SubtitleBrightness(sdr: 70, hdr: 50, dolbyVision: 100))
     }
 
+    func testResetAllDeviceSettingsClearsBrightnessOverrideWhenFollowUpReadFails() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["hdr": 60],
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
+
+        harness.transport.reset()
+        harness.transport.onEffectiveValues = { keys in
+            harness.transport.effectiveError = keys == SettingKey.playerSubtitleBrightnessSettings
+                ? .transport(description: "brightness read failed")
+                : nil
+        }
+
+        await harness.settings.resetAllDeviceSettings()
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceBrightnessOverride)
+
+        // A later brightness edit must go to profile scope, not recreate a device override.
+        harness.transport.reset()
+        harness.transport.onEffectiveValues = nil
+        harness.transport.effectiveError = nil
+        await harness.settings.setSubtitleBrightness(SubtitleBrightness(sdr: 100, hdr: 70, dolbyVision: 100))
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackSubtitleBrightness]?.scope, .profile)
+    }
+
+    func testRefreshSkipsStaleBrightnessWhenEditSettlesMidRefresh() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["hdr": 100],
+                source: .scope(.profile),
+                scope: .profile
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 100)
+
+        let gate = SettingsWriteGate()
+        harness.transport.effectiveGate = gate
+        await gate.block()
+
+        let refreshTask = Task {
+            await harness.settings.refreshFromServer()
+        }
+        await gate.waitUntilEntered()
+
+        // While the refresh is suspended with a stale HDR=100 response pending,
+        // the user edits HDR to 50 and that write settles completely.
+        await harness.settings.setSubtitleBrightness(SubtitleBrightness(sdr: 100, hdr: 50, dolbyVision: 100))
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 50)
+
+        await gate.release()
+        _ = await refreshTask.value
+
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 50)
+    }
+
     // MARK: - Rev-32 Gating & Independent Device Override
 
     func testRevision31ServerDoesNotReadOrOfferSubtitleBrightness() async throws {

@@ -631,9 +631,7 @@ struct TVSubtitleSettingsPane: View {
             set: { rawValue in
                 guard let percent = Int(rawValue) else { return }
                 previewRange = range
-                var next = viewModel.subtitleBrightness
-                next[range] = percent
-                Task { await viewModel.setSubtitleBrightness(next) }
+                viewModel.updateSubtitleBrightness { $0[range] = percent }
             }
         )
     }

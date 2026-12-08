@@ -792,6 +792,11 @@ final class PlayerSettings {
     /// hides the profile's own value.
     @ObservationIgnored private var isLoadingCache = false
 
+    /// Monotonic counter bumped on every local subtitle-brightness write or
+    /// override-mode change so an in-flight refresh that started before an
+    /// edit settled cannot paint the pre-edit brightness back over it.
+    @ObservationIgnored private var subtitleBrightnessMutationGeneration: UInt64 = 0
+
     /// Debounced writer for the canonical settings API. Owns the queue, the
     /// retry schedule and the held changes; see PlayerSettingsFlusher.swift.
     private let flusher: PlayerSettingsFlusher
@@ -1077,6 +1082,7 @@ final class PlayerSettings {
         await flushPendingDeviceSettings()
 
         let scopeID = scopeIdentifier()
+        let brightnessMutationGenAtStart = subtitleBrightnessMutationGeneration
 
         do {
             let response = try await flusher.effectiveValues(keys: SettingKey.playerReadSettings)
@@ -1114,9 +1120,11 @@ final class PlayerSettings {
             effectiveByKey.merge(cellular) { _, cellularValue in cellularValue }
             effectiveByKey.merge(adopt(buffering) ?? [:]) { _, bufferingValue in bufferingValue }
             effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
+            let brightnessReadFresh = brightnessRead != nil
+                && subtitleBrightnessMutationGeneration == brightnessMutationGenAtStart
             applyEffectiveSettings(
                 overlayingUnsettledValues(on: effectiveByKey),
-                subtitleBrightnessReadSucceeded: brightnessRead != nil
+                subtitleBrightnessReadSucceeded: brightnessReadFresh
             )
 
             if let scopeID, !isMigrationComplete(for: scopeID) {
@@ -1124,7 +1132,7 @@ final class PlayerSettings {
                     scopeID: scopeID,
                     legacySnapshot: legacySnapshot,
                     effectiveByKey: effectiveByKey,
-                    subtitleBrightnessReadSucceeded: brightnessRead != nil
+                    subtitleBrightnessReadSucceeded: brightnessReadFresh
                 )
                 if imported {
                     // Migration just pushed this device's legacy values; skip
@@ -1434,6 +1442,7 @@ final class PlayerSettings {
     /// override (`subtitleUsesDeviceBrightnessOverride`).
     func stageSubtitleBrightness(_ brightness: SubtitleBrightness) {
         let sanitized = brightness.sanitized()
+        subtitleBrightnessMutationGeneration &+= 1
         subtitleMatchesSystemAppearance = false
         if subtitleUsesDeviceBrightnessOverride {
             deviceSubtitleBrightness = sanitized
@@ -1454,6 +1463,7 @@ final class PlayerSettings {
     @MainActor
     func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
         guard enabled != subtitleUsesDeviceBrightnessOverride else { return }
+        subtitleBrightnessMutationGeneration &+= 1
         if enabled {
             let current = inheritedSubtitleBrightness.sanitized()
             deviceSubtitleBrightness = current
@@ -1742,6 +1752,8 @@ final class PlayerSettings {
         for key in SettingKey.playerBufferingQualitySettings {
             enqueueDeviceClear(key)
         }
+        subtitleUsesDeviceBrightnessOverride = false
+        subtitleBrightnessMutationGeneration &+= 1
         for key in SettingKey.playerSubtitleBrightnessSettings {
             enqueueDeviceClear(key)
         }

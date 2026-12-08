@@ -267,12 +267,17 @@ class PlayerViewModel {
     @ObservationIgnored
     private var activeAetherLoadEpoch: AetherPlaybackController.LoadEpoch? {
         didSet {
-            latestEngineDynamicRangeState = activeAetherLoadEpoch == nil
-                ? .confirmed(.sdr)
-                : aetherPlaybackController.engine.dynamicRangeState
+            if activeAetherLoadEpoch == nil {
+                mountedPlannedDynamicRange = (nil, nil)
+                latestEngineDynamicRangeState = .confirmed(.sdr)
+            } else {
+                latestEngineDynamicRangeState = aetherPlaybackController.engine.dynamicRangeState
+            }
             updateActiveDynamicRange()
         }
     }
+    @ObservationIgnored
+    private var mountedPlannedDynamicRange: (source: String?, output: String?) = (nil, nil)
     @ObservationIgnored
     private var latestEngineDynamicRangeState: VideoDynamicRangeState = .confirmed(.sdr)
     /// The dynamic range bucket currently driving subtitle brightness.
@@ -1450,9 +1455,7 @@ class PlayerViewModel {
     private var currentSelectedVersion: FileVersion? {
         didSet { refreshStreamBadges() }
     }
-    private var activePreparedProtocolV3: PreparedPlaybackV3? {
-        didSet { updateActiveDynamicRange() }
-    }
+    private var activePreparedProtocolV3: PreparedPlaybackV3?
     private var activePlaybackSessionId: String?
     var watchPartyAdapter: WatchPartyPlaybackAdapter?
     private var watchPartyLocalPreparation = false
@@ -2293,11 +2296,10 @@ class PlayerViewModel {
     }
 
     private func updateActiveDynamicRange() {
-        let plan = activePreparedProtocolV3?.plan
         let resolved = SubtitleDynamicRange.resolve(
             engineState: latestEngineDynamicRangeState,
-            plannedSourceDynamicRange: plan?.source.dynamicRange,
-            plannedOutputDynamicRange: plan?.effectiveRecipe.dynamicRange
+            plannedSourceDynamicRange: mountedPlannedDynamicRange.source,
+            plannedOutputDynamicRange: mountedPlannedDynamicRange.output
         )
         if activeDynamicRange != resolved {
             activeDynamicRange = resolved
@@ -5254,6 +5256,10 @@ class PlayerViewModel {
         let loadEpoch = aetherPlaybackController.beginLoad(
             spec,
             shouldPlayWhenReady: shouldPlayWhenReady
+        )
+        mountedPlannedDynamicRange = (
+            prepared.protocolV3?.plan.source.dynamicRange,
+            prepared.protocolV3?.plan.effectiveRecipe.dynamicRange
         )
         activeAetherLoadEpoch = loadEpoch
         // Aether keeps a speed only across a reload of the same source, so a

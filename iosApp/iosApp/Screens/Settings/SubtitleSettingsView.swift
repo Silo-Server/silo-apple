@@ -342,10 +342,7 @@ struct SubtitleSettingsView: View {
                     value: viewModel.subtitleBrightness[range]
                 ) { newValue in
                     previewRange = range
-                    var next = viewModel.subtitleBrightness
-                    if next[range] == newValue { return }
-                    next[range] = newValue
-                    Task { await viewModel.setSubtitleBrightness(next) }
+                    viewModel.updateSubtitleBrightness { $0[range] = newValue }
                 }
                 .foregroundStyle(Color.siloOnSurface)
             }
