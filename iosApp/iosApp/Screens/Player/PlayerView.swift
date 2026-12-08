@@ -549,7 +549,7 @@ struct PlayerView: View {
         .onAppear {
             if let context = watchPartyContext {
                 #if os(iOS)
-                orientationCoordinator.activatePlayer()
+                orientationCoordinator.activatePlayer(owner: viewModel)
                 viewModel.playerPresentationDidAppear()
                 #endif
                 let adapter = WatchPartyPlaybackAdapter(player: viewModel)
@@ -565,7 +565,7 @@ struct PlayerView: View {
             // new one, and skip the load — the session never stopped.
             if let restored = PlayerPresentationRestoration.consumeAdoption(matching: contentId) {
                 viewModel = restored
-                orientationCoordinator.activatePlayer()
+                orientationCoordinator.activatePlayer(owner: restored)
                 restored.playerPresentationDidAppear()
                 bindPictureInPicture(to: restored)
                 return
@@ -580,7 +580,7 @@ struct PlayerView: View {
                 activeViewModel = viewModel
             }
             #if os(iOS)
-            orientationCoordinator.activatePlayer()
+            orientationCoordinator.activatePlayer(owner: activeViewModel)
             activeViewModel.playerPresentationDidAppear()
             bindPictureInPicture(to: activeViewModel)
             #endif
@@ -628,7 +628,7 @@ struct PlayerView: View {
             TVControlReceiver.shared.unregisterPlayer(viewModel)
             #endif
             #if os(iOS)
-            orientationCoordinator.deactivatePlayer()
+            orientationCoordinator.deactivatePlayer(owner: viewModel)
             PlayerScreenBrightness.shared.restore()
             #endif
             #if os(tvOS)
