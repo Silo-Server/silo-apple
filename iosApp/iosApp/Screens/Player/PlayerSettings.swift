@@ -1104,9 +1104,11 @@ final class PlayerSettings {
             let buffering = await bufferingTask
             let brightnessRead = try? await brightnessTask
             let brightness = brightnessRead ?? [:]
-            // Only a refresh whose every read answered may let the next Play
-            // skip its own.
-            var readEverything = cellularRead != nil && brightnessRead != nil
+            let brightnessReadFresh = brightnessRead != nil
+                && subtitleBrightnessMutationGeneration == brightnessMutationGenAtStart
+            // Only a refresh whose every read answered cleanly may let the next
+            // Play skip its own.
+            var readEverything = cellularRead != nil && brightnessReadFresh
             if case .unread = buffering { readEverything = false }
             // Applying caches under the scope active now. If it changed while
             // any read awaited, no response belongs to it, so nothing is
@@ -1119,9 +1121,9 @@ final class PlayerSettings {
             }
             effectiveByKey.merge(cellular) { _, cellularValue in cellularValue }
             effectiveByKey.merge(adopt(buffering) ?? [:]) { _, bufferingValue in bufferingValue }
-            effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
-            let brightnessReadFresh = brightnessRead != nil
-                && subtitleBrightnessMutationGeneration == brightnessMutationGenAtStart
+            if brightnessReadFresh {
+                effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
+            }
             applyEffectiveSettings(
                 overlayingUnsettledValues(on: effectiveByKey),
                 subtitleBrightnessReadSucceeded: brightnessReadFresh
@@ -2058,6 +2060,9 @@ final class PlayerSettings {
                 subtitleUsesDeviceBrightnessOverride = false
                 inheritedSubtitleBrightness = .default
             }
+            return
+        }
+        guard readSucceeded || flusher.unsettledKeys.contains(.subtitleBrightness) else {
             return
         }
         let hasDeviceOverride = entry.scope == .profileDevice
