@@ -242,6 +242,57 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 70)
     }
 
+    func testDiscardHeldChangesPreservesBrightnessHoldCreatedMidRead() async throws {
+        let harness = try PlayerSettingsHarness(retryPolicy: .init(maximumAutomaticRetries: 0))
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playerHdrEnabled.rawValue,
+                value: .bool(true),
+                source: .contractDefault
+            ),
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["hdr": 100],
+                source: .scope(.profile),
+                scope: .profile
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+
+        // Create an existing held change before discard starts.
+        harness.transport.failNextWrites(10, with: .transport(description: "offline"))
+        harness.settings.setHDREnabled(false)
+        await harness.settings.flushPendingDeviceSettings()
+        try await waitUntil("the HDR change is held") {
+            harness.settings.heldDeviceSettingKeys == [.playerHdrEnabled]
+        }
+
+        let gate = SettingsWriteGate()
+        harness.transport.effectiveGate = gate
+        await gate.block()
+
+        let discardTask = Task {
+            await harness.settings.discardHeldDeviceSettingChanges()
+        }
+        await gate.waitUntilEntered()
+
+        // A new brightness edit fails and becomes held while discard is reading.
+        await harness.settings.setSubtitleBrightness(SubtitleBrightness(sdr: 100, hdr: 65, dolbyVision: 100))
+        try await waitUntil("the brightness change is held") {
+            Set(harness.settings.heldDeviceSettingKeys) == [.playerHdrEnabled, .playbackSubtitleBrightness]
+        }
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 65)
+
+        await gate.release()
+        let discarded = await discardTask.value
+        XCTAssertTrue(discarded)
+        XCTAssertTrue(harness.settings.hdrEnabled, "the earlier HDR hold must still be discarded and repainted")
+        try await waitUntil("only the mid-read brightness hold remains") {
+            harness.settings.heldDeviceSettingKeys == [.playbackSubtitleBrightness]
+        }
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 65)
+    }
+
     // MARK: - Rev-32 Gating & Independent Device Override
 
     func testRevision31ServerDoesNotReadOrOfferSubtitleBrightness() async throws {

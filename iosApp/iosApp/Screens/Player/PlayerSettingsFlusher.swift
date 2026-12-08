@@ -1002,9 +1002,11 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// "Discard held change": forget every held change for the active
     /// partition, here and in the journal. Nothing is sent; the caller
     /// re-reads the server to repaint what it holds.
-    func discardHeldChanges() {
+    func discardHeldChanges(excluding preservedKeys: Set<SettingKey> = []) {
         lock.withLock {
-            pending = pending.filter { !$0.value.isHeld }
+            pending = pending.filter { key, write in
+                !write.isHeld || preservedKeys.contains(key)
+            }
             persistLocked()
         }
         publishHeldKeys()

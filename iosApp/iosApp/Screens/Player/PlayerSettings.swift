@@ -1858,7 +1858,7 @@ final class PlayerSettings {
             return false
         }
         let brightnessReadFresh = subtitleBrightnessMutationGeneration == brightnessMutationGenAtStart
-        flusher.discardHeldChanges()
+        flusher.discardHeldChanges(excluding: brightnessReadFresh ? [] : [.subtitleBrightness])
         var merged = response.byKey
             .merging(cellular) { _, cellularValue in cellularValue }
             .merging(buffering) { _, bufferingValue in bufferingValue }
