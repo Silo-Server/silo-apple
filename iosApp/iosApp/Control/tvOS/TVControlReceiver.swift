@@ -308,10 +308,16 @@ final class TVControlReceiver {
 
     func registerPlayer(_ viewModel: PlayerViewModel, contentId: String) {
         // A player replaced inside a kept cover can appear before the one it
-        // replaces disappears. Retire that one first, as its own disappearance
-        // would have, so what it hands to the next player passes on.
-        if let previous = playerViewModel, previous !== viewModel {
-            unregisterPlayer(previous)
+        // replaces disappears, whose unregister then does nothing. Take over
+        // what that player would have handed on, without announcing a stop
+        // in between: a quietly reconnected phone disconnects on idle.
+        if let previous = playerViewModel, previous !== viewModel,
+           case .handToNextPlayer(let generation) = SiloControlReceiverPolicy.playerExit(
+               playerGeneration: playerHandoffGeneration,
+               activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
+               presentationIsUp: true
+           ) {
+            pendingPlayerHandoffGeneration = generation
         }
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
