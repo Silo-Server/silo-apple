@@ -310,8 +310,10 @@ final class TVControlReceiver {
         // A player replaced inside a kept cover can appear before the one it
         // replaces disappears, whose unregister then does nothing. Take over
         // what that player would have handed on, without announcing a stop
-        // in between: a quietly reconnected phone disconnects on idle.
-        if let previous = playerViewModel, previous !== viewModel,
+        // in between: a quietly reconnected phone disconnects on idle. This
+        // reads the stored generation, since the outgoing view model is held
+        // weakly and may already be gone.
+        if playerViewModel !== viewModel,
            case .handToNextPlayer(let generation) = SiloControlReceiverPolicy.playerExit(
                playerGeneration: playerHandoffGeneration,
                activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
