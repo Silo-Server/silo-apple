@@ -307,6 +307,12 @@ final class TVControlReceiver {
     }
 
     func registerPlayer(_ viewModel: PlayerViewModel, contentId: String) {
+        // A player replaced inside a kept cover can appear before the one it
+        // replaces disappears. Retire that one first, as its own disappearance
+        // would have, so what it hands to the next player passes on.
+        if let previous = playerViewModel, previous !== viewModel {
+            unregisterPlayer(previous)
+        }
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
         playerViewModel?.onSiloControlStateChange = nil

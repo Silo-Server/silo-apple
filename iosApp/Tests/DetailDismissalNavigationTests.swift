@@ -44,6 +44,8 @@ final class DetailDismissalNavigationTests: XCTestCase {
         let switched = try XCTUnwrap(router.presentedPlayer)
         XCTAssertNotEqual(switched.id, party.id)
         XCTAssertEqual(switched.coverID, previous.coverID)
+        // A Picture in Picture restore presents its cover again.
+        XCTAssertNotEqual(switched.reopened().coverID, switched.coverID)
         router.presentWatchParty(nil)
         XCTAssertNil(router.presentedPlayer)
         XCTAssertNotNil(router.presentedItemDetail)
