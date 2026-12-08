@@ -68,8 +68,7 @@ final class SubtitleBrightnessTests: XCTestCase {
             ),
             .dolbyVision
         )
-        // Server tone-mapped HDR10 -> SDR overrides engine state with the
-        // delivered SDR bucket.
+        // Server tone-mapped HDR10 -> SDR caps engine state to SDR.
         XCTAssertEqual(
             SubtitleDynamicRange.resolve(
                 engineState: .confirmed(.hdr10),
@@ -78,6 +77,74 @@ final class SubtitleBrightnessTests: XCTestCase {
             ),
             .sdr
         )
+        // A transformed DV -> HDR10 plan must NOT override local confirmed SDR
+        // presentation (e.g. SDR-only display or software tone-mapping), while
+        // still capping an unconfirmed DV reading down to HDR.
+        XCTAssertEqual(
+            SubtitleDynamicRange.resolve(
+                engineState: .confirmed(.sdr),
+                plannedSourceDynamicRange: "dolby_vision",
+                plannedOutputDynamicRange: "hdr10"
+            ),
+            .sdr
+        )
+        XCTAssertEqual(
+            SubtitleDynamicRange.resolve(
+                engineState: .unconfirmedSent(.dolbyVision),
+                plannedSourceDynamicRange: "dolby_vision",
+                plannedOutputDynamicRange: "hdr10"
+            ),
+            .hdr
+        )
+    }
+
+    func testLegacyMigrationPreservesBrightnessWhenBrightnessReadFailed() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["hdr": 60],
+                source: .scope(.profileDevice),
+                scope: .profileDevice
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 60)
+
+        let imported = await harness.settings.importLegacySettingsIfNeeded(
+            scopeID: "test-scope",
+            legacySnapshot: [.preferredQuality: .string("720p")],
+            effectiveByKey: [
+                .preferredQuality: EffectiveSettingValue(
+                    key: SettingKey.preferredQuality.rawValue,
+                    value: .string("auto"),
+                    source: .default,
+                    scope: nil
+                ),
+            ],
+            subtitleBrightnessReadSucceeded: false
+        )
+        XCTAssertTrue(imported)
+        XCTAssertTrue(harness.settings.subtitleUsesDeviceBrightnessOverride)
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 60)
+    }
+
+    func testConsecutiveStagedBrightnessMutationsComposeSynchronously() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = []
+        await harness.settings.refreshFromServer()
+
+        var first = harness.settings.subtitleBrightness
+        first.sdr = 70
+        harness.settings.stageSubtitleBrightness(first)
+
+        var second = harness.settings.subtitleBrightness
+        second.hdr = 50
+        harness.settings.stageSubtitleBrightness(second)
+
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertEqual(harness.settings.subtitleBrightness, SubtitleBrightness(sdr: 70, hdr: 50, dolbyVision: 100))
     }
 
     // MARK: - Rev-32 Gating & Independent Device Override

@@ -1123,7 +1123,8 @@ final class PlayerSettings {
                 let imported = await importLegacySettingsIfNeeded(
                     scopeID: scopeID,
                     legacySnapshot: legacySnapshot,
-                    effectiveByKey: effectiveByKey
+                    effectiveByKey: effectiveByKey,
+                    subtitleBrightnessReadSucceeded: brightnessRead != nil
                 )
                 if imported {
                     // Migration just pushed this device's legacy values; skip
@@ -2290,7 +2291,8 @@ final class PlayerSettings {
     func importLegacySettingsIfNeeded(
         scopeID: String,
         legacySnapshot: [SettingKey: SettingJSONValue],
-        effectiveByKey: [SettingKey: EffectiveSettingValue]
+        effectiveByKey: [SettingKey: EffectiveSettingValue],
+        subtitleBrightnessReadSucceeded: Bool = true
     ) async -> Bool {
         var importedAny = false
         var locallyEffective = overlayingUnsettledValues(on: effectiveByKey)
@@ -2340,7 +2342,10 @@ final class PlayerSettings {
             return false
         }
 
-        applyEffectiveSettings(locallyEffective)
+        applyEffectiveSettings(
+            locallyEffective,
+            subtitleBrightnessReadSucceeded: subtitleBrightnessReadSucceeded
+        )
         await flushPendingDeviceSettings()
         // Only complete when every op drained. Anything still queued failed and
         // will be retried, and marking the migration done would strand it.

@@ -5755,11 +5755,15 @@ class PlayerViewModel {
         await settings.setSubtitleBrightness(brightness)
     }
 
-    /// Applies `mutate` to the current subtitle brightness and saves the result.
+    /// Applies `mutate` to the current subtitle brightness, stages it
+    /// synchronously so consecutive edits compose, and flushes to the server.
     func updateSubtitleBrightness(_ mutate: (inout SubtitleBrightness) -> Void) {
         var next = settings.subtitleBrightness
         mutate(&next)
-        Task { await setSubtitleBrightness(next) }
+        settings.stageSubtitleBrightness(next)
+        Task { [settings] in
+            await settings.flushPendingDeviceSettings()
+        }
     }
 
     func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {

@@ -59,9 +59,17 @@ enum SubtitleDynamicRange: String, CaseIterable, Hashable, Identifiable, Sendabl
         }
     }
 
+    private var tierRank: Int {
+        switch self {
+        case .sdr: return 0
+        case .hdr: return 1
+        case .dolbyVision: return 2
+        }
+    }
+
     /// Resolves the active dynamic range for subtitle dimming from Aether's
-    /// route-driven state and, for server-transformed streams whose delivered
-    /// range differs from the source, the negotiated plan's output range.
+    /// route-driven state, capped by the negotiated plan's output range when
+    /// the server downgraded the stream's dynamic range.
     ///
     /// Note on tvOS forced HDMI mode: when Match Dynamic Range is off, tvOS
     /// does not report the display's active HDMI range to apps. SDR content on
@@ -73,13 +81,15 @@ enum SubtitleDynamicRange: String, CaseIterable, Hashable, Identifiable, Sendabl
         plannedSourceDynamicRange: String?,
         plannedOutputDynamicRange: String?
     ) -> SubtitleDynamicRange {
+        let engineRange = from(videoFormat: engineState.videoFormat)
         if let source = plannedSourceDynamicRange?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
            let output = plannedOutputDynamicRange?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
            !source.isEmpty, !output.isEmpty, source != output,
-           let planned = from(plannedDynamicRange: output) {
+           let planned = from(plannedDynamicRange: output),
+           planned.tierRank < engineRange.tierRank {
             return planned
         }
-        return from(videoFormat: engineState.videoFormat)
+        return engineRange
     }
 }
 
