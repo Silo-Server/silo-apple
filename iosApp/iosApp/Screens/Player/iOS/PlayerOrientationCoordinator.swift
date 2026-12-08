@@ -98,6 +98,10 @@ final class PlayerOrientationCoordinator {
     }
 
     private var rotationState = PlayerRotationState()
+    /// The player that holds the player orientation policy. A Watch Party
+    /// selection change replaces the player inside its cover, and the new
+    /// player can appear before the outgoing one disappears.
+    @ObservationIgnored private weak var activeOwner: AnyObject?
     private(set) var observedOrientation: PlayerScreenOrientation = .portrait
     var isPlayerActive: Bool { rotationState.isPlayerActive }
     var isRotationLocked: Bool { rotationState.isLocked }
@@ -134,7 +138,8 @@ final class PlayerOrientationCoordinator {
 
     private init() {}
 
-    func activatePlayer() {
+    func activatePlayer(owner: AnyObject) {
+        activeOwner = owner
         refreshInterfaceOrientation()
         // `player.orientation_mode` is the remote-persisted lock. Landscape
         // locked means the session opens locked to the preferred landscape
@@ -145,7 +150,11 @@ final class PlayerOrientationCoordinator {
         updateOrientationPolicy(preferredOrientation: persistedLock ?? deviceOrientationMask())
     }
 
-    func deactivatePlayer() {
+    /// An outgoing player that another has already replaced leaves the
+    /// policy to its successor.
+    func deactivatePlayer(owner: AnyObject) {
+        guard activeOwner == nil || activeOwner === owner else { return }
+        activeOwner = nil
         rotationState.deactivate()
         updateOrientationPolicy(preferredOrientation: Self.appDefaultOrientations.contains(.portrait)
             ? .portrait : Self.appDefaultOrientations)
