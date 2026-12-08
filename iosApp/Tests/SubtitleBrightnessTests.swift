@@ -211,6 +211,37 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 50)
     }
 
+    func testDiscardHeldChangesSkipsStaleBrightnessWhenEditSettlesMidRead() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [
+            EffectiveSettingValue(
+                key: SettingKey.playbackSubtitleBrightness.rawValue,
+                value: ["hdr": 100],
+                source: .scope(.profile),
+                scope: .profile
+            ),
+        ]
+        await harness.settings.refreshFromServer()
+
+        let gate = SettingsWriteGate()
+        harness.transport.effectiveGate = gate
+        await gate.block()
+
+        let discardTask = Task {
+            await harness.settings.discardHeldDeviceSettingChanges()
+        }
+        await gate.waitUntilEntered()
+
+        // A brightness edit settles before discard's stale HDR=100 read applies.
+        await harness.settings.setSubtitleBrightness(SubtitleBrightness(sdr: 100, hdr: 70, dolbyVision: 100))
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 70)
+
+        await gate.release()
+        let discarded = await discardTask.value
+        XCTAssertTrue(discarded)
+        XCTAssertEqual(harness.settings.subtitleBrightness.hdr, 70)
+    }
+
     // MARK: - Rev-32 Gating & Independent Device Override
 
     func testRevision31ServerDoesNotReadOrOfferSubtitleBrightness() async throws {

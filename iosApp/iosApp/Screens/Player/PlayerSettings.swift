@@ -1831,6 +1831,7 @@ final class PlayerSettings {
     @MainActor
     func discardHeldDeviceSettingChanges() async -> Bool {
         let discardScopeID = scopeIdentifier()
+        let brightnessMutationGenAtStart = subtitleBrightnessMutationGeneration
         let response: EffectiveSettingValuesResponse
         do {
             response = try await flusher.effectiveValues(keys: SettingKey.playerReadSettings)
@@ -1856,13 +1857,18 @@ final class PlayerSettings {
               scopeIdentifier() == discardScopeID else {
             return false
         }
+        let brightnessReadFresh = subtitleBrightnessMutationGeneration == brightnessMutationGenAtStart
         flusher.discardHeldChanges()
-        applyEffectiveSettings(overlayingUnsettledValues(
-            on: response.byKey
-                .merging(cellular) { _, cellularValue in cellularValue }
-                .merging(buffering) { _, bufferingValue in bufferingValue }
-                .merging(subtitleBrightness) { _, brightnessValue in brightnessValue }
-        ))
+        var merged = response.byKey
+            .merging(cellular) { _, cellularValue in cellularValue }
+            .merging(buffering) { _, bufferingValue in bufferingValue }
+        if brightnessReadFresh {
+            merged.merge(subtitleBrightness) { _, brightnessValue in brightnessValue }
+        }
+        applyEffectiveSettings(
+            overlayingUnsettledValues(on: merged),
+            subtitleBrightnessReadSucceeded: brightnessReadFresh
+        )
         return true
     }
 
