@@ -309,6 +309,24 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertEqual(harness.settings.subtitleBrightness, .default)
     }
 
+    func testEditBeforeRevisionIsKnownIsNotSentOnceAnOlderServerIsUpgraded() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.revision = SettingKey.subtitleBrightnessRevision - 1
+        // Before any read the control is offered, so an edit can be queued.
+        XCTAssertTrue(harness.settings.offersSubtitleBrightness)
+        harness.settings.stageSubtitleBrightness(SubtitleBrightness(sdr: 100, hdr: 40, dolbyVision: 100))
+
+        await harness.settings.refreshFromServer()
+        XCTAssertFalse(harness.settings.offersSubtitleBrightness)
+        XCTAssertEqual(harness.settings.subtitleBrightness, .default)
+
+        // The server is upgraded later: the edit nobody could see must not overwrite the profile.
+        harness.transport.revision = SettingKey.subtitleBrightnessRevision
+        await harness.settings.refreshFromServer()
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertNil(harness.transport.writesByKey()[.playbackSubtitleBrightness])
+    }
+
     func testBrightnessDeviceOverrideIsIndependentOfAppearanceOverride() async throws {
         let harness = try PlayerSettingsHarness()
         harness.transport.effective = [

@@ -1012,6 +1012,18 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         publishHeldKeys()
     }
 
+    /// Forget the owed write for `key` without sending it, here and in the journal. For a setting the app
+    /// stops offering because the server is known to predate it: kept, the write would wait unseen and
+    /// overwrite the profile once the server is upgraded.
+    func forgetPendingWrite(for key: SettingKey) {
+        let removed = lock.withLock { () -> Bool in
+            guard pending.removeValue(forKey: key) != nil else { return false }
+            persistLocked()
+            return true
+        }
+        if removed { publishHeldKeys() }
+    }
+
     /// Send every held change again with a fresh retry budget, and wait for
     /// the attempt.
     func retryHeldChanges() async {

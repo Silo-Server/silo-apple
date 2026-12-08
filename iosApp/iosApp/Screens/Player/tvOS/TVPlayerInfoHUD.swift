@@ -1562,20 +1562,25 @@ private struct SubtitleBrightnessDialog: View {
     let onClose: () -> Void
 
     @Environment(\.locale) private var locale
+    /// The playing range first, fixed for as long as the dialog is open: rows must not move under the
+    /// focused one when the engine publishes a new range (docs/tvos-focus.md).
+    @State private var orderedRanges: [SubtitleDynamicRange]
 
     @State private var activePicker: HUDPickerPresentation?
     @State private var pickerReturnField: Field?
     @FocusState private var focusedField: Field?
 
+    init(viewModel: PlayerViewModel, onClose: @escaping () -> Void) {
+        self.viewModel = viewModel
+        self.onClose = onClose
+        let active = viewModel.activeDynamicRange
+        _orderedRanges = State(initialValue: [active] + SubtitleDynamicRange.allCases.filter { $0 != active })
+    }
+
     private enum Field: Hashable {
         case close
         case deviceOverride
         case range(SubtitleDynamicRange)
-    }
-
-    private var orderedRanges: [SubtitleDynamicRange] {
-        let active = viewModel.activeDynamicRange
-        return [active] + SubtitleDynamicRange.allCases.filter { $0 != active }
     }
 
     private var matchesSystem: Bool {
@@ -1672,7 +1677,7 @@ private struct SubtitleBrightnessDialog: View {
             )
             .shadow(color: .black.opacity(0.6), radius: 26, y: 14)
             .focusSection()
-            .defaultFocus($focusedField, matchesSystem ? .close : .range(viewModel.activeDynamicRange))
+            .defaultFocus($focusedField, matchesSystem ? .close : .range(orderedRanges[0]))
             .disabled(activePicker != nil)
             .opacity(activePicker != nil ? 0.28 : 1)
 

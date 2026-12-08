@@ -986,7 +986,8 @@ class PlayerViewModel {
         }?.isNativelyRenderedSubtitle == true
         let isServerBurnIn = activePreparedProtocolV3?.plan.subtitle.mode == PlaybackProtocolV3.SubtitleMode.burnIn
         return .aether(
-            subtitleOverlayControls: !nativeSubtitleIsSelected && !isServerBurnIn,
+            // Delay and styling still drive the overlay's secondary and live cues under burn-in.
+            subtitleOverlayControls: !nativeSubtitleIsSelected,
             hasTextSubtitleTrack: subtitleTracks.contains {
                 !SubtitleCodecClassifier.isBitmap($0.codec)
             },
@@ -5757,15 +5758,14 @@ class PlayerViewModel {
         await settings.setSubtitleDeviceOverrideEnabled(enabled)
     }
 
-    func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
-        await settings.setSubtitleBrightness(brightness)
-    }
-
     /// Applies `mutate` to the current subtitle brightness, stages it
     /// synchronously so consecutive edits compose, and flushes to the server.
     func updateSubtitleBrightness(_ mutate: (inout SubtitleBrightness) -> Void) {
         var next = settings.subtitleBrightness
         mutate(&next)
+        // Picking the checked value in the Mac menu or the tvOS picker changes nothing; staging it would
+        // queue a write and bump the mutation generation, which discards an in-flight refresh's read.
+        guard next != settings.subtitleBrightness else { return }
         settings.stageSubtitleBrightness(next)
         Task { [settings] in
             await settings.flushPendingDeviceSettings()

@@ -406,6 +406,9 @@ struct PlayerSettingsSheet: View {
                         locale: locale
                     )
                 )
+                // A new identity when the playing range changes, so a draft typed for one range
+                // isn't committed to the next.
+                .id(activeRange)
 
                 ForEach(otherRanges) { range in
                     brightnessField(

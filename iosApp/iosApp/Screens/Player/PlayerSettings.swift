@@ -2059,6 +2059,8 @@ final class PlayerSettings {
         if !offersSubtitleBrightness {
             subtitleUsesDeviceBrightnessOverride = false
             inheritedSubtitleBrightness = .default
+            // An edit made before the revision was known can't be seen or undone here any more.
+            flusher.forgetPendingWrite(for: .subtitleBrightness)
             return
         }
         guard let entry else {
