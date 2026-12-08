@@ -114,12 +114,12 @@ final class SubtitleBrightnessTests: XCTestCase {
 
         let imported = await harness.settings.importLegacySettingsIfNeeded(
             scopeID: "test-scope",
-            legacySnapshot: [.preferredQuality: .string("720p")],
+            legacySnapshot: [.playbackPreferredQuality: .string("720p")],
             effectiveByKey: [
-                .preferredQuality: EffectiveSettingValue(
-                    key: SettingKey.preferredQuality.rawValue,
+                .playbackPreferredQuality: EffectiveSettingValue(
+                    key: SettingKey.playbackPreferredQuality.rawValue,
                     value: .string("auto"),
-                    source: .default,
+                    source: .contractDefault,
                     scope: nil
                 ),
             ],
