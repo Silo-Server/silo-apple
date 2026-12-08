@@ -327,6 +327,30 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertNil(harness.transport.writesByKey()[.playbackSubtitleBrightness])
     }
 
+    func testForgottenBrightnessWriteIsNotRequeuedByARunningDrain() async throws {
+        let transport = FakeSettingsTransport()
+        transport.revision = SettingKey.subtitleBrightnessRevision - 1
+        let flusher = PlayerSettingsFlusher(transport: transport, debounce: .seconds(30))
+        _ = try await flusher.effectiveValues(keys: SettingKey.playerReadSettings)
+        await transport.writeGate.block()
+        // Another edit holds the drain inside the transport while the brightness op waits in it.
+        flusher.enqueue(.playerHdrEnabled, value: .bool(false))
+        flusher.enqueue(
+            .playbackSubtitleBrightness,
+            value: try SettingJSONValue.encoding(SubtitleBrightness(sdr: 100, hdr: 40, dolbyVision: 100)),
+            scope: .profile
+        )
+        let flush = Task { await flusher.flushNow() }
+        await transport.writeGate.waitUntilEntered()
+
+        flusher.forgetPendingWrite(for: .playbackSubtitleBrightness)
+        await transport.writeGate.release()
+        await flush.value
+
+        XCTAssertFalse(flusher.hasPendingWrites, "the drain must not put the forgotten brightness write back")
+        XCTAssertNil(transport.writesByKey()[.playbackSubtitleBrightness])
+    }
+
     func testBrightnessDeviceOverrideIsIndependentOfAppearanceOverride() async throws {
         let harness = try PlayerSettingsHarness()
         harness.transport.effective = [

@@ -600,6 +600,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// `inFlight` until then, yet still owed: the journal has to keep them, and
     /// an op queued meanwhile has to inherit what they still owe.
     private var failedInDrain: [SettingKey: PendingSettingWrite] = [:]
+    /// Keys ``forgetPendingWrite(for:)`` dropped while the running drain held their op: the drain
+    /// neither sends, re-queues nor reports them. Cleared when the drain finishes, and for a key that
+    /// is queued again meanwhile.
+    private var forgottenDuringDrain: Set<SettingKey> = []
     /// Keys whose owed profile value the running drain had refused, reported
     /// once when it finishes whatever happens to the rest of their write.
     private var refusedInDrain: Set<SettingKey> = []
@@ -1017,7 +1021,13 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// overwrite the profile once the server is upgraded.
     func forgetPendingWrite(for key: SettingKey) {
         let removed = lock.withLock { () -> Bool in
-            guard pending.removeValue(forKey: key) != nil else { return false }
+            let queued = pending.removeValue(forKey: key) != nil
+            // A running drain holds the op in `inFlight` (or has failed it into `failedInDrain`) and
+            // would put it back in `pending` when it finishes.
+            let draining = inFlight.removeValue(forKey: key) != nil
+            let failed = failedInDrain.removeValue(forKey: key) != nil
+            if isDraining { forgottenDuringDrain.insert(key) }
+            guard queued || draining || failed else { return false }
             persistLocked()
             return true
         }
@@ -1149,6 +1159,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             .compactMap { $0 }
             .first { $0.scopeIdentifier == scopeIdentifier }
         pending[key] = next(pending[key], draining, scopeIdentifier, journal?.profileId)
+        forgottenDuringDrain.remove(key)
         persistLocked()
         // The debounced drain below sends every queued op, so a pending retry
         // timer would only duplicate it.
@@ -1324,12 +1335,19 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             // reach the server in the same sequence.
             for key in Self.orderedKeys(in: snapshot) {
                 guard var write = snapshot[key] else { continue }
+                if lock.withLock({ forgottenDuringDrain.contains(key) }) { continue }
                 // `send` leaves `write` as what is still owed: less than the
                 // queued op once one of its two requests has landed.
                 let outcome = await send(key, &write)
-                lock.withLock {
+                let forgotten = lock.withLock { () -> Bool in
                     if inFlight[key] == write {
                         inFlight.removeValue(forKey: key)
+                    }
+                    // A forget that landed while this op was being sent owns its outcome.
+                    if forgottenDuringDrain.contains(key) {
+                        failedInDrain.removeValue(forKey: key)
+                        persistLocked()
+                        return true
                     }
                     switch outcome {
                     case .settled, .rejected:
@@ -1352,8 +1370,9 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                     // end of the drain — so the journal is the union of everything
                     // still owed.
                     persistLocked()
+                    return false
                 }
-                if case .rejected = outcome {
+                if !forgotten, case .rejected = outcome {
                     rejected.append(key)
                 }
             }
@@ -1371,6 +1390,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             }
             inFlight.removeAll()
             failedInDrain.removeAll()
+            forgottenDuringDrain.removeAll()
             persistLocked()
             isDraining = false
             let resumed = waiters
