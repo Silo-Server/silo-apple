@@ -835,6 +835,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail))
                         }
                         .episodeGapRequestErrorAlert(episodeGaps)
+                        .reloadsEpisodeGapRequests(episodeGaps)
                     }
                 }
             }

@@ -290,4 +290,19 @@ extension View {
             Text(store.requestError ?? "")
         }
     }
+
+    /// Reads the season request states again when a request for the title
+    /// is made, cancelled or removed elsewhere (My Requests, the request
+    /// page).
+    func reloadsEpisodeGapRequests(_ store: EpisodeGapsStore) -> some View {
+        let bus = RequestsEventBus.shared
+        return onChange(of: bus.lastUpdate) { _, record in
+            guard store.concerns(record) else { return }
+            Task { await store.reloadRequestStates() }
+        }
+        .onChange(of: bus.lastRemoval) { _, record in
+            guard store.concerns(record) else { return }
+            Task { await store.reloadRequestStates() }
+        }
+    }
 }

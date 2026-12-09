@@ -11,13 +11,14 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
     private static func episode(
         _ id: String,
+        season: Int = 1,
         number: Int = 1,
         airDate: String? = nil,
         still: String? = nil,
         isEpisodeStill: Bool? = nil
     ) -> EpisodeListItem {
         EpisodeListItem(
-            contentId: id, seasonNumber: 1, episodeNumber: number, title: nil, overview: nil,
+            contentId: id, seasonNumber: season, episodeNumber: number, title: nil, overview: nil,
             airDate: airDate, runtime: nil, imdbId: nil, tmdbId: nil, tvdbId: nil,
             stillIsEpisodeStill: isEpisodeStill, stillUrl: still, stillThumbhash: nil,
             userData: nil, files: nil
@@ -162,63 +163,248 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
     // MARK: Requests
 
-    /// A store for season 1 of title 42 whose E2 is missing and requestable,
-    /// loaded and merged with E1 and E3.
-    private func loadedStore(
-        createRequest: @escaping (CreateRequestInput) async throws -> MediaRequest = { _ in throw CancellationError() }
-    ) async throws -> (EpisodeGapsStore, EpisodeGap) {
+    /// The server side of season requests: each season's request-state
+    /// answer, and what the store read and posted.
+    private final class RequestServer {
+        /// Season content id → request-state body; a missing id answers 404.
+        var answers: [String: String]
+        var readsFail = false
+        private(set) var reads: [String] = []
+        private(set) var posts: [CreateRequestInput] = []
+        /// What a POST does once recorded.
+        var create: (CreateRequestInput) async throws -> MediaRequest = { _ in throw CancellationError() }
+
+        init(answers: [String: String]) {
+            self.answers = answers
+        }
+
+        func read(_ seasonId: String) throws -> EpisodeGapSeasonRequest {
+            reads.append(seasonId)
+            if readsFail { throw URLError(.timedOut) }
+            guard let body = answers[seasonId] else { throw APIv2Error.httpStatus(404) }
+            return try HTTPClient.makeJSONDecoder().decode(EpisodeGapSeasonRequest.self, from: Data(body.utf8))
+        }
+
+        func post(_ input: CreateRequestInput) async throws -> MediaRequest {
+            posts.append(input)
+            return try await create(input)
+        }
+    }
+
+    private static func requestable(_ number: Int) -> String {
+        #"{"state":"requestable","season_number":\#(number),"request":{"media_type":"series","tmdb_id":42,"tvdb_id":7,"title":"Tracker","year":2024,"seasons":[\#(number)]}}"#
+    }
+
+    private static func requested(_ number: Int) -> String {
+        #"{"state":"requested","season_number":\#(number)}"#
+    }
+
+    private static func record() throws -> MediaRequest {
+        try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(#"""
+        {"id":"request-1","media_type":"series","tmdb_id":42,"title":"Tracker","status":"pending","outcome":"active",
+         "targets":[],"created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T03:04:05.000Z"}
+        """#.utf8))
+    }
+
+    /// Two seasons of title 42, each with its E2 missing between E1 and E3.
+    private static let missingEpisodes: [String: [EpisodeListItem]] = [
+        "season-1": [episode("s1e2", season: 1, number: 2, airDate: "2001-01-01")],
+        "season-2": [episode("s2e2", season: 2, number: 2, airDate: "2002-01-01")],
+    ]
+
+    private static let twoSeasonEpisodes: [EpisodeListItem] = [
+        episode("s1e1", season: 1, number: 1), episode("s1e3", season: 1, number: 3),
+        episode("s2e1", season: 2, number: 1), episode("s2e3", season: 2, number: 3),
+    ]
+
+    private func requestsStore(
+        _ server: RequestServer,
+        missing: [String: [EpisodeListItem]] = missingEpisodes
+    ) -> EpisodeGapsStore {
         let requests = RequestsFeatureStore(probe: {
             RequestsFeatureStatus(
                 requestsEnabled: true, state: "available", allowed: true, missingSeasonsRequestable: true
             )
         })
-        let detail = try HTTPClient.makeJSONDecoder().decode(RequestMediaDetail.self, from: Data("""
-        {"media_type": "series", "tmdb_id": 42, "title": "Tracker", "availability": "available",
-         "request": {"requestable": true},
-         "seasons": [{"season_number": 1, "episode_count": 3, "availability": "partial", "requested": false}]}
-        """.utf8))
-        let store = EpisodeGapsStore(
+        return EpisodeGapsStore(
             service: EpisodeGapsService(
                 isAvailable: { true },
-                unavailableEpisodes: { _ in [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
-                requestDetail: { _ in detail },
-                createRequest: createRequest
+                unavailableEpisodes: { missing[$0] ?? [] },
+                requestState: { try server.read($0) },
+                createRequest: { try await server.post($0) }
             ),
             requests: requests
         )
-        await store.load(EpisodeGapsSeason(
-            contentId: "season-1", poster: EpisodeGapImage(), seriesPoster: EpisodeGapImage(), seriesTmdbId: 42
-        ))
-        let merge = store.merged([Self.episode("e1", number: 1), Self.episode("e3", number: 3)])
-        XCTAssertEqual(merge.items.map(\.contentId), ["e1", "e2", "e3"])
-        guard case .gap(let gap) = merge.entries["e2"] else {
-            XCTFail("E2 is not a gap card")
+    }
+
+    private func load(_ store: EpisodeGapsStore, _ seasonIds: String...) async {
+        for id in seasonIds {
+            await store.load(EpisodeGapsSeason(
+                contentId: id, poster: EpisodeGapImage(), seriesPoster: EpisodeGapImage(), seriesTmdbId: 42
+            ))
+        }
+    }
+
+    /// The gap card `id` once merged with the real episodes.
+    private func gap(_ id: String, in store: EpisodeGapsStore) throws -> EpisodeGap {
+        guard case .gap(let gap) = store.merged(Self.twoSeasonEpisodes).entries[id] else {
+            XCTFail("\(id) is not a gap card")
             throw CancellationError()
         }
-        return (store, gap)
+        return gap
     }
 
     /// A Series page opened before the requests probe answers (the app's
     /// first screen after launch) still offers the missing season.
     func testAMissingCardOffersItsSeasonWhenThePageOpensBeforeTheRequestsProbeAnswers() async throws {
-        let (store, gap) = try await loadedStore()
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
         XCTAssertEqual(gap.kind, .missing)
         XCTAssertEqual(store.requestState(for: gap), .requestable)
+        XCTAssertEqual(server.reads, ["season-1"])
+    }
+
+    /// Request posts exactly the body the server offered, then reads the
+    /// season again and shows what the server says now.
+    func testARequestPostsTheOfferedBodyAndReadsTheSeasonAgain() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in
+            server.answers["season-1"] = Self.requested(1)
+            return try Self.record()
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.request(gap)
+
+        let offered = try HTTPClient.makeJSONDecoder().decode(
+            EpisodeGapSeasonRequest.self, from: Data(Self.requestable(1).utf8)
+        ).request
+        XCTAssertNotNil(offered)
+        XCTAssertEqual(server.posts, [offered!])
+        XCTAssertEqual(server.reads, ["season-1", "season-1"])
+        XCTAssertEqual(store.requestState(for: gap), .requested)
+        XCTAssertNil(store.requestError)
+    }
+
+    /// A read that fails, a season the viewer cannot open (404), an answer
+    /// without a body and an unknown state all offer nothing.
+    func testAnUnreadableOrUnknownRequestStateOffersNothing() async throws {
+        for answers in [
+            [:],
+            ["season-1": #"{"state":"requestable","season_number":1}"#],
+            ["season-1": #"{"state":"later","season_number":1}"#],
+        ] {
+            let store = requestsStore(RequestServer(answers: answers))
+            await load(store, "season-1")
+            XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .none, "\(answers)")
+        }
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.readsFail = true
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .none)
+    }
+
+    /// A season with only upcoming episodes has no card that could request
+    /// it, so its request state is never read.
+    func testASeasonWithoutAMissingCardIsNotRead() async {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        let store = requestsStore(server, missing: [
+            "season-1": [Self.episode("s1e2", season: 1, number: 2, airDate: "2999-01-01")],
+        ])
+        await load(store, "season-1")
+        XCTAssertEqual(server.reads, [])
+    }
+
+    /// While one season's request is sending, every Request chip of the
+    /// title waits: the server allows one active request per title.
+    func testWhileARequestSendsEveryChipOfTheTitleWaits() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requestable(2)])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        var duringSend: [EpisodeGapRequestState] = []
+        server.create = { _ in
+            duringSend = [store.requestState(for: first), store.requestState(for: second)]
+            server.answers["season-1"] = Self.requested(1)
+            server.answers["season-2"] = #"{"state":"none","season_number":2}"#
+            return try Self.record()
+        }
+        await store.request(first)
+        XCTAssertEqual(duringSend, [.pending, .pending])
+        XCTAssertEqual(store.requestState(for: first), .requested)
+        XCTAssertEqual(store.requestState(for: second), .none)
     }
 
     /// Pressing Request twice while the first is still sending sends one
     /// request.
     func testRequestingTwiceQuicklySendsOneRequest() async throws {
-        var sent = 0
-        let (store, gap) = try await loadedStore(createRequest: { _ in
-            sent += 1
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in
             await Task.yield()
             throw CancellationError()
-        })
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
         async let first: Void = store.request(gap)
         async let second: Void = store.request(gap)
         _ = await (first, second)
-        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(server.posts.count, 1)
+    }
+
+    /// A request whose answer was lost stays held while the read that would
+    /// settle it fails too, so it is never sent twice. A later read that
+    /// answers releases it.
+    func testAnUnconfirmedRequestStaysHeldUntilAReadAnswers() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in
+            server.readsFail = true
+            throw CancellationError()
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.request(gap)
+        XCTAssertEqual(store.requestState(for: gap), .pending)
+        XCTAssertEqual(store.requestError, RequestErrorCopy.unconfirmedSubmitMessage)
+
+        server.readsFail = false
+        server.answers["season-1"] = Self.requested(1)
+        await store.reloadRequestStates()
+        XCTAssertEqual(store.requestState(for: gap), .requested)
+    }
+
+    /// After the profile changed under a request, a read answers for the
+    /// new profile and says nothing about it: the hold stays and nothing is
+    /// read.
+    func testARequestCutOffByAProfileChangeStaysHeldWithoutAnotherRead() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in throw APIv2RequestsError.outcomeUnknownOwnerChanged }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.request(gap)
+        await store.reloadRequestStates()
+        XCTAssertEqual(server.reads, ["season-1"])
+        XCTAssertEqual(store.requestState(for: gap), .pending)
+    }
+
+    /// A request made or cancelled elsewhere (My Requests, the request
+    /// page) is picked up by reading the loaded seasons again.
+    func testARequestChangedElsewhereIsReadAgain() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requested(1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        XCTAssertEqual(store.requestState(for: gap), .requested)
+        server.answers["season-1"] = Self.requestable(1)
+        await store.reloadRequestStates()
+        XCTAssertEqual(store.requestState(for: gap), .requestable)
     }
 
     // MARK: Failures
@@ -238,7 +424,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         let store = EpisodeGapsStore(service: EpisodeGapsService(
             isAvailable: { false },
             unavailableEpisodes: { _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
-            requestDetail: { _ in throw CancellationError() },
+            requestState: { _ in throw CancellationError() },
             createRequest: { _ in throw CancellationError() }
         ))
         await store.load(season())
@@ -259,7 +445,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 return true
             },
             unavailableEpisodes: { _ in listCalls += 1; return [] },
-            requestDetail: { _ in throw CancellationError() },
+            requestState: { _ in throw CancellationError() },
             createRequest: { _ in throw CancellationError() }
         ))
         await store.load(season())
@@ -284,18 +470,20 @@ final class EpisodeGapGroupingTests: XCTestCase {
         let store = EpisodeGapsStore(service: EpisodeGapsService(
             isAvailable: { true },
             unavailableEpisodes: { _ in throw HTTPError.http(statusCode: 500, body: nil) },
-            requestDetail: { _ in throw CancellationError() },
+            requestState: { _ in throw CancellationError() },
             createRequest: { _ in throw CancellationError() }
         ))
         await store.load(season())
         XCTAssertEqual(store.merged(realEpisodes).items.map(\.contentId), ["e1", "e3"])
     }
 
-    /// A refused request says why, and the card can be requested again.
+    /// A failed request says why, and the card can be requested again.
     func testAFailedRequestSaysWhyAndCanBeRetried() async throws {
-        let (store, gap) = try await loadedStore(createRequest: { _ in
-            throw HTTPError.http(statusCode: 403, body: nil)
-        })
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in throw HTTPError.http(statusCode: 403, body: nil) }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
         await store.request(gap)
         XCTAssertEqual(
             store.requestError,

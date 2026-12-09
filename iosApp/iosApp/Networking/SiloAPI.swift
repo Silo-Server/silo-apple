@@ -401,6 +401,11 @@ actor SiloAPI {
         return try episodes.map { try EpisodeListItem(catalog: $0) }
     }
 
+    /// What the season's missing cards offer to request.
+    func seasonRequestState(seasonId: String) async throws -> EpisodeGapSeasonRequest {
+        try await apiV2Client.catalogRequestState(seasonId: seasonId)
+    }
+
     func episodes(seriesId: String, seasonNumber: Int, libraryId: Int? = nil) async throws -> EpisodesResponse {
         let auth = try await detailReadAuth()
         let episodes = try await apiV2Client.catalogEpisodes(

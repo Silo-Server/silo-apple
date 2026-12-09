@@ -307,7 +307,9 @@ struct MediaRequest: Codable, Identifiable, Hashable {
 
 // MARK: - Mutations
 
-struct CreateRequestInput: Encodable {
+/// Decodable too: a season's request state (`EpisodeGapSeasonRequest`)
+/// carries the body to post.
+struct CreateRequestInput: Codable, Equatable {
     let mediaType: RequestMediaType
     let tmdbId: Int
     let tvdbId: Int?

@@ -1026,6 +1026,12 @@ struct APIv2Client: Sendable {
         return try response.completeItems()
     }
 
+    /// What a missing card offers for the season: `requestable` with the
+    /// createRequest body, `requested`, or `none`.
+    func catalogRequestState(seasonId: String) async throws -> EpisodeGapSeasonRequest {
+        try await catalogRead("/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/request-state")
+    }
+
     func catalogEpisodes(seriesId: String, seasonNumber: Int, libraryId: String? = nil,
                          artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
         guard seasonNumber >= 0 else { throw APIv2Error.invalidCatalogQuery }

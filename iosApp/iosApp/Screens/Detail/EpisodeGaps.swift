@@ -6,8 +6,10 @@ import Observation
 // `GET /api/v2/catalog/items/{season}/unavailable-episodes` and sit among the
 // real episodes by number: those airing today or later are upcoming, earlier
 // ones are missing. A missing card can request its whole season through the
-// existing requests system. The server's contract is in Silo-Server's
-// docs/catalog-api.md, "Upcoming and missing episodes".
+// existing requests system, as the season's request state
+// (`GET /api/v2/catalog/items/{season}/request-state`) offers it. The
+// server's contract is in Silo-Server's docs/catalog-api.md, "Upcoming and
+// missing episodes".
 
 enum EpisodeGapKind: Hashable {
     case upcoming
@@ -33,6 +35,8 @@ struct EpisodeGapImage: Hashable {
 }
 
 struct EpisodeGap: Hashable {
+    /// The season item the episode was listed under.
+    let seasonId: String
     let episode: EpisodeListItem
     let kind: EpisodeGapKind
     /// Start of the air date's day in the device's calendar.
@@ -91,6 +95,23 @@ enum EpisodeGapRequestState: Equatable {
     case requestable
     case pending
     case requested
+}
+
+/// A season's request state as the server reads it: what its missing
+/// cards offer, and the createRequest body that requests exactly it.
+struct EpisodeGapSeasonRequest: Decodable, Equatable {
+    enum State: String, FallbackDecodable {
+        case requestable
+        case requested
+        case none
+
+        static var fallback: Self { .none }
+    }
+
+    let state: State
+    let seasonNumber: Int
+    /// Present only when `state` is requestable.
+    let request: CreateRequestInput?
 }
 
 /// The Apple TV header's main button while a gap card has focus. A missing
@@ -308,7 +329,7 @@ struct EpisodeGapsService {
     /// error), so the next season asks again.
     var isAvailable: () async throws -> Bool
     var unavailableEpisodes: (_ seasonId: String) async throws -> [EpisodeListItem]
-    var requestDetail: (_ tmdbId: Int) async throws -> RequestMediaDetail
+    var requestState: (_ seasonId: String) async throws -> EpisodeGapSeasonRequest
     var createRequest: (CreateRequestInput) async throws -> MediaRequest
 
     static let live = EpisodeGapsService(
@@ -320,7 +341,7 @@ struct EpisodeGapsService {
             }
         },
         unavailableEpisodes: { try await SiloAPI.shared.unavailableEpisodes(seasonId: $0) },
-        requestDetail: { try await SiloAPI.shared.requestsDetail(mediaType: .series, tmdbId: $0) },
+        requestState: { try await SiloAPI.shared.seasonRequestState(seasonId: $0) },
         createRequest: { try await SiloAPI.shared.createRequest($0) }
     )
 
@@ -342,7 +363,7 @@ struct EpisodeGapsSeason: Equatable {
     let contentId: String
     let poster: EpisodeGapImage
     let seriesPoster: EpisodeGapImage
-    /// The series' TMDB id, which names it to the requests system.
+    /// The series' TMDB id: request events for other titles are ignored.
     let seriesTmdbId: Int?
 }
 
@@ -369,10 +390,17 @@ final class EpisodeGapsStore {
     private var isAvailable: Bool?
     /// Season content id → its fileless episodes and art.
     private var seasons: [String: (episodes: [EpisodeListItem], poster: EpisodeGapImage, seriesPoster: EpisodeGapImage)] = [:]
-    private var requestDetail: RequestMediaDetail?
-    private var requestDetailTmdbId: Int?
-    private var pendingSeasons: Set<Int> = []
-    private var requestedSeasons: Set<Int> = []
+    /// Season content id → its request state, once a read answered.
+    private var seasonRequests: [String: EpisodeGapSeasonRequest] = [:]
+    private var seriesTmdbId: Int?
+    /// A request for the title is sending, or its outcome is unknown. Every
+    /// Request chip of the title waits: the server allows one active
+    /// request per title, and a create is never sent twice.
+    private var isSending = false
+    private var isUnconfirmed = false
+    /// The profile changed under an unconfirmed request, so no read on this
+    /// page can settle it.
+    private var isUnconfirmedForGood = false
     /// Ids of the runs the viewer unfolded in `unfoldedSeasonId`.
     private var unfoldedRuns: Set<String> = []
     private var unfoldedSeasonId: String?
@@ -402,11 +430,12 @@ final class EpisodeGapsStore {
         pendingFoldTarget = nil
     }
 
-    /// Loads `season`'s gaps once for the page's life, then the series'
-    /// request detail when a missing card could offer a request. Unfold
-    /// state resets when the season changes. Any failure leaves the season
-    /// without gap cards; the real episodes are never affected.
+    /// Loads `season`'s gaps once for the page's life, then its request
+    /// state when a missing card could offer a request. Unfold state resets
+    /// when the season changes. Any failure leaves the season without gap
+    /// cards; the real episodes are never affected.
     func load(_ season: EpisodeGapsSeason) async {
+        seriesTmdbId = season.seriesTmdbId
         if unfoldedSeasonId != season.contentId {
             unfoldedSeasonId = season.contentId
             unfoldedRuns = []
@@ -421,7 +450,12 @@ final class EpisodeGapsStore {
             guard let episodes = try? await service.unavailableEpisodes(season.contentId) else { return }
             seasons[season.contentId] = (episodes, season.poster, season.seriesPoster)
         }
-        await loadRequestDetail(tmdbId: season.seriesTmdbId)
+        if isUnconfirmed {
+            // The last read after a request failed: try again.
+            await reloadRequestStates()
+        } else if seasonRequests[season.contentId] == nil {
+            await readRequestStates(only: season.contentId)
+        }
     }
 
     /// The real episodes with every loaded gap placed by episode number in
@@ -452,7 +486,7 @@ final class EpisodeGapsStore {
             let split = EpisodeGapRules.split(season.episodes, listed: listed, today: today)
             let gap = { (kind: EpisodeGapKind, pair: (EpisodeListItem, Date)) in
                 EpisodeGap(
-                    episode: pair.0, kind: kind, airDate: pair.1,
+                    seasonId: seasonId, episode: pair.0, kind: kind, airDate: pair.1,
                     art: EpisodeGapRules.art(
                         for: pair.0, seasonPoster: season.poster, seriesPoster: season.seriesPoster,
                         hidesStills: spoilers.hidesImages
@@ -545,60 +579,98 @@ final class EpisodeGapsStore {
         )
     }
 
-    /// Whether a missing card offers its season: the same conditions under
-    /// which the series' request page would offer it.
+    /// What a missing card offers for its season, as the season's request
+    /// state last read. While a request for the title is sending or
+    /// unconfirmed, every requestable season waits.
     func requestState(for gap: EpisodeGap) -> EpisodeGapRequestState {
         guard gap.kind == .missing,
               requests.missingSeasonsRequestable,
-              let requestDetail else { return .none }
-        let number = gap.episode.seasonNumber
-        if pendingSeasons.contains(number) { return .pending }
-        let season = requestDetail.seasons?.first { $0.seasonNumber == number }
-        if requestedSeasons.contains(number) || season?.requested == true { return .requested }
-        if requestDetail.request.requestable, season?.isRequestable == true { return .requestable }
-        return .none
+              let answer = seasonRequests[gap.seasonId] else { return .none }
+        switch answer.state {
+        case .requested:
+            return .requested
+        case .requestable where answer.request != nil:
+            return isSending || isUnconfirmed ? .pending : .requestable
+        case .requestable, .none:
+            return .none
+        }
     }
 
-    /// Requests the gap's whole season, then refreshes the request detail so
-    /// every missing card of that season shows Requested.
+    /// Posts the body the gap's season offered, then reads the loaded
+    /// seasons again. A request whose outcome is unknown stays held until a
+    /// read answers; after a profile change no read can, so it stays held.
     func request(_ gap: EpisodeGap) async {
-        guard requestState(for: gap) == .requestable, let detail = requestDetail else { return }
-        let number = gap.episode.seasonNumber
-        pendingSeasons.insert(number)
-        defer { pendingSeasons.remove(number) }
+        guard requestState(for: gap) == .requestable,
+              let body = seasonRequests[gap.seasonId]?.request else { return }
+        isSending = true
         requestError = nil
+        var readsAgain = true
         do {
-            let record = try await service.createRequest(CreateRequestInput(detail: detail, seasons: [number]))
+            let record = try await service.createRequest(body)
+            // Nothing to settle, but the cards wait for the read below.
+            isUnconfirmed = true
             RequestsEventBus.shared.publish(record)
-            requestedSeasons.insert(number)
-        } catch {
-            // As on the request page: say why, and leave the card
-            // requestable so it can be tried again. A create that may have
-            // reached the server is settled by the refresh below.
-            requestError = RequestMutationFailure.isUncertain(error)
-                ? RequestErrorCopy.unconfirmedSubmitMessage
-                : RequestErrorCopy.message(for: error)
-        }
-        if let tmdb = requestDetailTmdbId, let refreshed = try? await service.requestDetail(tmdb) {
-            requestDetail = refreshed
-            if refreshed.seasons?.first(where: { $0.seasonNumber == number })?.requested == true {
-                requestError = nil
+        } catch where RequestMutationFailure.isUncertain(error) {
+            isUnconfirmed = true
+            requestError = RequestErrorCopy.unconfirmedSubmitMessage
+            if RequestMutationFailure.isOwnerChanged(error) {
+                isUnconfirmedForGood = true
+                readsAgain = false
             }
+        } catch {
+            // As on the request page: say why, and offer the season again.
+            requestError = RequestErrorCopy.message(for: error)
         }
+        isSending = false
+        if readsAgain {
+            await readRequestStates()
+        }
+        if seasonRequests[gap.seasonId]?.state == .requested {
+            requestError = nil
+        }
+    }
+
+    /// Reads every loaded season's request state again, for a request
+    /// changed elsewhere. Skipped while this page's own request sends (its
+    /// read follows) and after a profile change cut one off.
+    func reloadRequestStates() async {
+        guard !isSending, !isUnconfirmedForGood else { return }
+        await readRequestStates()
+    }
+
+    /// Whether a request event concerns this page's title.
+    func concerns(_ record: MediaRequest?) -> Bool {
+        guard let record, let seriesTmdbId else { return false }
+        return record.mediaType == .series && record.tmdbId == seriesTmdbId
     }
 
     func clearRequestError() {
         requestError = nil
     }
 
-    private func loadRequestDetail(tmdbId: Int?) async {
-        guard let tmdbId, tmdbId > 0,
-              requestDetailTmdbId != tmdbId || requestDetail == nil,
-              seasons.values.contains(where: { !$0.episodes.isEmpty }) else { return }
+    /// Reads the request state of each loaded season (or only `seasonId`)
+    /// that has a missing card. A season never read successfully (failure
+    /// or 404) offers nothing; a failed re-read keeps the last answer. The
+    /// reads are authoritative: any answer settles an unconfirmed request,
+    /// and only reads that all fail keep it held.
+    private func readRequestStates(only seasonId: String? = nil) async {
+        let ids = seasons.compactMap { id, season -> String? in
+            guard seasonId == nil || id == seasonId,
+                  !EpisodeGapRules.split(season.episodes, listed: []).missing.isEmpty else { return nil }
+            return id
+        }
+        guard !ids.isEmpty else { return }
         // The requests probe may still be running when the page opens.
         if !requests.isResolved { await requests.refresh() }
         guard requests.missingSeasonsRequestable else { return }
-        requestDetailTmdbId = tmdbId
-        requestDetail = try? await service.requestDetail(tmdbId)
+        var answered = false
+        for id in ids.sorted() {
+            guard let answer = try? await service.requestState(id) else { continue }
+            seasonRequests[id] = answer
+            answered = true
+        }
+        if answered, !isSending, !isUnconfirmedForGood {
+            isUnconfirmed = false
+        }
     }
 }

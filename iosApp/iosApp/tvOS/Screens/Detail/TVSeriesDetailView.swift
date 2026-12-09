@@ -887,6 +887,7 @@ struct TVSeriesDetailView: View {
                 await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail))
             }
             .episodeGapRequestErrorAlert(episodeGaps)
+            .reloadsEpisodeGapRequests(episodeGaps)
             .onChange(of: selectedSeason?.contentId) { _, _ in
                 focusedGapId = nil
             }
