@@ -1018,20 +1018,21 @@ struct APIv2Client: Sendable {
 
     /// Every listed, dated episode of the season that has no file, aired or
     /// not, in the season episode list's shape.
-    func catalogUnavailableEpisodes(seasonId: String,
+    func catalogUnavailableEpisodes(seasonId: String, libraryId: String? = nil,
                                     artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
         let response: APIv2CatalogReadCollection<APIv2CatalogRead.Episode> = try await catalogRead(
             "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/unavailable-episodes",
-            query: artwork)
+            query: catalogReadScope(libraryId: libraryId, artwork: artwork))
         return try response.completeItems()
     }
 
     /// What a missing card offers for the season (`requestable` with the
     /// createRequest body, `requested`, or `none`), and the owner it was
     /// read for: a Request the card shows goes out for that owner only.
-    func catalogRequestState(seasonId: String) async throws -> EpisodeGapSeasonRead {
+    func catalogRequestState(seasonId: String, libraryId: String? = nil) async throws -> EpisodeGapSeasonRead {
         let read: (value: EpisodeGapSeasonRequest, owner: CapturedOrdinaryRequestAuth) = try await catalogOwnedRead(
-            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/request-state")
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/request-state",
+            query: catalogReadScope(libraryId: libraryId, artwork: [:]))
         return EpisodeGapSeasonRead(answer: read.value, owner: read.owner)
     }
 

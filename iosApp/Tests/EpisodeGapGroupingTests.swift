@@ -283,8 +283,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
         return EpisodeGapsStore(
             service: EpisodeGapsService(
                 isAvailable: { true },
-                unavailableEpisodes: { missing[$0] ?? [] },
-                requestState: { try await server.read($0) },
+                unavailableEpisodes: { id, _ in missing[id] ?? [] },
+                requestState: { id, _ in try await server.read(id) },
                 createRequest: { try await server.post($0, for: $1) },
                 isCurrentOwner: { $0.sameCredentialIdentity(as: server.currentOwner) }
             ),
@@ -478,8 +478,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
         var listCalls = 0
         let store = EpisodeGapsStore(service: EpisodeGapsService(
             isAvailable: { false },
-            unavailableEpisodes: { _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
-            requestState: { _ in throw CancellationError() },
+            unavailableEpisodes: { _, _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
+            requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
             isCurrentOwner: { _ in true }
         ))
@@ -500,8 +500,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 if probes == 1 { throw CancellationError() }
                 return true
             },
-            unavailableEpisodes: { _ in listCalls += 1; return [] },
-            requestState: { _ in throw CancellationError() },
+            unavailableEpisodes: { _, _ in listCalls += 1; return [] },
+            requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
             isCurrentOwner: { _ in true }
         ))
@@ -526,8 +526,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
     func testAFailingListLeavesTheRealEpisodesAlone() async {
         let store = EpisodeGapsStore(service: EpisodeGapsService(
             isAvailable: { true },
-            unavailableEpisodes: { _ in throw HTTPError.http(statusCode: 500, body: nil) },
-            requestState: { _ in throw CancellationError() },
+            unavailableEpisodes: { _, _ in throw HTTPError.http(statusCode: 500, body: nil) },
+            requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
             isCurrentOwner: { _ in true }
         ))
@@ -757,5 +757,37 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertFalse(store.concerns(try Self.record()))
         XCTAssertTrue(store.concerns(try Self.record(status: "approved")))
         XCTAssertTrue(store.concernsRemoval(try Self.record()))
+    }
+
+    /// A Series page opened from a library reads the season's gaps and
+    /// request state in that library, like its episodes.
+    func testTheSeasonIsReadInThePagesLibrary() async {
+        var libraries: [String: Int?] = [:]
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(
+                requestsEnabled: true, state: "available", allowed: true, missingSeasonsRequestable: true
+            )
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                isAvailable: { true },
+                unavailableEpisodes: { _, library in
+                    libraries["list"] = library
+                    return [Self.episode("s1e2", number: 2, airDate: "2001-01-01")]
+                },
+                requestState: { _, library in
+                    libraries["state"] = library
+                    throw CancellationError()
+                },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true }
+            ),
+            requests: requests
+        )
+        await store.load(EpisodeGapsSeason(
+            contentId: "season-1", poster: EpisodeGapImage(), seriesPoster: EpisodeGapImage(),
+            seriesTmdbId: 42, libraryId: 7
+        ))
+        XCTAssertEqual(libraries, ["list": 7, "state": 7])
     }
 }

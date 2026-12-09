@@ -317,6 +317,7 @@ struct TVItemDetailView: View {
         } else if detail.type == "series" {
             TVSeriesDetailView(
                 detail: detail,
+                libraryId: libraryId,
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isSeriesWatched: viewModel.isWatched,

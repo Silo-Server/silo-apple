@@ -37,6 +37,8 @@ struct TVSeriesDetailView: View {
     }
 
     let detail: ItemDetail
+    /// The library the page shows the series in, if it was opened from one.
+    var libraryId: Int? = nil
     let isFavorite: Bool
     let inWatchlist: Bool
     /// Whole-series state for More's series entry.
@@ -904,9 +906,9 @@ struct TVSeriesDetailView: View {
             .onChange(of: gapMerge.entries, initial: true) { _, entries in
                 gapEntries = entries
             }
-            .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail) }) {
+            .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
                 guard let selectedSeason else { return }
-                await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail))
+                await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
             }
             .episodeGapRequestErrorAlert(episodeGaps)
             .reloadsEpisodeGapRequests(episodeGaps)

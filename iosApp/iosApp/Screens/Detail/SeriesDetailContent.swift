@@ -9,6 +9,8 @@ import SwiftUI
 /// next-up Play action, same horizontal episode rail — sized for touch.
 struct SeriesDetailContent<BelowOverview: View>: View {
     let detail: ItemDetail
+    /// The library the page shows the series in, if it was opened from one.
+    var libraryId: Int? = nil
     let isFavorite: Bool
     let inWatchlist: Bool
     let isWatched: Bool
@@ -832,9 +834,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             gapEntries: gapMerge.entries,
                             gaps: episodeGaps
                         )
-                        .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail) }) {
+                        .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
                             guard let selectedSeason else { return }
-                            await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail))
+                            await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
                         }
                         .episodeGapRequestErrorAlert(episodeGaps)
                         .reloadsEpisodeGapRequests(episodeGaps)

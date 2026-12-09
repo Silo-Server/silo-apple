@@ -335,8 +335,9 @@ struct EpisodeGapsService {
     /// Throws when there is no definite answer (cancelled, network, server
     /// error), so the next season asks again.
     var isAvailable: () async throws -> Bool
-    var unavailableEpisodes: (_ seasonId: String) async throws -> [EpisodeListItem]
-    var requestState: (_ seasonId: String) async throws -> EpisodeGapSeasonRead
+    /// Both season reads take the library the page shows the series in.
+    var unavailableEpisodes: (_ seasonId: String, _ libraryId: Int?) async throws -> [EpisodeListItem]
+    var requestState: (_ seasonId: String, _ libraryId: Int?) async throws -> EpisodeGapSeasonRead
     /// Sends the request for the owner of the read that offered it.
     var createRequest: (CreateRequestInput, CapturedOrdinaryRequestAuth) async throws -> MediaRequest
     var isCurrentOwner: (CapturedOrdinaryRequestAuth) async -> Bool
@@ -349,8 +350,8 @@ struct EpisodeGapsService {
                 return false
             }
         },
-        unavailableEpisodes: { try await SiloAPI.shared.unavailableEpisodes(seasonId: $0) },
-        requestState: { try await SiloAPI.shared.seasonRequestState(seasonId: $0) },
+        unavailableEpisodes: { try await SiloAPI.shared.unavailableEpisodes(seasonId: $0, libraryId: $1) },
+        requestState: { try await SiloAPI.shared.seasonRequestState(seasonId: $0, libraryId: $1) },
         createRequest: { try await SiloAPI.shared.createRequest($0, owner: $1) },
         isCurrentOwner: { await SiloAPI.shared.isCurrentOwner($0) }
     )
@@ -375,15 +376,18 @@ struct EpisodeGapsSeason: Equatable {
     let seriesPoster: EpisodeGapImage
     /// The series' TMDB id: request events for other titles are ignored.
     let seriesTmdbId: Int?
+    /// The library the page shows the series in, as its episodes are read.
+    var libraryId: Int? = nil
 }
 
 extension EpisodeGapsSeason {
-    init(season: Season, series: ItemDetail) {
+    init(season: Season, series: ItemDetail, libraryId: Int?) {
         self.init(
             contentId: season.contentId,
             poster: EpisodeGapImage(url: season.posterUrl, thumbhash: season.posterThumbhash),
             seriesPoster: EpisodeGapImage(url: series.posterUrl, thumbhash: series.posterThumbhash),
-            seriesTmdbId: series.tmdbId.flatMap { Int($0) }
+            seriesTmdbId: series.tmdbId.flatMap { Int($0) },
+            libraryId: libraryId
         )
     }
 }
@@ -399,7 +403,9 @@ final class EpisodeGapsStore {
     /// Nil until the capability probe answers.
     private var isAvailable: Bool?
     /// Season content id → its fileless episodes and art.
-    private var seasons: [String: (episodes: [EpisodeListItem], poster: EpisodeGapImage, seriesPoster: EpisodeGapImage)] = [:]
+    private var seasons: [String: (
+        episodes: [EpisodeListItem], poster: EpisodeGapImage, seriesPoster: EpisodeGapImage, libraryId: Int?
+    )] = [:]
     /// Season content id → its request state and who it was read for, once
     /// a read answered.
     private var seasonRequests: [String: EpisodeGapSeasonRead] = [:]
@@ -476,8 +482,8 @@ final class EpisodeGapsStore {
         }
         guard isAvailable == true else { return }
         if seasons[season.contentId] == nil {
-            guard let episodes = try? await service.unavailableEpisodes(season.contentId) else { return }
-            seasons[season.contentId] = (episodes, season.poster, season.seriesPoster)
+            guard let episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId) else { return }
+            seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
         }
         await retryRequestState(for: season.contentId)
     }
@@ -753,8 +759,9 @@ final class EpisodeGapsStore {
     private func readRequestState(_ seasonId: String) -> Task<Void, Never> {
         if let read = seasonReads[seasonId], read.generation == readGeneration { return read.task }
         let generation = readGeneration
+        let libraryId = seasons[seasonId]?.libraryId
         let task = Task { [service] in
-            let answer = try? await service.requestState(seasonId)
+            let answer = try? await service.requestState(seasonId, libraryId)
             self.apply(answer, for: seasonId, generation: generation)
         }
         seasonReads[seasonId] = (generation, task)

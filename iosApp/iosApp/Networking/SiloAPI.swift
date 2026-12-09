@@ -392,15 +392,15 @@ actor SiloAPI {
     }
 
     /// The season's fileless episodes, upcoming and missing.
-    func unavailableEpisodes(seasonId: String) async throws -> [EpisodeListItem] {
+    func unavailableEpisodes(seasonId: String, libraryId: Int? = nil) async throws -> [EpisodeListItem] {
         let episodes = try await apiV2Client.catalogUnavailableEpisodes(
-            seasonId: seasonId, artwork: await artworkQuery(.episodes))
+            seasonId: seasonId, libraryId: libraryId.map(String.init), artwork: await artworkQuery(.episodes))
         return try episodes.map { try EpisodeListItem(catalog: $0) }
     }
 
     /// What the season's missing cards offer to request.
-    func seasonRequestState(seasonId: String) async throws -> EpisodeGapSeasonRead {
-        try await apiV2Client.catalogRequestState(seasonId: seasonId)
+    func seasonRequestState(seasonId: String, libraryId: Int? = nil) async throws -> EpisodeGapSeasonRead {
+        try await apiV2Client.catalogRequestState(seasonId: seasonId, libraryId: libraryId.map(String.init))
     }
 
     func episodes(seriesId: String, seasonNumber: Int, libraryId: Int? = nil) async throws -> EpisodesResponse {
