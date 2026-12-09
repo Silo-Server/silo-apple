@@ -245,6 +245,39 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.merged(realEpisodes).map(\.contentId), ["e1", "e3"])
     }
 
+    /// A probe cut short (the season changed while it ran) or lost to the
+    /// network is asked again on the next season; only a definite answer
+    /// is kept.
+    func testACapabilityProbeThatDidNotAnswerIsAskedAgain() async {
+        var probes = 0
+        var listCalls = 0
+        let store = EpisodeGapsStore(service: EpisodeGapsService(
+            isAvailable: {
+                probes += 1
+                if probes == 1 { throw CancellationError() }
+                return true
+            },
+            unavailableEpisodes: { _ in listCalls += 1; return [] },
+            requestDetail: { _ in throw CancellationError() },
+            createRequest: { _ in throw CancellationError() }
+        ))
+        await store.load(season())
+        XCTAssertEqual(listCalls, 0)
+        await store.load(season())
+        XCTAssertEqual(probes, 2)
+        XCTAssertEqual(listCalls, 1)
+    }
+
+    /// Only a server without the route (404) or one that answers "not
+    /// available" counts as a definite no.
+    func testOnlyAMissingRouteCountsAsNotOffered() {
+        XCTAssertTrue(EpisodeGapsService.isNotOffered(APIv2Error.httpStatus(404)))
+        XCTAssertTrue(EpisodeGapsService.isNotOffered(APIv2Error.serverUpdateRequired))
+        XCTAssertFalse(EpisodeGapsService.isNotOffered(APIv2Error.httpStatus(503)))
+        XCTAssertFalse(EpisodeGapsService.isNotOffered(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(EpisodeGapsService.isNotOffered(CancellationError()))
+    }
+
     /// A failing list leaves the season's real episodes as they are.
     func testAFailingListLeavesTheRealEpisodesAlone() async {
         let store = EpisodeGapsStore(service: EpisodeGapsService(

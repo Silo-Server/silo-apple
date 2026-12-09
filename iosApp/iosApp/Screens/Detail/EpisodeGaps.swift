@@ -293,17 +293,37 @@ enum EpisodeGapEntry {
 /// The server calls gap cards need. `live` talks to the signed-in server.
 struct EpisodeGapsService {
     /// `GET /api/v2/capabilities/unavailable-episodes` reports `available`.
-    var isAvailable: () async -> Bool
+    /// Throws when there is no definite answer (cancelled, network, server
+    /// error), so the next season asks again.
+    var isAvailable: () async throws -> Bool
     var unavailableEpisodes: (_ seasonId: String) async throws -> [EpisodeListItem]
     var requestDetail: (_ tmdbId: Int) async throws -> RequestMediaDetail
     var createRequest: (CreateRequestInput) async throws -> MediaRequest
 
     static let live = EpisodeGapsService(
-        isAvailable: { (try? await SiloAPI.shared.unavailableEpisodesAvailable()) ?? false },
+        isAvailable: {
+            do {
+                return try await SiloAPI.shared.unavailableEpisodesAvailable()
+            } catch where isNotOffered(error) {
+                return false
+            }
+        },
         unavailableEpisodes: { try await SiloAPI.shared.unavailableEpisodes(seasonId: $0) },
         requestDetail: { try await SiloAPI.shared.requestsDetail(mediaType: .series, tmdbId: $0) },
         createRequest: { try await SiloAPI.shared.createRequest($0) }
     )
+
+    /// The server has no capability route: an older server answers 404.
+    static func isNotOffered(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.httpStatus(404), APIv2Error.serverUpdateRequired:
+            return true
+        case APIv2Error.problem(let problem):
+            return problem.status == 404
+        default:
+            return false
+        }
+    }
 }
 
 /// One season's gap inputs.
@@ -394,7 +414,8 @@ final class EpisodeGapsStore {
             pendingFoldTarget = nil
         }
         if isAvailable == nil {
-            isAvailable = await service.isAvailable()
+            // Kept only once the server answered; anything else asks again.
+            isAvailable = try? await service.isAvailable()
         }
         guard isAvailable == true else { return }
         if seasons[season.contentId] == nil {
