@@ -31,6 +31,9 @@ struct TVSettingsView: View {
     @State private var activePicker: TVSettingsPickerRequest?
     @State private var pendingPickerFocus: TVSettingsDetailFocus?
     @State private var isRestoringDetailFocus = false
+    /// The last Not interested row left while focus was being restored, when
+    /// the rail is still disabled: return to it once the restore settles.
+    @State private var returnsToRailAfterRestore = false
     @State private var preferredFocusOwner: FocusOwner = .rail
     @State private var preferredRailFocus: RailItem = .category(.general)
     @State private var preferredDetailFocus: TVSettingsDetailFocus = .top
@@ -387,6 +390,10 @@ struct TVSettingsView: View {
             detailFocus = target
             try? await Task.sleep(for: .milliseconds(120))
             isRestoringDetailFocus = false
+            if returnsToRailAfterRestore {
+                returnsToRailAfterRestore = false
+                returnFocusToRail()
+            }
         }
     }
 
@@ -424,9 +431,14 @@ struct TVSettingsView: View {
     /// The focused Not interested row left the list.
     private func moveNotInterestedFocus(to target: TVSettingsDetailFocus?) {
         guard let target else {
-            returnFocusToRail()
+            if isRestoringDetailFocus {
+                returnsToRailAfterRestore = true
+            } else {
+                returnFocusToRail()
+            }
             return
         }
+        returnsToRailAfterRestore = false
         preferredDetailFocus = target
         restoreDetailFocus(to: target)
     }
