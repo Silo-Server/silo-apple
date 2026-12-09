@@ -95,20 +95,23 @@ struct PhoneEpisodeGapStackCard: View {
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: showAll) { unfold() }
 
-            PhoneEpisodeGapCaption(
-                title: stack.rangeCode(locale: locale),
-                isItalic: false,
-                kind: .missing,
-                detail: showAll
-            )
-            .contentShape(Rectangle())
-            .onTapGesture(perform: unfold)
+            // The unfold control a keyboard can reach (Mac) and VoiceOver
+            // reads; the chip on the still stays the separate Request.
+            Button(action: unfold) {
+                PhoneEpisodeGapCaption(
+                    title: stack.rangeCode(locale: locale),
+                    isItalic: false,
+                    kind: .missing,
+                    detail: showAll
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(stack.countText(locale: locale))
             .accessibilityValue(stack.rangeCode(locale: locale))
             .accessibilityHint(showAll)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { unfold() }
         }
         .frame(width: cardWidth, alignment: .leading)
     }
