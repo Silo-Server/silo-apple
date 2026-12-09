@@ -46,6 +46,24 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(split.missing.map(\.0.contentId), ["aired", "yesterday"])
     }
 
+    /// Air dates are Gregorian on the wire. A device set to another calendar
+    /// (Buddhist, Japanese) still files them by the day they air.
+    func testReadsAirDatesAsGregorianOnADeviceWithAnotherCalendar() {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = TimeZone(identifier: "Asia/Bangkok")!
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = buddhist.timeZone
+        let today = gregorian.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 9))!
+        let split = EpisodeGapRules.split(
+            [Self.episode("aired", airDate: "2026-12-01"), Self.episode("later", airDate: "2026-12-10")],
+            listed: [],
+            today: today,
+            calendar: buddhist
+        )
+        XCTAssertEqual(split.upcoming.map(\.0.contentId), ["later"])
+        XCTAssertEqual(split.missing.map(\.0.contentId), ["aired"])
+    }
+
     func testLeavesOutAnEpisodeTheSeasonAlreadyListsWithAFile() {
         let split = EpisodeGapRules.split(
             [Self.episode("early", airDate: "2099-12-20"), Self.episode("found", airDate: "2001-11-01")],

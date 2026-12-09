@@ -152,12 +152,15 @@ enum EpisodeGapRules {
         return (upcoming, missing)
     }
 
-    /// A `YYYY-MM-DD` calendar date as the start of that day in `calendar`.
+    /// A `YYYY-MM-DD` date as the start of that day in `calendar`'s time
+    /// zone. The wire date is Gregorian whatever calendar the device uses.
     static func airDate(_ value: String?, calendar: Calendar = .current) -> Date? {
         guard let value, value.count >= 10 else { return nil }
         let parts = value.prefix(10).split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }
-        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        return gregorian.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
     /// The episode's own still, then the season poster, then the series
