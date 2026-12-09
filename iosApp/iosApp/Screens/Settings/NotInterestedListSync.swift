@@ -5,10 +5,12 @@ extension View {
     /// elsewhere: in this app through `.notInterestedMarkChanged`, and on the
     /// profile's other clients through the realtime `user_state.changed`
     /// event with `change: "not_interested"`. The socket stays open only
-    /// while the app is active; a new subscription refreshes once to cover
-    /// what it missed. An event names its title, so a clear (this device's
-    /// own echoed back included) only drops the row, and only a mark the list
-    /// lacks, or one that arrives while a refresh is reading, reads it again.
+    /// while the app is active; returning to the app and each new
+    /// subscription refresh once to cover what was missed, so the list
+    /// catches up even when the socket can't connect. An event names its
+    /// title, so a clear (this device's own echoed back included) only drops
+    /// the row, and only a mark the list lacks, or one that arrives while a
+    /// refresh is reading, reads it again.
     func notInterestedListSync(_ model: NotInterestedListModel) -> some View {
         modifier(NotInterestedListSyncModifier(model: model))
     }
@@ -27,6 +29,10 @@ private struct NotInterestedListSyncModifier: ViewModifier {
                       let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String,
                       let marked = note.userInfo?[NotInterestedSync.markedKey] as? Bool else { return }
                 Task { await model.markChanged(contentId: contentId, marked: marked) }
+            }
+            // Return to the server even if the socket is unavailable.
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { scheduleRefresh() }
             }
             .task(id: scenePhase == .active) {
                 guard scenePhase == .active else { return }
