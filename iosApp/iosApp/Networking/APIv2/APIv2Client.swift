@@ -1026,10 +1026,13 @@ struct APIv2Client: Sendable {
         return try response.completeItems()
     }
 
-    /// What a missing card offers for the season: `requestable` with the
-    /// createRequest body, `requested`, or `none`.
-    func catalogRequestState(seasonId: String) async throws -> EpisodeGapSeasonRequest {
-        try await catalogRead("/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/request-state")
+    /// What a missing card offers for the season (`requestable` with the
+    /// createRequest body, `requested`, or `none`), and the owner it was
+    /// read for: a Request the card shows goes out for that owner only.
+    func catalogRequestState(seasonId: String) async throws -> EpisodeGapSeasonRead {
+        let read: (value: EpisodeGapSeasonRequest, owner: CapturedOrdinaryRequestAuth) = try await catalogOwnedRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/request-state")
+        return EpisodeGapSeasonRead(answer: read.value, owner: read.owner)
     }
 
     func catalogEpisodes(seriesId: String, seasonNumber: Int, libraryId: String? = nil,
@@ -1173,6 +1176,13 @@ struct APIv2Client: Sendable {
     }
 
     private func catalogRead<Value: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> Value {
+        try await catalogOwnedRead(path, query: query).value
+    }
+
+    /// A catalog read and the owner it was captured for.
+    private func catalogOwnedRead<Value: Decodable>(
+        _ path: String, query: [String: String] = [:]
+    ) async throws -> (value: Value, owner: CapturedOrdinaryRequestAuth) {
         try await gate()
         guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
             throw HTTPError.requestIdentityChanged
@@ -1185,7 +1195,8 @@ struct APIv2Client: Sendable {
             }
         }
         guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
-        return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(Value.self, from: response.data)
+        let value = try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(Value.self, from: response.data)
+        return (value, auth)
     }
 
     // MARK: Active account/device authentication

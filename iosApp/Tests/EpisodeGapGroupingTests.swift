@@ -177,6 +177,12 @@ final class EpisodeGapGroupingTests: XCTestCase {
         var heldReads: [String: Gate] = [:]
         private(set) var reads: [String] = []
         private(set) var posts: [CreateRequestInput] = []
+        /// Who each POST went out for.
+        private(set) var postOwners: [CapturedOrdinaryRequestAuth] = []
+        /// The profile reads answer for.
+        var owner = EpisodeGapGroupingTests.owner("profile-a")
+        /// The profile acting now.
+        var currentOwner = EpisodeGapGroupingTests.owner("profile-a")
         /// What a POST does once recorded.
         var create: (CreateRequestInput) async throws -> MediaRequest = { _ in throw CancellationError() }
 
@@ -184,13 +190,15 @@ final class EpisodeGapGroupingTests: XCTestCase {
             self.answers = answers
         }
 
-        func read(_ seasonId: String) async throws -> EpisodeGapSeasonRequest {
+        func read(_ seasonId: String) async throws -> EpisodeGapSeasonRead {
             reads.append(seasonId)
+            let owner = owner
             if readsFail || failingSeasons.contains(seasonId) { throw URLError(.timedOut) }
             let body = answers[seasonId]
             if let gate = heldReads.removeValue(forKey: seasonId) { await gate.wait() }
             guard let body else { throw APIv2Error.httpStatus(404) }
-            return try HTTPClient.makeJSONDecoder().decode(EpisodeGapSeasonRequest.self, from: Data(body.utf8))
+            let answer = try HTTPClient.makeJSONDecoder().decode(EpisodeGapSeasonRequest.self, from: Data(body.utf8))
+            return EpisodeGapSeasonRead(answer: answer, owner: owner)
         }
 
         /// Waits until `count` reads of `seasonId` have started.
@@ -198,8 +206,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
             while reads.filter({ $0 == seasonId }).count < count { await Task.yield() }
         }
 
-        func post(_ input: CreateRequestInput) async throws -> MediaRequest {
+        func post(_ input: CreateRequestInput, for owner: CapturedOrdinaryRequestAuth) async throws -> MediaRequest {
             posts.append(input)
+            postOwners.append(owner)
             return try await create(input)
         }
     }
@@ -221,6 +230,20 @@ final class EpisodeGapGroupingTests: XCTestCase {
             waiters = []
         }
     }
+
+    nonisolated static func owner(_ profileId: String) -> CapturedOrdinaryRequestAuth {
+        CapturedOrdinaryRequestAuth(
+            account: RefreshAccountIdentity(
+                serverId: "server", serverURL: "https://silo.example", credentialGenerationID: ownerGeneration
+            ),
+            credentialOwner: .persistentServer(serverId: "server"),
+            accessToken: "access",
+            profileId: profileId,
+            profileToken: nil
+        )
+    }
+
+    private nonisolated static let ownerGeneration = UUID()
 
     private static func requestable(_ number: Int) -> String {
         #"{"state":"requestable","season_number":\#(number),"request":{"media_type":"series","tmdb_id":42,"tvdb_id":7,"title":"Tracker","year":2024,"seasons":[\#(number)]}}"#
@@ -262,7 +285,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 isAvailable: { true },
                 unavailableEpisodes: { missing[$0] ?? [] },
                 requestState: { try await server.read($0) },
-                createRequest: { try await server.post($0) }
+                createRequest: { try await server.post($0, for: $1) },
+                isCurrentOwner: { $0.sameCredentialIdentity(as: server.currentOwner) }
             ),
             requests: requests
         )
@@ -456,7 +480,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
             isAvailable: { false },
             unavailableEpisodes: { _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
             requestState: { _ in throw CancellationError() },
-            createRequest: { _ in throw CancellationError() }
+            createRequest: { _, _ in throw CancellationError() },
+            isCurrentOwner: { _ in true }
         ))
         await store.load(season())
         XCTAssertEqual(listCalls, 0)
@@ -477,7 +502,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
             },
             unavailableEpisodes: { _ in listCalls += 1; return [] },
             requestState: { _ in throw CancellationError() },
-            createRequest: { _ in throw CancellationError() }
+            createRequest: { _, _ in throw CancellationError() },
+            isCurrentOwner: { _ in true }
         ))
         await store.load(season())
         XCTAssertEqual(listCalls, 0)
@@ -502,7 +528,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
             isAvailable: { true },
             unavailableEpisodes: { _ in throw HTTPError.http(statusCode: 500, body: nil) },
             requestState: { _ in throw CancellationError() },
-            createRequest: { _ in throw CancellationError() }
+            createRequest: { _, _ in throw CancellationError() },
+            isCurrentOwner: { _ in true }
         ))
         await store.load(season())
         XCTAssertEqual(store.merged(realEpisodes).items.map(\.contentId), ["e1", "e3"])
@@ -654,5 +681,36 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
         await store.retryRequestState(for: "season-1")
         XCTAssertEqual(server.reads.count, 3)
+    }
+
+    // MARK: Owner
+
+    /// The request goes out for the profile whose read offered it, not for
+    /// whoever acts when it is sent.
+    func testARequestGoesOutForTheProfileWhoseReadOfferedIt() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in try Self.record() }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        server.owner = Self.owner("profile-b")
+        await store.request(try gap("s1e2", in: store))
+        XCTAssertEqual(server.postOwners.map(\.profileId), ["profile-a"])
+    }
+
+    /// A request that went through after the profile changed is not applied
+    /// to this page: it stays held, and nothing is read for the new profile.
+    func testARequestAnsweredAfterTheProfileChangedIsNotApplied() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in
+            server.currentOwner = Self.owner("profile-b")
+            server.answers["season-1"] = Self.requested(1)
+            return try Self.record()
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.request(gap)
+        XCTAssertEqual(server.reads, ["season-1"])
+        XCTAssertEqual(store.requestState(for: gap), .pending)
     }
 }

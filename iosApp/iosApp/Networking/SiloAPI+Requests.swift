@@ -49,6 +49,13 @@ extension SiloAPI {
         }
     }
 
+    /// A request offered by a read for `owner`, sent only for that owner.
+    func createRequest(_ input: CreateRequestInput, owner: CapturedOrdinaryRequestAuth) async throws -> MediaRequest {
+        try await reprobingWhenRequestsAreOff {
+            try await apiV2Client.createRequest(input, owner: owner)
+        }
+    }
+
     /// Every request the profile can see, newest first, loaded completely or
     /// not at all.
     func myRequests() async throws -> [MediaRequest] {

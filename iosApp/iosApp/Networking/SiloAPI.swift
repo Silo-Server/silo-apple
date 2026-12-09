@@ -402,7 +402,7 @@ actor SiloAPI {
     }
 
     /// What the season's missing cards offer to request.
-    func seasonRequestState(seasonId: String) async throws -> EpisodeGapSeasonRequest {
+    func seasonRequestState(seasonId: String) async throws -> EpisodeGapSeasonRead {
         try await apiV2Client.catalogRequestState(seasonId: seasonId)
     }
 

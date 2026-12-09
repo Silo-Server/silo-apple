@@ -107,6 +107,13 @@ enum EpisodeGapRequestState: Equatable {
     }
 }
 
+/// A season's request state and the owner it was read for. Its offer is
+/// sent for that owner only.
+struct EpisodeGapSeasonRead {
+    let answer: EpisodeGapSeasonRequest
+    let owner: CapturedOrdinaryRequestAuth
+}
+
 /// A season's request state as the server reads it: what its missing
 /// cards offer, and the createRequest body that requests exactly it.
 struct EpisodeGapSeasonRequest: Decodable, Equatable {
@@ -329,8 +336,10 @@ struct EpisodeGapsService {
     /// error), so the next season asks again.
     var isAvailable: () async throws -> Bool
     var unavailableEpisodes: (_ seasonId: String) async throws -> [EpisodeListItem]
-    var requestState: (_ seasonId: String) async throws -> EpisodeGapSeasonRequest
-    var createRequest: (CreateRequestInput) async throws -> MediaRequest
+    var requestState: (_ seasonId: String) async throws -> EpisodeGapSeasonRead
+    /// Sends the request for the owner of the read that offered it.
+    var createRequest: (CreateRequestInput, CapturedOrdinaryRequestAuth) async throws -> MediaRequest
+    var isCurrentOwner: (CapturedOrdinaryRequestAuth) async -> Bool
 
     static let live = EpisodeGapsService(
         isAvailable: {
@@ -342,7 +351,8 @@ struct EpisodeGapsService {
         },
         unavailableEpisodes: { try await SiloAPI.shared.unavailableEpisodes(seasonId: $0) },
         requestState: { try await SiloAPI.shared.seasonRequestState(seasonId: $0) },
-        createRequest: { try await SiloAPI.shared.createRequest($0) }
+        createRequest: { try await SiloAPI.shared.createRequest($0, owner: $1) },
+        isCurrentOwner: { await SiloAPI.shared.isCurrentOwner($0) }
     )
 
     /// The server has no capability route: an older server answers 404.
@@ -390,8 +400,9 @@ final class EpisodeGapsStore {
     private var isAvailable: Bool?
     /// Season content id → its fileless episodes and art.
     private var seasons: [String: (episodes: [EpisodeListItem], poster: EpisodeGapImage, seriesPoster: EpisodeGapImage)] = [:]
-    /// Season content id → its request state, once a read answered.
-    private var seasonRequests: [String: EpisodeGapSeasonRequest] = [:]
+    /// Season content id → its request state and who it was read for, once
+    /// a read answered.
+    private var seasonRequests: [String: EpisodeGapSeasonRead] = [:]
     /// Moves on when a request starts, when it ends, and when a request
     /// changes elsewhere: a read begun before is not applied, since the
     /// server may have answered it from the state before.
@@ -604,7 +615,7 @@ final class EpisodeGapsStore {
     func requestState(for gap: EpisodeGap) -> EpisodeGapRequestState {
         guard gap.kind == .missing,
               requests.missingSeasonsRequestable,
-              let answer = seasonRequests[gap.seasonId] else { return .none }
+              let answer = seasonRequests[gap.seasonId]?.answer else { return .none }
         switch answer.state {
         case .requested:
             return .requested
@@ -621,14 +632,22 @@ final class EpisodeGapsStore {
     /// does. After a profile change no read can answer, so it stays held.
     func request(_ gap: EpisodeGap) async {
         guard requestState(for: gap) == .requestable,
-              let body = seasonRequests[gap.seasonId]?.request else { return }
+              let offer = seasonRequests[gap.seasonId],
+              let body = offer.answer.request else { return }
         isSending = true
         requestError = nil
         outdateSeasonAnswers()
         var readsAgain = true
         do {
-            let record = try await service.createRequest(body)
-            RequestsEventBus.shared.publish(record)
+            let record = try await service.createRequest(body, offer.owner)
+            if await service.isCurrentOwner(offer.owner) {
+                RequestsEventBus.shared.publish(record)
+            } else {
+                // Another profile acts now: this page's reads would answer
+                // for it, so none can settle the request.
+                isUnconfirmedForGood = true
+                readsAgain = false
+            }
         } catch where RequestMutationFailure.isUncertain(error) {
             requestError = RequestErrorCopy.unconfirmedSubmitMessage
             if RequestMutationFailure.isOwnerChanged(error) {
@@ -649,7 +668,7 @@ final class EpisodeGapsStore {
         if readsAgain {
             await readRequestStates()
         }
-        if seasonRequests[gap.seasonId]?.state == .requested {
+        if seasonRequests[gap.seasonId]?.answer.state == .requested {
             requestError = nil
         }
     }
@@ -727,7 +746,7 @@ final class EpisodeGapsStore {
         return task
     }
 
-    private func apply(_ answer: EpisodeGapSeasonRequest?, for seasonId: String, generation: Int) {
+    private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int) {
         if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
         guard generation == readGeneration, let answer else { return }
         seasonRequests[seasonId] = answer
