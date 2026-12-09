@@ -512,6 +512,10 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     var showsPlayButton = true
     var playIcon = "play.fill"
     var isPlayDisabled = false
+    /// Off when the main button does something other than play (the
+    /// Series hero's Request Season), so the remote's Play/Pause never
+    /// triggers it.
+    var handlesPlayPauseCommand = true
     var isPlaybackLoading = false
     var allowsInitialPlayFocus = true
     var tracksInitialFocusNavigation = false
@@ -676,7 +680,8 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
             }
         }
         .onPlayPauseCommand {
-            if playTitle != nil, showsPlayButton, !isPlayDisabled, !ratingEditor.isEditing { onPlay() }
+            if handlesPlayPauseCommand, playTitle != nil, showsPlayButton, !isPlayDisabled,
+               !ratingEditor.isEditing { onPlay() }
         }
         .onChange(of: allowsInitialPlayFocus) { _, allowed in
             if !allowed {

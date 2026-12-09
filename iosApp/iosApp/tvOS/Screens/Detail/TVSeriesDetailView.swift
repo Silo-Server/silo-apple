@@ -507,6 +507,7 @@ struct TVSeriesDetailView: View {
             showsPlayButton: heroGap == nil || gapAction != nil,
             playIcon: gapAction?.icon ?? "play.fill",
             isPlayDisabled: gapAction.map { !$0.isEnabled } ?? false,
+            handlesPlayPauseCommand: heroGap == nil,
             isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil,
             allowsInitialPlayFocus: !userNavigated,
             tracksInitialFocusNavigation: true,
