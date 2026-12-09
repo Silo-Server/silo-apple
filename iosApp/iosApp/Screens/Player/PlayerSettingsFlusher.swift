@@ -600,9 +600,9 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// `inFlight` until then, yet still owed: the journal has to keep them, and
     /// an op queued meanwhile has to inherit what they still owe.
     private var failedInDrain: [SettingKey: PendingSettingWrite] = [:]
-    /// Keys ``forgetPendingWrite(for:)`` dropped while the running drain held their op: the drain
-    /// neither sends, re-queues nor reports them. Cleared when the drain finishes, and for a key that
-    /// is queued again meanwhile.
+    /// Keys ``forgetPendingWrite(for:)`` dropped while the running drain's current pass held their
+    /// op: that pass neither sends, re-queues nor reports them. Cleared as each pass takes its
+    /// snapshot, which holds only ops queued after the forget, so a newer write for the key is sent.
     private var forgottenDuringDrain: Set<SettingKey> = []
     /// Keys whose owed profile value the running drain had refused, reported
     /// once when it finishes whatever happens to the rest of their write.
@@ -1159,7 +1159,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             .compactMap { $0 }
             .first { $0.scopeIdentifier == scopeIdentifier }
         pending[key] = next(pending[key], draining, scopeIdentifier, journal?.profileId)
-        forgottenDuringDrain.remove(key)
         persistLocked()
         // The debounced drain below sends every queued op, so a pending retry
         // timer would only duplicate it.
@@ -1325,6 +1324,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 // is out of `pending` but not yet acknowledged, or a process death
                 // mid-request would lose it on both sides.
                 inFlight = snapshot
+                forgottenDuringDrain.removeAll()
                 persistLocked()
                 return snapshot
             }

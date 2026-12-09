@@ -351,6 +351,38 @@ final class SubtitleBrightnessTests: XCTestCase {
         XCTAssertNil(transport.writesByKey()[.playbackSubtitleBrightness])
     }
 
+    func testNewerWriteAfterAForgetDoesNotReviveTheForgottenOne() async throws {
+        let transport = FakeSettingsTransport()
+        transport.revision = SettingKey.subtitleBrightnessRevision - 1
+        let flusher = PlayerSettingsFlusher(transport: transport, debounce: .seconds(30))
+        _ = try await flusher.effectiveValues(keys: SettingKey.playerReadSettings)
+        await transport.writeGate.block()
+        flusher.enqueue(.playerHdrEnabled, value: .bool(false))
+        flusher.enqueue(
+            .playbackSubtitleBrightness,
+            value: try SettingJSONValue.encoding(SubtitleBrightness(sdr: 100, hdr: 40, dolbyVision: 100)),
+            scope: .profile
+        )
+        let flush = Task { await flusher.flushNow() }
+        await transport.writeGate.waitUntilEntered()
+
+        flusher.forgetPendingWrite(for: .playbackSubtitleBrightness)
+        // A newer write for the key, queued while the drain still holds the forgotten op, then a
+        // read that finds the server upgraded before the drain reaches the key.
+        flusher.enqueue(
+            .playbackSubtitleBrightness,
+            value: try SettingJSONValue.encoding(SubtitleBrightness(sdr: 100, hdr: 70, dolbyVision: 100)),
+            scope: .profileDevice
+        )
+        transport.revision = SettingKey.subtitleBrightnessRevision
+        _ = try await flusher.effectiveValues(keys: SettingKey.playerReadSettings)
+        await transport.writeGate.release()
+        await flush.value
+
+        let brightnessScopes = transport.writes().filter { $0.key == .playbackSubtitleBrightness }.map(\.scope)
+        XCTAssertEqual(brightnessScopes, [.profileDevice], "only the newer write is sent, never the forgotten profile value")
+    }
+
     func testBrightnessDeviceOverrideIsIndependentOfAppearanceOverride() async throws {
         let harness = try PlayerSettingsHarness()
         harness.transport.effective = [
