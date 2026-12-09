@@ -241,21 +241,6 @@ struct RequestMediaDetail: Codable {
     let libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.
     var request: RequestState
-    /// A series' seasons with their library availability and request
-    /// coverage. Nil for movies and older servers.
-    var seasons: [RequestMediaSeason]? = nil
-}
-
-/// One season of a requestable series (`RequestMediaSeason`).
-struct RequestMediaSeason: Codable, Hashable {
-    let seasonNumber: Int
-    let episodeCount: Int
-    /// `missing`, `partial` or `available`.
-    let availability: String
-    /// The title's active request covers this season.
-    let requested: Bool
-
-    var isRequestable: Bool { availability != "available" && !requested }
 }
 
 // MARK: - Request records
@@ -325,7 +310,7 @@ struct CreateRequestInput: Codable, Equatable {
 
 extension CreateRequestInput {
     /// A request for the title `detail` describes.
-    init(detail: RequestMediaDetail, seasons: [Int]? = nil) {
+    init(detail: RequestMediaDetail) {
         self.init(
             mediaType: detail.mediaType,
             tmdbId: detail.tmdbId,
@@ -335,8 +320,7 @@ extension CreateRequestInput {
             year: detail.year,
             overview: detail.overview,
             posterPath: detail.posterPath,
-            backdropPath: detail.backdropPath,
-            seasons: seasons
+            backdropPath: detail.backdropPath
         )
     }
 }
