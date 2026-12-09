@@ -252,7 +252,7 @@ struct PhoneDetailTopChrome: View {
         } action: { width in
             // As in `PhoneDetailHero`: a width matching the hint the first
             // layout used changes nothing.
-            guard abs(width - layoutWidth) > 1 else { return }
+            guard width.isFinite, abs(width - layoutWidth) > 1 else { return }
             pageWidth = width
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -310,9 +310,14 @@ struct PhoneDetailTopChrome: View {
     }
 
     /// Extra trailing room that ends Remote left of the open Duo's time.
+    ///
+    /// Measured from the window's width, which the floating row spans, not
+    /// from this view's own: the inset widens the row and the scroll title,
+    /// so a width that included them grew without bound when the window
+    /// changed size under an open page (unfolding the Duo).
     private var trailingInsetBesideStatus: CGFloat {
-        guard let band = floatingStatusBand, layoutWidth > 0 else { return 0 }
-        return band.trailingInset(forEdgeAt: layoutWidth - (cornerInset ?? 18))
+        guard let band = floatingStatusBand else { return 0 }
+        return band.trailingInset(forEdgeAt: band.windowWidth - (cornerInset ?? 18))
     }
 
     /// Keeps the centred scroll title clear of Remote when it sits beside

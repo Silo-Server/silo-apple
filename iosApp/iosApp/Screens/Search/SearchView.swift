@@ -956,6 +956,16 @@ struct SearchView: View {
     }
 
     #if os(iOS)
+    /// Asks for the next page of results when it scrolls into view.
+    private var loadMoreMarker: some View {
+        Color.clear
+            .onAppear {
+                if viewModel.hasMore {
+                    Task { await viewModel.loadMore() }
+                }
+            }
+    }
+
     /// One row of posters per kind of title, five across, on the open iPhone
     /// Duo. A single kind (a filtered search) keeps the grid.
     private func sectionedPosterRows(_ sections: [SearchResultSection]) -> some View {
@@ -978,6 +988,14 @@ struct SearchView: View {
                                 )
                                 .frame(width: posterWidth)
                             }
+                            // A new page mostly lengthens the rows, so each
+                            // row asks for the next one when its end scrolls
+                            // into view. The marker keeps its identity as the
+                            // row grows: a row short enough to show it at
+                            // once asks a single time rather than once per
+                            // page.
+                            loadMoreMarker
+                                .frame(width: 1)
                         }
                         .scrollTargetLayout()
                     }
@@ -987,17 +1005,10 @@ struct SearchView: View {
                 }
             }
 
-            // The next page loads when the end of the rows scrolls into view,
-            // not at the end of each row: a short row is all on screen at
-            // once. A page mostly lengthens rows rather than the stack, so
-            // the marker appears once per visit instead of once per page.
-            Color.clear
+            // Also at the end of the stack, for results whose rows all fit
+            // on screen.
+            loadMoreMarker
                 .frame(height: 1)
-                .onAppear {
-                    if viewModel.hasMore {
-                        Task { await viewModel.loadMore() }
-                    }
-                }
 
             if viewModel.isSearching {
                 ProgressView()

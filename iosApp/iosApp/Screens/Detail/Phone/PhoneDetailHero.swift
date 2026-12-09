@@ -1785,6 +1785,13 @@ private struct PhoneDetailTitleLogo: View {
         Group {
             if showsText {
                 PhoneHeroTitle(title: title, textAlignment: textAlignment)
+                    // The text keeps the logo slot's height, so what
+                    // follows it stays put when a load fails or a retry
+                    // succeeds.
+                    .frame(
+                        minHeight: logoHeight,
+                        alignment: textAlignment == .leading ? .bottomLeading : .bottom
+                    )
             } else {
                 Color.clear
                     .frame(maxWidth: textAlignment == .leading ? 430 : .infinity)
