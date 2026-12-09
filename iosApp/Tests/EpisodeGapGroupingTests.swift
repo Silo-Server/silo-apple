@@ -140,7 +140,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 requestsEnabled: true, state: "available", allowed: true, missingSeasonsRequestable: true
             )
         })
-        let detail = try JSONDecoder.snakeCase.decode(RequestMediaDetail.self, from: Data("""
+        let detail = try HTTPClient.makeJSONDecoder().decode(RequestMediaDetail.self, from: Data("""
         {"media_type": "series", "tmdb_id": 42, "title": "Tracker", "availability": "available",
          "request": {"requestable": true},
          "seasons": [{"season_number": 1, "episode_count": 3, "availability": "partial", "requested": false}]}
@@ -236,13 +236,5 @@ final class EpisodeGapGroupingTests: XCTestCase {
             "You don't have permission to do this. Ask your server admin if you need access."
         )
         XCTAssertEqual(store.requestState(for: gap), .requestable)
-    }
-}
-
-private extension JSONDecoder {
-    static var snakeCase: JSONDecoder {
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return decoder
     }
 }
