@@ -426,6 +426,9 @@ final class EpisodeGapsStore {
     /// no TMDB data, so it can offer a season TMDB does not list, which
     /// createRequest refuses; it is not offered again on this page.
     private var refusedSeasons: Set<String> = []
+    /// The request this page last sent, as it published it. Its echo from
+    /// the requests event bus needs no read: the page reads after sending.
+    private var publishedRequest: MediaRequest?
     /// Ids of the runs the viewer unfolded, in any loaded season: on Apple
     /// TV's continuous rail, a neighbouring season's run stays on screen.
     private var unfoldedRuns: Set<String> = []
@@ -642,6 +645,7 @@ final class EpisodeGapsStore {
         do {
             let record = try await service.createRequest(body, offer.owner)
             if await service.isCurrentOwner(offer.owner) {
+                publishedRequest = record
                 RequestsEventBus.shared.publish(record)
             } else {
                 // Another profile acts now: this page's reads would answer
@@ -683,8 +687,18 @@ final class EpisodeGapsStore {
         await readRequestStates()
     }
 
-    /// Whether a request event concerns this page's title.
+    /// Whether a request update concerns this page's title, other than the
+    /// echo of the request it sent itself.
     func concerns(_ record: MediaRequest?) -> Bool {
+        isForTitle(record) && record != publishedRequest
+    }
+
+    /// Whether a request removal concerns this page's title.
+    func concernsRemoval(_ record: MediaRequest?) -> Bool {
+        isForTitle(record)
+    }
+
+    private func isForTitle(_ record: MediaRequest?) -> Bool {
         guard let record, let seriesTmdbId else { return false }
         return record.mediaType == .series && record.tmdbId == seriesTmdbId
     }

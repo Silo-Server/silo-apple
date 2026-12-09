@@ -329,7 +329,7 @@ extension View {
             Task { await store.reloadRequestStates() }
         }
         .onChange(of: bus.lastRemoval) { _, record in
-            guard store.concerns(record) else { return }
+            guard store.concernsRemoval(record) else { return }
             Task { await store.reloadRequestStates() }
         }
     }

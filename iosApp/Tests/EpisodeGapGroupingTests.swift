@@ -253,9 +253,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
         #"{"state":"requested","season_number":\#(number)}"#
     }
 
-    private static func record() throws -> MediaRequest {
+    private static func record(status: String = "pending") throws -> MediaRequest {
         try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(#"""
-        {"id":"request-1","media_type":"series","tmdb_id":42,"title":"Tracker","status":"pending","outcome":"active",
+        {"id":"request-1","media_type":"series","tmdb_id":42,"title":"Tracker","status":"\#(status)","outcome":"active",
          "targets":[],"created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T03:04:05.000Z"}
         """#.utf8))
     }
@@ -743,5 +743,19 @@ final class EpisodeGapGroupingTests: XCTestCase {
         guard case .stack = store.merged(episodes).entries[stackId] else {
             return XCTFail("the run stayed open after a reset")
         }
+    }
+
+    /// The page's own request comes back through the requests event bus.
+    /// Its seasons were just read again, so the echo is ignored; a later
+    /// change to the same request (approved elsewhere) is not.
+    func testTheEchoOfThisPagesOwnRequestIsNotReadAgain() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        server.create = { _ in try Self.record() }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        await store.request(try gap("s1e2", in: store))
+        XCTAssertFalse(store.concerns(try Self.record()))
+        XCTAssertTrue(store.concerns(try Self.record(status: "approved")))
+        XCTAssertTrue(store.concernsRemoval(try Self.record()))
     }
 }
