@@ -105,7 +105,6 @@ struct TVEpisodeGapRunCard: View {
 
     var body: some View {
         let requestState = store.requestState(for: stack.first)
-        let count = stack.countText(locale: locale)
         Button {
             store.toggleRun(stack.id, from: cardId)
         } label: {
@@ -136,8 +135,8 @@ struct TVEpisodeGapRunCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             isUnfolded
-                ? "\(AppLanguage.string(.detailMissingFold, locale: locale)), \(count)"
-                : "\(count), \(stack.rangeCode(locale: locale))"
+                ? stack.foldAccessibilityLabel(locale: locale)
+                : stack.stackAccessibilityLabel(locale: locale)
         )
         .accessibilityHint(isUnfolded ? "" : AppLanguage.string(.detailMissingShowAll, locale: locale))
     }

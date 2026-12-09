@@ -6,11 +6,17 @@ import Observation
 // `GET /api/v2/catalog/items/{season}/unavailable-episodes` and sit among the
 // real episodes by number: those airing today or later are upcoming, earlier
 // ones are missing. A missing card can request its whole season through the
-// existing requests system. See Silo-Server's spec for these cards.
+// existing requests system. The server's contract is in Silo-Server's
+// docs/catalog-api.md, "Upcoming and missing episodes".
 
 enum EpisodeGapKind: Hashable {
     case upcoming
     case missing
+
+    /// "Upcoming" or "Missing"; cards show it in capitals.
+    func tagText(locale: Locale) -> String {
+        AppLanguage.string(self == .upcoming ? .detailUpcomingTag : .detailMissingTag, locale: locale)
+    }
 }
 
 /// The art a gap card shows: the episode's own still, then the season
@@ -65,11 +71,6 @@ struct EpisodeGap: Hashable {
         case 1: return AppLanguage.string(.detailUpcomingTomorrow, locale: locale)
         default: return AppLanguage.string(.detailUpcomingInDays(days), locale: locale)
         }
-    }
-
-    /// "Upcoming" or "Missing"; cards show it in capitals.
-    func tagText(locale: Locale) -> String {
-        AppLanguage.string(kind == .upcoming ? .detailUpcomingTag : .detailMissingTag, locale: locale)
     }
 
     func accessibilityLabel(title: String, locale: Locale) -> String {
@@ -188,12 +189,11 @@ enum EpisodeGapRules {
         shownNumbers: [Int],
         number: (T) -> Int
     ) -> [Group<T>] {
-        let shown = shownNumbers.sorted()
         var runs: [[T]] = []
         for item in missing.sorted(by: { number($0) < number($1) }) {
             if let previous = runs.last?.last {
                 let low = number(previous), high = number(item)
-                if !shown.contains(where: { $0 > low && $0 < high }) {
+                if !shownNumbers.contains(where: { $0 > low && $0 < high }) {
                     runs[runs.count - 1].append(item)
                     continue
                 }
@@ -248,6 +248,16 @@ struct EpisodeGapStack: Hashable {
             .detailMissingStackAired(first.dateText(locale: locale), last.dateText(locale: locale)),
             locale: locale
         )
+    }
+
+    /// The folded run's screen reader label: "100 missing episodes, S60E101–E200".
+    func stackAccessibilityLabel(locale: Locale) -> String {
+        "\(countText(locale: locale)), \(rangeCode(locale: locale))"
+    }
+
+    /// A Fold card's screen reader label: "Fold, 100 missing episodes".
+    func foldAccessibilityLabel(locale: Locale) -> String {
+        "\(AppLanguage.string(.detailMissingFold, locale: locale)), \(countText(locale: locale))"
     }
 }
 

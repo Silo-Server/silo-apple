@@ -140,7 +140,7 @@ struct EpisodeGapTag: View {
 
     var body: some View {
         let color = kind == .upcoming ? Color.siloPrimary : EpisodeGapStyle.amber
-        Text(AppLanguage.string(kind == .upcoming ? .detailUpcomingTag : .detailMissingTag, locale: locale))
+        Text(kind.tagText(locale: locale))
             .textCase(.uppercase)
             .font(.system(size: 9.5 * scale, weight: .heavy))
             .tracking(0.6 * scale)
