@@ -65,12 +65,20 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         }
     }
 
-    private func makeWindow<Content: View>(_ content: Content, attachToScene: Bool = true) -> UIWindow {
+    private func makeWindow<Content: View>(
+        _ content: Content,
+        attachToScene: Bool = true,
+        ignoresSceneSafeArea: Bool = false
+    ) -> UIWindow {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
         if attachToScene {
             window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         }
-        window.rootViewController = UIHostingController(rootView: content)
+        let hosting = UIHostingController(rootView: content)
+        if ignoresSceneSafeArea {
+            hosting.safeAreaRegions = []
+        }
+        window.rootViewController = hosting
         window.isHidden = false
         return window
     }
@@ -369,21 +377,29 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
     func testFitUsesFullWidthBesideOneSidedStatusColumn() async throws {
         let engine = try AetherEngine()
         let presentation = Presentation()
+        // Drop the host simulator's own safe area so this test exercises the
+        // exact one-sided 84pt status column on every simulator/orientation,
+        // and include a small top inset so `settle` observes Fit applying.
         let window = makeWindow(
             Harness(presentation: presentation, engine: engine)
-                .safeAreaPadding(EdgeInsets(top: 0, leading: 84, bottom: 21, trailing: 0)),
-            attachToScene: false
+                .safeAreaPadding(EdgeInsets(top: 16, leading: 0, bottom: 21, trailing: 84)),
+            ignoresSceneSafeArea: true
         )
         defer { window.isHidden = true; window.rootViewController = nil; engine.stop() }
         try await settle(window)
         let surface = try XCTUnwrap(surfaces(in: window).first)
         let fullWidth = surface.bounds.width
+        let fullHeight = surface.bounds.height
+        XCTAssertEqual(fullWidth, window.bounds.width, accuracy: 1)
+        XCTAssertEqual(fullHeight, window.bounds.height, accuracy: 1)
 
         presentation.fitsSafeArea = true
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(surface.bounds.width, fullWidth, accuracy: 1)
+        try await settle(window) { surface.bounds.height < fullHeight - 1 }
+        XCTAssertEqual(surface.bounds.height, fullHeight - 32, accuracy: 1)
+        XCTAssertEqual(surface.bounds.width, window.bounds.width, accuracy: 1)
         let fitFrame = surface.convert(surface.bounds, to: window)
         XCTAssertEqual(fitFrame.midX, window.bounds.midX, accuracy: 1)
+        XCTAssertEqual(fitFrame.midY, window.bounds.midY, accuracy: 1)
     }
 
     func testEarlyExpansionAndMissingPreviewGeometryKeepTheSurface() async throws {
