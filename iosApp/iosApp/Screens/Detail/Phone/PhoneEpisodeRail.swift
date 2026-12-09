@@ -24,9 +24,9 @@ struct PhoneEpisodeRail: View {
     private var uiCustomization: UICustomizationPreferences { .shared }
     @State private var visibleEpisodeId: String?
     @State private var railWidth: CGFloat = 0
-    /// Set while the rail returns to a folded run, so that card lands on the
-    /// leading content margin (see `fold`).
-    @State private var foldReturnAnchor: UnitPoint?
+    /// Set while a fold from a run's end card returns the rail to the run's
+    /// stack (see `fold`).
+    @State private var isFoldingToStack = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var cardWidth: CGFloat {
@@ -66,11 +66,15 @@ struct PhoneEpisodeRail: View {
             railWidth = width
         }
         .mediaRailScrolling()
-        .scrollPosition(id: $visibleEpisodeId, anchor: foldReturnAnchor ?? HorizontalMediaRailLayout.scrollAnchor)
+        .scrollPosition(id: $visibleEpisodeId, anchor: HorizontalMediaRailLayout.scrollAnchor)
         .onAppear {
             visibleEpisodeId = currentContentId ?? episodes.first?.contentId
         }
         .onChange(of: episodes.map(\.contentId)) { _, newIds in
+            // A fold from a run's end card removes that card; `fold` moves
+            // the rail to the run's stack, so it must not first snap to the
+            // current episode.
+            guard !isFoldingToStack else { return }
             guard !newIds.isEmpty, !newIds.contains(visibleEpisodeId ?? "") else { return }
             // A season replacement invalidates the previous rail id. Seed the
             // new rail synchronously instead of animating a scroll from an id
@@ -92,7 +96,9 @@ struct PhoneEpisodeRail: View {
             }
         }
         .onScrollPhaseChange { _, newPhase in
-            guard selectsCenteredEpisode,
+            // The collapse and the return to the stack are not the viewer
+            // choosing an episode.
+            guard selectsCenteredEpisode, !isFoldingToStack,
                   newPhase == .idle,
                   let visibleEpisodeId,
                   visibleEpisodeId != currentContentId,
@@ -160,24 +166,27 @@ extension PhoneEpisodeRail {
         }
     }
 
-    /// Folds an unfolded run. From the run's end card, the rail then moves
-    /// back to the run's stack. A programmatic scroll to a leading anchor
-    /// aligns the card with the rail's edge, not its content margin, so the
-    /// return uses the anchor that puts the stack's leading edge on the
-    /// margin instead.
+    /// Folds an unfolded run. From the run's end card, whose slot goes
+    /// away, the rail first returns to the run's own slot (its first Fold
+    /// card, which becomes the stack), then folds. Folding first and
+    /// scrolling after raced the collapse: the rail could settle with the
+    /// stack partly off screen, or select the next episode.
     private func fold(_ stack: EpisodeGapStack, from cardId: String, store: EpisodeGapsStore) {
         let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)
-        withAnimation(animation) { store.toggleRun(stack.id, from: stack.id) }
-        guard cardId != stack.id else { return }
-        if HorizontalMediaRailLayout.isPhone, railWidth > cardWidth {
-            foldReturnAnchor = UnitPoint(x: leadingContentMargin / (railWidth - cardWidth), y: 0.5)
+        guard cardId != stack.id else {
+            withAnimation(animation) { store.toggleRun(stack.id, from: stack.id) }
+            return
         }
-        Task { @MainActor in
-            // After the fold's layout pass, so the stack has its folded width.
-            await Task.yield()
-            withAnimation(animation) { visibleEpisodeId = stack.id }
-            try? await Task.sleep(for: .milliseconds(450))
-            foldReturnAnchor = nil
+        isFoldingToStack = true
+        withAnimation(animation, completionCriteria: .logicallyComplete) {
+            visibleEpisodeId = stack.id
+        } completion: {
+            withAnimation(animation) { store.toggleRun(stack.id, from: stack.id) }
+            Task { @MainActor in
+                // Past the collapse, so its settling selects nothing.
+                try? await Task.sleep(for: .milliseconds(450))
+                isFoldingToStack = false
+            }
         }
     }
 
