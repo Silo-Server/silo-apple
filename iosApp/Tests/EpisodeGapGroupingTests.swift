@@ -165,10 +165,16 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
     /// The server side of season requests: each season's request-state
     /// answer, and what the store read and posted.
+    @MainActor
     private final class RequestServer {
         /// Season content id → request-state body; a missing id answers 404.
         var answers: [String: String]
         var readsFail = false
+        /// Seasons whose reads fail while the others answer.
+        var failingSeasons: Set<String> = []
+        /// The next read of a season here answers what the server said
+        /// when it started, once its gate opens.
+        var heldReads: [String: Gate] = [:]
         private(set) var reads: [String] = []
         private(set) var posts: [CreateRequestInput] = []
         /// What a POST does once recorded.
@@ -178,16 +184,41 @@ final class EpisodeGapGroupingTests: XCTestCase {
             self.answers = answers
         }
 
-        func read(_ seasonId: String) throws -> EpisodeGapSeasonRequest {
+        func read(_ seasonId: String) async throws -> EpisodeGapSeasonRequest {
             reads.append(seasonId)
-            if readsFail { throw URLError(.timedOut) }
-            guard let body = answers[seasonId] else { throw APIv2Error.httpStatus(404) }
+            if readsFail || failingSeasons.contains(seasonId) { throw URLError(.timedOut) }
+            let body = answers[seasonId]
+            if let gate = heldReads.removeValue(forKey: seasonId) { await gate.wait() }
+            guard let body else { throw APIv2Error.httpStatus(404) }
             return try HTTPClient.makeJSONDecoder().decode(EpisodeGapSeasonRequest.self, from: Data(body.utf8))
+        }
+
+        /// Waits until `count` reads of `seasonId` have started.
+        func untilRead(_ seasonId: String, count: Int = 1) async {
+            while reads.filter({ $0 == seasonId }).count < count { await Task.yield() }
         }
 
         func post(_ input: CreateRequestInput) async throws -> MediaRequest {
             posts.append(input)
             return try await create(input)
+        }
+    }
+
+    /// Holds a read until released.
+    @MainActor
+    private final class Gate {
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiters.append($0) }
+        }
+
+        func open() {
+            isOpen = true
+            waiters.forEach { $0.resume() }
+            waiters = []
         }
     }
 
@@ -230,7 +261,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
             service: EpisodeGapsService(
                 isAvailable: { true },
                 unavailableEpisodes: { missing[$0] ?? [] },
-                requestState: { try server.read($0) },
+                requestState: { try await server.read($0) },
                 createRequest: { try await server.post($0) }
             ),
             requests: requests
@@ -510,5 +541,84 @@ final class EpisodeGapGroupingTests: XCTestCase {
             await store.reloadRequestStates()
             XCTAssertEqual(store.requestState(for: refused), .none, "\(status)")
         }
+    }
+
+    // MARK: Request-state freshness
+
+    /// A season read that started before a request answers what the server
+    /// said then. It lands after the request's own reads and must not bring
+    /// back an offer: the post-request answer stands, whether the request
+    /// succeeded or its answer was lost.
+    func testAReadStartedBeforeARequestIsNotApplied() async throws {
+        for outcome in ["created", "lost"] {
+            let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requestable(2)])
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            let slowRead = Gate()
+            server.heldReads["season-2"] = slowRead
+            let opening = Task { await load(store, "season-2") }
+            await server.untilRead("season-2")
+            server.create = { _ in
+                server.answers["season-1"] = Self.requested(1)
+                server.answers["season-2"] = #"{"state":"none","season_number":2}"#
+                if outcome == "lost" { throw CancellationError() }
+                return try Self.record()
+            }
+            let first = try gap("s1e2", in: store)
+            await store.request(first)
+            let second = try gap("s2e2", in: store)
+            XCTAssertEqual(store.requestState(for: second), .none, outcome)
+
+            slowRead.open()
+            await opening.value
+            XCTAssertEqual(store.requestState(for: first), .requested, outcome)
+            XCTAssertEqual(store.requestState(for: second), .none, outcome)
+            XCTAssertEqual(server.posts.count, 1, outcome)
+        }
+    }
+
+    /// After a request, a season whose own read failed keeps no offer from
+    /// before it, even once another season's answer releases the title.
+    func testASeasonWhoseReadFailedAfterARequestOffersNothingUntilItAnswers() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requestable(2)])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        server.create = { _ in
+            server.failingSeasons = ["season-1"]
+            return try Self.record()
+        }
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        await store.request(first)
+        XCTAssertEqual(store.requestState(for: second), .requestable)
+        XCTAssertEqual(store.requestState(for: first), .pending)
+        XCTAssertEqual(server.posts.count, 1)
+
+        server.failingSeasons = []
+        server.answers["season-1"] = Self.requested(1)
+        await store.reloadRequestStates()
+        XCTAssertEqual(store.requestState(for: first), .requested)
+    }
+
+    /// A request the server failed (5xx) holds the title until the read
+    /// that follows answers; there is no moment between the failure and
+    /// that read when the card offers Request again.
+    func testAFailedRequestHoldsTheTitleUntilItsReadAnswers() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let reread = Gate()
+        server.create = { _ in
+            server.heldReads["season-1"] = reread
+            throw HTTPError.http(statusCode: 503, body: nil)
+        }
+        let gap = try gap("s1e2", in: store)
+        let requesting = Task { await store.request(gap) }
+        await server.untilRead("season-1", count: 2)
+        XCTAssertEqual(store.requestState(for: gap), .pending)
+        reread.open()
+        await requesting.value
+        XCTAssertEqual(store.requestState(for: gap), .requestable)
+        XCTAssertNotNil(store.requestError)
     }
 }

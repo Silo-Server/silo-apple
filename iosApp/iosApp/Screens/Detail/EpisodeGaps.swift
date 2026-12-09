@@ -392,10 +392,20 @@ final class EpisodeGapsStore {
     private var seasons: [String: (episodes: [EpisodeListItem], poster: EpisodeGapImage, seriesPoster: EpisodeGapImage)] = [:]
     /// Season content id → its request state, once a read answered.
     private var seasonRequests: [String: EpisodeGapSeasonRequest] = [:]
+    /// Moves on when a request starts, when it ends, and when a request
+    /// changes elsewhere: a read begun before is not applied, since the
+    /// server may have answered it from the state before.
+    private var readGeneration = 0
+    /// Seasons whose answer predates the latest request: shown, but their
+    /// offer waits until a read of their own answers again.
+    private var staleSeasons: Set<String> = []
+    /// The read of each season under way, shared by whoever asks for it in
+    /// the same generation.
+    private var seasonReads: [String: (generation: Int, task: Task<Void, Never>)] = [:]
     private var seriesTmdbId: Int?
-    /// A request for the title is sending, or its outcome is unknown. Every
-    /// Request chip of the title waits: the server allows one active
-    /// request per title, and a create is never sent twice.
+    /// A request for the title is sending, or has ended and no read since
+    /// has answered. Every Request chip of the title waits: the server
+    /// allows one active request per title, and a create is never sent twice.
     private var isSending = false
     private var isUnconfirmed = false
     /// The profile changed under an unconfirmed request, so no read on this
@@ -594,28 +604,27 @@ final class EpisodeGapsStore {
         case .requested:
             return .requested
         case .requestable where answer.request != nil && !refusedSeasons.contains(gap.seasonId):
-            return isSending || isUnconfirmed ? .pending : .requestable
+            return isSending || isUnconfirmed || staleSeasons.contains(gap.seasonId) ? .pending : .requestable
         case .requestable, .none:
             return .none
         }
     }
 
     /// Posts the body the gap's season offered, then reads the loaded
-    /// seasons again. A request whose outcome is unknown stays held until a
-    /// read answers; after a profile change no read can, so it stays held.
+    /// seasons again. Whatever the outcome, the title stays held until one
+    /// of those reads answers, and each season's offer until its own read
+    /// does. After a profile change no read can answer, so it stays held.
     func request(_ gap: EpisodeGap) async {
         guard requestState(for: gap) == .requestable,
               let body = seasonRequests[gap.seasonId]?.request else { return }
         isSending = true
         requestError = nil
+        outdateSeasonAnswers()
         var readsAgain = true
         do {
             let record = try await service.createRequest(body)
-            // Nothing to settle, but the cards wait for the read below.
-            isUnconfirmed = true
             RequestsEventBus.shared.publish(record)
         } catch where RequestMutationFailure.isUncertain(error) {
-            isUnconfirmed = true
             requestError = RequestErrorCopy.unconfirmedSubmitMessage
             if RequestMutationFailure.isOwnerChanged(error) {
                 isUnconfirmedForGood = true
@@ -628,6 +637,9 @@ final class EpisodeGapsStore {
             requestError = RequestErrorCopy.message(for: error)
             if Self.isRefusal(error) { refusedSeasons.insert(gap.seasonId) }
         }
+        // Reads begun while it was sending may predate it too.
+        outdateSeasonAnswers()
+        isUnconfirmed = true
         isSending = false
         if readsAgain {
             await readRequestStates()
@@ -642,6 +654,7 @@ final class EpisodeGapsStore {
     /// read follows) and after a profile change cut one off.
     func reloadRequestStates() async {
         guard !isSending, !isUnconfirmedForGood else { return }
+        readGeneration += 1
         await readRequestStates()
     }
 
@@ -669,9 +682,17 @@ final class EpisodeGapsStore {
         requestError = nil
     }
 
+    /// A request is starting or has ended: every answer so far may be out
+    /// of date, and reads still under way are not applied.
+    private func outdateSeasonAnswers() {
+        readGeneration += 1
+        staleSeasons.formUnion(seasonRequests.keys)
+    }
+
     /// Reads the request state of each loaded season (or only `seasonId`)
-    /// that has a missing card. A season never read successfully (failure
-    /// or 404) offers nothing; a failed re-read keeps the last answer. The
+    /// that has a missing card, all at once. A season never read
+    /// successfully (failure or 404) offers nothing; a failed re-read keeps
+    /// the last answer, without its offer if a request outdated it. The
     /// reads are authoritative: any answer settles an unconfirmed request,
     /// and only reads that all fail keep it held.
     private func readRequestStates(only seasonId: String? = nil) async {
@@ -684,13 +705,29 @@ final class EpisodeGapsStore {
         // The requests probe may still be running when the page opens.
         if !requests.isResolved { await requests.refresh() }
         guard requests.missingSeasonsRequestable else { return }
-        var answered = false
-        for id in ids.sorted() {
-            guard let answer = try? await service.requestState(id) else { continue }
-            seasonRequests[id] = answer
-            answered = true
+        let reads = ids.sorted().map(readRequestState)
+        for read in reads { await read.value }
+    }
+
+    /// The read of `seasonId`'s request state for the current generation,
+    /// started unless one is already under way.
+    private func readRequestState(_ seasonId: String) -> Task<Void, Never> {
+        if let read = seasonReads[seasonId], read.generation == readGeneration { return read.task }
+        let generation = readGeneration
+        let task = Task { [service] in
+            let answer = try? await service.requestState(seasonId)
+            self.apply(answer, for: seasonId, generation: generation)
         }
-        if answered, !isSending, !isUnconfirmedForGood {
+        seasonReads[seasonId] = (generation, task)
+        return task
+    }
+
+    private func apply(_ answer: EpisodeGapSeasonRequest?, for seasonId: String, generation: Int) {
+        if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
+        guard generation == readGeneration, let answer else { return }
+        seasonRequests[seasonId] = answer
+        staleSeasons.remove(seasonId)
+        if !isSending, !isUnconfirmedForGood {
             isUnconfirmed = false
         }
     }
