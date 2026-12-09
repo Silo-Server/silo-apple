@@ -142,26 +142,30 @@ final class NotInterestedListModelTests: XCTestCase {
         var parkClear = false
         private var gates: [String: CheckedContinuation<Void, Never>] = [:]
         private var clearGate: CheckedContinuation<Void, Never>?
-        /// A wait timed out: nothing parks from then on, so the test's
-        /// later awaits finish instead of hanging on a gate nobody opens.
+        /// A wait timed out: nothing parks from then on, so work the test
+        /// already started finishes instead of hanging on a gate nobody opens.
         private var abandoned = false
 
-        func waitUntilClearParked(file: StaticString = #filePath, line: UInt = #line) async {
-            await waitUntil("the clear to park", file: file, line: line) { clearGate != nil }
+        func waitUntilClearParked(file: StaticString = #filePath, line: UInt = #line) async throws {
+            try await waitUntil("the clear to park", file: file, line: line) { clearGate != nil }
         }
 
         /// Fails the test instead of hanging when a regression never
-        /// starts the operation the test waits for.
+        /// starts the operation the test waits for: it opens every gate and
+        /// throws, which ends the test there.
         private func waitUntil(
             _ what: String, timeout: Duration = .seconds(5),
             file: StaticString, line: UInt, _ condition: () -> Bool
-        ) async {
+        ) async throws {
             let deadline = ContinuousClock.now + timeout
             while !condition() {
                 guard ContinuousClock.now < deadline else {
                     XCTFail("timed out waiting for \(what)", file: file, line: line)
                     abandoned = true
-                    return
+                    for gate in gates.values { gate.resume() }
+                    gates = [:]
+                    releaseClear()
+                    throw CancellationError()
                 }
                 await Task.yield()
             }
@@ -183,9 +187,9 @@ final class NotInterestedListModelTests: XCTestCase {
 
         func park(_ cursor: String?) { parked.insert(cursor ?? "") }
 
-        func waitUntilParked(_ cursor: String?, file: StaticString = #filePath, line: UInt = #line) async {
+        func waitUntilParked(_ cursor: String?, file: StaticString = #filePath, line: UInt = #line) async throws {
             let key = cursor ?? ""
-            await waitUntil("the read of \"\(key)\" to park", file: file, line: line) { gates[key] != nil }
+            try await waitUntil("the read of \"\(key)\" to park", file: file, line: line) { gates[key] != nil }
         }
 
         func release(_ cursor: String?) {
@@ -284,26 +288,26 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["a", "c", "d"])
     }
 
-    func testRestoreRemovesTheRowOnlyWhenTheServerApplied() async {
+    func testRestoreRemovesTheRowOnlyWhenTheServerApplied() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
         let model = model(server)
         await model.loadIfNeeded()
 
         server.clearOutcome = .failed(nil)
-        await model.restore(model.items[0])
+        try await model.restore(XCTUnwrap(model.items.first))
         XCTAssertEqual(ids(model), ["a", "b"])
         XCTAssertEqual(model.restoreFailedId, "a")
         XCTAssertNil(model.notice)
 
         server.clearOutcome = .applied
-        await model.restore(model.items[0])
+        try await model.restore(XCTUnwrap(model.items.first))
         XCTAssertEqual(ids(model), ["b"])
         XCTAssertNil(model.restoreFailedId)
         XCTAssertEqual(server.cleared, ["a", "a"])
     }
 
-    func testHeldRestorePresentsTheNotice() async {
+    func testHeldRestorePresentsTheNotice() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a")], nextCursor: nil))
         let model = model(server)
@@ -317,7 +321,7 @@ final class NotInterestedListModelTests: XCTestCase {
                                            contentId: "a", included: false)
         server.clearOutcome = .held(held)
 
-        await model.restore(model.items[0])
+        try await model.restore(XCTUnwrap(model.items.first))
 
         XCTAssertEqual(ids(model), ["a"])
         XCTAssertEqual(model.notice, .held(held))
@@ -352,7 +356,7 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["b"], "a re-mark right behind the clear must find the title gone")
     }
 
-    func testAMarkDuringARefreshReadsAgain() async {
+    func testAMarkDuringARefreshReadsAgain() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
         let model = model(server)
@@ -364,7 +368,7 @@ final class NotInterestedListModelTests: XCTestCase {
         server.pages[""] = .success(.init(items: [item("b")], nextCursor: nil))
         server.park(nil)
         let refresh = Task { await model.refresh() }
-        await server.waitUntilParked(nil)
+        try await server.waitUntilParked(nil)
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
         await model.markChanged(contentId: "a", marked: true)
         server.release(nil)
@@ -373,7 +377,7 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["a", "b"], "the older read can't drop the new mark")
     }
 
-    func testARemarkSeenBeforeASlowClearReturnsStaysListed() async {
+    func testARemarkSeenBeforeASlowClearReturnsStaysListed() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
         let model = model(server)
@@ -383,8 +387,9 @@ final class NotInterestedListModelTests: XCTestCase {
         // reports it, then another client's re-mark, and the refresh that
         // follows lists "a" again before the clear returns.
         server.parkClear = true
-        let restore = Task { await model.restore(model.items[0]) }
-        await server.waitUntilClearParked()
+        let first = try XCTUnwrap(model.items.first)
+        let restore = Task { await model.restore(first) }
+        try await server.waitUntilClearParked()
         model.clearedElsewhere(contentId: "a")
         XCTAssertEqual(ids(model), ["b"])
         await model.refresh()
@@ -395,7 +400,7 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["a", "b"], "the clear's late answer can't drop the newer mark")
     }
 
-    func testLoadMoreDuringAReloadWaitsForTheReloadsCursor() async {
+    func testLoadMoreDuringAReloadWaitsForTheReloadsCursor() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "old"))
         server.pages["old"] = .success(.init(items: [item("c")], nextCursor: nil))
@@ -407,7 +412,7 @@ final class NotInterestedListModelTests: XCTestCase {
         server.pages["new"] = .success(.init(items: [item("a"), item("b"), item("c")], nextCursor: nil))
         server.park(nil)
         let refresh = Task { await model.refresh() }
-        await server.waitUntilParked(nil)
+        try await server.waitUntilParked(nil)
         await model.loadMore()
         XCTAssertFalse(server.reads.contains("old"), "the replaced list's cursor is never read")
 
@@ -419,7 +424,7 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(server.reads, [nil, nil, "new"])
     }
 
-    func testAReadStartedBeforeAClearCannotBringTheTitleBack() async {
+    func testAReadStartedBeforeAClearCannotBringTheTitleBack() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
         let model = model(server)
@@ -427,8 +432,8 @@ final class NotInterestedListModelTests: XCTestCase {
 
         server.park(nil)
         let refresh = Task { await model.refresh() }
-        await server.waitUntilParked(nil)
-        await model.restore(model.items[0])
+        try await server.waitUntilParked(nil)
+        try await model.restore(XCTUnwrap(model.items.first))
         XCTAssertEqual(ids(model), ["b"])
         server.release(nil)
         await refresh.value
@@ -440,7 +445,7 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["a", "b"])
     }
 
-    func testAClearDuringALaterRefreshPageStaysCleared() async {
+    func testAClearDuringALaterRefreshPageStaysCleared() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "c2"))
         server.pages["c2"] = .success(.init(items: [item("c")], nextCursor: nil))
@@ -453,8 +458,8 @@ final class NotInterestedListModelTests: XCTestCase {
         // reading the second when "a" is cleared here.
         server.park("c2")
         let refresh = Task { await model.refresh() }
-        await server.waitUntilParked("c2")
-        await model.restore(model.items[0])
+        try await server.waitUntilParked("c2")
+        try await model.restore(XCTUnwrap(model.items.first))
         XCTAssertEqual(ids(model), ["b", "c"])
         server.release("c2")
         await refresh.value
@@ -462,7 +467,7 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["b", "c"], "the page read before the clear can't bring it back")
     }
 
-    func testARefreshCountsOnlyTitlesThatSurviveAClear() async {
+    func testARefreshCountsOnlyTitlesThatSurviveAClear() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("b"), item("c")], nextCursor: "c2"))
         server.pages["c2"] = .success(.init(items: [item("d")], nextCursor: nil))
@@ -478,7 +483,7 @@ final class NotInterestedListModelTests: XCTestCase {
         server.pages["r3"] = .success(.init(items: [item("d")], nextCursor: nil))
         server.park("r2")
         let refresh = Task { await model.refresh() }
-        await server.waitUntilParked("r2")
+        try await server.waitUntilParked("r2")
         model.clearedElsewhere(contentId: "a")
         server.release("r2")
         await refresh.value
@@ -525,20 +530,20 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertFalse(model.loadMoreFailed)
     }
 
-    func testClearingTheLastRowReadsTheNextPage() async {
+    func testClearingTheLastRowReadsTheNextPage() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))
         server.pages["c2"] = .success(.init(items: [item("b")], nextCursor: nil))
         let model = model(server)
         await model.loadIfNeeded()
 
-        await model.restore(model.items[0])
+        try await model.restore(XCTUnwrap(model.items.first))
 
         XCTAssertEqual(ids(model), ["b"], "no row is left on screen to ask for the next page")
         XCTAssertEqual(server.reads, [nil, "c2"])
     }
 
-    func testAPageReadSupersededByAFailedRefreshIsReadAgain() async {
+    func testAPageReadSupersededByAFailedRefreshIsReadAgain() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))
         server.pages["c2"] = .success(.init(items: [item("b")], nextCursor: nil))
@@ -549,7 +554,7 @@ final class NotInterestedListModelTests: XCTestCase {
         // refresh before it answers, and the refresh fails.
         server.park("c2")
         let loadMore = Task { await model.loadMore() }
-        await server.waitUntilParked("c2")
+        try await server.waitUntilParked("c2")
         server.pages[""] = .failure(Failure())
         await model.refresh()
         server.release("c2")
