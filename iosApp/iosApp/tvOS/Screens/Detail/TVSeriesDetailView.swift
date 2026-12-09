@@ -76,6 +76,9 @@ struct TVSeriesDetailView: View {
     let onSetSeasonWatched: (Season, Bool) async -> PersonalStateOutcome
     /// `nil` restores the show overview and its suggested next episode.
     let onActivateEpisode: (_ contentId: String?) -> Void
+    /// An upcoming or missing card of another loaded season took focus:
+    /// select that season without activating an episode.
+    var onSelectLoadedSeason: ((_ seasonNumber: Int) -> Void)? = nil
     let onPlayEpisode: (_ contentId: String, _ fileId: Int?, _ startFromBeginning: Bool) -> Void
     let onSetEpisodeWatched: (_ contentId: String, _ played: Bool) async -> PersonalStateOutcome
     let onSetEpisodeFavorite: (_ contentId: String, _ isFavorite: Bool) async -> PersonalStateOutcome
@@ -904,7 +907,11 @@ struct TVSeriesDetailView: View {
             .episodeGapRequestErrorAlert(episodeGaps)
             .reloadsEpisodeGapRequests(episodeGaps)
             .onChange(of: selectedSeason?.contentId) { _, _ in
-                focusedGapId = nil
+                // A gap card that selected its own season keeps the header.
+                guard let focusedGapId,
+                      gapEntries[focusedGapId]?.leadingGap.episode.seasonNumber != selectedSeason?.seasonNumber
+                else { return }
+                self.focusedGapId = nil
             }
             .padding(.trailing, -TVDetailLayout.horizontalInset)
         }
@@ -960,9 +967,12 @@ struct TVSeriesDetailView: View {
 
         // A gap card has no episode to activate; the hero describes it
         // instead (see `heroGap`).
-        let isGap = gapEntries[contentId] != nil
-        focusedGapId = isGap ? contentId : nil
-        guard !isGap, activeEpisodeContentId != contentId else { return }
+        let gap = gapEntries[contentId]
+        focusedGapId = gap == nil ? nil : contentId
+        if let season = gap?.leadingGap.episode.seasonNumber, season != selectedSeason?.seasonNumber {
+            onSelectLoadedSeason?(season)
+        }
+        guard gap == nil, activeEpisodeContentId != contentId else { return }
         onActivateEpisode(contentId)
     }
 

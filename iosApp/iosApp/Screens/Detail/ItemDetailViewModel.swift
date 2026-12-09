@@ -1429,10 +1429,17 @@ class ItemDetailViewModel {
     /// Crossing a loaded season boundary is synchronous. Invalidate older
     /// requests without starting another fetch or discarding the focused card.
     func activateLoadedSeriesEpisode(_ contentId: String) {
-        guard let episode = seriesEpisodeWindow.episodes.first(where: { $0.contentId == contentId }),
-              selectedSeason?.seasonNumber != episode.seasonNumber,
-              let season = seasons.first(where: { $0.seasonNumber == episode.seasonNumber }),
-              let page = episodesBySeason[episode.seasonNumber] else { return }
+        guard let episode = seriesEpisodeWindow.episodes.first(where: { $0.contentId == contentId }) else { return }
+        selectLoadedSeason(episode.seasonNumber)
+    }
+
+    /// Selects an already loaded season without activating any episode: an
+    /// upcoming or missing card of that season took focus, and season-level
+    /// actions must act on its season.
+    func selectLoadedSeason(_ seasonNumber: Int) {
+        guard selectedSeason?.seasonNumber != seasonNumber,
+              let season = seasons.first(where: { $0.seasonNumber == seasonNumber }),
+              let page = episodesBySeason[seasonNumber] else { return }
         episodeLoadGeneration += 1
         seasonChoiceGeneration += 1
         cancelDeferredEpisodePersonalListStateRefresh()
