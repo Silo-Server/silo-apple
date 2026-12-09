@@ -107,6 +107,20 @@ final class EpisodeGapGroupingTests: XCTestCase {
         )
     }
 
+    /// With "hide images of unwatched episodes" on, a gap card never shows
+    /// the episode's own still (a missing or upcoming episode is unwatched).
+    func testHidingUnwatchedEpisodeImagesSkipsTheStill() {
+        XCTAssertEqual(
+            EpisodeGapRules.art(
+                for: Self.episode("e", still: "/still.webp", isEpisodeStill: true),
+                seasonPoster: EpisodeGapImage(url: "/season.webp"),
+                seriesPoster: EpisodeGapImage(url: "/series.webp"),
+                hidesStills: true
+            ),
+            .image(url: "/season.webp", thumbhash: nil)
+        )
+    }
+
     // MARK: Stacks
 
     private func shape(_ missing: [Int], shown: [Int]) -> [String] {

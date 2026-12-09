@@ -808,7 +808,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             .padding(.horizontal, SiloTheme.safePadding)
                     } else if hierarchyError == nil || !episodes.isEmpty {
                         PhoneEpisodeCarousel(
-                            episodes: episodeGaps.merged(episodes),
+                            episodes: episodeGaps.merged(episodes, spoilers: EpisodeSpoilerPreferences.shared.settings),
                             isLoading: isLoadingEpisodes,
                             onSelect: handleEpisodeSelection,
                             onPlay: { contentId in

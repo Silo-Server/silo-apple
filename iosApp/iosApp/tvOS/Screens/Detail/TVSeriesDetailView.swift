@@ -562,7 +562,10 @@ struct TVSeriesDetailView: View {
             let title = !trimmed.isEmpty
                 ? trimmed
                 : heroEpisodeName(episode.episodeNumber)
-            guard let overview = episode.overview, !overview.isEmpty else { return title }
+            // Spoiler protection keeps the title and drops the description;
+            // a missing or upcoming episode is always unwatched.
+            guard !EpisodeSpoilerPreferences.shared.settings.hidesOverviews,
+                  let overview = episode.overview, !overview.isEmpty else { return title }
             return "\(title) · \(overview)"
         case .stack(let stack), .fold(let stack):
             return "\(stack.countText(locale: locale)) · \(stack.airedText(locale: locale))"
@@ -847,7 +850,7 @@ struct TVSeriesDetailView: View {
         } else {
             SeasonSelectionReader(focus: focusRegion) { isSelectingSeason in
                 TVEpisodeRail(
-                    episodes: episodeGaps.merged(carouselEpisodes),
+                    episodes: episodeGaps.merged(carouselEpisodes, spoilers: EpisodeSpoilerPreferences.shared.settings),
                     onSelect: quickPlayEpisode,
                     onPlay: quickPlayEpisode,
                     onFocusedEpisodeChange: focusEpisode,

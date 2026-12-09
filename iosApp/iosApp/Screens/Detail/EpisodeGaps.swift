@@ -166,12 +166,15 @@ enum EpisodeGapRules {
     /// The episode's own still, then the season poster, then the series
     /// poster, then a blank card. A still the server filled in from series
     /// art (`still_is_episode_still` false) is not the episode's own.
+    /// `hidesStills` is the profile's "hide images of unwatched episodes":
+    /// a missing or upcoming episode is always unwatched.
     static func art(
         for episode: EpisodeListItem,
         seasonPoster: EpisodeGapImage,
-        seriesPoster: EpisodeGapImage
+        seriesPoster: EpisodeGapImage,
+        hidesStills: Bool = false
     ) -> EpisodeGapArt {
-        if let still = episode.stillUrl, !still.isEmpty, episode.stillIsEpisodeStill != false {
+        if !hidesStills, let still = episode.stillUrl, !still.isEmpty, episode.stillIsEpisodeStill != false {
             return .image(url: still, thumbhash: episode.stillThumbhash)
         }
         for poster in [seasonPoster, seriesPoster] {
@@ -406,7 +409,11 @@ final class EpisodeGapsStore {
     /// unfolded, a Fold card, the run, and a second Fold card). A gap whose
     /// season has no real episode in the list is left out, and so is one the
     /// list already holds (a file arrived since).
-    func merged(_ episodes: [EpisodeListItem], today: Date = Date()) -> [EpisodeListItem] {
+    func merged(
+        _ episodes: [EpisodeListItem],
+        spoilers: EpisodeSpoilerSettings = .off,
+        today: Date = Date()
+    ) -> [EpisodeListItem] {
         guard !seasons.isEmpty, !episodes.isEmpty else {
             entries = [:]
             return episodes
@@ -428,7 +435,10 @@ final class EpisodeGapsStore {
             let gap = { (kind: EpisodeGapKind, pair: (EpisodeListItem, Date)) in
                 EpisodeGap(
                     episode: pair.0, kind: kind, airDate: pair.1,
-                    art: EpisodeGapRules.art(for: pair.0, seasonPoster: season.poster, seriesPoster: season.seriesPoster)
+                    art: EpisodeGapRules.art(
+                        for: pair.0, seasonPoster: season.poster, seriesPoster: season.seriesPoster,
+                        hidesStills: spoilers.hidesImages
+                    )
                 )
             }
             let upcoming = split.upcoming.map { gap(.upcoming, $0) }
