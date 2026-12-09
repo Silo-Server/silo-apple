@@ -909,9 +909,11 @@ struct TVSeriesDetailView: View {
             .onChange(of: gapMerge.entries, initial: true) { _, entries in
                 gapEntries = entries
             }
-            .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
-                guard let selectedSeason else { return }
-                await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
+            .task(id: railGapSeasons) {
+                // Every season with episodes in the rail, the selected one
+                // first: the adjacent seasons' pages load ahead of focus,
+                // so their gaps sit in place before the viewer reaches them.
+                for season in railGapSeasons { await episodeGaps.load(season) }
             }
             .episodeGapRequestErrorAlert(episodeGaps)
             .reloadsEpisodeGapRequests(episodeGaps)
@@ -928,6 +930,16 @@ struct TVSeriesDetailView: View {
             }
             .padding(.trailing, -TVDetailLayout.horizontalInset)
         }
+    }
+
+    /// The gap inputs of each season with real episodes in the rail, the
+    /// selected season first.
+    private var railGapSeasons: [EpisodeGapsSeason] {
+        let numbers = Set(episodeWindow.episodes.map(\.seasonNumber))
+        let loaded = seasons.filter { numbers.contains($0.seasonNumber) || $0.contentId == selectedSeason?.contentId }
+        let ordered = loaded.filter { $0.contentId == selectedSeason?.contentId }
+            + loaded.filter { $0.contentId != selectedSeason?.contentId }
+        return ordered.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }
     }
 
     private var episodeRailReservedHeight: CGFloat {
