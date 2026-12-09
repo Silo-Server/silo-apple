@@ -286,16 +286,6 @@ struct EpisodeGapStack: Hashable {
             locale: locale
         )
     }
-
-    /// The folded run's screen reader label: "100 missing episodes, S60E101–E200".
-    func stackAccessibilityLabel(locale: Locale) -> String {
-        "\(countText(locale: locale)), \(rangeCode(locale: locale))"
-    }
-
-    /// A Fold card's screen reader label: "Fold, 100 missing episodes".
-    func foldAccessibilityLabel(locale: Locale) -> String {
-        "\(AppLanguage.string(.detailMissingFold, locale: locale)), \(countText(locale: locale))"
-    }
 }
 
 /// What a gap card id in the merged rail stands for.

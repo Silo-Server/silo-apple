@@ -131,11 +131,11 @@ struct TVEpisodeGapRunCard: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(
-            isUnfolded
-                ? stack.foldAccessibilityLabel(locale: locale)
-                : stack.stackAccessibilityLabel(locale: locale)
-        )
+        // Label and value, so the screen reader pauses between them in
+        // every language: "Fold" / "100 missing episodes", or
+        // "100 missing episodes" / "S60E101–E200".
+        .accessibilityLabel(isUnfolded ? Text(.detailMissingFold) : Text(stack.countText(locale: locale)))
+        .accessibilityValue(isUnfolded ? stack.countText(locale: locale) : stack.rangeCode(locale: locale))
         .accessibilityHint(isUnfolded ? "" : AppLanguage.string(.detailMissingShowAll, locale: locale))
     }
 }

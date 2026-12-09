@@ -568,7 +568,7 @@ struct TVSeriesDetailView: View {
             // a missing or upcoming episode is always unwatched.
             guard !EpisodeSpoilerPreferences.shared.settings.hidesOverviews,
                   let overview = episode.overview, !overview.isEmpty else { return title }
-            return "\(title) · \(overview)"
+            return "\(AppLanguage.isolated(title)) · \(overview)"
         case .stack(let stack), .fold(let stack):
             return "\(stack.countText(locale: locale)) · \(stack.airedText(locale: locale))"
         }

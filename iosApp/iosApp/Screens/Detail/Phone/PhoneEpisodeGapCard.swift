@@ -104,7 +104,8 @@ struct PhoneEpisodeGapStackCard: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: unfold)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(stack.stackAccessibilityLabel(locale: locale))
+            .accessibilityLabel(stack.countText(locale: locale))
+            .accessibilityValue(stack.rangeCode(locale: locale))
             .accessibilityHint(showAll)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { unfold() }
@@ -139,7 +140,8 @@ struct PhoneEpisodeGapFoldCard: View {
         }
         .buttonStyle(.plain)
         .frame(width: Self.width, alignment: .topLeading)
-        .accessibilityLabel(stack.foldAccessibilityLabel(locale: locale))
+        .accessibilityLabel(Text(.detailMissingFold))
+        .accessibilityValue(stack.countText(locale: locale))
     }
 }
 

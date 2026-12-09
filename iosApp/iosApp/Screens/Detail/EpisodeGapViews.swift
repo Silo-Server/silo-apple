@@ -269,7 +269,7 @@ struct EpisodeGapFoldStill: View {
         VStack(spacing: 6 * scale) {
             Image(systemName: "arrow.down.right.and.arrow.up.left")
                 .font(.system(size: 18 * scale, weight: .semibold))
-            Text(AppLanguage.string(.detailMissingFold, locale: locale))
+            Text(.detailMissingFold)
                 .font(.system(size: 13 * scale, weight: .semibold))
             Text(stack.countText(locale: locale))
                 .font(.system(size: 11 * scale, weight: .medium))
@@ -300,15 +300,15 @@ extension View {
     /// does. The card stays requestable, so the user can try again.
     func episodeGapRequestErrorAlert(_ store: EpisodeGapsStore) -> some View {
         alert(
-            AppLanguage.string(.requestsDetailTitleFailed),
+            Text(.requestsDetailTitleFailed),
             isPresented: Binding(
                 get: { store.requestError != nil },
                 set: { if !$0 { store.clearRequestError() } }
             )
         ) {
-            Button(AppLanguage.string(.commonDone), role: .cancel) { store.clearRequestError() }
+            Button(.commonDone, role: .cancel) { store.clearRequestError() }
         } message: {
-            Text(store.requestError ?? "")
+            Text(verbatim: store.requestError ?? "")
         }
     }
 
