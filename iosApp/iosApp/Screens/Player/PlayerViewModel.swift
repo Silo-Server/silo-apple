@@ -215,15 +215,18 @@ struct PlayerBackendCapabilities: Equatable {
     let supportsSecondarySubtitles: Bool
     let supportsSubtitleDelay: Bool
     let supportsSubtitleStyling: Bool
+    let supportsSubtitleBrightness: Bool
 
     static func aether(
         subtitleOverlayControls: Bool,
-        hasTextSubtitleTrack: Bool
+        hasTextSubtitleTrack: Bool,
+        supportsSubtitleBrightness: Bool = true
     ) -> PlayerBackendCapabilities {
         PlayerBackendCapabilities(
             supportsSecondarySubtitles: hasTextSubtitleTrack,
             supportsSubtitleDelay: subtitleOverlayControls,
-            supportsSubtitleStyling: subtitleOverlayControls
+            supportsSubtitleStyling: subtitleOverlayControls,
+            supportsSubtitleBrightness: supportsSubtitleBrightness
         )
     }
 }
@@ -262,7 +265,31 @@ class PlayerViewModel {
 
     let aetherPlaybackController: AetherPlaybackController
     @ObservationIgnored
-    private var activeAetherLoadEpoch: AetherPlaybackController.LoadEpoch?
+    private var activeAetherLoadEpoch: AetherPlaybackController.LoadEpoch? {
+        didSet {
+            if activeAetherLoadEpoch == nil {
+                mountedPlannedDynamicRange = (nil, nil)
+                latestEngineDynamicRangeState = .confirmed(.sdr)
+            } else {
+                latestEngineDynamicRangeState = aetherPlaybackController.engine.dynamicRangeState
+            }
+            updateActiveDynamicRange()
+        }
+    }
+    @ObservationIgnored
+    private var mountedPlannedDynamicRange: (source: String?, output: String?) = (nil, nil)
+    @ObservationIgnored
+    private var latestEngineDynamicRangeState: VideoDynamicRangeState = .confirmed(.sdr)
+    /// The dynamic range bucket currently driving subtitle brightness.
+    /// Observed by SwiftUI overlays, player settings UI, and native HLS text
+    /// style rules.
+    private(set) var activeDynamicRange: SubtitleDynamicRange = .sdr
+
+    /// Effective subtitle brightness (10–100%) for the currently playing
+    /// dynamic range, respecting strict "Use Device Settings".
+    var activeSubtitleBrightness: Int {
+        settings.effectiveSubtitleBrightness(for: activeDynamicRange)
+    }
     /// The epoch whose `finishLoad` has returned, i.e. whose engine startup ran
     /// to completion and whose decode route is therefore settled.
     ///
@@ -957,11 +984,14 @@ class PlayerViewModel {
         let nativeSubtitleIsSelected = engine.activeSubtitleTrackIndex.flatMap { selectedID in
             engine.subtitleTracks.first { $0.id == selectedID }
         }?.isNativelyRenderedSubtitle == true
+        let isServerBurnIn = activePreparedProtocolV3?.plan.subtitle.mode == PlaybackProtocolV3.SubtitleMode.burnIn
         return .aether(
+            // Delay and styling still drive the overlay's secondary and live cues under burn-in.
             subtitleOverlayControls: !nativeSubtitleIsSelected,
             hasTextSubtitleTrack: subtitleTracks.contains {
                 !SubtitleCodecClassifier.isBitmap($0.codec)
-            }
+            },
+            supportsSubtitleBrightness: !isServerBurnIn
         )
     }
     /// The route in English: the diagnostics' `play_method` and the logs'
@@ -2259,6 +2289,21 @@ class PlayerViewModel {
             handlePlaybackError(message)
         case .nativeTransportChanged, .itemStalled, .itemMediaRequestFailed, .transportIntentChanged:
             break // noteBufferingTransportEvent
+        case .dynamicRangeState(let state):
+            latestEngineDynamicRangeState = state
+            updateActiveDynamicRange()
+            refreshPlaybackStats(force: true)
+        }
+    }
+
+    private func updateActiveDynamicRange() {
+        let resolved = SubtitleDynamicRange.resolve(
+            engineState: latestEngineDynamicRangeState,
+            plannedSourceDynamicRange: mountedPlannedDynamicRange.source,
+            plannedOutputDynamicRange: mountedPlannedDynamicRange.output
+        )
+        if activeDynamicRange != resolved {
+            activeDynamicRange = resolved
         }
     }
 
@@ -5213,6 +5258,10 @@ class PlayerViewModel {
             spec,
             shouldPlayWhenReady: shouldPlayWhenReady
         )
+        mountedPlannedDynamicRange = (
+            prepared.protocolV3?.plan.source.dynamicRange,
+            prepared.protocolV3?.plan.effectiveRecipe.dynamicRange
+        )
         activeAetherLoadEpoch = loadEpoch
         // Aether keeps a speed only across a reload of the same source, so a
         // party member's rate is handed over again once this load plays.
@@ -5707,6 +5756,24 @@ class PlayerViewModel {
 
     func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
         await settings.setSubtitleDeviceOverrideEnabled(enabled)
+    }
+
+    /// Applies `mutate` to the current subtitle brightness, stages it
+    /// synchronously so consecutive edits compose, and flushes to the server.
+    func updateSubtitleBrightness(_ mutate: (inout SubtitleBrightness) -> Void) {
+        var next = settings.subtitleBrightness
+        mutate(&next)
+        // Picking the checked value in the Mac menu or the tvOS picker changes nothing; staging it would
+        // queue a write and bump the mutation generation, which discards an in-flight refresh's read.
+        guard next != settings.subtitleBrightness else { return }
+        settings.stageSubtitleBrightness(next)
+        Task { [settings] in
+            await settings.flushPendingDeviceSettings()
+        }
+    }
+
+    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
+        await settings.setSubtitleBrightnessDeviceOverrideEnabled(enabled)
     }
 
     func setSubtitleMatchesSystemAppearance(_ enabled: Bool) {
@@ -12740,7 +12807,8 @@ extension PlayerViewModel {
         let rules = withObservationTracking {
             HLSRenditionTextStyle.rules(
                 appearance: settings.effectiveSubtitleAppearance,
-                matchesSystemAppearance: settings.subtitleMatchesSystemAppearance
+                matchesSystemAppearance: settings.subtitleMatchesSystemAppearance,
+                brightnessPercent: activeSubtitleBrightness
             )
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeHLSRenditionTextStyle() }

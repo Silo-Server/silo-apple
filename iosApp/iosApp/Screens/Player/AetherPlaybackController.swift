@@ -61,6 +61,8 @@ final class AetherPlaybackController {
         /// engine can stay in `.loading` across a Play or Pause, so no state
         /// event follows.
         case transportIntentChanged
+        /// The mounted playback route's active dynamic range changed.
+        case dynamicRangeState(VideoDynamicRangeState)
     }
 
     /// The native route's AVPlayer transport, as AVFoundation reports it.
@@ -1427,6 +1429,15 @@ final class AetherPlaybackController {
                 configureExternalPlaybackPolicy()
                 refreshExternalPlaybackState()
                 publishSystemMediaChanged()
+            }
+            .store(in: &subscriptions)
+
+        // `@Published` emits before the property settles, so forward the emitted
+        // state directly rather than reading `engine.dynamicRangeState` here.
+        engine.$dynamicRangeState
+            .removeDuplicates()
+            .sink { [weak self] state in
+                self?.publish(.dynamicRangeState(state))
             }
             .store(in: &subscriptions)
 

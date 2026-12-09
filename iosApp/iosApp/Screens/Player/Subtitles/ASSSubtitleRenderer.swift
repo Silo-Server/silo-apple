@@ -224,7 +224,7 @@ final class ASSSubtitleRenderer {
     ///
     /// `force` draws even when libass reports the same output as the previous
     /// call, for a layer that has just been emptied.
-    func render(time: Double, canvas: Canvas, force: Bool) -> Output {
+    func render(time: Double, canvas: Canvas, force: Bool, brightnessScale: Int = 255) -> Output {
         guard let track, canvas.isValid, time.isFinite, abs(time) < Double(Int64.max / 1_000) else {
             return force ? .empty : .unchanged
         }
@@ -254,7 +254,8 @@ final class ASSSubtitleRenderer {
         let height = CVPixelBufferGetHeight(buffer)
         memset(base, 0, bytesPerRow * height)
         ASSImageCompositor.composite(images, into: base, width: CVPixelBufferGetWidth(buffer),
-                                     height: height, bytesPerRow: bytesPerRow)
+                                     height: height, bytesPerRow: bytesPerRow,
+                                     brightnessScale: brightnessScale)
         return .frame(buffer)
     }
 

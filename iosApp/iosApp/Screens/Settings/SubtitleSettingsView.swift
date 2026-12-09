@@ -9,6 +9,9 @@ struct SubtitleSettingsView: View {
     let viewModel: SettingsViewModel
     /// The app language, so a switch re-renders the labels.
     @Environment(\.locale) private var locale
+    /// Which dynamic range's brightness the live preview shows; moves to
+    /// whichever brightness field the user edits.
+    @State private var previewRange: SubtitleDynamicRange = .sdr
 
     var body: some View {
         List {
@@ -23,6 +26,9 @@ struct SubtitleSettingsView: View {
                 )
             }
             appearanceSection
+            if viewModel.offersSubtitleBrightness {
+                brightnessSection
+            }
         }
         .settingsListChrome()
         .settingsPage(title: .settingsSubtitles)
@@ -148,13 +154,19 @@ struct SubtitleSettingsView: View {
     @ViewBuilder
     private var appearanceSection: some View {
         Section {
-            SubtitleAppearancePreview(appearance: viewModel.effectiveSubtitleAppearance)
-                .listRowInsets(EdgeInsets())
+            SubtitleAppearancePreview(
+                appearance: viewModel.effectiveSubtitleAppearance,
+                brightnessPercent: viewModel.effectiveSubtitleBrightness(for: previewRange)
+            )
+            .listRowInsets(EdgeInsets())
         } header: {
             Text(.settingsSubtitlesAppearance)
                 .foregroundStyle(Color.siloSecondaryText)
         } footer: {
-            if !manualEditingDisabled && viewModel.subtitleAppearance.isLowLegibilityRisk {
+            if !manualEditingDisabled && (
+                viewModel.subtitleAppearance.isLowLegibilityRisk
+                    || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk)
+            ) {
                 Text(.settingsSubtitlesLowLegibility)
                     .foregroundStyle(Color.siloError)
             }
@@ -299,6 +311,56 @@ struct SubtitleSettingsView: View {
         } header: {
             Text(.settingsSubtitlesLayout)
                 .foregroundStyle(Color.siloSecondaryText)
+        }
+        .listRowBackground(Color.siloGroupedCell)
+        .disabled(manualEditingDisabled)
+        .opacity(manualEditingDisabled ? 0.45 : 1)
+    }
+
+    // MARK: - Brightness (profile, with an independent device override)
+
+    @ViewBuilder
+    private var brightnessSection: some View {
+        Section {
+            Toggle(
+                .settingsSubtitlesOnlyOnThisDevice,
+                isOn: Binding(
+                    get: { viewModel.subtitleUsesDeviceBrightnessOverride },
+                    set: { enabled in
+                        Task { await viewModel.setSubtitleBrightnessDeviceOverrideEnabled(enabled) }
+                    }
+                )
+            )
+            .foregroundStyle(Color.siloOnSurface)
+            .tint(.siloSwitchOn)
+
+            ForEach(SubtitleDynamicRange.allCases) { range in
+                PercentField(
+                    label: AppLanguage.string(range.settingsLabelResource, locale: locale),
+                    accessibilityLabelText: AppLanguage.string(range.settingsLabelResource, locale: locale),
+                    min: SubtitleBrightness.minPercent,
+                    value: viewModel.subtitleBrightness[range]
+                ) { newValue in
+                    previewRange = range
+                    viewModel.updateSubtitleBrightness { $0[range] = newValue }
+                }
+                .foregroundStyle(Color.siloOnSurface)
+            }
+        } header: {
+            Text(.settingsSubtitlesBrightness)
+                .foregroundStyle(Color.siloSecondaryText)
+        } footer: {
+            VStack(alignment: .leading, spacing: 6) {
+                if viewModel.subtitleMatchesSystemAppearance {
+                    Text(.settingsSubtitlesFollowsSystemAppearance)
+                } else if viewModel.subtitleUsesDeviceBrightnessOverride {
+                    Text(.settingsSubtitlesBrightnessScopeDeviceOnly)
+                } else {
+                    Text(.settingsSubtitlesBrightnessScopeProfile)
+                }
+                Text(.settingsSubtitlesBrightnessFooter)
+            }
+            .foregroundStyle(Color.siloSecondaryText)
         }
         .listRowBackground(Color.siloGroupedCell)
         .disabled(manualEditingDisabled)

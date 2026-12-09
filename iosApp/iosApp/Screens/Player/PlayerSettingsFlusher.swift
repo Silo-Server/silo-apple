@@ -600,6 +600,10 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// `inFlight` until then, yet still owed: the journal has to keep them, and
     /// an op queued meanwhile has to inherit what they still owe.
     private var failedInDrain: [SettingKey: PendingSettingWrite] = [:]
+    /// Keys ``forgetPendingWrite(for:)`` dropped while the running drain's current pass held their
+    /// op: that pass neither sends, re-queues nor reports them. Cleared as each pass takes its
+    /// snapshot, which holds only ops queued after the forget, so a newer write for the key is sent.
+    private var forgottenDuringDrain: Set<SettingKey> = []
     /// Keys whose owed profile value the running drain had refused, reported
     /// once when it finishes whatever happens to the rest of their write.
     private var refusedInDrain: Set<SettingKey> = []
@@ -1002,12 +1006,32 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// "Discard held change": forget every held change for the active
     /// partition, here and in the journal. Nothing is sent; the caller
     /// re-reads the server to repaint what it holds.
-    func discardHeldChanges() {
+    func discardHeldChanges(excluding preservedKeys: Set<SettingKey> = []) {
         lock.withLock {
-            pending = pending.filter { !$0.value.isHeld }
+            pending = pending.filter { key, write in
+                !write.isHeld || preservedKeys.contains(key)
+            }
             persistLocked()
         }
         publishHeldKeys()
+    }
+
+    /// Forget the owed write for `key` without sending it, here and in the journal. For a setting the app
+    /// stops offering because the server is known to predate it: kept, the write would wait unseen and
+    /// overwrite the profile once the server is upgraded.
+    func forgetPendingWrite(for key: SettingKey) {
+        let removed = lock.withLock { () -> Bool in
+            let queued = pending.removeValue(forKey: key) != nil
+            // A running drain holds the op in `inFlight` (or has failed it into `failedInDrain`) and
+            // would put it back in `pending` when it finishes.
+            let draining = inFlight.removeValue(forKey: key) != nil
+            let failed = failedInDrain.removeValue(forKey: key) != nil
+            if isDraining { forgottenDuringDrain.insert(key) }
+            guard queued || draining || failed else { return false }
+            persistLocked()
+            return true
+        }
+        if removed { publishHeldKeys() }
     }
 
     /// Send every held change again with a fresh retry budget, and wait for
@@ -1266,7 +1290,11 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     private static func orderedKeys(
         in writes: [SettingKey: PendingSettingWrite]
     ) -> [SettingKey] {
-        let preferred = (SettingKey.playerDeviceSettings + SettingKey.playerCellularQualitySettings)
+        let preferred = (
+            SettingKey.playerDeviceSettings
+                + SettingKey.playerCellularQualitySettings
+                + SettingKey.playerSubtitleBrightnessSettings
+        )
             .filter { writes[$0] != nil }
         let preferredSet = Set(preferred)
         let remaining = writes.keys
@@ -1296,6 +1324,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 // is out of `pending` but not yet acknowledged, or a process death
                 // mid-request would lose it on both sides.
                 inFlight = snapshot
+                forgottenDuringDrain.removeAll()
                 persistLocked()
                 return snapshot
             }
@@ -1306,12 +1335,19 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             // reach the server in the same sequence.
             for key in Self.orderedKeys(in: snapshot) {
                 guard var write = snapshot[key] else { continue }
+                if lock.withLock({ forgottenDuringDrain.contains(key) }) { continue }
                 // `send` leaves `write` as what is still owed: less than the
                 // queued op once one of its two requests has landed.
                 let outcome = await send(key, &write)
-                lock.withLock {
+                let forgotten = lock.withLock { () -> Bool in
                     if inFlight[key] == write {
                         inFlight.removeValue(forKey: key)
+                    }
+                    // A forget that landed while this op was being sent owns its outcome.
+                    if forgottenDuringDrain.contains(key) {
+                        failedInDrain.removeValue(forKey: key)
+                        persistLocked()
+                        return true
                     }
                     switch outcome {
                     case .settled, .rejected:
@@ -1334,8 +1370,9 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                     // end of the drain — so the journal is the union of everything
                     // still owed.
                     persistLocked()
+                    return false
                 }
-                if case .rejected = outcome {
+                if !forgotten, case .rejected = outcome {
                     rejected.append(key)
                 }
             }
@@ -1353,6 +1390,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             }
             inFlight.removeAll()
             failedInDrain.removeAll()
+            forgottenDuringDrain.removeAll()
             persistLocked()
             isDraining = false
             let resumed = waiters

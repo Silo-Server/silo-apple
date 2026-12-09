@@ -1119,7 +1119,8 @@ private struct PlayerSubtitleLayer: View {
                 ? viewModel.liveSecondarySubtitleCues
                 : [],
             appearance: viewModel.settings.effectiveSubtitleAppearance,
-            subtitleSyncMs: viewModel.settings.subtitleSyncMs
+            subtitleSyncMs: viewModel.settings.subtitleSyncMs,
+            brightnessPercent: viewModel.activeSubtitleBrightness
         )
     }
 }

@@ -235,6 +235,37 @@ enum MacPlayerMenuContent {
         }
 
         entries.append(contentsOf: timing(viewModel))
+        entries.append(contentsOf: brightness(viewModel))
+        return entries
+    }
+
+    private static func brightness(_ viewModel: PlayerViewModel) -> [MacMenuEntry] {
+        guard viewModel.backendCapabilities.supportsSubtitleBrightness,
+              viewModel.settings.offersSubtitleBrightness else {
+            return []
+        }
+        let range = viewModel.activeDynamicRange
+        let header = AppLanguage.string(.playerSubtitlesBrightnessActiveRange(range.shortLabel))
+        var entries: [MacMenuEntry] = [.separator, .header(header)]
+        if viewModel.settings.subtitleMatchesSystemAppearance {
+            entries.append(.item(MacMenuItem(
+                title: AppLanguage.string(.playerSubtitlesUsingDevice),
+                subtitle: AppLanguage.string(.playerSubtitlesDeviceStyleNote),
+                isEnabled: false
+            )))
+            return entries
+        }
+        let current = viewModel.settings.subtitleBrightness[range]
+        let steps = SubtitleBrightness.pickerValues(current: current, step: 15)
+        for percent in steps.reversed() {
+            entries.append(.item(MacMenuItem(
+                title: LocaleFormat.percent(percent),
+                isChecked: percent == current,
+                action: {
+                    viewModel.updateSubtitleBrightness { $0[range] = percent }
+                }
+            )))
+        }
         return entries
     }
 

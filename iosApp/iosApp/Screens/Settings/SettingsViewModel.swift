@@ -237,6 +237,20 @@ final class SettingsViewModel {
         PlayerSettings.shared.offersSubtitleTextOpacity
     }
 
+    var subtitleBrightness: SubtitleBrightness { PlayerSettings.shared.subtitleBrightness }
+    var subtitleUsesDeviceBrightnessOverride: Bool {
+        PlayerSettings.shared.subtitleUsesDeviceBrightnessOverride
+    }
+
+    func effectiveSubtitleBrightness(for range: SubtitleDynamicRange) -> Int {
+        PlayerSettings.shared.effectiveSubtitleBrightness(for: range)
+    }
+
+    /// False only when the server is known to predate manifest revision 32.
+    var offersSubtitleBrightness: Bool {
+        PlayerSettings.shared.offersSubtitleBrightness
+    }
+
     /// Profile-scoped preferences written through the canonical settings API.
     let prefs = ProfilePrefsEditor()
 
@@ -899,6 +913,29 @@ final class SettingsViewModel {
     @MainActor
     func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
         await PlayerSettings.shared.setSubtitleDeviceOverrideEnabled(enabled)
+    }
+
+    @MainActor
+    func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
+        await PlayerSettings.shared.setSubtitleBrightness(brightness)
+    }
+
+    /// Stages a subtitle brightness edit synchronously so consecutive edits
+    /// across dynamic-range buckets compose before flushing asynchronously.
+    @MainActor
+    func updateSubtitleBrightness(_ mutate: (inout SubtitleBrightness) -> Void) {
+        var next = PlayerSettings.shared.subtitleBrightness
+        mutate(&next)
+        guard next != PlayerSettings.shared.subtitleBrightness || PlayerSettings.shared.subtitleMatchesSystemAppearance else {
+            return
+        }
+        PlayerSettings.shared.stageSubtitleBrightness(next)
+        Task { await PlayerSettings.shared.flushPendingDeviceSettings() }
+    }
+
+    @MainActor
+    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
+        await PlayerSettings.shared.setSubtitleBrightnessDeviceOverrideEnabled(enabled)
     }
 
     func setSubtitleMatchesSystemAppearance(_ enabled: Bool) {
