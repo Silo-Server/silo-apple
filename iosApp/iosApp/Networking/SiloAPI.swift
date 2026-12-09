@@ -389,6 +389,18 @@ actor SiloAPI {
         return response
     }
 
+    /// Whether the server lists a season's fileless episodes.
+    func unavailableEpisodesAvailable() async throws -> Bool {
+        try await apiV2Client.unavailableEpisodesAvailable()
+    }
+
+    /// The season's fileless episodes, upcoming and missing.
+    func unavailableEpisodes(seasonId: String) async throws -> [EpisodeListItem] {
+        let episodes = try await apiV2Client.catalogUnavailableEpisodes(
+            seasonId: seasonId, artwork: await artworkQuery(.episodes))
+        return try episodes.map { try EpisodeListItem(catalog: $0) }
+    }
+
     func episodes(seriesId: String, seasonNumber: Int, libraryId: Int? = nil) async throws -> EpisodesResponse {
         let auth = try await detailReadAuth()
         let episodes = try await apiV2Client.catalogEpisodes(

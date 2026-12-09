@@ -50,6 +50,8 @@ struct TVEpisodeRail: View {
     var isSelectingSeason = false
     var onRequestPrevious: (() -> Void)? = nil
     var onRequestNext: (() -> Void)? = nil
+    /// Upcoming and missing episodes merged into `episodes`.
+    var gaps: EpisodeGapsStore? = nil
 
     private struct SeasonScrollUpdate: Equatable {
         let request: Int
@@ -253,7 +255,38 @@ struct TVEpisodeRail: View {
         }
     }
 
-    private func episodeCard(_ episode: EpisodeListItem) -> TVEpisodeCard {
+    @ViewBuilder
+    private func episodeCard(_ episode: EpisodeListItem) -> some View {
+        if let gaps, let entry = gaps.entry(for: episode.contentId) {
+            switch entry {
+            case .gap(let gap):
+                TVEpisodeGapCard(
+                    gap: gap,
+                    store: gaps,
+                    episodeLabels: episodeLabels,
+                    baseCardWidth: baseCardWidth,
+                    posterSize: uiCustomization.cardPresentation.posterSize,
+                    cardHeightRatio: cardHeightRatio
+                )
+            // One branch for both, so the stack and the Fold card that
+            // replaces it are the same view and keep focus.
+            case .stack(let stack), .fold(let stack):
+                TVEpisodeGapRunCard(
+                    stack: stack,
+                    cardId: episode.contentId,
+                    isUnfolded: entry.isFold,
+                    store: gaps,
+                    baseCardWidth: baseCardWidth,
+                    posterSize: uiCustomization.cardPresentation.posterSize,
+                    cardHeightRatio: cardHeightRatio
+                )
+            }
+        } else {
+            regularEpisodeCard(episode)
+        }
+    }
+
+    private func regularEpisodeCard(_ episode: EpisodeListItem) -> TVEpisodeCard {
         TVEpisodeCard(
             episode: episode,
             isCurrent: currentContentId == episode.contentId,
@@ -332,6 +365,23 @@ struct TVEpisodeRail: View {
                             viewportWidth: geometry.size.width,
                             targetContentId: selectionTargetContentId
                         )
+                    }
+                }
+                .onChange(of: gaps?.pendingFoldTarget) { _, target in
+                    // A run folded from its end card loses that card; focus
+                    // moves back to the run's stack.
+                    guard let target, let gaps else { return }
+                    gaps.clearPendingFoldTarget()
+                    guard let index = episodes.firstIndex(where: { $0.contentId == target }) else { return }
+                    anchoredContentId = target
+                    moveAnchoredScroll(to: index, viewportWidth: geometry.size.width, timing: nil)
+                    Task { @MainActor in
+                        for _ in 0..<10 {
+                            await Task.yield()
+                            guard focusedCardId != target else { return }
+                            focusedCardId = target
+                            try? await Task.sleep(for: .milliseconds(60))
+                        }
                     }
                 }
                 .onChange(of: focusedCardId) { oldId, contentId in

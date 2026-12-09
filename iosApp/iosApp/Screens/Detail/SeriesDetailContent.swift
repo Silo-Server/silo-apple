@@ -121,6 +121,8 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @State private var pendingEpisodePlayRequest: PendingEpisodePlayRequest?
     /// The viewer opened the Media Info section.
     @State private var showsMediaInfo = false
+    /// Upcoming and missing episodes for the seasons visited.
+    @State private var episodeGaps = EpisodeGapsStore()
 
     var body: some View {
         PhoneDetailPage(
@@ -806,7 +808,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             .padding(.horizontal, SiloTheme.safePadding)
                     } else if hierarchyError == nil || !episodes.isEmpty {
                         PhoneEpisodeCarousel(
-                            episodes: episodes,
+                            episodes: episodeGaps.merged(episodes),
                             isLoading: isLoadingEpisodes,
                             onSelect: handleEpisodeSelection,
                             onPlay: { contentId in
@@ -823,8 +825,14 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             favoriteStates: episodeFavoriteStates,
                             watchlistStates: episodeWatchlistStates,
                             onSetFavorite: onSetEpisodeFavorite,
-                            onSetWatchlist: onSetEpisodeWatchlist
+                            onSetWatchlist: onSetEpisodeWatchlist,
+                            gaps: episodeGaps
                         )
+                        .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail) }) {
+                            guard let selectedSeason else { return }
+                            await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail))
+                        }
+                        .episodeGapRequestErrorAlert(episodeGaps)
                     }
                 }
             }

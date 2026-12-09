@@ -114,6 +114,11 @@ struct TVSeriesDetailView: View {
     /// The hero's episode tab of a multi-episode video; see `heroParts`.
     @State private var selectedHeroPartId: String?
     @State private var userNavigated = false
+    /// Upcoming and missing episodes for the seasons visited.
+    @State private var episodeGaps = EpisodeGapsStore()
+    /// The gap card (upcoming, missing, stack, or Fold) focused in the rail
+    /// last; the hero describes it until a real episode takes focus.
+    @State private var focusedGapId: String?
     @State private var hierarchyRetryTask: Task<Void, Never>?
     @State private var isUpdatingWatched = false
     @State private var watchedUpdateFailed = false
@@ -276,7 +281,7 @@ struct TVSeriesDetailView: View {
                 showForcedSubtitles: matchingPlaybackDetail?.showsForcedSubtitles ?? true,
                 locale: locale
             ),
-            showsPlaybackSummary: isLoadingEpisodes || playbackEpisode != nil,
+            showsPlaybackSummary: heroGap == nil && (isLoadingEpisodes || playbackEpisode != nil),
             backdropHeight: TVDetailLayout.heroHeight,
             // The hero shares the standard height and title inset with Movie
             // so the first viewport bottoms out on the episode rail: the season
@@ -319,7 +324,7 @@ struct TVSeriesDetailView: View {
     /// follows focus like the episode row does; Up and Down reach the
     /// action row as usual.
     private var heroPartTabs: TVHeroEpisodePartTabs? {
-        guard let parts = heroParts, let selected = heroSelectedPart else { return nil }
+        guard heroGap == nil, let parts = heroParts, let selected = heroSelectedPart else { return nil }
         return TVHeroEpisodePartTabs(
             parts: parts,
             selectedId: selected.contentId,
@@ -364,6 +369,7 @@ struct TVSeriesDetailView: View {
     }
 
     private var heroSynopsisStatus: DescriptionTranslationStatus? {
+        if heroGap != nil { return nil }
         guard displayedEpisode != nil else { return synopsisStatus }
         guard let overview = heroEpisodeOverview else { return nil }
         // A pending translation is known for the row's own (first episode's)
@@ -377,6 +383,7 @@ struct TVSeriesDetailView: View {
     }
 
     private var heroOverview: String? {
+        if let heroGap { return gapHeroOverview(heroGap) }
         guard displayedEpisode != nil else { return detail.overview }
         // A multi-episode video with tabs names the chosen tab's episode;
         // without tabs it shows its first episode's title, as a single
@@ -403,6 +410,7 @@ struct TVSeriesDetailView: View {
     }
 
     private var heroSourceTokens: [String] {
+        if let heroGap { return gapHeroSourceTokens(heroGap) }
         guard let episode = displayedEpisode else {
             return TVHeroMetadata.seriesSourceTokens(from: detail)
         }
@@ -427,6 +435,7 @@ struct TVSeriesDetailView: View {
     }
 
     private var heroFactsLine: [TVHeroFactToken] {
+        if let heroGap { return gapHeroFactsLine(heroGap) }
         guard let episode = displayedEpisode else {
             return TVHeroMetadata.seriesFactsLine(from: detail, seasons: seasons, locale: locale)
         }
@@ -444,6 +453,7 @@ struct TVSeriesDetailView: View {
     /// list is empty; the playback detail may be a cached copy kept only for
     /// its selectors.
     private var heroRatings: [DisplayRating] {
+        if heroGap != nil { return [] }
         guard displayedEpisode != nil else {
             return detail.displayRatings
         }
@@ -453,15 +463,21 @@ struct TVSeriesDetailView: View {
     // MARK: - Show mode actions
 
     private var showActionRow: some View {
-        TVDetailActionRow(
-            playTitle: playbackEpisode.map(showPlayTitle(for:)),
+        let gapAction = gapPrimaryAction
+        return TVDetailActionRow(
+            playTitle: gapAction?.title ?? playbackEpisode.map(showPlayTitle(for:)),
             playSubtitle: nil,
             onPlay: {
                 userNavigated = true
+                if heroGap != nil {
+                    guard let gapAction, gapAction.isEnabled else { return }
+                    Task { await episodeGaps.request(gapAction.gap) }
+                    return
+                }
                 guard let episode = playbackEpisode else { return }
                 onPlayEpisode(episode.contentId, selectedFileId(for: episode), false)
             },
-            onStartOver: playbackEpisode?.userData?.isInProgress == true
+            onStartOver: heroGap == nil && playbackEpisode?.userData?.isInProgress == true
                 ? {
                     userNavigated = true
                     guard let episode = playbackEpisode else { return }
@@ -478,6 +494,11 @@ struct TVSeriesDetailView: View {
             focusNamespace: detailFocusNamespace,
             stabilizesFocusMotion: true,
             primaryButtonWidth: 340,
+            // A missing season that can't be requested gets no main button;
+            // the next button takes its place.
+            showsPlayButton: heroGap == nil || gapAction != nil,
+            playIcon: gapAction?.icon ?? "play.fill",
+            isPlayDisabled: gapAction.map { !$0.isEnabled } ?? false,
             isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil,
             allowsInitialPlayFocus: !userNavigated,
             tracksInitialFocusNavigation: true,
@@ -513,9 +534,83 @@ struct TVSeriesDetailView: View {
                     onSelectSubtitleTrack: onSelectNextUpSubtitleTrack,
                     focus: focus
                 )
+                // A gap has no file to pick a version or track of.
+                .disabled(heroGap != nil)
             },
             moreMenu: { moreMenu }
         )
+    }
+
+    // MARK: - Upcoming and missing episodes in the hero
+
+    /// The focused gap card's entry, while it still exists in the rail.
+    private var heroGap: EpisodeGapEntry? {
+        focusedGapId.flatMap { episodeGaps.entry(for: $0) }
+    }
+
+    private func gapHeroOverview(_ entry: EpisodeGapEntry) -> String? {
+        switch entry {
+        case .gap(let gap):
+            let episode = gap.episode
+            let trimmed = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let title = !trimmed.isEmpty
+                ? trimmed
+                : AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber, locale: locale)), locale: locale)
+            guard let overview = episode.overview, !overview.isEmpty else { return title }
+            return "\(title) · \(overview)"
+        case .stack(let stack), .fold(let stack):
+            return "\(stack.countText(locale: locale)) · \(stack.airedText(locale: locale))"
+        }
+    }
+
+    /// "Season 4 · Episode 3", or "Missing · Season 60 · S60E101–E200" for a run.
+    private func gapHeroSourceTokens(_ entry: EpisodeGapEntry) -> [String] {
+        let gap = entry.leadingGap
+        let season = AppLanguage.string(
+            gap.episode.seasonNumber == 0 ? .detailSpecials : .detailSeason(LocaleFormat.integer(gap.episode.seasonNumber)),
+            locale: locale
+        )
+        switch entry {
+        case .gap:
+            return [
+                season,
+                AppLanguage.string(.detailEpisode(LocaleFormat.integer(gap.episode.episodeNumber, locale: locale)), locale: locale),
+            ]
+        case .stack(let stack), .fold(let stack):
+            return [gap.tagText(locale: locale), season, stack.rangeCode(locale: locale)]
+        }
+    }
+
+    /// The air date and how far off it is, or the Missing tag.
+    private func gapHeroFactsLine(_ entry: EpisodeGapEntry) -> [TVHeroFactToken] {
+        guard case .gap(let gap) = entry else { return [] }
+        var tokens: [TVHeroFactToken] = [.text(gap.dateText(locale: locale))]
+        tokens.append(.text(gap.relativeText(locale: locale) ?? gap.tagText(locale: locale)))
+        return tokens
+    }
+
+    /// The main button while a gap card is focused: Request Season N (or its
+    /// state) for missing episodes, the air date for an upcoming one.
+    private var gapPrimaryAction: (title: String, icon: String, isEnabled: Bool, gap: EpisodeGap)? {
+        guard let gap = heroGap?.leadingGap,
+              let button = EpisodeGapHeroButton(kind: gap.kind, requestState: episodeGaps.requestState(for: gap))
+        else { return nil }
+        switch button {
+        case .airs:
+            return (
+                AppLanguage.string(.detailUpcomingAirsButton(gap.dateText(locale: locale)), locale: locale),
+                "calendar", false, gap
+            )
+        case .request:
+            return (
+                AppLanguage.string(.detailMissingRequestSeason(gap.episode.seasonNumber), locale: locale),
+                "plus", true, gap
+            )
+        case .requesting:
+            return (AppLanguage.string(.detailMissingRequesting, locale: locale), "hourglass", false, gap)
+        case .requested:
+            return (AppLanguage.string(.detailMissingRequested, locale: locale), "checkmark", false, gap)
+        }
     }
 
     private var ratingInput: TVDetailRating? {
@@ -752,7 +847,7 @@ struct TVSeriesDetailView: View {
         } else {
             SeasonSelectionReader(focus: focusRegion) { isSelectingSeason in
                 TVEpisodeRail(
-                    episodes: carouselEpisodes,
+                    episodes: episodeGaps.merged(carouselEpisodes),
                     onSelect: quickPlayEpisode,
                     onPlay: quickPlayEpisode,
                     onFocusedEpisodeChange: focusEpisode,
@@ -773,8 +868,17 @@ struct TVSeriesDetailView: View {
                     selectionTargetContentId: activeEpisodeContentId,
                     isSelectingSeason: isSelectingSeason,
                     onRequestPrevious: episodeWindow.previousSeason == nil ? nil : onLoadMoreEpisodes,
-                    onRequestNext: episodeWindow.nextSeason == nil ? nil : onLoadMoreEpisodes
+                    onRequestNext: episodeWindow.nextSeason == nil ? nil : onLoadMoreEpisodes,
+                    gaps: episodeGaps
                 )
+            }
+            .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail) }) {
+                guard let selectedSeason else { return }
+                await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail))
+            }
+            .episodeGapRequestErrorAlert(episodeGaps)
+            .onChange(of: selectedSeason?.contentId) { _, _ in
+                focusedGapId = nil
             }
             .padding(.trailing, -TVDetailLayout.horizontalInset)
         }
@@ -828,7 +932,11 @@ struct TVSeriesDetailView: View {
             break
         }
 
-        guard activeEpisodeContentId != contentId else { return }
+        // A gap card has no episode to activate; the hero describes it
+        // instead (see `heroGap`).
+        let isGap = episodeGaps.isGap(contentId)
+        focusedGapId = isGap ? contentId : nil
+        guard !isGap, activeEpisodeContentId != contentId else { return }
         onActivateEpisode(contentId)
     }
 
@@ -907,7 +1015,7 @@ struct TVSeriesDetailView: View {
                 var items: [TVActionPopoverItem] = []
 
                 // Section 1: Watch state (current episode 1-click, bulk Season/Series drill-in).
-                if let episode = displayedEpisode {
+                if let episode = menuEpisode {
                     let isEpisodeWatched = episode.userData?.played ?? false
                     items.append(TVActionPopoverItem(
                         id: MoreAction.episodeWatched.rawValue,
@@ -980,7 +1088,7 @@ struct TVSeriesDetailView: View {
                     ))
                     startedPlaybackSection = true
                 }
-                if WatchPartyEntry.isAvailable, let episode = displayedEpisode {
+                if WatchPartyEntry.isAvailable, let episode = menuEpisode {
                     items.append(TVActionPopoverItem(
                         id: MoreAction.watchParty.rawValue,
                         title: WatchPartyEntry.actionTitle,
@@ -1073,7 +1181,7 @@ struct TVSeriesDetailView: View {
                     systemImage: "folder.badge.plus",
                     children: collectionChildren
                 ))
-                if onTranslateDescription != nil {
+                if onTranslateDescription != nil, heroGap == nil {
                     items.append(TVActionPopoverItem(
                         id: MoreAction.translate.rawValue,
                         title: AppLanguage.string(.detailMoreTranslate, locale: locale),
@@ -1121,13 +1229,14 @@ struct TVSeriesDetailView: View {
                 }
                 switch MoreAction(rawValue: item.id) {
                 case .episodeWatched:
+                    guard menuEpisode != nil else { return }
                     toggleDisplayedEpisodeWatched()
                 case .watched:
                     if let selectedSeason { setSeasonWatched(selectedSeason) }
                 case .seriesWatched:
                     toggleSeriesWatched()
                 case .watchParty:
-                    if let episode = displayedEpisode {
+                    if let episode = menuEpisode {
                         WatchPartyEntry.open(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload (D44)
                             fileId: watchPartyFileId(for: episode), libraryId: partyLibraryId,
                             preview: WatchPartySelectedItem(previewing: episode, series: detail, seasons: seasons),
@@ -1159,6 +1268,13 @@ struct TVSeriesDetailView: View {
 
     private var suggestedEpisode: EpisodeListItem? {
         episodes.preferredResumeEpisode()
+    }
+
+    /// The episode the More menu's episode actions act on: none while a gap
+    /// card has focus, since the hero then describes the gap, not the
+    /// episode still active behind it.
+    private var menuEpisode: EpisodeListItem? {
+        heroGap == nil ? displayedEpisode : nil
     }
 
     private var displayedEpisode: EpisodeListItem? {

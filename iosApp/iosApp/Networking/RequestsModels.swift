@@ -112,6 +112,8 @@ struct RequestsFeatureStatus: Decodable {
     /// remove their own failed request. Absent on older servers, which
     /// reads as unsupported.
     var removeFailedSupported: Bool? = nil
+    /// The series page may offer requesting a season the library is missing.
+    var missingSeasonsRequestable: Bool? = nil
 
     /// The feature is on and this profile may use it. A blocked account sees
     /// `requests_enabled: true` with `allowed: false`.
@@ -239,6 +241,21 @@ struct RequestMediaDetail: Codable {
     let libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.
     var request: RequestState
+    /// A series' seasons with their library availability and request
+    /// coverage. Nil for movies and older servers.
+    var seasons: [RequestMediaSeason]? = nil
+}
+
+/// One season of a requestable series (`RequestMediaSeason`).
+struct RequestMediaSeason: Codable, Hashable {
+    let seasonNumber: Int
+    let episodeCount: Int
+    /// `missing`, `partial` or `available`.
+    let availability: String
+    /// The title's active request covers this season.
+    let requested: Bool
+
+    var isRequestable: Bool { availability != "available" && !requested }
 }
 
 // MARK: - Request records
@@ -300,6 +317,8 @@ struct CreateRequestInput: Encodable {
     let overview: String?
     let posterPath: String?
     let backdropPath: String?
+    /// The seasons a series request asks for; nil lets the server pick.
+    var seasons: [Int]? = nil
 }
 
 struct CancelRequestBody: Encodable {

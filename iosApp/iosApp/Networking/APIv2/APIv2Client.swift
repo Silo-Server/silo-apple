@@ -1007,6 +1007,25 @@ struct APIv2Client: Sendable {
         return try response.completeItems()
     }
 
+    /// `GET /api/v2/capabilities/unavailable-episodes` reports `available`:
+    /// the server can list a season's fileless episodes. A missing route
+    /// (older servers) throws, which callers read as unavailable.
+    func unavailableEpisodesAvailable() async throws -> Bool {
+        let data = try await settingsRead("/api/v2/capabilities/unavailable-episodes", profileRequired: true)
+        let capability = try HTTPClient.makeJSONDecoder().decode(APIv2UnavailableEpisodesCapability.self, from: data)
+        return capability.state == "available" && capability.allowed != false
+    }
+
+    /// Every listed, dated episode of the season that has no file, aired or
+    /// not, in the season episode list's shape.
+    func catalogUnavailableEpisodes(seasonId: String,
+                                    artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
+        let response: APIv2CatalogReadCollection<APIv2CatalogRead.Episode> = try await catalogRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/unavailable-episodes",
+            query: artwork)
+        return try response.completeItems()
+    }
+
     func catalogEpisodes(seriesId: String, seasonNumber: Int, libraryId: String? = nil,
                          artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
         guard seasonNumber >= 0 else { throw APIv2Error.invalidCatalogQuery }
@@ -1665,4 +1684,10 @@ struct APIv2Client: Sendable {
             throw APIv2Error.httpStatus(statusCode)
         }
     }
+}
+
+/// `GET /api/v2/capabilities/unavailable-episodes`.
+private struct APIv2UnavailableEpisodesCapability: Decodable {
+    let state: String
+    let allowed: Bool?
 }

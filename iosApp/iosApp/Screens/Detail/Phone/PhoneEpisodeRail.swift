@@ -17,10 +17,15 @@ struct PhoneEpisodeRail: View {
     var watchlistStates: [String: Bool] = [:]
     var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    /// Upcoming and missing episodes merged into `episodes`.
+    var gaps: EpisodeGapsStore? = nil
 
     private var uiCustomization: UICustomizationPreferences { .shared }
     @State private var visibleEpisodeId: String?
     @State private var railWidth: CGFloat = 0
+    /// Set while the rail returns to a folded run, so that card lands on the
+    /// leading content margin (see `fold`).
+    @State private var foldReturnAnchor: UnitPoint?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var cardWidth: CGFloat {
@@ -37,26 +42,12 @@ struct PhoneEpisodeRail: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: cardSpacing) {
                 ForEach(episodes) { episode in
-                    PhoneEpisodeCard(
-                        episode: episode,
-                        reservesPartTabs: reservesPartTabs,
-                        isCurrent: currentContentId == episode.contentId,
-                        episodeLabels: episodeLabels,
-                        cardWidth: cardWidth,
-                        stillHeight: stillHeight,
-                        stillCornerRadius: stillCornerRadius,
-                        onSelect: { onSelect(episode.contentId) },
-                        onPlay: onPlay.map { play in
-                            { play(episode.contentId) }
-                        },
-                        onSetWatched: onSetWatched,
-                        isUpdatingWatched: isUpdatingWatched,
-                        isFavorite: favoriteStates[episode.contentId] ?? false,
-                        inWatchlist: watchlistStates[episode.contentId] ?? false,
-                        onSetFavorite: onSetFavorite,
-                        onSetWatchlist: onSetWatchlist
-                    )
-                    .id(episode.contentId)
+                    if let gaps, let entry = gaps.entry(for: episode.contentId) {
+                        gapCard(entry, id: episode.contentId, store: gaps)
+                            .id(episode.contentId)
+                    } else {
+                        episodeCard(episode, reservesPartTabs: reservesPartTabs)
+                    }
                 }
             }
             .scrollTargetLayout()
@@ -74,7 +65,7 @@ struct PhoneEpisodeRail: View {
             railWidth = width
         }
         .mediaRailScrolling()
-        .scrollPosition(id: $visibleEpisodeId, anchor: HorizontalMediaRailLayout.scrollAnchor)
+        .scrollPosition(id: $visibleEpisodeId, anchor: foldReturnAnchor ?? HorizontalMediaRailLayout.scrollAnchor)
         .onAppear {
             visibleEpisodeId = currentContentId ?? episodes.first?.contentId
         }
@@ -103,16 +94,92 @@ struct PhoneEpisodeRail: View {
             guard selectsCenteredEpisode,
                   newPhase == .idle,
                   let visibleEpisodeId,
-                  visibleEpisodeId != currentContentId else { return }
+                  visibleEpisodeId != currentContentId,
+                  // A gap card has nothing to select.
+                  gaps?.isGap(visibleEpisodeId) != true else { return }
             // Native scroll settling has already animated the card into place.
             // A second enclosing animation makes every dependent view animate
             // its layout and is the source of the apparent vertical judder.
             onSelect(visibleEpisodeId)
         }
     }
+
+    private func episodeCard(_ episode: EpisodeListItem, reservesPartTabs: Bool) -> some View {
+        PhoneEpisodeCard(
+            episode: episode,
+            reservesPartTabs: reservesPartTabs,
+            isCurrent: currentContentId == episode.contentId,
+            episodeLabels: episodeLabels,
+            cardWidth: cardWidth,
+            stillHeight: stillHeight,
+            stillCornerRadius: stillCornerRadius,
+            onSelect: { onSelect(episode.contentId) },
+            onPlay: onPlay.map { play in
+                { play(episode.contentId) }
+            },
+            onSetWatched: onSetWatched,
+            isUpdatingWatched: isUpdatingWatched,
+            isFavorite: favoriteStates[episode.contentId] ?? false,
+            inWatchlist: watchlistStates[episode.contentId] ?? false,
+            onSetFavorite: onSetFavorite,
+            onSetWatchlist: onSetWatchlist
+        )
+        .id(episode.contentId)
+    }
 }
 
 extension PhoneEpisodeRail {
+    @ViewBuilder
+    private func gapCard(_ entry: EpisodeGapEntry, id: String, store: EpisodeGapsStore) -> some View {
+        switch entry {
+        case .gap(let gap):
+            PhoneEpisodeGapCard(
+                gap: gap,
+                store: store,
+                episodeLabels: episodeLabels,
+                cardWidth: cardWidth,
+                stillHeight: stillHeight,
+                stillCornerRadius: stillCornerRadius
+            )
+        case .stack(let stack):
+            PhoneEpisodeGapStackCard(
+                stack: stack,
+                store: store,
+                cardWidth: cardWidth,
+                stillHeight: stillHeight,
+                stillCornerRadius: stillCornerRadius
+            )
+        case .fold(let stack):
+            PhoneEpisodeGapFoldCard(
+                stack: stack,
+                stillHeight: stillHeight,
+                stillCornerRadius: stillCornerRadius,
+                onFold: { fold(stack, from: id, store: store) }
+            )
+        }
+    }
+
+    /// Folds an unfolded run. From the run's end card, the rail then moves
+    /// back to the run's stack. A programmatic scroll to a leading anchor
+    /// aligns the card with the rail's edge, not its content margin, so the
+    /// return uses the anchor that puts the stack's leading edge on the
+    /// margin instead.
+    private func fold(_ stack: EpisodeGapStack, from cardId: String, store: EpisodeGapsStore) {
+        let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)
+        withAnimation(animation) { store.toggleRun(stack.id, from: stack.id) }
+        guard cardId != stack.id else { return }
+        if HorizontalMediaRailLayout.isPhone, railWidth > cardWidth {
+            foldReturnAnchor = UnitPoint(x: leadingContentMargin / (railWidth - cardWidth), y: 0.5)
+        }
+        Task { @MainActor in
+            // After the fold's layout pass, so the stack has its folded width.
+            await Task.yield()
+            withAnimation(animation) { visibleEpisodeId = stack.id }
+            try? await Task.sleep(for: .milliseconds(450))
+            foldReturnAnchor = nil
+        }
+    }
+
     private var leadingContentMargin: CGFloat {
         HorizontalMediaRailLayout.isPhone ? SiloTheme.safePadding : 0
     }
