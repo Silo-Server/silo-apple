@@ -31,9 +31,35 @@ struct EpisodeGapStill<Accessory: View>: View {
     var pillAtTop = false
     /// Off while a focus ring takes the outline's place.
     var showsOutline = true
+    /// When set, the art and pill read as one element with this label. The
+    /// accessory (a Request chip) stays its own element, so its action can
+    /// be reached.
+    var accessibilityLabel: String? = nil
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
+        ZStack {
+            labelled(artwork)
+            accessory()
+                .frame(width: width, height: height, alignment: .bottomTrailing)
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+        .overlay { if showsOutline { outline } }
+    }
+
+    @ViewBuilder
+    private func labelled(_ content: some View) -> some View {
+        if let accessibilityLabel {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityLabel)
+        } else {
+            content
+        }
+    }
+
+    private var artwork: some View {
         ZStack {
             Color.siloSurfaceElevated
 
@@ -74,13 +100,8 @@ struct EpisodeGapStill<Accessory: View>: View {
             }
             .padding(.top, pillAtTop ? 12 * scale : 0)
             .frame(width: width, height: height, alignment: pillAtTop ? .top : .center)
-
-            accessory()
-                .frame(width: width, height: height, alignment: .bottomTrailing)
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
-        .overlay { if showsOutline { outline } }
     }
 
     private var pill: some View {
