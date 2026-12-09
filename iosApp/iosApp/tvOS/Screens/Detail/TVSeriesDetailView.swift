@@ -814,6 +814,9 @@ struct TVSeriesDetailView: View {
     private func activateSeason(_ season: Season) {
         focusRegion.modeActivationTask?.cancel()
         focusRegion.modeActivationTask = nil
+        // A season picked in the season row folds the runs left open; focus
+        // crossing into a neighbouring season on the rail does not.
+        if season.contentId != selectedSeason?.contentId { episodeGaps.resetUnfoldedRuns() }
         onActivateEpisode(nil)
         seasonSelection.select(season, load: onSelectSeason) { contentId in
             episodeScrollTarget = contentId
@@ -906,6 +909,9 @@ struct TVSeriesDetailView: View {
             }
             .episodeGapRequestErrorAlert(episodeGaps)
             .reloadsEpisodeGapRequests(episodeGaps)
+            .onChange(of: seasons.map(\.contentId)) { _, _ in
+                episodeGaps.resetUnfoldedRuns()
+            }
             .onChange(of: selectedSeason?.contentId) { _, _ in
                 // A gap card that selected its own season keeps the header.
                 guard let focusedGapId,

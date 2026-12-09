@@ -713,4 +713,35 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(server.reads, ["season-1"])
         XCTAssertEqual(store.requestState(for: gap), .pending)
     }
+
+    // MARK: Unfolding
+
+    /// On Apple TV's continuous rail, focus moving into the next season
+    /// loads it; a run the viewer unfolded in the season before stays
+    /// unfolded. Picking a season (or the phone's season change) folds it.
+    func testAnUnfoldedRunStaysOpenWhenAnotherSeasonLoads() async throws {
+        let server = RequestServer(answers: [:])
+        let store = requestsStore(server, missing: [
+            "season-1": (2...5).map { Self.episode("s1e\($0)", season: 1, number: $0, airDate: "2001-01-01") },
+            "season-2": [Self.episode("s2e2", season: 2, number: 2, airDate: "2002-01-01")],
+        ])
+        let episodes = [
+            Self.episode("s1e1", season: 1, number: 1), Self.episode("s1e6", season: 1, number: 6),
+            Self.episode("s2e1", season: 2, number: 1), Self.episode("s2e3", season: 2, number: 3),
+        ]
+        await load(store, "season-1")
+        let stackId = try XCTUnwrap(store.merged(episodes).entries.first { _, entry in
+            if case .stack = entry { return true }
+            return false
+        }?.key)
+        store.toggleRun(stackId, from: stackId)
+        await load(store, "season-2")
+        guard case .fold = store.merged(episodes).entries[stackId] else {
+            return XCTFail("the run folded when season 2 loaded")
+        }
+        store.resetUnfoldedRuns()
+        guard case .stack = store.merged(episodes).entries[stackId] else {
+            return XCTFail("the run stayed open after a reset")
+        }
+    }
 }

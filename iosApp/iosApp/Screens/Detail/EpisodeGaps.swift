@@ -426,9 +426,9 @@ final class EpisodeGapsStore {
     /// no TMDB data, so it can offer a season TMDB does not list, which
     /// createRequest refuses; it is not offered again on this page.
     private var refusedSeasons: Set<String> = []
-    /// Ids of the runs the viewer unfolded in `unfoldedSeasonId`.
+    /// Ids of the runs the viewer unfolded, in any loaded season: on Apple
+    /// TV's continuous rail, a neighbouring season's run stays on screen.
     private var unfoldedRuns: Set<String> = []
-    private var unfoldedSeasonId: String?
     /// The run the rail should move to after a fold from the run's end card,
     /// whose own slot goes away. The rail clears it once handled.
     private(set) var pendingFoldTarget: String?
@@ -455,17 +455,18 @@ final class EpisodeGapsStore {
         pendingFoldTarget = nil
     }
 
+    /// Folds every run again: the viewer picked another season (on iPhone,
+    /// iPad and Mac, any season change), or the page's seasons changed.
+    func resetUnfoldedRuns() {
+        unfoldedRuns = []
+        pendingFoldTarget = nil
+    }
+
     /// Loads `season`'s gaps once for the page's life, then its request
-    /// state when a missing card could offer a request. Unfold state resets
-    /// when the season changes. Any failure leaves the season without gap
-    /// cards; the real episodes are never affected.
+    /// state when a missing card could offer a request. Any failure leaves
+    /// the season without gap cards; the real episodes are never affected.
     func load(_ season: EpisodeGapsSeason) async {
         seriesTmdbId = season.seriesTmdbId
-        if unfoldedSeasonId != season.contentId {
-            unfoldedSeasonId = season.contentId
-            unfoldedRuns = []
-            pendingFoldTarget = nil
-        }
         if isAvailable == nil {
             // Kept only once the server answered; anything else asks again.
             isAvailable = try? await service.isAvailable()
@@ -546,7 +547,7 @@ final class EpisodeGapsStore {
                 case .stack(let run):
                     let stack = EpisodeGapStack(gaps: run)
                     let first = stack.first.episode.episodeNumber
-                    let isUnfolded = seasonId == unfoldedSeasonId && unfoldedRuns.contains(stack.id)
+                    let isUnfolded = unfoldedRuns.contains(stack.id)
                     found[stack.id] = isUnfolded ? .fold(stack) : .stack(stack)
                     items.append((first, Self.placeholder(for: stack, id: stack.id)))
                     if isUnfolded {
