@@ -375,14 +375,11 @@ actor SiloAPI {
 
     func seasons(seriesId: String, libraryId: Int? = nil) async throws -> SeasonsResponse {
         let auth = try await detailReadAuth()
-        #if os(tvOS)
-        let includeArtwork: Bool? = false
-        #else
-        let includeArtwork: Bool? = nil
-        #endif
+        // Every platform reads the season posters: Apple TV's season row shows
+        // labels only, but its missing and upcoming cards fall back to them.
         let seasons = try await apiV2Client.catalogSeasons(
             seriesId: seriesId, libraryId: libraryId.map(String.init),
-            artwork: await artworkQuery(.seasons), includeArtwork: includeArtwork, auth: auth
+            artwork: await artworkQuery(.seasons), auth: auth
         )
         let response = SeasonsResponse(seasons: try seasons.map { try Season(catalog: $0) })
         try await requireCurrentOwner(auth)
