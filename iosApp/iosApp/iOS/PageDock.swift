@@ -250,8 +250,8 @@ enum PageDockStyle: Hashable {
     var glyphPointSize: CGFloat { isFloating ? 22 : 19 }
     var glyphScale: CGFloat { iconSize / glyphPointSize }
 
-    /// The least room on each side of a segment's label. Inline, the room
-    /// left over is shared equally into every segment's padding.
+    /// The least room on each side of a segment's label. Spare room in the
+    /// switcher is shared equally into every segment's padding.
     var labelPadding: CGFloat {
         self == .inline ? 6 : 10
     }
@@ -262,9 +262,8 @@ enum PageDockStyle: Hashable {
         self == .inline ? 0 : 4
     }
 
-    /// Inline, the segments fill the width after the leading button, the
-    /// room left over shared equally into their padding. Elsewhere they sit
-    /// as one tight group at their own widths.
+    /// Inline, the segments take the exact width offered even when narrower
+    /// than their labels, so the switcher measures its own room.
     var segmentsFillWidth: Bool { self == .inline }
 
     /// The leading cluster in the slot: inset before the icon, the icon's
@@ -723,55 +722,78 @@ struct PageDock<Model: PageDockModel>: View {
     }
 }
 
-/// Lays the dock's segments out side by side, each at its own width (its
-/// label in the selected weight plus padding) with equal gaps, so no
-/// segment moves when the selection does. With `fillsWidth`, the room left
-/// over goes equally into every segment, which keeps their padding equal.
-private struct PageDockSegmentsLayout: Layout {
+/// Lays the dock's segments out side by side, each at least as wide as its
+/// label in the selected weight plus padding, with equal gaps, so no segment
+/// moves when the selection does. When the switcher is wider than the
+/// segments need, the segments share the room as equal slots when each fits
+/// the widest segment, or split the spare room equally into every segment's
+/// padding so no empty stretch opens on the leading side.
+struct PageDockSegmentsLayout: Layout {
     let gap: CGFloat
     var fillsWidth = false
 
     /// Equal slots across `width`, when each is at least as wide as the
-    /// widest segment needs: with two segments, or icons, the segments
-    /// share the room evenly instead of leaving an empty stretch.
-    private func equalSlotWidth(in width: CGFloat?, ideals: [CGFloat]) -> CGFloat? {
+    /// widest segment needs: with two segments, short labels, or icons, the
+    /// segments share the room evenly.
+    static func equalSlotWidth(in width: CGFloat?, ideals: [CGFloat], gap: CGFloat) -> CGFloat? {
         guard let width, width.isFinite, !ideals.isEmpty else { return nil }
         let slot = (width - gap * CGFloat(ideals.count - 1)) / CGFloat(ideals.count)
         return slot >= (ideals.max() ?? 0) ? slot : nil
     }
 
+    static func fittedWidth(
+        proposalWidth: CGFloat?,
+        ideals: [CGFloat],
+        gap: CGFloat,
+        fillsWidth: Bool
+    ) -> CGFloat {
+        let idealWidth = ideals.reduce(0, +) + gap * CGFloat(max(0, ideals.count - 1))
+        if equalSlotWidth(in: proposalWidth, ideals: ideals, gap: gap) != nil, let width = proposalWidth {
+            return width
+        }
+        if fillsWidth, let width = proposalWidth {
+            return width
+        }
+        if let width = proposalWidth, width.isFinite, width > idealWidth {
+            return width
+        }
+        return idealWidth
+    }
+
+    static func segmentWidths(in width: CGFloat, ideals: [CGFloat], gap: CGFloat) -> [CGFloat] {
+        guard !ideals.isEmpty else { return [] }
+        if let slot = equalSlotWidth(in: width, ideals: ideals, gap: gap) {
+            return Array(repeating: slot, count: ideals.count)
+        }
+        let count = CGFloat(ideals.count)
+        let leftover = max(0, width - ideals.reduce(0, +) - gap * (count - 1))
+        let extra = leftover / count
+        return ideals.map { $0 + extra }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
-        let idealWidth = ideals.reduce(0) { $0 + $1.width } + gap * CGFloat(max(0, subviews.count - 1))
         let height = proposal.height ?? (ideals.map(\.height).max() ?? 0)
-        if equalSlotWidth(in: proposal.width, ideals: ideals.map(\.width)) != nil, let width = proposal.width {
-            return CGSize(width: width, height: height)
-        }
-        let width = fillsWidth ? (proposal.width ?? idealWidth) : idealWidth
+        let width = Self.fittedWidth(
+            proposalWidth: proposal.width,
+            ideals: ideals.map(\.width),
+            gap: gap,
+            fillsWidth: fillsWidth
+        )
         return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard !subviews.isEmpty else { return }
-        let count = CGFloat(subviews.count)
-        let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
-        if let slot = equalSlotWidth(in: bounds.width, ideals: widths) {
-            var x = bounds.minX
-            for subview in subviews {
-                subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: slot, height: bounds.height))
-                x += slot + gap
-            }
-            return
-        }
-        let leftover = max(0, bounds.width - widths.reduce(0, +) - gap * (count - 1))
-        let extra = fillsWidth ? leftover / count : 0
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let placedWidths = Self.segmentWidths(in: bounds.width, ideals: ideals, gap: gap)
         var x = bounds.minX
-        for (subview, width) in zip(subviews, widths) {
+        for (subview, width) in zip(subviews, placedWidths) {
             subview.place(
                 at: CGPoint(x: x, y: bounds.minY),
-                proposal: ProposedViewSize(width: width + extra, height: bounds.height)
+                proposal: ProposedViewSize(width: width, height: bounds.height)
             )
-            x += width + extra + gap
+            x += width + gap
         }
     }
 }
@@ -795,36 +817,52 @@ private struct PageDockOfferedWidth: Layout {
 }
 
 /// The slot row: the leading button, the hairline, the segments. The
-/// button grows into spare room up to `buttonMaxWidth`; the segments then
-/// take the rest when they can share it as equal slots, and otherwise sit
-/// as a tight group with any room left on the leading side, so the last
-/// segment always keeps its trailing inset. With `referenceSegmentsWidth`
-/// (a section hidden), the button and the leading room are worked out for
-/// that width, so the button stays where it is with every section, and the
-/// segments shown share everything after it.
-private struct PageDockSlotRowLayout: Layout {
+/// button grows into spare room up to `buttonMaxWidth`, and the segments
+/// fill the rest of the row so the leading button stays anchored at the
+/// leading edge. With `referenceSegmentsWidth` (a section hidden), the
+/// button's width is still worked out for all sections so it stays put
+/// across libraries, and the visible segments share everything after it.
+struct PageDockSlotRowLayout: Layout {
     let buttonMinWidth: CGFloat
     let buttonMaxWidth: CGFloat
     var referenceSegmentsWidth: CGFloat?
 
-    private struct Widths {
+    struct Widths: Equatable {
         var button: CGFloat
         var hairline: CGFloat
         var segments: CGFloat
+    }
+
+    static func resolveWidths(
+        rowWidth: CGFloat,
+        hairlineWidth: CGFloat,
+        segmentsIdealWidth: CGFloat,
+        buttonMinWidth: CGFloat,
+        buttonMaxWidth: CGFloat,
+        fittedSegmentsWidth: (CGFloat) -> CGFloat
+    ) -> Widths {
+        let spare = rowWidth - hairlineWidth - buttonMinWidth - segmentsIdealWidth
+        let button = buttonMinWidth + min(max(spare, 0), buttonMaxWidth - buttonMinWidth)
+        let room = max(0, rowWidth - hairlineWidth - button)
+        // Segments wider than their room overhang the leading side, as the
+        // row always has, so the last keeps its trailing inset.
+        let segments = fittedSegmentsWidth(room)
+        return Widths(button: button, hairline: hairlineWidth, segments: segments)
     }
 
     private func widths(for width: CGFloat, height: CGFloat?, subviews: Subviews) -> Widths? {
         guard subviews.count == 3 else { return nil }
         let hairline = subviews[1].sizeThatFits(.unspecified).width
         let segmentsIdeal = referenceSegmentsWidth ?? subviews[2].sizeThatFits(.unspecified).width
-        let spare = width - hairline - buttonMinWidth - segmentsIdeal
-        let button = buttonMinWidth + min(max(spare, 0), buttonMaxWidth - buttonMinWidth)
-        let leadingRoom = referenceSegmentsWidth == nil ? 0 : max(0, width - hairline - button - segmentsIdeal)
-        let room = max(0, width - hairline - button - leadingRoom)
-        // Segments wider than their room overhang the leading side, as the
-        // row always has, so the last keeps its trailing inset.
-        let segments = subviews[2].sizeThatFits(ProposedViewSize(width: room, height: height)).width
-        return Widths(button: button, hairline: hairline, segments: segments)
+        return Self.resolveWidths(
+            rowWidth: width,
+            hairlineWidth: hairline,
+            segmentsIdealWidth: segmentsIdeal,
+            buttonMinWidth: buttonMinWidth,
+            buttonMaxWidth: buttonMaxWidth
+        ) { room in
+            subviews[2].sizeThatFits(ProposedViewSize(width: room, height: height)).width
+        }
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

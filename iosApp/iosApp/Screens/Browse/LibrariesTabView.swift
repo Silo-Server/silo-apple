@@ -403,10 +403,9 @@ struct LibrariesTabView: View {
             if headerHoldsPageControls {
                 bandHeaderRow(
                     activeLibrary: activeLibrary,
-                    // The same segments the dock and the open portrait
-                    // header show for this library, fixed when it opens
-                    // (`showInDock`), so a tap never redraws them without
-                    // the page it selected.
+                    // The same segments the dock shows for this library, fixed
+                    // when it opens (`showInDock`), so a tap never redraws
+                    // them without the page it selected.
                     tabs: dock.library?.id == activeLibrary.id
                         ? dock.visibleTabs
                         : LibraryDockModel.visibleTabs(hasCollections: LibraryCollectionPresence.remembered(
@@ -456,14 +455,24 @@ struct LibrariesTabView: View {
     }
 
     #if os(iOS)
-    /// The open iPhone Duo's library header: one row in the band beside the
-    /// status area, with the library's name, the page switcher, and the
-    /// Browse page's Sort and Filter, in place of a header over a separate
-    /// tab row or a dock above the tab bar. The status area leaves the row
-    /// too little room in portrait for Search, Remote and Profile as well;
-    /// they show only where they fit, and stay on the other root pages.
+    /// The open iPhone Duo's landscape library header (beside the sidebar):
+    /// one row in the band beside the status area, with the library's name,
+    /// the page switcher, and the Browse page's Sort and Filter. Portrait
+    /// uses the tab bar and puts the switcher in the bottom dock, matching
+    /// standard iPhones and the For You tab, so the top bar keeps Search,
+    /// Remote and Profile.
     private var headerHoldsPageControls: Bool {
-        systemStatusBand != nil
+        Self.headerHoldsPageControls(
+            hasSystemStatusBand: systemStatusBand != nil,
+            isSidebarLayout: isSidebarLayout
+        )
+    }
+
+    static func headerHoldsPageControls(
+        hasSystemStatusBand: Bool,
+        isSidebarLayout: Bool
+    ) -> Bool {
+        hasSystemStatusBand && isSidebarLayout
     }
 
     private func bandHeaderRow(
@@ -504,10 +513,10 @@ struct LibrariesTabView: View {
     #if os(iOS)
     // MARK: - iPhone dock layout
 
-    /// iPhone in tab layout (including the folded iPhone Duo cover screen)
-    /// shows one page at a time under a plain header and switches pages from
-    /// the dock. Open iPhone Duo sidebar, iPad, Mac and Apple TV keep the
-    /// header tab-selector layout.
+    /// iPhone in tab layout (including the folded and open-portrait iPhone
+    /// Duo) shows one page at a time under a plain header and switches pages
+    /// from the bottom dock. Open iPhone Duo landscape (sidebar), iPad, Mac
+    /// and Apple TV keep the header tab-selector layout.
     private var usesDockLayout: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && !isSidebarLayout
     }
@@ -523,50 +532,22 @@ struct LibrariesTabView: View {
             // Forces every page to reset when switching libraries, so stale
             // content never flashes on screen.
             .id(id)
-            .environment(\.browseHeaderControls, headerHoldsPageControls ? browseControls : nil)
             .safeAreaInset(edge: .top, spacing: 0) {
-                Group {
-                    if headerHoldsPageControls {
-                        VStack(alignment: .leading, spacing: 0) {
-                            bandHeaderRow(
-                                activeLibrary: activeLibrary,
-                                tabs: dock.visibleTabs,
-                                selection: dock.selectedTab,
-                                onSelect: { dock.select($0) },
-                                chromeScrollState: chrome
-                            )
-                            if activeLibrary.isMixedLibrary {
-                                LibraryVideoScopePicker(selection: $selectedVideoScope)
-                            }
-                        }
-                    } else {
-                        dockHeader(activeLibrary: activeLibrary)
+                dockHeader(activeLibrary: activeLibrary)
+                    .background {
+                        PageChromeGlass(scrollState: chrome)
                     }
-                }
-                .background {
-                    PageChromeGlass(scrollState: chrome)
-                }
             }
-            // Exactly one dock shows: here, or in the tab bar's slot. The
-            // open iPhone Duo's header holds the switcher instead.
-            .floatingPageDock(dock, isShown: !dockIsInSlot && !headerHoldsPageControls)
+            // Exactly one dock shows: here, or in the tab bar's slot.
+            .floatingPageDock(dock, isShown: !dockIsInSlot)
             .onAppear {
                 configureDock(activeLibrary: activeLibrary)
                 isDockVisible = true
-                if !headerHoldsPageControls { dockHost?.present(dock) }
+                dockHost?.present(dock)
             }
             .onDisappear {
                 isDockVisible = false
                 dockHost?.withdraw(dock)
-            }
-            // Folding or unfolding moves the switcher between the header and
-            // the dock, so the tab bar hosts the dock only while it shows.
-            .onChange(of: isDockVisible && !headerHoldsPageControls) { _, hostsDock in
-                if hostsDock {
-                    dockHost?.present(dock)
-                } else {
-                    dockHost?.withdraw(dock)
-                }
             }
             .onChange(of: selectedTab, initial: true) {
                 dock.selectedTab = selectedTab
@@ -635,7 +616,7 @@ struct LibrariesTabView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: activeLibrary.name)
-                        .font(.siloTitle)
+                        .rootPageTitleFont()
                         .foregroundStyle(Color.siloOnSurface)
                         .lineLimit(1)
                     Text(dockCaption(for: activeLibrary))
@@ -974,9 +955,9 @@ private struct LibrariesTopBar: View {
 }
 
 #if os(iOS)
-/// The open iPhone Duo's one-row library header: the library's name (which
-/// opens the library picker), the page switcher, the Browse page's Sort and
-/// Filter, and Search, Remote and Profile where the row has room for them.
+/// The open iPhone Duo's landscape one-row library header: the library's
+/// name, the page switcher, the Browse page's Sort and Filter, and Search,
+/// Remote and Profile where the row has room for them.
 private struct LibraryBandHeaderRow<Actions: View>: View {
     let library: Library
     let canSwitch: Bool

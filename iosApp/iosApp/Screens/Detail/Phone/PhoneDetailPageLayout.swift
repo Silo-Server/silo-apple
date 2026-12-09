@@ -165,38 +165,6 @@ struct PhoneDetailPage<Hero: View, SidebarExtras: View, BelowOverview: View, Bel
     }
 }
 
-/// Which iPhone Duo pose a single-column detail page is in, read from the
-/// environment `PhoneDetailPageLayout` sets inside its column. A page's own
-/// view sits outside that column, so the parts that move with the pose read
-/// it here, where they are placed.
-enum PhoneDetailDuoPose: Equatable {
-    /// The folded iPhone Duo, beside the status column.
-    case folded
-    /// The open iPhone Duo in portrait (`detailUsesCenteredColumn`).
-    case openPortrait
-    /// Every other window, and any split page.
-    case other
-}
-
-struct PhoneDetailDuoPoseReader<Content: View>: View {
-    @ViewBuilder let content: (PhoneDetailDuoPose) -> Content
-    @Environment(\.detailUsesCenteredColumn) private var usesCenteredColumn
-    #if os(iOS)
-    @Environment(\.statusColumn) private var statusColumn
-    #endif
-
-    var body: some View {
-        content(pose)
-    }
-
-    private var pose: PhoneDetailDuoPose {
-        #if os(iOS)
-        if statusColumn != nil { return .folded }
-        #endif
-        return usesCenteredColumn ? .openPortrait : .other
-    }
-}
-
 /// `PhoneDetailPageLayout`'s split page. Its own view, so the top safe area
 /// it reads does not rebuild a single-column page as the area settles.
 private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneContent: View>: View {

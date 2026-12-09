@@ -430,20 +430,13 @@ enum PhoneDetailHeroLayout {
         return min(centeredColumnWidth, max(pageWidth - 2 * SiloTheme.safePadding, 0))
     }
 
-    /// Height of the full-width artwork above the centred column. Shorter
-    /// than the compact artwork, which is taller than wide, so the title,
-    /// Play and the actions all start on the first screen.
+    /// Height of the full-width artwork above the centred column: roughly half
+    /// the open Duo's portrait height so the backdrop stays prominent while
+    /// the title, Play, actions, overview and playback selectors still land on
+    /// the first screen.
     static func centeredArtworkHeight(forWidth width: CGFloat) -> CGFloat {
         let width = width > 0 ? width : 669
-        return min(max(width * 0.6, 360), 460)
-    }
-
-    /// Artwork height for `PhoneDetailHero.keepsDuoArtworkShort`: a band
-    /// just tall enough for the title on the folded iPhone Duo, and on the
-    /// open Duo in portrait short enough that the seasons and the first
-    /// episodes join the title and actions on the first screen.
-    static func duoShortArtworkHeight(isFolded: Bool) -> CGFloat {
-        isFolded ? 100 : 226
+        return min(max(width * 0.72, 420), 475)
     }
 
     /// Compact artwork height on the folded iPhone Duo. Its cover screen is
@@ -454,12 +447,6 @@ enum PhoneDetailHeroLayout {
     static func foldedDuoArtworkHeight(fullHeight: CGFloat, style: PhoneDetailArtworkStyle) -> CGFloat {
         guard case .backdrop = style else { return fullHeight }
         return min(fullHeight, 340)
-    }
-
-    /// Title logo height over the folded Duo's short band, leaving room for
-    /// the band's top edge and the title's bottom padding.
-    static func duoShortLogoHeight(forArtworkHeight artworkHeight: CGFloat) -> CGFloat {
-        min(compactLogoHeight(forArtworkHeight: artworkHeight), max(artworkHeight - 28, 0))
     }
 
     /// How far a split page's sidebar floats in from the window's edges.
@@ -551,13 +538,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// matters more than its art, such as a box set's movies, passes less
     /// than 1 so that content starts in the first screen.
     var compactArtworkHeightFactor: CGFloat = 1
-    /// A page whose list matters more than its art on the iPhone Duo, such
-    /// as a series and its episodes, passes true so that list starts on the
-    /// first screen. The open Duo in portrait gets shorter artwork over the
-    /// centred column. The folded Duo gets a short band behind the title and
-    /// draws neither the overview, the credits nor `belowOverview`; the page
-    /// places them after its list. Every other window ignores it.
-    var keepsDuoArtworkShort = false
     /// Sizes the regular-width (iPad and Mac) hero to its text and actions
     /// rather than the fixed backdrop height, with the backdrop filling
     /// whatever height that is. For the same pages as
@@ -647,16 +627,10 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     // MARK: - Compact iPhone layout
 
     private var compactHeader: some View {
-        let isShortFoldedBand = usesShortFoldedDuoBand
-        let artworkHeight = isShortFoldedBand
-            ? PhoneDetailHeroLayout.duoShortArtworkHeight(isFolded: true)
-            : compactArtworkHeight
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             compactArtwork(
-                height: artworkHeight,
-                logoHeight: isShortFoldedBand
-                    ? PhoneDetailHeroLayout.duoShortLogoHeight(forArtworkHeight: artworkHeight)
-                    : compactLogoHeight
+                height: compactArtworkHeight,
+                logoHeight: compactLogoHeight
             )
 
             VStack(spacing: 16) {
@@ -665,14 +639,10 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 actions()
                     .padding(.top, 2)
 
-                // The short folded band leaves the overview, credits and
-                // what follows them to the page, after the episodes.
-                if !isShortFoldedBand {
-                    // The column's width, inside the padding below.
-                    overviewBlock(width: layoutWidth - 2 * SiloTheme.safePadding)
-                    creditBlock(alignment: .leading)
-                    belowOverview()
-                }
+                // The column's width, inside the padding below.
+                overviewBlock(width: layoutWidth - 2 * SiloTheme.safePadding)
+                creditBlock(alignment: .leading)
+                belowOverview()
             }
             .padding(.horizontal, SiloTheme.safePadding)
             .padding(.top, 8)
@@ -753,15 +723,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         PhoneDetailHeroLayout.compactLogoHeight(forArtworkHeight: compactArtworkHeight)
     }
 
-    /// The folded iPhone Duo's short artwork band (see `keepsDuoArtworkShort`).
-    private var usesShortFoldedDuoBand: Bool {
-        #if os(iOS)
-        keepsDuoArtworkShort && statusColumn != nil
-        #else
-        false
-        #endif
-    }
-
     // MARK: - Centred column (open iPhone Duo, portrait)
 
     /// Book covers keep the editorial cover header, which already fills
@@ -775,9 +736,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// with the title on its lower edge, then the facts, actions, overview
     /// and selectors in one centred column.
     private var centeredHeader: some View {
-        let artworkHeight = keepsDuoArtworkShort
-            ? PhoneDetailHeroLayout.duoShortArtworkHeight(isFolded: false)
-            : PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: layoutWidth) * compactArtworkHeightFactor
+        let artworkHeight = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: layoutWidth)
+            * compactArtworkHeightFactor
         let columnWidth = PhoneDetailHeroLayout.centeredColumnWidth(forPageWidth: layoutWidth)
         return VStack(spacing: 0) {
             compactArtwork(

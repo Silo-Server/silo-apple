@@ -363,6 +363,29 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
         XCTAssertEqual(surface.bounds.width, fullWidth, accuracy: 1)
     }
 
+    /// The iPhone Duo reports its 84pt status/camera column as a safe-area
+    /// inset on one side only. Fit must not mirror that column onto both sides
+    /// and windowbox 16:9 video on the 1.45:1 screen.
+    func testFitUsesFullWidthBesideOneSidedStatusColumn() async throws {
+        let engine = try AetherEngine()
+        let presentation = Presentation()
+        let window = makeWindow(
+            Harness(presentation: presentation, engine: engine)
+                .safeAreaPadding(EdgeInsets(top: 0, leading: 84, bottom: 21, trailing: 0)),
+            attachToScene: false
+        )
+        defer { window.isHidden = true; window.rootViewController = nil; engine.stop() }
+        try await settle(window)
+        let surface = try XCTUnwrap(surfaces(in: window).first)
+        let fullWidth = surface.bounds.width
+
+        presentation.fitsSafeArea = true
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(surface.bounds.width, fullWidth, accuracy: 1)
+        let fitFrame = surface.convert(surface.bounds, to: window)
+        XCTAssertEqual(fitFrame.midX, window.bounds.midX, accuracy: 1)
+    }
+
     func testEarlyExpansionAndMissingPreviewGeometryKeepTheSurface() async throws {
         let engine = try AetherEngine()
         let presentation = Presentation()

@@ -85,7 +85,13 @@ struct PlayerSurfaceLayout<Surface: View, Content: View>: View {
         // Matching insets on opposite edges keep the picture centred. The top
         // inset is mirrored at the bottom in place of the home indicator's,
         // which may overlay video and would shrink landscape Fit for nothing.
-        let side = max(insets.leading, insets.trailing)
+        // The iPhone Duo reports its status/camera column as a wide inset on
+        // one side only (84pt); mirroring that onto both sides loses 168pt on
+        // a 1.45:1 screen and windowboxes 16:9 video on all four sides, so
+        // only symmetric (or narrower non-column) side insets shrink Fit.
+        let side = StatusColumnLayout(safeArea: insets) != nil
+            ? 0
+            : max(insets.leading, insets.trailing)
         let vertical = min(insets.top, frame.height / 2)
         frame = frame.inset(by: UIEdgeInsets(top: vertical, left: side, bottom: vertical, right: side))
         #endif

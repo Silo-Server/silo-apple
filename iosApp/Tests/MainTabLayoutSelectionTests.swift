@@ -138,6 +138,25 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         ))
     }
 
+    /// Only the open iPhone Duo's landscape sidebar layout puts the library's
+    /// page switcher and Browse controls into the header row. Open portrait
+    /// uses the bottom dock so Search, Remote and Profile keep their room in
+    /// the top bar beside the status pill.
+    func testOpenDuoLibraryHeaderHoldsPageControlsOnlyInLandscape() {
+        XCTAssertTrue(LibrariesTabView.headerHoldsPageControls(
+            hasSystemStatusBand: true, isSidebarLayout: true
+        ))
+        XCTAssertFalse(LibrariesTabView.headerHoldsPageControls(
+            hasSystemStatusBand: true, isSidebarLayout: false
+        ))
+        XCTAssertFalse(LibrariesTabView.headerHoldsPageControls(
+            hasSystemStatusBand: false, isSidebarLayout: false
+        ))
+        XCTAssertFalse(LibrariesTabView.headerHoldsPageControls(
+            hasSystemStatusBand: false, isSidebarLayout: true
+        ))
+    }
+
     func testOpenDuoSidebarRevealSwipeRespectsLayoutDirection() {
         // LTR: a rightward drag from the left edge reveals.
         XCTAssertTrue(OpenDuoSidebarLayout.triggersReveal(
@@ -299,6 +318,95 @@ final class MainTabLayoutSelectionTests: XCTestCase {
             mainTabDestinations(downloadsEnabled: true).map(\.id),
             [.app(.home), .app(.libraries), .app(.recommendations), .app(.calendar), .app(.downloads)]
         )
+    }
+}
+
+final class PageDockLayoutTests: XCTestCase {
+    /// On a wide accessory slot (e.g. open portrait Duo or Pro Max) where
+    /// Recommended / Browse / Collections are just short of equal-slot width,
+    /// the segments share the spare width equally so no empty gap opens to
+    /// the left of the leading library button.
+    func testWideAccessorySlotFillsWidthWithoutLeadingGap() {
+        let ideals: [CGFloat] = [104, 62, 84]
+        let gap: CGFloat = 4
+        let idealTotal = ideals.reduce(0, +) + gap * 2 // 258
+        let rowWidth: CGFloat = 386
+        let hairlineWidth: CGFloat = 15
+
+        let resolved = PageDockSlotRowLayout.resolveWidths(
+            rowWidth: rowWidth,
+            hairlineWidth: hairlineWidth,
+            segmentsIdealWidth: idealTotal,
+            buttonMinWidth: 44,
+            buttonMaxWidth: 64
+        ) { room in
+            PageDockSegmentsLayout.fittedWidth(
+                proposalWidth: room,
+                ideals: ideals,
+                gap: gap,
+                fillsWidth: false
+            )
+        }
+
+        XCTAssertEqual(resolved.button, 64)
+        XCTAssertEqual(resolved.button + resolved.hairline + resolved.segments, rowWidth, accuracy: 0.01)
+
+        let placed = PageDockSegmentsLayout.segmentWidths(in: resolved.segments, ideals: ideals, gap: gap)
+        XCTAssertEqual(placed.count, 3)
+        XCTAssertEqual(placed.reduce(0, +) + gap * 2, resolved.segments, accuracy: 0.01)
+        // Every segment keeps its ideal width plus the same share of spare room.
+        let extra0 = placed[0] - ideals[0]
+        let extra1 = placed[1] - ideals[1]
+        let extra2 = placed[2] - ideals[2]
+        XCTAssertGreaterThan(extra0, 0)
+        XCTAssertEqual(extra0, extra1, accuracy: 0.01)
+        XCTAssertEqual(extra1, extra2, accuracy: 0.01)
+    }
+
+    /// A library without Collections keeps the leading button at the exact
+    /// same width and leading edge as a three-segment library.
+    func testTwoSegmentLibraryKeepsLeadingButtonAnchored() {
+        let threeSegmentIdeal: CGFloat = 258
+        let twoIdeals: [CGFloat] = [104, 62]
+        let gap: CGFloat = 4
+        let rowWidth: CGFloat = 386
+        let hairlineWidth: CGFloat = 15
+
+        let resolved = PageDockSlotRowLayout.resolveWidths(
+            rowWidth: rowWidth,
+            hairlineWidth: hairlineWidth,
+            segmentsIdealWidth: threeSegmentIdeal,
+            buttonMinWidth: 44,
+            buttonMaxWidth: 64
+        ) { room in
+            PageDockSegmentsLayout.fittedWidth(
+                proposalWidth: room,
+                ideals: twoIdeals,
+                gap: gap,
+                fillsWidth: false
+            )
+        }
+
+        XCTAssertEqual(resolved.button, 64)
+        XCTAssertEqual(resolved.button + resolved.hairline + resolved.segments, rowWidth, accuracy: 0.01)
+        let placed = PageDockSegmentsLayout.segmentWidths(in: resolved.segments, ideals: twoIdeals, gap: gap)
+        XCTAssertEqual(placed[0], placed[1], accuracy: 0.01)
+    }
+
+    /// When a narrow slot offers less room than the segments' ideals before
+    /// label shrinking settles, non-inline segments keep their ideal width
+    /// rather than crushing labels.
+    func testNarrowSlotPreservesIdealWidthUntilLabelsShrink() {
+        let ideals: [CGFloat] = [104, 62, 84]
+        let gap: CGFloat = 4
+        let idealTotal: CGFloat = 258
+        let fitted = PageDockSegmentsLayout.fittedWidth(
+            proposalWidth: 220,
+            ideals: ideals,
+            gap: gap,
+            fillsWidth: false
+        )
+        XCTAssertEqual(fitted, idealTotal)
     }
 }
 #endif
