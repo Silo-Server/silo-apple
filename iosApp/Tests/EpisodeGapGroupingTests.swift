@@ -170,12 +170,17 @@ final class EpisodeGapGroupingTests: XCTestCase {
         /// Season content id → request-state body; a missing id answers 404.
         var answers: [String: String]
         var readsFail = false
+        /// How long each read takes, in yields: reads that take a while overlap.
+        var readYields = 0
         /// Seasons whose reads fail while the others answer.
         var failingSeasons: Set<String> = []
         /// The next read of a season here answers what the server said
         /// when it started, once its gate opens.
         var heldReads: [String: Gate] = [:]
         private(set) var reads: [String] = []
+        /// Reads started and not yet answered, and the most at once.
+        private(set) var inFlight = 0
+        private(set) var mostInFlight = 0
         private(set) var posts: [CreateRequestInput] = []
         /// Who each POST went out for.
         private(set) var postOwners: [CapturedOrdinaryRequestAuth] = []
@@ -192,6 +197,10 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
         func read(_ seasonId: String) async throws -> EpisodeGapSeasonRead {
             reads.append(seasonId)
+            inFlight += 1
+            mostInFlight = max(mostInFlight, inFlight)
+            defer { inFlight -= 1 }
+            for _ in 0..<readYields { await Task.yield() }
             let owner = owner
             if readsFail || failingSeasons.contains(seasonId) { throw URLError(.timedOut) }
             let body = answers[seasonId]
@@ -462,6 +471,60 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: gap), .requestable)
     }
 
+    /// A request changed elsewhere whose re-read fails leaves the season
+    /// with neither its old Requested nor an offer, until a read of its own
+    /// answers: coming back to the season reads it again.
+    func testASeasonWhoseReadFailedAfterARequestChangedElsewhereIsReadAgainOnReturn() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requested(1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        XCTAssertEqual(store.requestState(for: gap), .requested)
+
+        server.readsFail = true
+        await store.reloadRequestStates()
+        XCTAssertEqual(store.requestState(for: gap), .pending)
+
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestable(1)
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(server.reads.count, 3)
+        XCTAssertEqual(store.requestState(for: gap), .requestable)
+    }
+
+    /// After a request, the requested card's season is read first, then the
+    /// other loaded seasons, at most four at a time.
+    func testAfterARequestTheCurrentSeasonIsReadFirstAndTheRestFourAtATime() async throws {
+        let ids = (1...7).map { "season-\($0)" }
+        var missing: [String: [EpisodeListItem]] = [:]
+        var answers: [String: String] = [:]
+        for (index, id) in ids.enumerated() {
+            missing[id] = [Self.episode("s\(index + 1)e2", season: index + 1, number: 2, airDate: "2001-01-01")]
+            answers[id] = Self.requestable(index + 1)
+        }
+        let server = RequestServer(answers: answers)
+        server.create = { _ in try Self.record() }
+        let store = requestsStore(server, missing: missing)
+        for id in ids { await load(store, id) }
+        let opened = server.reads.count
+        server.readYields = 20
+        await store.request(try gap("s2e2", in: store))
+        XCTAssertEqual(server.reads.count, opened + ids.count)
+        XCTAssertEqual(server.reads[opened], "season-2")
+        XCTAssertLessThanOrEqual(server.mostInFlight, 4)
+    }
+
+    /// A series whose TMDB id carries a slug ("4242-synthetic") is matched
+    /// by its leading digits, as the server stores it on requests.
+    func testASluggedTmdbIdIsReadByItsLeadingDigits() {
+        XCTAssertEqual(EpisodeGapsSeason.tmdbId("4242-synthetic"), 4242)
+        XCTAssertEqual(EpisodeGapsSeason.tmdbId(" 4242 "), 4242)
+        XCTAssertEqual(EpisodeGapsSeason.tmdbId("4242"), 4242)
+        XCTAssertNil(EpisodeGapsSeason.tmdbId("12ab"))
+        XCTAssertNil(EpisodeGapsSeason.tmdbId("synthetic"))
+        XCTAssertNil(EpisodeGapsSeason.tmdbId(nil))
+    }
+
     // MARK: Failures
 
     private func season() -> EpisodeGapsSeason {
@@ -539,7 +602,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
     /// made meanwhile (409) says why, and the read that follows decides
     /// whether the card can be requested again.
     func testAFailedRequestSaysWhyAndTheReadDecides() async throws {
-        for status in [503, 409] {
+        for status in [503, 409, 401, 408, 429] {
             let server = RequestServer(answers: ["season-1": Self.requestable(1)])
             server.create = { _ in throw HTTPError.http(statusCode: status, body: nil) }
             let store = requestsStore(server)

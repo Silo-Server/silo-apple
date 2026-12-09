@@ -386,9 +386,20 @@ extension EpisodeGapsSeason {
             contentId: season.contentId,
             poster: EpisodeGapImage(url: season.posterUrl, thumbhash: season.posterThumbhash),
             seriesPoster: EpisodeGapImage(url: series.posterUrl, thumbhash: series.posterThumbhash),
-            seriesTmdbId: series.tmdbId.flatMap { Int($0) },
+            seriesTmdbId: Self.tmdbId(series.tmdbId),
             libraryId: libraryId
         )
+    }
+
+    /// A catalog TMDB id as request records carry it: its leading digits,
+    /// when they stand alone or before a "-" slug ("4242-synthetic"), as the
+    /// server's NormalizeTMDBID reads it.
+    static func tmdbId(_ value: String?) -> Int? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespaces) else { return nil }
+        let digits = trimmed.prefix { $0.isASCII && $0.isNumber }
+        guard !digits.isEmpty, digits.count == trimmed.count || trimmed.dropFirst(digits.count).first == "-"
+        else { return nil }
+        return Int(digits)
     }
 }
 
@@ -633,7 +644,9 @@ final class EpisodeGapsStore {
               let answer = seasonRequests[gap.seasonId]?.answer else { return .none }
         switch answer.state {
         case .requested:
-            return .requested
+            // A request changed elsewhere may have withdrawn it; this page's
+            // own request, sending or unconfirmed, cannot.
+            return staleSeasons.contains(gap.seasonId) && !isSending && !isUnconfirmed ? .pending : .requested
         case .requestable where answer.request != nil && !refusedSeasons.contains(gap.seasonId):
             return isSending || isUnconfirmed || staleSeasons.contains(gap.seasonId) ? .pending : .requestable
         case .requestable, .none:
@@ -682,7 +695,7 @@ final class EpisodeGapsStore {
         isUnconfirmed = true
         isSending = false
         if readsAgain {
-            await readRequestStates()
+            await readRequestStates(first: gap.seasonId)
         }
         if seasonRequests[gap.seasonId]?.answer.state == .requested {
             requestError = nil
@@ -694,7 +707,7 @@ final class EpisodeGapsStore {
     /// read follows) and after a profile change cut one off.
     func reloadRequestStates() async {
         guard !isSending, !isUnconfirmedForGood else { return }
-        readGeneration += 1
+        outdateSeasonAnswers()
         await readRequestStates()
     }
 
@@ -714,8 +727,9 @@ final class EpisodeGapsStore {
         return record.mediaType == .series && record.tmdbId == seriesTmdbId
     }
 
-    /// The server answered the request with a 4xx other than 409 (a
-    /// request for the title made meanwhile, which the read settles).
+    /// The server refused the request itself: a 4xx other than 401, 408,
+    /// 409 (a request for the title made meanwhile) and 429. After those,
+    /// as after a 5xx or a network failure, the read that follows decides.
     private static func isRefusal(_ error: Error) -> Bool {
         let status: Int?
         switch error {
@@ -725,7 +739,7 @@ final class EpisodeGapsStore {
         default: status = nil
         }
         guard let status else { return false }
-        return (400..<500).contains(status) && status != 409
+        return (400..<500).contains(status) && ![401, 408, 409, 429].contains(status)
     }
 
     func clearRequestError() {
@@ -740,12 +754,13 @@ final class EpisodeGapsStore {
     }
 
     /// Reads the request state of each loaded season (or only `seasonId`)
-    /// that has a missing card, all at once. A season never read
+    /// that has a missing card: `first` before the others, which go at most
+    /// `maxConcurrentReads` at a time (each read queries the whole series). A season never read
     /// successfully (failure or 404) offers nothing; a failed re-read keeps
     /// the last answer, without its offer if a request outdated it. The
     /// reads are authoritative: any answer settles an unconfirmed request,
     /// and only reads that all fail keep it held.
-    private func readRequestStates(only seasonId: String? = nil) async {
+    private func readRequestStates(only seasonId: String? = nil, first: String? = nil) async {
         let ids = seasons.compactMap { id, season -> String? in
             guard seasonId == nil || id == seasonId,
                   !EpisodeGapRules.split(season.episodes, listed: []).missing.isEmpty else { return nil }
@@ -755,9 +770,24 @@ final class EpisodeGapsStore {
         // The requests probe may still be running when the page opens.
         if !requests.isResolved { await requests.refresh() }
         guard requests.missingSeasonsRequestable else { return }
-        let reads = ids.sorted().map(readRequestState)
-        for read in reads { await read.value }
+        var queue = ids.sorted()
+        if let first, let index = queue.firstIndex(of: first) {
+            queue.remove(at: index)
+            await readRequestState(first).value
+        }
+        // Each lane reads its share of the rest in turn.
+        let rest = queue
+        let lanes = (0..<min(Self.maxConcurrentReads, rest.count)).map { lane in
+            Task { @MainActor in
+                for index in stride(from: lane, to: rest.count, by: Self.maxConcurrentReads) {
+                    await self.readRequestState(rest[index]).value
+                }
+            }
+        }
+        for lane in lanes { await lane.value }
     }
+
+    private static let maxConcurrentReads = 4
 
     /// The read of `seasonId`'s request state for the current generation,
     /// started unless one is already under way.
