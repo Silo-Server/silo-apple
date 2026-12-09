@@ -65,7 +65,7 @@ struct APIv2Probe: Sendable {
             // Covers 200 with an HTML body (a proxy or captive portal), malformed
             // JSON, and a JSON body missing required members.
             return .failure(.malformedResponse)
-        } catch HTTPError.network(let underlying) {
+        } catch HTTPError.network(let underlying, _) {
             return .failure(Self.classify(underlying))
         } catch {
             return .failure(.transport)

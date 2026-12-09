@@ -28,9 +28,12 @@ enum APIv2MutationOutcome: Equatable, Sendable {
             self = .ownerChanged(beforeDispatch: true)
         case HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
             self = .ownerChanged(beforeDispatch: dispatched == false)
-        case HTTPError.serverUrlNotConfigured, HTTPError.invalidURL, is EncodingError:
+        case HTTPError.serverUrlNotConfigured, HTTPError.invalidURL,
+             is APIv2CancelledBeforeDispatch, is EncodingError:
             self = .notSent
-        case HTTPError.network(let underlying):
+        case HTTPError.network(_, true):
+            self = .notSent
+        case HTTPError.network(let underlying, false):
             self = Self.transport(underlying)
         case let urlError as URLError:
             self = Self.transport(urlError)

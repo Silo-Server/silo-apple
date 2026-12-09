@@ -58,7 +58,7 @@ struct AccountSignInView: View {
             }
         }
         .siloGroupedListStyle()
-        .navigationTitle(Text(.settingsSignInTitle))
+        .settingsPage(title: .settingsSignInTitle)
         .siloNavigationTitleDisplayMode(.inline)
         .overlay {
             if model.isLoading && !model.hasLoaded { ProgressView() }

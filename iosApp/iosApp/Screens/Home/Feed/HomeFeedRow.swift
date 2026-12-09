@@ -20,6 +20,21 @@ struct HomeFeedRow: View {
     @Environment(\.browseLibraryId) private var browseLibraryId
     /// The app language, so a switch re-renders the title.
     @Environment(\.locale) private var locale
+    @Environment(\.homeFeedCardWidths) private var cardWidths
+
+    /// The widths this row's cards draw at: the page's, where it sets them,
+    /// after the Poster Size setting.
+    private var rowStillWidth: CGFloat {
+        cardWidths.map { $0.still * Self.posterScale } ?? Self.stillWidth
+    }
+
+    private var rowPosterWidth: CGFloat {
+        cardWidths.map { $0.poster * Self.posterScale } ?? Self.posterWidth
+    }
+
+    private static var posterScale: CGFloat {
+        UICustomizationPreferences.shared.cardPresentation.posterSize.scale
+    }
 
     /// Nil when the row already shows all its page would.
     private var exploreAll: (() -> Void)? {
@@ -130,7 +145,7 @@ struct HomeFeedRow: View {
                         if usesStills {
                             HomeStillCard(
                                 item: item,
-                                width: Self.stillWidth,
+                                width: rowStillWidth,
                                 opensResumeContext: isResume,
                                 onRemoveFromContinueWatching: removalAction(for: item),
                                 onSetWatched: watchedAction(for: item)
@@ -138,7 +153,7 @@ struct HomeFeedRow: View {
                         } else {
                             HomePosterCard(
                                 item: item,
-                                width: Self.posterWidth,
+                                width: rowPosterWidth,
                                 showsProgress: isResume,
                                 opensResumeContext: isResume,
                                 aspect: isAudiobookRow ? .square : .poster,
@@ -158,8 +173,8 @@ struct HomeFeedRow: View {
                 if let exploreAll, !section.items.isEmpty {
                     SectionExploreAllCard(
                         size: usesStills
-                            ? HomeStillCard.artworkSize(width: Self.stillWidth)
-                            : HomePosterCard.artworkSize(width: Self.posterWidth, aspect: isAudiobookRow ? .square : .poster),
+                            ? HomeStillCard.artworkSize(width: rowStillWidth)
+                            : HomePosterCard.artworkSize(width: rowPosterWidth, aspect: isAudiobookRow ? .square : .poster),
                         cornerRadius: usesStills ? HomeFeedMetrics.stillRadius : HomeFeedMetrics.posterRadius,
                         rowTitle: section.displayTitle(in: locale),
                         action: exploreAll
@@ -170,7 +185,11 @@ struct HomeFeedRow: View {
             .phoneMediaRailBounds()
             .mouseDragScrolling()
         }
+        #if os(iOS)
+        .statusColumnRailBleed(gutter: HomeFeedMetrics.gutter)
+        #else
         .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)
+        #endif
         .scrollClipDisabled()
     }
 

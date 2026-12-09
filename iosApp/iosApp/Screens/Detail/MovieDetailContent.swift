@@ -269,6 +269,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
     private func playbackSelectors(for version: FileVersion) -> some View {
         PhonePlaybackSelectorRow(
             versions: availableVersions,
+            variants: detail.playbackVariants,
             currentVersion: version,
             selectedVersionFileId: selectedVersionFileId,
             selectedAudioTrackIndex: selectedAudioTrackIndex,

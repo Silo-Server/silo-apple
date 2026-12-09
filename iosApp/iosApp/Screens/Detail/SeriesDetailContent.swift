@@ -241,6 +241,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             overlayData: OverlayData.from(detail),
             enablesArtworkParallax: true,
             pane: pane,
+            keepsDuoArtworkShort: true,
             fallbackArtworkUrl: seedArtwork?.hero,
             fallbackPosterUrl: seedArtwork?.poster,
             // A card seed's rating is unknown until the detail loads.
@@ -256,10 +257,39 @@ struct SeriesDetailContent<BelowOverview: View>: View {
 
     /// Under the overview in one column. A split page places the two parts
     /// separately: selectors in the sidebar, the translation under the overview.
+    /// On the iPhone Duo some of it follows the episodes instead (see
+    /// `SeriesDuoListFirstSlot`).
     private var heroExtras: some View {
-        VStack(spacing: 14) {
-            belowOverview()
-            playbackSelectors
+        PhoneDetailDuoPoseReader { pose in
+            VStack(spacing: 14) {
+                if pose != .folded {
+                    belowOverview()
+                }
+                if pose == .other {
+                    playbackSelectors
+                }
+            }
+        }
+    }
+
+    /// What the iPhone Duo's short hero (`keepsDuoArtworkShort`) leaves for
+    /// after the episodes: the overview, credits and translation on the
+    /// folded screen, and the playback selectors on both the folded screen
+    /// and the open portrait page. Nothing in every other window.
+    private var afterEpisodesOnDuo: some View {
+        PhoneDetailDuoPoseReader { pose in
+            if pose != .other {
+                VStack(alignment: .leading, spacing: 14) {
+                    if pose == .folded {
+                        hero(pane: .overview)
+                        belowOverview()
+                    }
+                    playbackSelectors
+                        .frame(maxWidth: PhoneDetailHeroLayout.centeredColumnWidth)
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(.horizontal, SiloTheme.safePadding)
+            }
         }
     }
 
@@ -321,7 +351,14 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         selectedSeason: selectedSeason,
                         episode: nextUpEpisode,
                         // The version the page shows, including an automatic pick.
-                        episodeFileId: nextUpEpisode.flatMap(playbackFileId(for:)) ?? effectiveNextUpVersion?.fileId
+                        episodeFileId: downloadEpisodeFileId,
+                        versions: matchingNextUpWatchDetail?.versions ?? [],
+                        selectedVersionFileId: matchingNextUpSelectedFileId,
+                        selectedEditionId: matchingNextUpEditionId,
+                        lastVersionFileId: matchingNextUpWatchDetail?.userData?.lastFileId,
+                        lastFileInProgress: matchingNextUpWatchDetail?.userData?.hasResumePoint ?? false,
+                        lastEditionKey: matchingNextUpWatchDetail?.userData?.lastEditionKey,
+                        variants: matchingNextUpWatchDetail?.playbackVariants
                     )
                 } else if DownloadManager.shared.downloadsRestricted {
                     DownloadUnavailableButton()
@@ -338,7 +375,19 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             AutoDownloadBanner(
                 seriesId: detail.seriesId ?? detail.contentId,
                 seriesTitle: detail.title,
-                seasons: seasons
+                seasons: seasons,
+                selectedSeason: selectedSeason,
+                episode: nextUpEpisode,
+                episodeFileId: downloadEpisodeFileId,
+                versions: matchingNextUpWatchDetail?.versions ?? [],
+                selectedVersionFileId: matchingNextUpSelectedFileId,
+                selectedEditionId: matchingNextUpEditionId,
+                lastVersionFileId: matchingNextUpWatchDetail?.userData?.lastFileId,
+                lastFileInProgress: matchingNextUpWatchDetail?.userData?.hasResumePoint ?? false,
+                lastEditionKey: matchingNextUpWatchDetail?.userData?.lastEditionKey,
+                variants: matchingNextUpWatchDetail?.playbackVariants,
+                posterThumbhash: detail.posterThumbhash,
+                episodeLabels: detail.episodeLabels
             )
 
             if let trailerStatusMessage {
@@ -367,6 +416,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             if let effectiveNextUpVersion {
                 PhonePlaybackSelectorRow(
                     versions: nextUpVersions,
+                    variants: nextUpWatchDetail?.playbackVariants,
                     currentVersion: effectiveNextUpVersion,
                     selectedVersionFileId: selectedNextUpFileId,
                     selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
@@ -568,9 +618,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// then fall back to the first episode we have.
     private var nextUpEpisode: EpisodeListItem? {
         if let selectedEpisodeContentId,
-           let selected = episodes.first(where: {
-               $0.contentId == selectedEpisodeContentId
-           }) {
+           let selected = episodes.row(for: selectedEpisodeContentId) {
             return selected
         }
         return episodes.preferredResumeEpisode()
@@ -625,6 +673,33 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         return selectedNextUpFileId
     }
 
+    /// The selected episode's watch detail, only once it matches
+    /// `nextUpEpisode` so a previous episode's versions never leak across a
+    /// selection change.
+    private var matchingNextUpWatchDetail: WatchDetail? {
+        guard let episode = nextUpEpisode,
+              nextUpWatchDetail?.contentId == episode.contentId else { return nil }
+        return nextUpWatchDetail
+    }
+
+    private var matchingNextUpEditionId: String? {
+        matchingNextUpWatchDetail == nil ? nil : selectedNextUpEditionId
+    }
+
+    private var matchingNextUpSelectedFileId: Int? {
+        guard let episode = nextUpEpisode else { return nil }
+        return DownloadVersionOptions.validatedEpisodeFileId(
+            selectedNextUpFileId,
+            watchDetailVersions: matchingNextUpWatchDetail?.versions,
+            episodeFiles: episode.files
+        )
+    }
+
+    private var downloadEpisodeFileId: Int? {
+        guard let episode = nextUpEpisode else { return nil }
+        return matchingNextUpSelectedFileId ?? shownVersion(for: episode)?.fileId
+    }
+
     private var nextUpVersions: [FileVersion] {
         nextUpWatchDetail?.versions ?? []
     }
@@ -647,6 +722,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     private var belowFold: some View {
         VStack(alignment: .leading, spacing: 36) {
             episodesSection
+            afterEpisodesOnDuo
             if let cast = detail.cast, !cast.isEmpty {
                 castSection(cast: cast)
             }

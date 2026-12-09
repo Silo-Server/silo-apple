@@ -177,6 +177,22 @@ final class LibraryDetailScopeTests: XCTestCase {
     }
 
     @MainActor
+    func testUpNextFromAFoldedEpisodeFollowsItsRow() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.reply(path: "/api/v2/catalog/series/series/seasons", 200,
+            #"{"items":[{"content_id":"season-1","season_number":1,"title":"One","episode_count":3}]}"#)
+        stub.reply(path: "/api/v2/catalog/series/series/seasons/1/episodes", 200,
+            #"{"items":[{"content_id":"ep-1","season_number":1,"episode_number":1,"episode_number_end":2,"spanned_episodes":[{"content_id":"ep-2","episode_number":2,"title":"Two"}],"title":"One","runtime":40},{"content_id":"ep-3","season_number":1,"episode_number":3,"title":"Three","runtime":40}]}"#)
+        let model = PlayerViewModel(libraryId: 7)
+        defer { model.cleanup() }
+        // Playback that started on E2, which plays the E1–E2 file.
+        let next = try await model.resolveNextUpEpisode(contentId: "ep-2", seriesId: "series",
+            seriesTitle: "Series", seasonNumber: 1, episodeNumber: 2, api: api)
+        XCTAssertEqual(next?.contentId, "ep-3")
+    }
+
+    @MainActor
     func testAutoplayAndRecoveryRetainScopeButGlobalOnDeckClearsIt() throws {
         let model = PlayerViewModel(libraryId: 7)
         defer { model.cleanup() }
@@ -242,7 +258,10 @@ final class LibraryDetailScopeTests: XCTestCase {
         for libraryId: Int? in [nil, 7, 8, nil, 7] {
             let label = libraryId.map(String.init) ?? "global"
             let model = TVFocusMarqueeModel(libraryId: libraryId)
-            model.seed(TVMarqueeContent(item: item, rowTitle: "Movies"))
+            // The feed gives each card the library it opens in.
+            var content = TVMarqueeContent(item: item, rowTitle: "Movies")
+            content.libraryId = libraryId
+            model.seed(content)
             XCTAssertEqual(model.enrichment?.contentRatingBadge, label.uppercased())
             model.suspend()
             let saved = await store.load(item: item, libraryId: libraryId)

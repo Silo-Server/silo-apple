@@ -151,6 +151,7 @@ enum PhonePlaybackSelectorMetrics {
 
 struct PhonePlaybackSelectorRow: View {
     let versions: [FileVersion]
+    var variants: [PlaybackVariant]? = nil
     let currentVersion: FileVersion?
     let selectedVersionFileId: Int?
     let selectedAudioTrackIndex: Int?
@@ -187,7 +188,7 @@ struct PhonePlaybackSelectorRow: View {
     @ObservedObject private var profilePrefs = ProfilePrefsStore.shared
 
     private var editions: [PlaybackEditions.Edition] {
-        PlaybackEditions.editions(from: versions)
+        PlaybackEditions.editions(from: versions, variants: variants)
     }
 
     var body: some View {
@@ -222,6 +223,7 @@ struct PhonePlaybackSelectorRow: View {
         PhonePlaybackSelectorOptions(
             kind: kind,
             versions: versions,
+            variants: variants,
             currentVersion: currentVersion,
             selectedVersionFileId: selectedVersionFileId,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
@@ -428,7 +430,8 @@ struct PhonePlaybackSelectorRow: View {
     private var shouldEnableVersionSelector: Bool {
         DetailPlaybackFormatting.shouldEnableVersionSelector(
             versions: versions,
-            currentVersion: currentVersion
+            currentVersion: currentVersion,
+            variants: variants
         )
     }
 
@@ -466,7 +469,8 @@ struct PhonePlaybackSelectorRow: View {
         case .edition:
             let label = DetailPlaybackFormatting.currentEdition(
                 versions: versions,
-                currentVersion: currentVersion
+                currentVersion: currentVersion,
+                variants: variants
             )?.label ?? currentVersion?.editionDisplayLabel ?? PlaybackEditions.standardLabel
             return PlaybackEditions.displayLabel(label, locale: locale)
         case .version:
@@ -491,6 +495,7 @@ struct PhonePlaybackSelectorRow: View {
 private struct PhonePlaybackSelectorOptions: View {
     let kind: PhonePlaybackSelectorKind
     let versions: [FileVersion]
+    let variants: [PlaybackVariant]?
     let currentVersion: FileVersion?
     let selectedVersionFileId: Int?
     let selectedAudioTrackIndex: Int?
@@ -508,13 +513,14 @@ private struct PhonePlaybackSelectorOptions: View {
     #endif
 
     private var editions: [PlaybackEditions.Edition] {
-        PlaybackEditions.editions(from: versions)
+        PlaybackEditions.editions(from: versions, variants: variants)
     }
 
     private var currentEdition: PlaybackEditions.Edition? {
         DetailPlaybackFormatting.currentEdition(
             versions: versions,
-            currentVersion: currentVersion
+            currentVersion: currentVersion,
+            variants: variants
         )
     }
 
@@ -624,7 +630,8 @@ private struct PhonePlaybackSelectorOptions: View {
     private var scopedVersions: [FileVersion] {
         DetailPlaybackFormatting.versionSelectorVersions(
             versions: versions,
-            currentVersion: currentVersion
+            currentVersion: currentVersion,
+            variants: variants
         )
     }
 

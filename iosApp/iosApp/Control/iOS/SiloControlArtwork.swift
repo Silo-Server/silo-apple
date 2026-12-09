@@ -7,18 +7,56 @@ import SwiftUI
 @MainActor
 @Observable
 final class SiloControlArtworkResolver {
-    private(set) var posterURL: String?
-    private(set) var backdropURL: String?
+    private(set) var posterSlot: SiloControlArtworkSlot?
+    private(set) var backdropSlot: SiloControlArtworkSlot?
     /// 2:3 artwork for small tiles. An episode's own poster is its 16:9 still,
     /// so episodes use the series poster when one is available.
-    private(set) var tilePosterURL: String?
-    private var resolvedContentId: String?
+    private(set) var tilePosterSlot: SiloControlArtworkSlot?
+    var posterURL: String? { posterSlot?.url }
+    var backdropURL: String? { backdropSlot?.url }
+    var tilePosterURL: String? { tilePosterSlot?.url }
+    /// Natural display aspect ratio for `posterURL ?? backdropURL` (2:3 for
+    /// movie posters, 16:9 for episode stills and backdrop fallbacks).
+    private(set) var posterAspectRatio: Double = 2.0 / 3.0
+    /// The `contentId` whose `posterSlot`/`backdropSlot`/`tilePosterSlot` are
+    /// currently loaded (updated as soon as item detail resolves, before the
+    /// optional series-poster upgrade finishes).
+    private(set) var artworkContentId: String?
+    /// Set once both item detail and the optional series-poster lookup finish,
+    /// so an interrupted lookup runs again when the task restarts.
+    private(set) var resolvedContentId: String?
+    /// Tracked independently of `resolvedContentId` and bumped on every call
+    /// so returning to a retained item always invalidates any superseded load.
+    private var requestedContentId: String?
+    private var resolveGeneration: Int = 0
 
     func resolve(contentId: String?) async {
-        guard let contentId, !contentId.isEmpty else {
-            posterURL = nil
-            backdropURL = nil
-            tilePosterURL = nil
+        resolveGeneration &+= 1
+        let generation = resolveGeneration
+        let normalizedId = contentId?.isEmpty == false ? contentId : nil
+        requestedContentId = normalizedId
+        let capturedServerId = ServerRegistry.shared.activeServer?.id
+        let capturedAccountId = AuthService.shared.accountID
+        let capturedOwner = TokenStore.shared.ownerSnapshot
+        let capturedCacheToken = ResponseCache.shared.writeToken
+        let detailKey = normalizedId.map { CacheKey.itemDetail($0) }
+
+        func isStillCurrent() -> Bool {
+            !Task.isCancelled
+                && resolveGeneration == generation
+                && requestedContentId == normalizedId
+                && ServerRegistry.shared.activeServer?.id == capturedServerId
+                && AuthService.shared.accountID == capturedAccountId
+                && TokenStore.shared.ownerSnapshot == capturedOwner
+                && detailKey.map { !ResponseCache.shared.wasInvalidated($0, after: capturedCacheToken) } != false
+        }
+
+        guard let contentId = normalizedId else {
+            posterSlot = nil
+            backdropSlot = nil
+            tilePosterSlot = nil
+            posterAspectRatio = 2.0 / 3.0
+            artworkContentId = nil
             resolvedContentId = nil
             return
         }
@@ -29,31 +67,52 @@ final class SiloControlArtworkResolver {
             detail = cached
         } else {
             // Drop the previous title's artwork while this one loads.
-            posterURL = nil
-            backdropURL = nil
-            tilePosterURL = nil
+            posterSlot = nil
+            backdropSlot = nil
+            tilePosterSlot = nil
+            posterAspectRatio = 2.0 / 3.0
+            artworkContentId = nil
             resolvedContentId = nil
             do {
                 detail = try await SiloAPI.shared.itemDetail(contentId: contentId)
-                try Task.checkCancellation()
+                guard isStillCurrent() else { return }
             } catch {
                 // Degrade silently: the remote simply shows the flat background.
                 return
             }
         }
-        posterURL = detail.posterUrl
-        backdropURL = detail.backdropUrl
-        tilePosterURL = detail.posterUrl
+        guard isStillCurrent() else { return }
+        let seed = SiloControlPendingLaunch.MetadataSeed.from(detail)
+        resolvedContentId = nil
+        posterSlot = seed.posterSlot
+        backdropSlot = seed.backdropSlot
+        tilePosterSlot = seed.tilePosterSlot
+        posterAspectRatio = seed.posterAspectRatio
+        artworkContentId = contentId
 
-        let seriesPoster = await seriesPosterURL(for: detail)
+        let seriesPoster = await seriesPosterURL(for: detail, isCurrent: isStillCurrent)
         // Marked resolved only once the series lookup finishes, so an
         // interrupted lookup runs again when the task restarts.
-        guard !Task.isCancelled else { return }
-        if let seriesPoster { tilePosterURL = seriesPoster }
+        guard isStillCurrent() else { return }
+        if let seriesPoster {
+            let isEpisode = SiloMediaType.isEpisode(detail.type)
+            let watchState: EpisodeWatchState? = isEpisode
+                ? EpisodeWatchState(detail.userData, playedOverride: detail.userData?.played ?? detail.userState?.played)
+                : nil
+            tilePosterSlot = SiloControlArtworkSlot(
+                url: seriesPoster,
+                isEpisode: isEpisode,
+                watchState: watchState,
+                isEpisodeStill: false
+            )
+        }
         resolvedContentId = contentId
     }
 
-    private func seriesPosterURL(for detail: ItemDetail) async -> String? {
+    private func seriesPosterURL(
+        for detail: ItemDetail,
+        isCurrent: () -> Bool
+    ) async -> String? {
         guard SiloMediaType.isEpisode(detail.type) else { return nil }
         if let poster = detail.seriesPosterUrl, !poster.isEmpty { return poster }
         guard let seriesId = detail.seriesId, !seriesId.isEmpty else { return nil }
@@ -63,7 +122,8 @@ final class SiloControlArtworkResolver {
             series = cached
         } else {
             let writeToken = ResponseCache.shared.writeToken
-            guard let fetched = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId) else {
+            guard let fetched = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId),
+                  isCurrent() else {
                 return nil
             }
             ResponseCache.shared.set(fetched, for: key, fetchedAt: writeToken)
@@ -75,9 +135,15 @@ final class SiloControlArtworkResolver {
 }
 
 /// Full-bleed blurred-artwork backdrop behind the now-playing content.
-/// Falls back to flat OLED black when no artwork is available.
+/// Falls back to flat OLED black when no artwork is available. Crossfades
+/// smoothly when switching titles and adds a soft ambient glow while a launch
+/// or switch is in flight.
 struct SiloControlArtworkBackground: View {
     let urlString: String?
+    var hidesSpoiler: Bool = false
+    var isTransitioning: Bool = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -85,13 +151,43 @@ struct SiloControlArtworkBackground: View {
             if let urlString, !urlString.isEmpty {
                 AsyncImageView(url: urlString, contentMode: .fill, placeholderStyle: .clear)
                     .id(urlString)
+                    .episodeSpoilerBlur(hidesSpoiler)
                     .blur(radius: 40)
                     .opacity(0.45)
                     .clipped()
+                    .transition(.opacity)
             }
             Color.siloBackground.opacity(0.55)
+            if isTransitioning {
+                ambientGlow
+                    .transition(.opacity)
+            }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: urlString)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: isTransitioning)
         .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private var ambientGlow: some View {
+        if reduceMotion {
+            RadialGradient(
+                colors: [Color.siloPrimary.opacity(0.16), .clear],
+                center: .top,
+                startRadius: 20,
+                endRadius: 420
+            )
+        } else {
+            TimelineView(.animation) { context in
+                let pulse = 0.5 + 0.5 * sin(context.date.timeIntervalSinceReferenceDate * 2.2)
+                RadialGradient(
+                    colors: [Color.siloPrimary.opacity(0.12 + 0.12 * pulse), .clear],
+                    center: .top,
+                    startRadius: 20,
+                    endRadius: 420
+                )
+            }
+        }
     }
 }
 #endif

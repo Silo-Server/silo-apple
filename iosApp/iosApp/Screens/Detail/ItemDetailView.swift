@@ -108,6 +108,13 @@ struct PhoneDetailScrollGlassTiming: Equatable {
         title: 250...330
     )
 
+    /// Centred-column hero (open iPhone Duo, portrait): shorter artwork than
+    /// the compact hero, with the title on its lower edge.
+    static let centered = PhoneDetailScrollGlassTiming(
+        strip: 200...300,
+        title: 300...370
+    )
+
     static func forHero(isExpanded: Bool) -> Self {
         isExpanded ? .expanded : .compact
     }
@@ -132,6 +139,10 @@ struct PhoneDetailTopChrome: View {
     /// Replaces the buttons' usual inset (18pt from the sides, 9pt from the
     /// top) with one distance from both, to sit them in a split page's sidebar.
     var cornerInset: CGFloat? = nil
+    /// On a split detail page (Open iPhone Duo landscape / wide iPad), keeps
+    /// Close and Remote paired inside the top of the leading glass sidebar
+    /// instead of stranding Remote across the backdrop on the far trailing edge.
+    var pairsTrailingInSplitSidebar: Bool = false
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -141,14 +152,23 @@ struct PhoneDetailTopChrome: View {
     /// The status bar's height, which the soft edge covers above the buttons.
     @State private var topSafeAreaInset: CGFloat = 0
     @Environment(\.detailPageWidthHint) private var pageWidthHint
+    @Environment(\.layoutDirection) private var layoutDirection
     #if os(iOS)
     @State private var statusColumn: StatusColumnLayout?
+    @Environment(\.systemStatusBand) private var systemStatusBand
     #endif
 
     /// Follows the hero's own compact/expanded choice, so the soft edge and
     /// the title arrive as that hero's title scrolls away.
     private var scrollGlass: PhoneDetailScrollGlassTiming? {
         guard isScrollGlassEnabled, !isBesideStatusColumn else { return nil }
+        if !pairsTrailingInSplitSidebar, PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        ) {
+            return .centered
+        }
         return .forHero(isExpanded: PhoneDetailHeroLayout.usesExpandedLayout(
             availableWidth: layoutWidth,
             horizontalSizeClass: horizontalSizeClass,
@@ -172,36 +192,67 @@ struct PhoneDetailTopChrome: View {
             PhoneDetailScrollTitle(
                 title: title,
                 timing: scrollGlass,
-                scrollState: scrollState
+                scrollState: scrollState,
+                topInset: cornerInset == nil ? buttonsTopInset : 9,
+                horizontalInset: max(96, scrollTitleInsetBesideStatus)
             )
 
-            HStack {
-                if let leadingSystemName, !usesStatusColumnNavigation {
-                    Button(action: onLeadingTap) {
-                        controlIcon(
-                            systemName: leadingSystemName,
-                            size: leadingSystemName == "chevron.backward" ? 17 : 16
-                        )
+            if pairsTrailingInSplitSidebar {
+                HStack(spacing: 0) {
+                    HStack {
+                        if let leadingSystemName {
+                            Button(action: onLeadingTap) {
+                                controlIcon(
+                                    systemName: leadingSystemName,
+                                    size: leadingSystemName == "chevron.backward" ? 17 : 16
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
+                        }
+
+                        Spacer(minLength: 12)
+
+                        trailingButton
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
-                }
+                    .padding(.horizontal, 10)
+                    .frame(width: PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: layoutWidth))
+                    .padding(.leading, PhoneDetailHeroLayout.splitSidebarMargin)
+                    .padding(.top, cornerInset ?? PhoneDetailHeroLayout.splitCloseButtonInset)
 
-                Spacer(minLength: 20)
-
-                if !isBesideStatusColumn {
-                    trailingButton
+                    Spacer(minLength: 0)
                 }
+            } else {
+                HStack {
+                    if let leadingSystemName, !usesStatusColumnNavigation {
+                        Button(action: onLeadingTap) {
+                            controlIcon(
+                                systemName: leadingSystemName,
+                                size: leadingSystemName == "chevron.backward" ? 17 : 16
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.commonBack, locale: locale))
+                    }
+
+                    Spacer(minLength: 20)
+
+                    if !isBesideStatusColumn {
+                        trailingButton
+                    }
+                }
+                .padding(.horizontal, cornerInset ?? 18)
+                // The time is on the physical right in both layout directions.
+                .padding(layoutDirection == .rightToLeft ? .leading : .trailing, trailingInsetBesideStatus)
+                .padding(.top, buttonsTopInset)
             }
-            .padding(.horizontal, cornerInset ?? 18)
-            .padding(.top, cornerInset ?? 9)
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
             // As in `PhoneDetailHero`: a width matching the hint the first
             // layout used changes nothing.
-            guard abs(width - layoutWidth) > 1 else { return }
+            guard width.isFinite, abs(width - layoutWidth) > 1 else { return }
             pageWidth = width
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -217,20 +268,64 @@ struct PhoneDetailTopChrome: View {
         }
         // The page hides the navigation bar so its artwork reaches the top.
         // On the folded iPhone Duo the bar runs down the status column
-        // beside the artwork and carries Close or Back.
+        // beside the artwork and pairs Close/Back with Remote cleanly at the
+        // top of the column instead of stranding Remote at the bottom.
         .toolbar(usesStatusColumnNavigation ? .visible : .hidden, for: .navigationBar)
         .toolbar {
-            if usesStatusColumnNavigation, leadingSystemName == "xmark" {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(action: onLeadingTap) {
-                        Image(systemName: "xmark")
+            if usesStatusColumnNavigation {
+                if leadingSystemName == "xmark" {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button(action: onLeadingTap) {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
                     }
-                    .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
+                }
+                if trailingSystemName != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        statusColumnToolbarTrailingButton
+                    }
                 }
             }
         }
         #endif
         .zIndex(20)
+    }
+
+    /// The open iPhone Duo's status band, when the buttons float across the
+    /// top of a page that reaches the top of the window: not paired in a
+    /// split page's sidebar, and not in a sheet, which starts below the time.
+    private var floatingStatusBand: SystemStatusBand? {
+        guard !pairsTrailingInSplitSidebar, topSafeAreaInset > 0 else { return nil }
+        return systemStatusBand
+    }
+
+    /// The buttons' distance below the top safe area. On the open iPhone Duo
+    /// they move up into the row beside the time, which the window's
+    /// status-bar-height inset would otherwise leave empty above them.
+    private var buttonsTopInset: CGFloat {
+        if let cornerInset { return cornerInset }
+        guard let band = floatingStatusBand else { return 9 }
+        return band.rowTop - topSafeAreaInset
+    }
+
+    /// Extra trailing room that ends Remote left of the open Duo's time.
+    ///
+    /// Measured from the window's width, which the floating row spans, not
+    /// from this view's own: the inset widens the row and the scroll title,
+    /// so a width that included them grew without bound when the window
+    /// changed size under an open page (unfolding the Duo).
+    private var trailingInsetBesideStatus: CGFloat {
+        guard let band = floatingStatusBand else { return 0 }
+        return band.trailingInset(forEdgeAt: band.windowWidth - (cornerInset ?? 18))
+    }
+
+    /// Keeps the centred scroll title clear of Remote when it sits beside
+    /// the open Duo's time; zero elsewhere.
+    private var scrollTitleInsetBesideStatus: CGFloat {
+        let trailing = trailingInsetBesideStatus
+        guard trailing > 0 else { return 0 }
+        return (cornerInset ?? 18) + trailing + SiloTheme.topBarIconHitSize + 12
     }
 
     /// On the folded iPhone Duo, Close and Back go at the top of the status
@@ -270,6 +365,25 @@ struct PhoneDetailTopChrome: View {
             .accessibilityLabel(Text(.detailRemoteControl))
         }
     }
+
+    #if os(iOS)
+    @ViewBuilder
+    private var statusColumnToolbarTrailingButton: some View {
+        if let trailingSystemName, let trailingEngagedMenu {
+            Menu {
+                trailingEngagedMenu
+            } label: {
+                Image(systemName: trailingSystemName)
+            }
+            .siloControlEngagedAccessibility(trailingEngagedMenu.controller)
+        } else if let trailingSystemName, let onTrailingTap {
+            Button(action: onTrailingTap) {
+                Image(systemName: trailingSystemName)
+            }
+            .accessibilityLabel(Text(.detailRemoteControl))
+        }
+    }
+    #endif
 
     /// `isActive` swaps the glass for a solid disc with a dark glyph, the
     /// same inverted look the top bar's Remote button takes while a TV is
@@ -367,6 +481,9 @@ private struct PhoneDetailScrollTitle: View {
     let title: String
     let timing: PhoneDetailScrollGlassTiming?
     let scrollState: PhoneDetailScrollState
+    /// Level with the floating buttons.
+    let topInset: CGFloat
+    let horizontalInset: CGFloat
 
     @ViewBuilder
     var body: some View {
@@ -377,13 +494,13 @@ private struct PhoneDetailScrollTitle: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
-                .padding(.horizontal, 96)
+                .padding(.horizontal, horizontalInset)
                 .frame(
                     maxWidth: .infinity,
                     minHeight: SiloTheme.topBarIconHitSize,
                     alignment: .center
                 )
-                .padding(.top, 9)
+                .padding(.top, topInset)
                 .opacity(progress)
                 .allowsHitTesting(false)
                 .accessibilityHidden(progress < 0.5)
@@ -491,7 +608,7 @@ private struct ItemDetailPhoneContent: View {
     ) -> Bool {
         guard viewModel.detail?.type == "series" else { return false }
         let episodes = viewModel.episodes
-        let episode = episodeContentId.flatMap { id in episodes.first { $0.contentId == id } }
+        let episode = episodeContentId.flatMap { episodes.row(for: $0) }
             ?? episodes.preferredResumeEpisode()
         guard let episode else { return false }
         let cached: WatchDetail? = ResponseCache.shared.get(
@@ -562,6 +679,10 @@ private struct ItemDetailPhoneContent: View {
     /// The cast button's in-flight watch-state read. A second tap replaces it.
     @State private var controlResumeLookupTask: Task<Void, Never>?
     @State private var isShowingControlPicker = false
+    /// Set when the user picks a TV from the play picker so the remote sheet
+    /// opens immediately after the picker sheet finishes dismissing while
+    /// connect + handoff are already running in parallel.
+    @State private var shouldOpenRemoteAfterPickerDismiss = false
 
     private var seriesSelection: SeriesDetailContext? {
         guard viewModel.detail?.type == "series" else { return nil }
@@ -808,13 +929,25 @@ private struct ItemDetailPhoneContent: View {
         } action: { column in
             statusColumn = column
         }
-        .overlay {
-            if let statusColumn {
-                statusColumnRemoteButton(statusColumn)
+        .sheet(item: $controlRequestBox, onDismiss: {
+            router.refitItemDetail()
+            if shouldOpenRemoteAfterPickerDismiss {
+                shouldOpenRemoteAfterPickerDismiss = false
+                if siloControl.errorMessage != nil {
+                    siloControl.isShowingRemoteControl = true
+                } else {
+                    siloControl.showRemoteControl()
+                }
             }
-        }
-        .sheet(item: $controlRequestBox, onDismiss: { router.refitItemDetail() }) { box in
-            SiloControlTargetPickerView(request: box.request, controller: siloControl)
+        }) { box in
+            SiloControlTargetPickerView(
+                request: box.request,
+                controller: siloControl,
+                onStartPlay: { target, request in
+                    shouldOpenRemoteAfterPickerDismiss = true
+                    siloControl.startPlay(on: target, request: request, presentRemote: false)
+                }
+            )
         }
         .sheet(isPresented: $isShowingControlPicker, onDismiss: { router.refitItemDetail() }) {
             SiloControlTargetPickerView(request: nil, controller: siloControl)
@@ -854,7 +987,8 @@ private struct ItemDetailPhoneContent: View {
                 : "appletvremote.gen4",
             onTrailingTap: handleRemoteControlTap,
             trailingEngagedMenu: engagedRemoteMenu,
-            cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil
+            cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
+            pairsTrailingInSplitSidebar: isSplitPage
         )
     }
 
@@ -887,43 +1021,6 @@ private struct ItemDetailPhoneContent: View {
             return !isSplitPage
         }
         return detail.isAudiobook
-    }
-
-    /// The Remote button in the status column, at the bottom where the tab
-    /// pages keep their actions. The top of the column belongs to the system
-    /// and grows when the Dynamic Island shows an activity.
-    private func statusColumnRemoteButton(_ layout: StatusColumnLayout) -> some View {
-        Group {
-            if let engagedRemoteMenu {
-                Menu {
-                    engagedRemoteMenu
-                } label: {
-                    Image(systemName: "appletvremote.gen4.fill")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.black)
-                        .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
-                        .background(Circle().fill(Color.white))
-                        .contentShape(Circle())
-                }
-                .menuStyle(.borderlessButton)
-                .siloControlEngagedAccessibility(siloControl)
-            } else {
-                Button(action: handleRemoteControlTap) {
-                    Image(systemName: "appletvremote.gen4")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
-                        .siloGlass(in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(.detailRemoteControl))
-            }
-        }
-        .statusColumnCentered(layout)
-        .padding(.bottom, StatusColumnBar.bottomMargin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: layout.edge == .leading ? .bottomLeading : .bottomTrailing)
-        .ignoresSafeArea(edges: [layout.edgeSet, .bottom])
     }
 
     /// With no TV engaged, movie and episode leaves cast the visible item,
@@ -1645,13 +1742,13 @@ private struct ItemDetailPhoneContent: View {
     }
 
     /// The Series page's active episode: the user's card selection, else the
-    /// in-progress episode, else the first unwatched one.
+    /// in-progress episode, else the first unwatched one. A route to an
+    /// episode a multi-episode video plays (E16 of E15–E16) selects that
+    /// video's row, since the season list has no row of its own for it.
     private func playbackEpisode(for detail: ItemDetail) -> EpisodeListItem? {
         if detail.type == "series",
            let selectedSeriesEpisodeId,
-           let selected = viewModel.episodes.first(where: {
-               $0.contentId == selectedSeriesEpisodeId
-           }) {
+           let selected = viewModel.episodes.row(for: selectedSeriesEpisodeId) {
             return selected
         }
         return nextUpEpisode(for: detail)

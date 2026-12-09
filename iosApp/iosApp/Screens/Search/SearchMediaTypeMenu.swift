@@ -45,3 +45,49 @@ struct SearchMediaTypeMenu: View {
         .accessibilityValue(Text(selectedMediaType.title))
     }
 }
+
+#if os(iOS)
+/// The media-type filters side by side, one tap each, for the iPhone Duo,
+/// whose screens have room for every filter. Scrolls sideways at large text
+/// sizes rather than wrapping.
+struct SearchMediaTypeChips: View {
+    @Binding var selectedMediaType: SearchMediaType
+    var availableTypes: [SearchMediaType] = SearchMediaType.allCases
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(availableTypes) { mediaType in
+                    chip(mediaType)
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(.searchMediaType))
+    }
+
+    private func chip(_ mediaType: SearchMediaType) -> some View {
+        let isSelected = selectedMediaType == mediaType
+        return Button {
+            selectedMediaType = mediaType
+        } label: {
+            Text(mediaType.title)
+                .font(.siloBody.weight(isSelected ? .semibold : .regular))
+                .lineLimit(1)
+                .foregroundStyle(isSelected ? Color.black : Color.siloOnSurface)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 40)
+                .background(
+                    Capsule().fill(isSelected ? Color.white : Color.siloChromeRestingFill)
+                )
+                .overlay(
+                    Capsule().strokeBorder(isSelected ? Color.clear : Color.siloChromeRestingBorder, lineWidth: 1)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+#endif

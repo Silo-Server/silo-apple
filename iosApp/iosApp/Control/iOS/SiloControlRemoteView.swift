@@ -40,9 +40,52 @@ struct SiloControlRemoteView: View {
     let controller: SiloControlClient
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var artwork = SiloControlArtworkResolver()
+    @State private var spoilers = EpisodeSpoilerPreferences.shared
     @State private var isShowingPicker = false
     @State private var volumeButtons = RemoteHardwareVolumeInterceptor()
+
+    private var displayedContentId: String? {
+        controller.pendingLaunch?.contentId ?? controller.state?.contentId
+    }
+
+    private var isTransitioningPlayback: Bool {
+        if controller.pendingLaunch != nil { return true }
+        guard let state = controller.state else { return false }
+        return state.isLoading && !state.isPlaying && state.duration <= 0
+    }
+
+    private var artworkMatchesDisplayedContent: Bool {
+        guard let displayedContentId, !displayedContentId.isEmpty else { return false }
+        return artwork.artworkContentId == displayedContentId
+    }
+
+    private var backgroundArtworkSlot: SiloControlArtworkSlot? {
+        if let pending = controller.pendingLaunch {
+            if let slot = pending.backdropSlot ?? pending.posterSlot { return slot }
+            return artworkMatchesDisplayedContent ? (artwork.backdropSlot ?? artwork.posterSlot) : nil
+        }
+        return artworkMatchesDisplayedContent ? (artwork.backdropSlot ?? artwork.posterSlot) : nil
+    }
+
+    private var foregroundPosterSlot: SiloControlArtworkSlot? {
+        if let pending = controller.pendingLaunch {
+            if let slot = pending.posterSlot ?? pending.backdropSlot { return slot }
+            return artworkMatchesDisplayedContent ? (artwork.posterSlot ?? artwork.backdropSlot) : nil
+        }
+        return artworkMatchesDisplayedContent ? (artwork.posterSlot ?? artwork.backdropSlot) : nil
+    }
+
+    private var foregroundPosterAspectRatio: CGFloat {
+        if let pending = controller.pendingLaunch {
+            if let ratio = pending.posterAspectRatio { return CGFloat(ratio) }
+            if pending.posterSlot == nil, pending.backdropSlot != nil { return 16.0 / 9.0 }
+            if artworkMatchesDisplayedContent { return CGFloat(artwork.posterAspectRatio) }
+            return 2.0 / 3.0
+        }
+        return CGFloat(artwork.posterAspectRatio)
+    }
 
     var body: some View {
         NavigationStack {
@@ -52,7 +95,11 @@ struct SiloControlRemoteView: View {
                     .opacity(0.0001)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
-                SiloControlArtworkBackground(urlString: artwork.backdropURL ?? artwork.posterURL)
+                SiloControlArtworkBackground(
+                    urlString: backgroundArtworkSlot?.url,
+                    hidesSpoiler: backgroundArtworkSlot?.hidesSpoiler(with: spoilers.settings) == true,
+                    isTransitioning: isTransitioningPlayback
+                )
                 content
             }
             .navigationTitle("")
@@ -113,8 +160,8 @@ struct SiloControlRemoteView: View {
         .onChange(of: scenePhase) { updateVolumeInterception() }
         .onChange(of: hasActivePlayback) { updateVolumeInterception() }
         .onChange(of: controller.volumeIsMuteOnly) { updateVolumeInterception() }
-        .task(id: controller.state?.contentId) {
-            await artwork.resolve(contentId: controller.state?.contentId)
+        .task(id: displayedContentId) {
+            await artwork.resolve(contentId: displayedContentId)
         }
     }
 
@@ -141,14 +188,16 @@ struct SiloControlRemoteView: View {
     private var content: some View {
         if controller.isReconnecting {
             reconnectingView
-        } else if controller.state != nil, !hasActivePlayback {
-            idleConnectedView
-        } else if let state = controller.state {
+        } else if controller.pendingLaunch != nil || hasActivePlayback {
             RemoteNowPlayingContent(
-                state: state,
+                state: controller.state,
+                pendingLaunch: controller.pendingLaunch,
                 clock: controller.clock,
-                targetName: controller.activeTarget?.name,
-                posterURL: artwork.posterURL ?? artwork.backdropURL,
+                targetName: controller.engagedTargetName,
+                posterURL: foregroundPosterSlot?.url,
+                hidesPosterSpoiler: foregroundPosterSlot?.hidesSpoiler(with: spoilers.settings) == true,
+                posterAspectRatio: foregroundPosterAspectRatio,
+                errorMessage: controller.errorMessage,
                 onCommand: { controller.send($0) },
                 onTogglePlayPause: { controller.togglePlayPauseOptimistic() },
                 skipIntervals: controller.skipIntervals,
@@ -159,6 +208,8 @@ struct SiloControlRemoteView: View {
                 onSetVolume: { controller.setVolume($0) },
                 onSetMuted: { controller.setMuted($0) }
             )
+        } else if controller.state != nil {
+            idleConnectedView
         } else {
             connectingView
         }
@@ -240,10 +291,14 @@ struct SiloControlRemoteView: View {
 /// Pure presentational now-playing layout — no controller dependency, so it
 /// previews with mock `SiloControlPlaybackState`.
 private struct RemoteNowPlayingContent: View {
-    let state: SiloControlPlaybackState
+    let state: SiloControlPlaybackState?
+    var pendingLaunch: SiloControlPendingLaunch? = nil
     let clock: RemotePlaybackClock
     let targetName: String?
     let posterURL: String?
+    var hidesPosterSpoiler: Bool = false
+    var posterAspectRatio: CGFloat = 2.0 / 3.0
+    var errorMessage: String? = nil
     let onCommand: (SiloControlCommand) -> Void
     let onTogglePlayPause: () -> Void
     /// The profile's video intervals, or 10/30 on servers without them.
@@ -257,8 +312,39 @@ private struct RemoteNowPlayingContent: View {
     let onSetVolume: (Double) -> Void
     let onSetMuted: (Bool) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrubPreview: Double?
     @State private var scrubSettleTask: Task<Void, Never>?
+
+    /// True while connecting, handing off, or loading the first frame of a
+    /// newly chosen item on the TV.
+    private var isTransitioning: Bool {
+        if pendingLaunch != nil { return true }
+        guard let state else { return true }
+        return state.isLoading && !state.isPlaying && state.duration <= 0
+    }
+
+    private var activeContentId: String? {
+        pendingLaunch?.contentId ?? state?.contentId
+    }
+
+    private var duration: Double {
+        state?.duration ?? 0
+    }
+
+    private var isLoadingOrBuffering: Bool {
+        isTransitioning || state?.isLoading == true || state?.isBuffering == true
+    }
+
+    private var displayedError: String? {
+        if let stateError = state?.error, !stateError.isEmpty { return stateError }
+        if let errorMessage, !errorMessage.isEmpty { return errorMessage }
+        return nil
+    }
+
+    private var transitionAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)
+    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -268,6 +354,8 @@ private struct RemoteNowPlayingContent: View {
                 stackedLayout
             }
         }
+        .animation(transitionAnimation, value: isTransitioning)
+        .animation(transitionAnimation, value: activeContentId)
     }
 
     /// A wide, short iPhone window (the iPhone Duo's open display) puts
@@ -324,51 +412,104 @@ private struct RemoteNowPlayingContent: View {
 
     @ViewBuilder
     private var errorRow: some View {
-        if let error = state.error, !error.isEmpty {
+        if let error = displayedError, !error.isEmpty {
             errorBanner(error).padding(.top, 12)
         }
     }
 
     private var artwork: some View {
-        Group {
-            if let posterURL, !posterURL.isEmpty {
-                AsyncImageView(url: posterURL, contentMode: .fit)
-            } else {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.siloSurfaceElevated)
-                    .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                    .overlay {
-                        Image(systemName: "tv")
-                            .font(.system(size: 36))
-                            .foregroundStyle(Color.siloSecondaryText)
-                    }
+        let aspectRatio: CGFloat = (posterURL?.isEmpty == false) ? posterAspectRatio : (2.0 / 3.0)
+        return ZStack {
+            Group {
+                if let posterURL, !posterURL.isEmpty {
+                    AsyncImageView(url: posterURL, contentMode: .fill)
+                        .episodeSpoilerBlur(hidesPosterSpoiler)
+                } else {
+                    Rectangle()
+                        .fill(Color.siloSurfaceElevated)
+                        .overlay {
+                            Image(systemName: isTransitioning ? "appletvremote.gen4" : "tv")
+                                .font(.system(size: 36, weight: .medium))
+                                .foregroundStyle(isTransitioning ? Color.siloPrimary : Color.siloSecondaryText)
+                                .modifier(RemoteSymbolPulseModifier(isActive: isTransitioning && !reduceMotion))
+                        }
+                }
             }
+            .id(posterURL ?? activeContentId ?? "placeholder")
+            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
         }
-        .frame(maxHeight: 300)
+        .aspectRatio(aspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .scaleEffect(isTransitioning && !reduceMotion ? 0.97 : 1.0)
         .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
+        .frame(maxHeight: 300)
+    }
+
+    private var displayTitleText: Text {
+        if let pending = pendingLaunch {
+            if let title = pending.title, !title.isEmpty {
+                return Text(verbatim: title)
+            }
+            return Text(.commonLoading)
+        }
+        if let state, !state.title.isEmpty, state.title != "Loading" {
+            return Text(verbatim: state.title)
+        }
+        return Text(.commonLoading)
+    }
+
+    private var displaySubtitle: String? {
+        if let pending = pendingLaunch {
+            return pending.subtitle
+        }
+        guard let subtitle = state?.subtitle, !subtitle.isEmpty else { return nil }
+        return subtitle
     }
 
     private var titleBlock: some View {
         VStack(spacing: 4) {
-            (state.title.isEmpty ? Text(.commonLoading) : Text(state.title))
+            displayTitleText
                 .font(.title2.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .foregroundStyle(Color.siloOnSurface)
-            if let subtitle = state.subtitle, !subtitle.isEmpty {
-                Text(subtitle)
+                .contentTransition(.opacity)
+            if let subtitle = displaySubtitle {
+                Text(verbatim: subtitle)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .foregroundStyle(Color.siloSecondaryText)
+                    .contentTransition(.opacity)
             }
         }
     }
 
     @ViewBuilder
     private var playingOnPill: some View {
-        if let targetName, !targetName.isEmpty {
+        if isTransitioning {
+            HStack(spacing: 7) {
+                Image(systemName: "appletvremote.gen4")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.siloPrimary)
+                    .modifier(RemoteSymbolPulseModifier(isActive: !reduceMotion))
+                transitionStatusLabel
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.siloOnSurface)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background {
+                Capsule()
+                    .fill(Color.siloPrimary.opacity(0.18))
+            }
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.siloPrimary.opacity(0.4), lineWidth: 1)
+            }
+            .transition(.opacity)
+        } else if let targetName, !targetName.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "appletvremote.gen4")
                     .font(.system(size: 12, weight: .semibold))
@@ -379,6 +520,37 @@ private struct RemoteNowPlayingContent: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .background(Capsule().fill(Color.siloChromeRestingFill))
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var transitionStatusLabel: some View {
+        let resolvedTarget = targetName.flatMap { $0.isEmpty ? nil : $0 }
+        if pendingLaunch?.phase == .connecting {
+            Text(.castRemoteConnectingTo(resolvedTarget ?? "Silo TV"))
+        } else {
+            let phaseLabel: LocalizedStringResource = {
+                if let pending = pendingLaunch {
+                    if pending.isSwitching {
+                        return .playerHudQualitySwitching
+                    }
+                    if pending.hasSeenTargetLoading {
+                        return .commonLoading
+                    }
+                    return .downloadsActiveRowStarting
+                }
+                return .commonLoading
+            }()
+            HStack(spacing: 5) {
+                Text(phaseLabel)
+                if let resolvedTarget {
+                    Text(verbatim: "·")
+                        .foregroundStyle(Color.siloSecondaryText)
+                    Text(verbatim: resolvedTarget)
+                        .foregroundStyle(Color.siloSecondaryText)
+                }
+            }
         }
     }
 
@@ -386,31 +558,50 @@ private struct RemoteNowPlayingContent: View {
     private var scrubber: some View { scrubberContent.mediaLayoutDirection() }
 
     private var scrubberContent: some View {
-        // Ticks only while playing; a paused clock's time doesn't move.
-        TimelineView(.animation(minimumInterval: 0.25, paused: !clock.isPlaying())) { ctx in
-            let live = scrubPreview ?? clock.displayTime(asOf: ctx.date)
-            VStack(spacing: 8) {
-                Slider(
-                    value: Binding(get: { live }, set: { scrubPreview = $0 }),
-                    in: 0...max(state.duration, 1),
-                    onEditingChanged: { editing in
-                        if !editing { commitScrub() }
+        ZStack {
+            if isTransitioning {
+                VStack(spacing: 12) {
+                    SiloControlShimmerProgressBar(height: 5)
+                    HStack {
+                        Text(verbatim: "--:--")
+                        Spacer()
+                        Text(verbatim: "--:--")
                     }
-                )
-                .tint(Color.siloOnSurface)
-                .disabled(state.duration <= 0)
-                .accessibilityLabel(Text(.playerProgressPosition))
-                .accessibilityValue(PlayerTimeFormatter.formatHMS(live))
-
-                HStack {
-                    Text(PlayerTimeFormatter.formatHMS(live))
-                    Spacer()
-                    Text(remainingLabel(live: live))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(Color.siloSecondaryText.opacity(0.45))
                 }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(Color.siloSecondaryText)
+                .padding(.vertical, 12)
+                .transition(.opacity)
+            } else {
+                // Ticks only while playing; a paused clock's time doesn't move.
+                TimelineView(.animation(minimumInterval: 0.25, paused: !clock.isPlaying())) { ctx in
+                    let live = scrubPreview ?? clock.displayTime(asOf: ctx.date)
+                    VStack(spacing: 8) {
+                        Slider(
+                            value: Binding(get: { live }, set: { scrubPreview = $0 }),
+                            in: 0...max(duration, 1),
+                            onEditingChanged: { editing in
+                                if !editing { commitScrub() }
+                            }
+                        )
+                        .tint(Color.siloOnSurface)
+                        .disabled(duration <= 0)
+                        .accessibilityLabel(Text(.playerProgressPosition))
+                        .accessibilityValue(PlayerTimeFormatter.formatHMS(live))
+
+                        HStack {
+                            Text(PlayerTimeFormatter.formatHMS(live))
+                            Spacer()
+                            Text(remainingLabel(live: live))
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Color.siloSecondaryText)
+                    }
+                }
+                .transition(.opacity)
             }
         }
+        .frame(minHeight: 54)
         // The slider's end-of-edit callback is not guaranteed: a tap that
         // lands elsewhere while the finger is still down (play/pause, the
         // mini-bar) can swallow the touch-up, and SwiftUI then never reports
@@ -427,7 +618,7 @@ private struct RemoteNowPlayingContent: View {
                 commitScrub()
             }
         }
-        .onChange(of: state.contentId) { _, _ in
+        .onChange(of: activeContentId) { _, _ in
             scrubSettleTask?.cancel()
             scrubPreview = nil
         }
@@ -445,8 +636,8 @@ private struct RemoteNowPlayingContent: View {
     }
 
     private func remainingLabel(live: Double) -> String {
-        guard state.duration > 0 else { return PlayerTimeFormatter.formatHMS(state.duration) }
-        return "-" + PlayerTimeFormatter.formatHMS(max(0, state.duration - live))
+        guard duration > 0 else { return PlayerTimeFormatter.formatHMS(duration) }
+        return "-" + PlayerTimeFormatter.formatHMS(max(0, duration - live))
     }
 
     /// The clock already shows the last optimistic seek, so repeated presses
@@ -457,15 +648,16 @@ private struct RemoteNowPlayingContent: View {
             current: clock.displayTime(),
             pending: nil,
             delta: direction == .backward ? -seconds : seconds,
-            duration: state.duration
+            duration: duration
         ))
     }
 
     private var transport: some View { transportContent.mediaLayoutDirection() }
 
     private var transportContent: some View {
-        HStack(spacing: 28) {
-            if state.hasNextEpisode {
+        let hasNext = !isTransitioning && state?.hasNextEpisode == true
+        return HStack(spacing: 28) {
+            if hasNext {
                 Image(systemName: "forward.end.fill")
                     .font(.system(size: 24, weight: .regular))
                     .hidden()
@@ -477,23 +669,46 @@ private struct RemoteNowPlayingContent: View {
                 Image(systemName: SeekIntervalLabel.symbolName(.backward, seconds: skipIntervals.backward))
                     .font(.system(size: 30, weight: .regular))
             }
+            .opacity(isTransitioning ? 0.32 : 1.0)
+            .disabled(isTransitioning)
             .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.backward, seconds: skipIntervals.backward))
 
             Button {
                 onTogglePlayPause()
             } label: {
                 ZStack {
-                    Circle().fill(Color.siloOnSurface).frame(width: 64, height: 64)
-                    if state.isLoading || state.isBuffering {
-                        ProgressView().tint(Color.siloBackground)
+                    if isTransitioning {
+                        SiloControlPulseHalo(diameter: 64, color: .siloOnSurface)
+                            .transition(.opacity)
+                    }
+                    Circle()
+                        .fill(Color.siloOnSurface)
+                        .frame(width: 64, height: 64)
+                    if isLoadingOrBuffering {
+                        SiloControlLoadingRing(
+                            diameter: 28,
+                            lineWidth: 3.2,
+                            color: Color.siloBackground,
+                            trackColor: Color.siloBackground.opacity(0.18)
+                        )
+                        .transition(.opacity)
                     } else {
                         Image(systemName: clock.isPlaying() ? "pause.fill" : "play.fill")
                             .font(.system(size: 28, weight: .medium))
                             .foregroundStyle(Color.siloBackground)
+                            .contentTransition(.symbolEffect(.replace))
+                            .transition(.opacity)
                     }
                 }
+                .frame(width: 74, height: 74)
             }
-            .accessibilityLabel(clock.isPlaying() ? Text(.playerAudioPause) : Text(.playerAudioPlay))
+            .buttonStyle(RemoteCenterTransportButtonStyle())
+            .disabled(isTransitioning)
+            .accessibilityLabel(
+                isLoadingOrBuffering
+                    ? Text(.commonLoading)
+                    : (clock.isPlaying() ? Text(.playerAudioPause) : Text(.playerAudioPlay))
+            )
 
             Button {
                 skip(.forward)
@@ -501,13 +716,15 @@ private struct RemoteNowPlayingContent: View {
                 Image(systemName: SeekIntervalLabel.symbolName(.forward, seconds: skipIntervals.forward))
                     .font(.system(size: 30, weight: .regular))
             }
+            .opacity(isTransitioning ? 0.32 : 1.0)
+            .disabled(isTransitioning)
             .accessibilityLabel(SeekIntervalLabel.accessibilityLabel(.forward, seconds: skipIntervals.forward))
 
-            if state.hasNextEpisode {
+            if hasNext {
                 Button { onPlayNext() } label: {
                     Image(systemName: "forward.end.fill").font(.system(size: 24, weight: .regular))
                 }
-                .accessibilityLabel(state.nextEpisodeTitle.map { Text(.castRemoteNextNamed($0)) } ?? Text(.castRemoteNextEpisode))
+                .accessibilityLabel(state?.nextEpisodeTitle.map { Text(.castRemoteNextNamed($0)) } ?? Text(.castRemoteNextEpisode))
             }
         }
         .foregroundStyle(Color.siloOnSurface)
@@ -516,17 +733,24 @@ private struct RemoteNowPlayingContent: View {
 
     @ViewBuilder
     private var volumeRow: some View {
-        if volumeIsMuteOnly {
-            muteToggle
-        } else {
-            volumeSlider
+        Group {
+            if volumeIsMuteOnly {
+                muteToggle
+            } else {
+                volumeSlider
+            }
         }
+        .opacity(isTransitioning ? 0.35 : 1.0)
+        .disabled(isTransitioning)
     }
 
+    private var isMuted: Bool { state?.isMuted ?? false }
+    private var volumeLevel: Double { state?.volume ?? 1.0 }
+
     private var muteToggle: some View {
-        Button { onSetMuted(!state.isMuted) } label: {
-            Label(state.isMuted ? LocalizedStringResource.castRemoteUnmute : .castRemoteMute,
-                  systemImage: state.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        Button { onSetMuted(!isMuted) } label: {
+            Label(isMuted ? LocalizedStringResource.castRemoteUnmute : .castRemoteMute,
+                  systemImage: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
@@ -538,24 +762,24 @@ private struct RemoteNowPlayingContent: View {
 
     private var volumeSlider: some View {
         HStack(spacing: 14) {
-            Button { onSetMuted(!state.isMuted) } label: {
-                Image(systemName: state.isMuted || state.volume <= 0.001
+            Button { onSetMuted(!isMuted) } label: {
+                Image(systemName: isMuted || volumeLevel <= 0.001
                       ? "speaker.slash.fill" : "speaker.fill")
                     .font(.system(size: 18, weight: .medium))
                     .frame(width: 28)
             }
-            .accessibilityLabel(state.isMuted ? Text(.castRemoteUnmute) : Text(.castRemoteMute))
+            .accessibilityLabel(isMuted ? Text(.castRemoteUnmute) : Text(.castRemoteMute))
 
             Slider(
                 value: Binding(
-                    get: { state.isMuted ? 0 : state.volume },
+                    get: { isMuted ? 0 : volumeLevel },
                     set: { onSetVolume($0) }
                 ),
                 in: 0...1
             )
             .tint(Color.siloOnSurface)
             .accessibilityLabel(Text(.remoteVolume))
-            .accessibilityValue(Text(.remoteVolumePercent(LocaleFormat.integer(Int((state.isMuted ? 0 : state.volume) * 100)))))
+            .accessibilityValue(Text(.remoteVolumePercent(LocaleFormat.integer(Int((isMuted ? 0 : volumeLevel) * 100)))))
 
             Image(systemName: "speaker.wave.3.fill")
                 .font(.system(size: 18, weight: .medium))
@@ -567,10 +791,20 @@ private struct RemoteNowPlayingContent: View {
         .buttonStyle(.plain)
     }
 
+    @ViewBuilder
     private var secondaryControls: some View {
-        RemoteOptionMenus(model: RemoteMenuModel(state: state, supportsPlaybackSpeed: supportsPlaybackSpeed),
-                          onCommand: onCommand)
-            .equatable()
+        if let state {
+            RemoteOptionMenus(model: RemoteMenuModel(state: state, supportsPlaybackSpeed: supportsPlaybackSpeed),
+                              onCommand: onCommand)
+                .equatable()
+                .opacity(isTransitioning ? 0.35 : 1.0)
+                .disabled(isTransitioning)
+        } else {
+            // Reserve height during an initial launch so the layout stays
+            // anchored when menus appear after playback starts.
+            Color.clear
+                .frame(height: 44)
+        }
     }
 
     private func errorBanner(_ message: String) -> some View {
@@ -755,6 +989,31 @@ private struct RemoteChipLabel: View {
         .foregroundStyle(Color.siloOnSurface.opacity(0.9))
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+    }
+}
+
+private struct RemoteSymbolPulseModifier: ViewModifier {
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        if isActive {
+            content.symbolEffect(.pulse.wholeSymbol, options: .repeating)
+        } else {
+            content
+        }
+    }
+}
+
+/// Keeps the center Play/Pause/Loading button crisp instead of letting
+/// `.plain` + `.disabled` wash the white circle out to gray while loading,
+/// and gives live presses a subtle tactile scale.
+private struct RemoteCenterTransportButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.93 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 

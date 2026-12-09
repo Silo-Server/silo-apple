@@ -14,6 +14,9 @@ struct CalendarView: View {
     @State private var viewModel = CalendarViewModel()
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.systemStatusBand) private var systemStatusBand
+    #endif
     #if os(tvOS)
     @State private var entryFocusRequest = 0
     /// Focus hand-off for day selection: picking a day in the week strip
@@ -98,6 +101,16 @@ struct CalendarView: View {
         }
     }
 
+    /// Beside the open iPhone Duo's status area the larger month title keeps
+    /// to the band's one line; elsewhere a long month wraps as before.
+    private var monthTitleLineLimit: Int? {
+        #if os(iOS)
+        systemStatusBand == nil ? nil : 1
+        #else
+        nil
+        #endif
+    }
+
     /// Pinned glass card holding the top-bar actions and week strip; content
     /// scrolls under it. The top safe-area inset offsets `scrollTo`, so a
     /// tapped day's shelf lands just below the card.
@@ -106,8 +119,10 @@ struct CalendarView: View {
             HStack(spacing: 10) {
                 SidebarToggleButton()
 
+                // The month is the page's title.
                 Text(viewModel.week.monthLabel)
-                    .font(.system(size: 17, weight: .semibold))
+                    .rootPageTitleFont(.system(size: 17, weight: .semibold))
+                    .lineLimit(monthTitleLineLimit)
                     .foregroundColor(.siloOnSurface)
 
                 if !viewModel.isCurrentWeek {
@@ -154,6 +169,8 @@ struct CalendarView: View {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
+        // The whole card ends left of the open iPhone Duo's status area.
+        .systemStatusBandHeaderRow()
         .padding(.horizontal, SiloTheme.safePadding)
         .padding(.top, SiloTheme.smallPadding)
         .padding(.bottom, SiloTheme.smallPadding)

@@ -42,6 +42,11 @@ struct HomeView: View {
         SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6)
     }
     @Environment(\.statusColumn) private var statusColumn
+    @Environment(\.hidesHeaderTopBarActions) private var hidesHeaderTopBarActions
+    @Environment(\.systemStatusBand) private var systemStatusBand
+    /// The page's width, for the open iPhone Duo's card widths. Measured
+    /// only there, so other devices store nothing while they resize.
+    @State private var pageWidth: CGFloat = 0
     #endif
     #endif
     @Environment(AppRouter.self) private var router
@@ -179,49 +184,7 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.2), value: isCustomizingHome)
 
-            HStack(alignment: .center, spacing: 12) {
-                SidebarToggleButton(chromeScrollState: chromeScrollState)
-                // The wordmark is pinned with the utilities so it stays put
-                // over the glass strip instead of scrolling away with the feed.
-                // It occupies the same 44pt row as the icon buttons so its
-                // centre lines up with theirs.
-                #if !os(macOS)
-                SiloWordmarkView(width: 72)
-                    .frame(height: SiloTheme.topBarIconHitSize)
-                    .pageChromeBacking(
-                        scrollState: chromeScrollState,
-                        outset: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-                    )
-                    #if os(iOS)
-                    .padding(.leading, statusColumn == nil ? 0 : 8)
-                    #endif
-                #endif
-                Spacer(minLength: 8)
-
-                // Trailing action cluster shared by every root page.
-                TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
-                    onSwitchProfile: {
-                        router.switchProfile()
-                    },
-                    onSignOut: { router.signOutAndReset() },
-                    chromeScrollState: chromeScrollState
-                )
-            }
-            .clearsWindowControls()
-            .padding(.horizontal, SiloTheme.padding)
-            #if os(iOS)
-            .padding(.top, headerTopInset)
-            #endif
-            .padding(.bottom, SiloTheme.smallPadding)
-            // Same scroll-driven glass as the Detail page chrome so the
-            // utilities stay legible over bright artwork once rows scroll
-            // underneath.
-            .background {
-                PageChromeGlass(scrollState: chromeScrollState)
-            }
+            homeHeader
 
             if ConnectionMonitor.shared.isOffline, !viewModel.sections.isEmpty {
                 // Cached sections are painted but the server can't be
@@ -234,6 +197,12 @@ struct HomeView: View {
 
         }
         .animation(.easeInOut(duration: 0.18), value: ConnectionMonitor.shared.isOffline)
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            systemStatusBand == nil ? 0 : proxy.size.width.rounded()
+        } action: { pageWidth = $0 }
+        .environment(\.homeFeedCardWidths, openDuoCardWidths)
+        #endif
         #if !os(macOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -358,6 +327,9 @@ struct HomeView: View {
             .padding(.top, topRunwaySpacing(topSafeAreaInset: topSafeAreaInset))
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
         }
+        #if os(iOS)
+        .scrollClipDisabled(statusColumn != nil)
+        #endif
         .reportsPageChromeScroll(to: chromeScrollState)
     }
 
@@ -450,6 +422,9 @@ struct HomeView: View {
                 }
             }
         )
+        // A row filtered to one library opens its cards there, as that
+        // library's page does. Its full page stays Home's.
+        .environment(\.browseLibraryId, section.libraryId)
     }
 
     /// Decode the leading cards of the rows below one that appeared, so
@@ -479,11 +454,12 @@ struct HomeView: View {
 
     // MARK: - Navigation
 
-    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem) {
+    private func navigateToDetail(_ destinationContentId: String, _ item: SectionItem, libraryId: Int?) {
         router.navigate(
             to: .itemDetail(
                 destinationContentId: destinationContentId,
-                sectionItem: item
+                sectionItem: item,
+                libraryId: libraryId
             )
         )
     }
@@ -499,6 +475,79 @@ struct HomeView: View {
     }
 
     #if !os(tvOS)
+    private var homeHeader: some View {
+        HStack(alignment: .center, spacing: 12) {
+            SidebarToggleButton(chromeScrollState: chromeScrollState)
+            // The wordmark is pinned with the utilities so it stays put
+            // over the glass strip instead of scrolling away with the feed.
+            // It occupies the same 44pt row as the icon buttons so its
+            // centre lines up with theirs.
+            #if os(iOS)
+            if hidesHeaderTopBarActions {
+                // The sidebar beside the page shows the wordmark.
+                Text(.tabHome)
+                    .rootPageTitleFont()
+                    .foregroundStyle(Color.siloOnSurface)
+                    .accessibilityAddTraits(.isHeader)
+                    .pageChromeTitleFadesOut(scrollState: chromeScrollState)
+            } else {
+                homeWordmark
+            }
+            #elseif !os(macOS)
+            homeWordmark
+            #endif
+            Spacer(minLength: 8)
+
+            // Trailing action cluster shared by every root page.
+            TabTopBarActions(
+                onSearch: { router.navigate(to: .search) },
+                onOpenSettings: { router.navigate(to: .settings) },
+                onOpenRequests: { router.navigate(to: .requestsHub) },
+                onSwitchProfile: {
+                    router.switchProfile()
+                },
+                onSignOut: { router.signOutAndReset() },
+                chromeScrollState: chromeScrollState
+            )
+        }
+        .clearsWindowControls()
+        .systemStatusBandHeaderRow()
+        .padding(.horizontal, SiloTheme.padding)
+        #if os(iOS)
+        .padding(.top, headerTopInset)
+        #endif
+        .padding(.bottom, SiloTheme.smallPadding)
+        // Same scroll-driven glass as the Detail page chrome so the
+        // utilities stay legible over bright artwork once rows scroll
+        // underneath.
+        .background {
+            PageChromeGlass(scrollState: chromeScrollState)
+        }
+    }
+
+    #if os(iOS)
+    /// Card widths for the open iPhone Duo's nearly square screen; nil
+    /// elsewhere, where rows keep the phone and iPad widths.
+    private var openDuoCardWidths: HomeFeedCardWidths? {
+        guard let systemStatusBand, pageWidth > 0 else { return nil }
+        return .openDuo(rowWidth: pageWidth, isLandscape: systemStatusBand.isLandscape)
+    }
+    #endif
+
+    #if !os(macOS)
+    private var homeWordmark: some View {
+        SiloWordmarkView(width: 72)
+            .frame(height: SiloTheme.topBarIconHitSize)
+            .pageChromeBacking(
+                scrollState: chromeScrollState,
+                outset: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+            )
+            #if os(iOS)
+            .padding(.leading, statusColumn == nil ? 0 : 8)
+            #endif
+    }
+    #endif
+
     private func topRunwaySpacing(topSafeAreaInset: CGFloat) -> CGFloat {
         // Mirror the floating header's vertical footprint (top inset +
         // icon-frame height + bottom padding) so the first row starts right
@@ -509,6 +558,13 @@ struct HomeView: View {
         // title bar. The stack's section spacing is the only top gap.
         return 0
         #else
+        #if os(iOS)
+        // Beside the open iPhone Duo's status area the header can need
+        // more room than its row, so no row starts under the status.
+        if let systemStatusBand {
+            return topSafeAreaInset + systemStatusBand.headerRunway
+        }
+        #endif
         var runway = topSafeAreaInset + SiloTheme.topBarIconHitSize + SiloTheme.smallPadding
         #if os(iOS)
         runway += headerTopInset

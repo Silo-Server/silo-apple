@@ -442,6 +442,7 @@ private struct MacSubtitleLayer: View {
                 : [],
             appearance: viewModel.settings.effectiveSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
+            brightnessPercent: viewModel.activeSubtitleBrightness,
             bottomObstruction: bottomObstruction
         )
     }

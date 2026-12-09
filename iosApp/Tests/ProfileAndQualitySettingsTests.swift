@@ -555,9 +555,13 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         await harness.settings.refreshFromServer()
 
         let calls = harness.transport.effectiveCalls()
-        XCTAssertEqual(calls.count, 3, "the player batch, the cellular pair and the buffering mode")
+        XCTAssertEqual(
+            calls.count,
+            4,
+            "the player batch, the cellular pair, the buffering mode, and subtitle brightness"
+        )
         XCTAssertFalse(calls[0].contains(.playbackCellularPreferredQuality))
-        XCTAssertEqual(calls[1], SettingKey.playerCellularQualitySettings)
+        XCTAssertTrue(calls.dropFirst().contains(SettingKey.playerCellularQualitySettings))
         XCTAssertEqual(harness.settings.cellularQualityAxes, AppleQualityAxes(resolution: "480p", bitrateKbps: 1_500))
         XCTAssertFalse(harness.settings.hasDeviceOverride(.cellularQuality), "the profile's value")
     }

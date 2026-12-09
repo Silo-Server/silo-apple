@@ -419,8 +419,23 @@ final class DownloadManager {
         inFlightContentIds.contains(contentId) && downloadsEnabled
     }
 
-    /// The download record for a leaf content id (movie or episode), if any.
+    /// The download record for a leaf content id (movie or episode), if any,
+    /// in the active account/profile scope. Returns nil while no scope is
+    /// loaded or while `file` still holds an outgoing scope during a switch.
     func record(forContentId contentId: String) -> DownloadRecord? {
+        record(forContentId: contentId, in: AccountScope.current)
+    }
+
+    /// The download record for a leaf content id when the loaded store belongs
+    /// to `scope`, and nil otherwise.
+    func record(forContentId contentId: String, in scope: AccountScope?) -> DownloadRecord? {
+        guard isLoaded(scope) else { return nil }
+        return fileRecord(forContentId: contentId)
+    }
+
+    /// Unchecked lookup in the currently loaded `file`, for internal callers
+    /// that already hold a verified `ScopeOwner` or just wrote to `file`.
+    private func fileRecord(forContentId contentId: String) -> DownloadRecord? {
         file.records.values.first { $0.contentId == contentId || $0.episodeId == contentId }
     }
 
@@ -483,11 +498,25 @@ final class DownloadManager {
         file.localProgress[mediaItemId]
     }
 
+    /// The item's local progress when the loaded store belongs to `scope`,
+    /// and nil otherwise.
+    func localProgress(forMediaItemId mediaItemId: String, in scope: AccountScope?) -> LocalProgressEntry? {
+        guard isLoaded(scope) else { return nil }
+        return file.localProgress[mediaItemId]
+    }
+
     /// On-disk poster image for a record — present once the asset pipeline
     /// has fetched artwork, which runs before the media transfer starts, so
     /// in-progress rows can show real art rather than a placeholder.
     func posterImageURL(for record: DownloadRecord) -> URL? {
         record.posterFilename.flatMap { absoluteFileURL(for: record, filename: $0) }
+    }
+
+    /// On-disk poster image for a record when the loaded store belongs to
+    /// `scope` and the poster file exists on disk, and nil otherwise.
+    func posterImageURL(for record: DownloadRecord, in scope: AccountScope?) -> URL? {
+        guard isLoaded(scope), file.records[record.id] != nil else { return nil }
+        return existingFileURL(for: record, filename: record.posterFilename)
     }
 
     /// On-disk backdrop, fetched by the same asset pass as the poster; nil
@@ -548,6 +577,28 @@ final class DownloadManager {
             return nil
         }
         return await DownloadStore.shared.loadManifest(at: url)
+    }
+
+    /// Decode the on-disk offline manifest only when the loaded store belongs
+    /// to `scope` and holds a compatible playable record, verifying both before
+    /// resolving the on-disk path and after decoding returns.
+    func loadManifest(for record: DownloadRecord, in scope: AccountScope?) async -> OfflineManifest? {
+        guard isLoaded(scope),
+              let initial = file.records[record.id],
+              Self.holdsSameLocalFile(initial, as: record),
+              initial.manifestFilename == record.manifestFilename,
+              let filename = record.manifestFilename,
+              let url = absoluteFileURL(for: record, filename: filename) else {
+            return nil
+        }
+        let manifest = await DownloadStore.shared.loadManifest(at: url)
+        guard isLoaded(scope),
+              let current = file.records[record.id],
+              Self.holdsSameLocalFile(current, as: record),
+              current.manifestFilename == record.manifestFilename else {
+            return nil
+        }
+        return manifest
     }
 
     // MARK: - Grouped surface
@@ -1320,6 +1371,7 @@ final class DownloadManager {
         resumePosition: Double?,
         bookDuration: Double?
     ) async throws {
+        let capturedScope = loadedScope
         try await requestDownload(
             contentId: contentId,
             fileId: fileId,
@@ -1329,11 +1381,12 @@ final class DownloadManager {
             displaySubtitle: author,
             posterThumbhash: posterThumbhash
         )
+        guard let capturedScope, loadedScope == capturedScope else { return }
         seedLocalProgress(mediaItemId: contentId, position: resumePosition, duration: bookDuration)
         // A create that ended in a conflict or without an answer adopts the
         // registry's row, which knows nothing of the book; label it here so
         // it lists and plays as one before its manifest arrives.
-        guard var record = record(forContentId: contentId), record.type == nil else { return }
+        guard var record = fileRecord(forContentId: contentId), record.type == nil else { return }
         record.type = "audiobook"
         record.title = record.title ?? displayTitle
         record.subtitle = record.subtitle ?? author
@@ -1347,8 +1400,14 @@ final class DownloadManager {
     /// scope's download, or a create that adopted the registry's row) knows
     /// only what the manifest says, which has no author.
     func noteAudiobookAuthor(contentId: String, author: String?) {
+        noteAudiobookAuthor(contentId: contentId, author: author, in: AccountScope.current)
+    }
+
+    /// Scoped variant of `noteAudiobookAuthor(contentId:author:)`: only mutates
+    /// the loaded store when it still belongs to `scope`.
+    func noteAudiobookAuthor(contentId: String, author: String?, in scope: AccountScope?) {
         guard let author, !author.isEmpty,
-              var record = record(forContentId: contentId), record.isAudiobook,
+              var record = record(forContentId: contentId, in: scope), record.isAudiobook,
               record.subtitle != author else { return }
         record.subtitle = author
         file.records[record.id] = record
@@ -1498,7 +1557,7 @@ final class DownloadManager {
     /// What the registry should hold for an item, according to the local
     /// record. A stale guard gets a 409, which reads the registry again.
     private func createGuard(forLeafId leafId: String) -> APIv2DownloadCreateRequest.Guard {
-        guard let record = record(forContentId: leafId),
+        guard let record = fileRecord(forContentId: leafId),
               let revision = record.revision, revision >= 1 else { return .absent }
         return .entry(id: record.id, revision: revision)
     }
@@ -1566,7 +1625,7 @@ final class DownloadManager {
             sendPendingServerDeletes()
             await serverDeleteTask?.value
             guard isCurrent(owner) else { throw DownloadError.scopeChangedDuringRegistration }
-            if let leafId, var record = record(forContentId: leafId),
+            if let leafId, var record = fileRecord(forContentId: leafId),
                record.localStatus != .failed, record.localStatus != .revoked {
                 // The reconciled row has no air date, and the manifest
                 // carries none, so keep the request's. Each field fills only
@@ -1605,6 +1664,9 @@ final class DownloadManager {
 
     /// Whether season and series batches take a quality other than original.
     var canChooseBatchQuality: Bool { capability?.bulkQuality == true }
+
+    /// Whether season and series batches accept a version template.
+    var canChooseBatchVersion: Bool { capability?.batchVersion == true }
 
     /// Whether monitors take a quality other than original.
     var canChooseMonitorQuality: Bool { capability?.monitorQuality == true }
@@ -2308,7 +2370,7 @@ final class DownloadManager {
     /// timed out, or was never made) rather than being answered or cancelled.
     nonisolated static func isTransientPipelineFailure(_ error: Error) -> Bool {
         var transport = error
-        if case HTTPError.network(let underlying) = error { transport = underlying }
+        if case HTTPError.network(let underlying, _) = error { transport = underlying }
         guard let urlError = transport as? URLError else { return false }
         return urlError.code != .cancelled
     }
@@ -3245,6 +3307,14 @@ final class DownloadManager {
                         generation: registrationScopeGeneration)
     }
 
+    /// Whether `file` holds the loaded store for `scope`.
+    func isLoaded(_ scope: AccountScope?) -> Bool {
+        guard let scope, let loaded = loadedScope else { return false }
+        return loaded.serverId == scope.serverId
+            && loaded.localAccountId == scope.localAccountId
+            && loaded.profileId == scope.profileId
+    }
+
     /// Captures the request owner of `expected`, or of the active scope when
     /// nil. Background work passes the scope it was started under, captured
     /// synchronously, so it never pairs a newer scope's auth with a store
@@ -3981,17 +4051,24 @@ final class DownloadManager {
     /// only in that scope's store, never in a profile switched to meanwhile.
     struct ProgressOwner: Sendable {
         fileprivate let scope: ScopeKey
+        var accountScope: AccountScope {
+            AccountScope(
+                serverId: scope.serverId,
+                localAccountId: scope.localAccountId,
+                profileId: scope.profileId
+            )
+        }
     }
 
     func progressOwner() -> ProgressOwner? {
         loadedScope.map(ProgressOwner.init)
     }
 
-    /// The loaded scope's owner when it belongs to `profileId`, the profile
-    /// a playback started under, and nil for any other profile's store.
-    func progressOwner(forProfile profileId: String?) -> ProgressOwner? {
-        guard let scope = loadedScope, let profileId, scope.profileId == profileId else { return nil }
-        return ProgressOwner(scope: scope)
+    /// The loaded scope's owner when it belongs to `scope`, and nil for any
+    /// other scope's store or when `scope` has no profile.
+    func progressOwner(for scope: AccountScope?) -> ProgressOwner? {
+        guard let scope, isLoaded(scope), let loaded = loadedScope else { return nil }
+        return ProgressOwner(scope: loaded)
     }
 
     func isCurrent(_ owner: ProgressOwner) -> Bool {

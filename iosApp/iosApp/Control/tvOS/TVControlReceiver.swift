@@ -36,6 +36,13 @@ final class TVControlReceiver {
         /// The temporary identity generation this controller's handoff
         /// produced. A v2 launch needs it to equal the active generation.
         var readyGeneration: UUID?
+        /// Server and profile bound when an offer matched the TV's own open
+        /// identity, skipping device-login handoff. Verified again against
+        /// both active server and profile at launch time.
+        var ownIdentityApproval: SiloControlReceiverPolicy.OwnIdentityApproval?
+        /// Display title from the controller's latest handoff offer, carried
+        /// into the upcoming launch so the TV names the title immediately.
+        var pendingOfferTitle: String?
         var commandBudget = SiloControlReceiverPolicy.CommandBudget()
         var rateLimitNoticeAt: Date?
 
@@ -57,6 +64,11 @@ final class TVControlReceiver {
     private struct PendingHandoff: Equatable {
         let controllerId: UUID
         let requestId: String
+        let approvalSignal: SiloControlHandoffApprovalSignal?
+
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.controllerId == rhs.controllerId && lhs.requestId == rhs.requestId
+        }
     }
 
     /// Who may reuse the active temporary identity without a new approval:
@@ -85,6 +97,15 @@ final class TVControlReceiver {
     private var controllers: [UUID: Controller] = [:]
     private var controllerSequence = 0
     private(set) var standbyState: TVControlStandbyState?
+    /// Active remote-playback start or item switch, observed by `PlayerView`
+    /// and `TVMainTabView` so transition feedback appears with zero delay and
+    /// bridges cross-profile player swaps without flashing Home or Standby.
+    private(set) var remoteTransition: TVRemotePlaybackTransition?
+    private var transitionTimeoutTask: Task<Void, Never>?
+    /// True while an approved handoff is closing an outgoing player before
+    /// installing the replacement identity, so `unregisterPlayer` keeps
+    /// `remoteTransition` alive across the swap.
+    private var isSwappingIdentityForHandoff = false
     private var stateTask: Task<Void, Never>?
     private var handoffTask: Task<Void, Never>?
     private var pendingHandoff: PendingHandoff?
@@ -97,6 +118,9 @@ final class TVControlReceiver {
     private static let maxMissedHeartbeats = 3      // ~9–12s of silence ⇒ dead
     private static let authGracePeriod: Duration = .seconds(5)
     private static let readyTimeout: Duration = .seconds(60)
+    private static let transitionTimeout: Duration = .seconds(25)
+    private static let handoffPostReadyTransitionTimeout: Duration = .seconds(10)
+    private static let maxOfferTitleLength = 140
     private weak var playerViewModel: PlayerViewModel?
     private var playerContentId: String?
     private var playerHandoffGeneration: UUID?
@@ -241,6 +265,7 @@ final class TVControlReceiver {
         for id in Array(controllers.keys) {
             closeController(id, reason: nil, sendClose: false)
         }
+        clearRemoteTransition()
     }
 
     /// The TV's own Disconnect (standby screen button or Menu). Closes every
@@ -282,12 +307,36 @@ final class TVControlReceiver {
     }
 
     func registerPlayer(_ viewModel: PlayerViewModel, contentId: String) {
+        // A player replaced inside a kept cover can appear before the one it
+        // replaces disappears, whose unregister then does nothing. Take over
+        // what that player would have handed on, without announcing a stop
+        // in between: a quietly reconnected phone disconnects on idle. This
+        // reads the stored generation, since the outgoing view model is held
+        // weakly and may already be gone.
+        if playerViewModel !== viewModel,
+           case .handToNextPlayer(let generation) = SiloControlReceiverPolicy.playerExit(
+               playerGeneration: playerHandoffGeneration,
+               activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
+               presentationIsUp: true
+           ) {
+            pendingPlayerHandoffGeneration = generation
+        }
         readyTimeoutTask?.cancel()
         readyTimeoutTask = nil
+        playerViewModel?.onSiloControlStateChange = nil
         playerViewModel = viewModel
         playerContentId = contentId
         playerHandoffGeneration = pendingPlayerHandoffGeneration
         pendingPlayerHandoffGeneration = nil
+        viewModel.onSiloControlStateChange = { [weak self] in
+            self?.playerStateDidChange()
+        }
+        if let transition = remoteTransition,
+           let targetContentId = transition.contentId,
+           targetContentId == contentId,
+           !viewModel.isAwaitingFirstFrame {
+            clearRemoteTransition()
+        }
         refreshStandbyState()
         updateStateTicks()
         broadcastState()
@@ -297,12 +346,16 @@ final class TVControlReceiver {
     func unregisterPlayer(_ viewModel: PlayerViewModel) {
         guard playerViewModel == nil || playerViewModel === viewModel else { return }
         let endingGeneration = playerHandoffGeneration
+        playerViewModel?.onSiloControlStateChange = nil
         playerViewModel = nil
         playerContentId = nil
         playerHandoffGeneration = nil
         stateTask?.cancel()
         stateTask = nil
         nowPlayingMetadata.track(contentId: nil)
+        if !isSwappingIdentityForHandoff, router?.presentedPlayer == nil, pendingHandoff == nil {
+            clearRemoteTransition()
+        }
         refreshStandbyState()
         broadcastState()
         setPlaybackAdvertised(false)
@@ -420,22 +473,37 @@ final class TVControlReceiver {
             }
             beginHandoff(offer, from: controller, controllerDeviceId: controllerDeviceId)
         case .handoffCancel(let cancel):
-            guard pendingHandoff == PendingHandoff(controllerId: controller.id, requestId: cancel.requestId) else {
+            guard let pending = pendingHandoff,
+                  pending.controllerId == controller.id,
+                  pending.requestId == cancel.requestId else {
                 return
             }
             cancelPendingHandoff()
+        case .handoffApproved(let approved):
+            guard let pending = pendingHandoff,
+                  pending.controllerId == controller.id,
+                  pending.requestId == approved.requestId else {
+                return
+            }
+            pending.approvalSignal?.signalApproved()
         case .launch(let launch):
             guard controller.isAuthorized else {
                 sendError(code: "unauthorized", message: "Connect with a matching Silo account first.", to: controller) // i18n-ignore: sent to the phone, English (D44)
                 return
             }
-            if (controller.negotiatedVersion ?? 0) >= 2,
-               !SiloControlReceiverPolicy.canLaunch(
-                   readyGeneration: controller.readyGeneration,
-                   activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID
-               ) {
-                sendError(code: "handoff_required", message: "Prepare the phone profile before playing.", to: controller) // i18n-ignore: sent to the phone, English (D44)
-                return
+            if (controller.negotiatedVersion ?? 0) >= 2 {
+                let ownServer = ServerRegistry.shared.activeServer
+                guard SiloControlReceiverPolicy.canLaunch(
+                    readyGeneration: controller.readyGeneration,
+                    activeGeneration: RemotePlaybackIdentityManager.shared.activeIdentity?.generationID,
+                    ownIdentityApproval: controller.ownIdentityApproval,
+                    currentOwnServerId: ownServer?.id,
+                    currentOwnServerIdentity: ownServer?.verifiedServerId,
+                    currentOwnProfileId: ServerRegistry.shared.activeProfileId
+                ) else {
+                    sendError(code: "handoff_required", message: "Prepare the phone profile before playing.", to: controller) // i18n-ignore: sent to the phone, English (D44)
+                    return
+                }
             }
             handleLaunch(launch, from: controller)
         case .control(let command):
@@ -535,6 +603,16 @@ final class TVControlReceiver {
         controllerDeviceId: String
     ) {
         let manager = RemotePlaybackIdentityManager.shared
+        guard offer.serverIdMatchesURL,
+              !offer.profileId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            sendHandoffCancel(
+                offer.requestId,
+                reason: RemotePlaybackIdentityManager.HandoffError.invalidOffer.cancelReason,
+                message: RemotePlaybackIdentityManager.HandoffError.invalidOffer.localizedDescription,
+                to: controller
+            )
+            return
+        }
         // A handoff stops what is on screen before the swap, so consent is
         // asked here, not at launch, and checked again before the stop.
         let canConfirm = controller.supports(SiloControlFeature.replaceConfirmation)
@@ -553,8 +631,17 @@ final class TVControlReceiver {
             )
         }
         cancelPendingHandoff()
-        let pending = PendingHandoff(controllerId: controller.id, requestId: offer.requestId)
+        let approvalSignal = controller.supports(SiloControlFeature.handoffApproved)
+            ? SiloControlHandoffApprovalSignal()
+            : nil
+        let pending = PendingHandoff(
+            controllerId: controller.id,
+            requestId: offer.requestId,
+            approvalSignal: approvalSignal
+        )
         pendingHandoff = pending
+        let cleanOfferTitle = Self.sanitizedOfferTitle(offer.title)
+        controller.pendingOfferTitle = cleanOfferTitle
 
         let activeGeneration = manager.activeIdentity?.generationID
         let issued = issuedIdentity.flatMap { $0.generation == activeGeneration ? $0 : nil }
@@ -570,12 +657,60 @@ final class TVControlReceiver {
 
         handoffTask = Task { @MainActor [weak self] in
             guard let self else { return }
+            var showedHandoffTransition = false
             do {
+                // Fast path: when the phone targets the exact server and
+                // profile already open on this TV (with no borrowed identity
+                // active), answer immediately and skip device-login handoff.
+                let hasTempScope = await TokenStore.shared.getTemporaryScope() != nil
+                let isSignedIn = (await TokenStore.shared.getAccessToken())?.isEmpty == false
+                guard self.pendingHandoff == pending,
+                      let liveController = self.controllers[controllerId] else {
+                    return
+                }
+                let ownServer = ServerRegistry.shared.activeServer
+                let authorizedOnOwnServer = liveController.isAuthorized && ServerRegistry.serversMatch(
+                    serverId: liveController.serverId, verifiedServerId: liveController.serverIdentity,
+                    serverId: ownServer?.id, verifiedServerId: ownServer?.verifiedServerId
+                )
+                if let ownServer,
+                   SiloControlReceiverPolicy.canUseOwnIdentity(
+                       authorizedAtHello: authorizedOnOwnServer,
+                       holdsTemporaryIdentity: manager.activeIdentity != nil || hasTempScope,
+                       signedIn: isSignedIn,
+                       ownServerId: ownServer.id,
+                       ownServerIdentity: ownServer.verifiedServerId,
+                       ownProfileId: ServerRegistry.shared.activeProfileId,
+                       offerServerId: offer.serverId,
+                       offerServerIdentity: offer.serverIdentity,
+                       offerProfileId: offer.profileId
+                   ) {
+                    self.pendingHandoff = nil
+                    self.handoffTask = nil
+                    self.completeOwnIdentityHandoff(offer: offer, ownServer: ownServer, for: liveController)
+                    return
+                }
+
                 let ready = try await manager.prepare(
                     offer: offer,
                     controllerDeviceId: controllerDeviceId,
                     controllerDeviceName: controllerName,
                     allowReuse: allowReuse,
+                    approvalSignal: approvalSignal,
+                    onFullHandoff: { [weak self] in
+                        guard let self, self.pendingHandoff == pending else { return }
+                        showedHandoffTransition = true
+                        self.setRemoteTransition(
+                            TVRemotePlaybackTransition(
+                                kind: self.isTitleOnScreen ? .switching : .starting,
+                                title: cleanOfferTitle,
+                                controllerId: controllerId,
+                                controllerName: controllerName,
+                                contentId: nil
+                            ),
+                            timeout: Self.transitionTimeout
+                        )
+                    },
                     beforeActivation: { [weak self] in
                         guard let self else { return }
                         // Another controller may have started a title while
@@ -598,6 +733,8 @@ final class TVControlReceiver {
                 guard self.pendingHandoff == pending,
                       let controller = self.controllers[controllerId],
                       let generation else {
+                    self.isSwappingIdentityForHandoff = false
+                    if showedHandoffTransition { self.clearRemoteTransition() }
                     // The controller left or was superseded after approval.
                     // A fresh identity nobody can launch under is handed back;
                     // a reused one may still be playing.
@@ -610,10 +747,21 @@ final class TVControlReceiver {
                 }
                 self.pendingHandoff = nil
                 self.handoffTask = nil
-                self.completeHandoff(ready, generation: generation, for: controller)
+                self.completeHandoff(
+                    ready,
+                    generation: generation,
+                    for: controller,
+                    keepTransition: showedHandoffTransition
+                )
             } catch is CancellationError {
+                self.isSwappingIdentityForHandoff = false
+                if showedHandoffTransition, self.pendingHandoff == nil {
+                    self.clearRemoteTransition()
+                }
                 return
             } catch {
+                self.isSwappingIdentityForHandoff = false
+                if showedHandoffTransition { self.clearRemoteTransition() }
                 guard let controller = self.controllers[controllerId] else { return }
                 if let refusal = error as? ReplaceConfirmationRequired {
                     self.sendReplaceConfirmationRequired(offer.requestId, nowPlaying: refusal.nowPlaying, to: controller)
@@ -634,13 +782,45 @@ final class TVControlReceiver {
         }
     }
 
-    private func completeHandoff(_ ready: SiloControlHandoffReady, generation: UUID, for controller: Controller) {
+    private func completeOwnIdentityHandoff(
+        offer: SiloControlHandoffOffer,
+        ownServer: ServerEntry,
+        for controller: Controller
+    ) {
+        for other in controllers.values where other.id != controller.id {
+            other.readyGeneration = nil
+            other.ownIdentityApproval = nil
+        }
+        controller.readyGeneration = nil
+        controller.ownIdentityApproval = SiloControlReceiverPolicy.OwnIdentityApproval(
+            serverId: ownServer.id,
+            serverIdentity: ownServer.verifiedServerId,
+            profileId: offer.profileId
+        )
+        let expiresAt = Date().addingTimeInterval(24 * 60 * 60).ISO8601Format()
+        controller.session.enqueue(.handoffReady(SiloControlHandoffReady(
+            requestId: offer.requestId,
+            serverId: offer.serverId,
+            profileId: offer.profileId,
+            sessionExpiresAt: expiresAt,
+            reused: true
+        )))
+    }
+
+    private func completeHandoff(
+        _ ready: SiloControlHandoffReady,
+        generation: UUID,
+        for controller: Controller,
+        keepTransition: Bool = false
+    ) {
         // Readiness is this controller's alone: an earlier controller's
         // launch must never play under this profile.
         for other in controllers.values where other.id != controller.id {
             other.readyGeneration = nil
+            other.ownIdentityApproval = nil
         }
         controller.readyGeneration = generation
+        controller.ownIdentityApproval = nil
         controller.isAuthorized = true
 
         var resumeToken: String?
@@ -654,6 +834,9 @@ final class TVControlReceiver {
         // A cross-server identity changes the effective server under the
         // other controllers.
         reconcileAuthorization()
+        if keepTransition, let current = remoteTransition {
+            setRemoteTransition(current, timeout: Self.handoffPostReadyTransitionTimeout)
+        }
         var reply = ready
         reply.resumeToken = resumeToken
         controller.session.enqueue(.handoffReady(reply))
@@ -668,8 +851,9 @@ final class TVControlReceiver {
     /// beside the phone's.
     private func stopPlaybackBeforeIdentitySwap() async throws {
         let manager = RemotePlaybackIdentityManager.shared
+        isSwappingIdentityForHandoff = true
         if let player = playerViewModel {
-            stopRemotePlayback()
+            stopRemotePlayback(preserveTransition: true)
             // Chained, so a stop a cancelled handoff left running is still awaited.
             let earlierCleanup = playerCleanupTask
             playerCleanupTask = Task {
@@ -677,7 +861,7 @@ final class TVControlReceiver {
                 await player.waitForCleanupCompletion()
             }
         } else if manager.activeIdentity != nil {
-            stopRemotePlayback()
+            stopRemotePlayback(preserveTransition: true)
         }
         // Also covers a stop an earlier, replaced handoff started.
         if let cleanup = playerCleanupTask {
@@ -765,6 +949,10 @@ final class TVControlReceiver {
         handoffTask?.cancel()
         handoffTask = nil
         pendingHandoff = nil
+        isSwappingIdentityForHandoff = false
+        if remoteTransition?.contentId == nil {
+            clearRemoteTransition()
+        }
     }
 
     /// A title is on screen or on its way there.
@@ -825,18 +1013,55 @@ final class TVControlReceiver {
         }
 
         let playback = launch.playback
-        standbyState = nil
         let generation = RemotePlaybackIdentityManager.shared.activeIdentity?.generationID
+        let ownServer = ServerRegistry.shared.activeServer
+        let launchUsesOwnIdentity = SiloControlReceiverPolicy.canLaunch(
+            readyGeneration: nil,
+            activeGeneration: generation,
+            ownIdentityApproval: controller.ownIdentityApproval,
+            currentOwnServerId: ownServer?.id,
+            currentOwnServerIdentity: ownServer?.verifiedServerId,
+            currentOwnProfileId: ServerRegistry.shared.activeProfileId
+        )
+        let offeredTitle = controller.pendingOfferTitle
+        controller.pendingOfferTitle = nil
+        let cachedDetail: ItemDetail? = ResponseCache.shared.get(CacheKey.itemDetail(playback.contentId))
+        let transitionTitleForThisLaunch: String? = {
+            guard let current = remoteTransition else { return nil }
+            if let existingContentId = current.contentId {
+                return existingContentId == playback.contentId ? current.title : nil
+            }
+            return current.controllerId == controller.id ? current.title : nil
+        }()
+        let resolvedTitle = offeredTitle
+            ?? cachedDetail.flatMap(Self.cachedDisplayTitle(for:))
+            ?? transitionTitleForThisLaunch
+        let wasPlayingOrSwitching = isTitleOnScreen
+            || isSwappingIdentityForHandoff
+            || remoteTransition?.kind == .switching
+        isSwappingIdentityForHandoff = false
+        setRemoteTransition(
+            TVRemotePlaybackTransition(
+                kind: wasPlayingOrSwitching ? .switching : .starting,
+                title: resolvedTitle,
+                controllerId: controller.id,
+                controllerName: controller.deviceName,
+                contentId: playback.contentId
+            ),
+            timeout: Self.transitionTimeout
+        )
+        standbyState = nil
         if let player = playerViewModel,
            SiloControlReceiverPolicy.canReplaceInPlayer(
                playerGeneration: playerHandoffGeneration, activeGeneration: generation,
                playerIsDisposed: player.needsReplacementForPresentation,
-               playerIsWatchParty: player.isWatchPartyPlayback
+               playerIsWatchParty: player.isWatchPartyPlayback,
+               launchUsesOwnIdentity: launchUsesOwnIdentity
            ) {
             readyTimeoutTask?.cancel()
             readyTimeoutTask = nil
             playerContentId = playback.contentId
-            player.replaceSiloControlPlayback(playback)
+            player.replaceSiloControlPlayback(playback, titleHint: resolvedTitle)
             DiagnosticsCoordinator.recordBreadcrumb(
                 category: .playback, tag: "SiloControl",
                 message: "remote playback replaced in existing player" // i18n-ignore: sent to the phone, English (D44)
@@ -859,9 +1084,11 @@ final class TVControlReceiver {
             audioTrackIndex: playback.audioTrackIndex,
             subtitleTrackIndex: playback.subtitleTrackIndex,
             startFromBeginning: playback.startFromBeginning,
-            resumePosition: playback.resumePosition
+            resumePosition: playback.resumePosition,
+            posterURL: cachedDetail?.posterUrl,
+            backdropURL: cachedDetail?.backdropUrl
         )
-        broadcast(.state(placeholderState(contentId: playback.contentId, title: "Loading", isLoading: true))) // i18n-ignore: sent to the phone, English (D44)
+        broadcast(.state(placeholderState(contentId: playback.contentId, title: resolvedTitle ?? "Loading", isLoading: true))) // i18n-ignore: sent to the phone, English (D44)
     }
 
     private func handleControl(_ command: SiloControlCommand, from controller: Controller) {
@@ -874,6 +1101,18 @@ final class TVControlReceiver {
         guard let playerViewModel else {
             sendError(code: "player_not_ready", message: "The TV player is not ready yet.", to: controller) // i18n-ignore: sent to the phone, English (D44)
             return
+        }
+
+        if command.name == .playNext, let nextEpisode = playerViewModel.nextUpEpisode {
+            setRemoteTransition(
+                TVRemotePlaybackTransition(
+                    kind: .switching,
+                    title: nextEpisode.remoteTitle,
+                    controllerName: controller.deviceName,
+                    contentId: nextEpisode.contentId
+                ),
+                timeout: Self.transitionTimeout
+            )
         }
 
         do {
@@ -935,7 +1174,12 @@ final class TVControlReceiver {
     /// Stops what is on screen. The player is torn down here rather than from
     /// its view's disappearance: a title started from a TV detail page is a
     /// pushed route, which clearing `presentedPlayer` never dismisses.
-    private func stopRemotePlayback() {
+    private func stopRemotePlayback(preserveTransition: Bool = false) {
+        if !preserveTransition {
+            isSwappingIdentityForHandoff = false
+            clearRemoteTransition()
+        }
+        playerViewModel?.onSiloControlStateChange = nil
         playerViewModel?.stopAndClose()
         playerViewModel = nil
         playerContentId = nil
@@ -947,11 +1191,90 @@ final class TVControlReceiver {
         setPlaybackAdvertised(false)
     }
 
+    /// Invoked immediately when `PlayerViewModel` updates title, loading,
+    /// playing, or error state so the phone updates without waiting for the
+    /// 500ms tick and the TV dismisses its remote transition overlay on frame 1.
+    private func playerStateDidChange() {
+        if let player = playerViewModel, var transition = remoteTransition,
+           let targetContentId = transition.contentId,
+           targetContentId == player.currentRemoteContentId {
+            if player.error != nil || !player.isAwaitingFirstFrame {
+                clearRemoteTransition()
+            } else {
+                let loadedTitle = player.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if (transition.title ?? "").isEmpty, !loadedTitle.isEmpty, loadedTitle != "Loading" {
+                    transition.title = loadedTitle
+                    remoteTransition = transition
+                }
+            }
+        }
+        broadcastState()
+    }
+
+    private func setRemoteTransition(_ transition: TVRemotePlaybackTransition, timeout: Duration) {
+        transitionTimeoutTask?.cancel()
+        remoteTransition = transition
+        let transitionId = transition.id
+        transitionTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: timeout)
+            guard !Task.isCancelled, let self, self.remoteTransition?.id == transitionId else { return }
+            self.clearRemoteTransition()
+        }
+        refreshStandbyState()
+    }
+
+    private func clearRemoteTransition() {
+        transitionTimeoutTask?.cancel()
+        transitionTimeoutTask = nil
+        guard remoteTransition != nil else { return }
+        remoteTransition = nil
+        refreshStandbyState()
+    }
+
+    private static func sanitizedOfferTitle(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+        return trimmed.count <= maxOfferTitleLength ? trimmed : String(trimmed.prefix(maxOfferTitleLength))
+    }
+
+    private static func cachedDisplayTitle(for detail: ItemDetail) -> String? {
+        if SiloMediaType.isEpisode(detail.type),
+           let series = detail.seriesTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !series.isEmpty {
+            let parts = [
+                series,
+                detail.seasonNumber.map { "S\($0)" },
+                detail.episodeNumber.map { "E\($0)" },
+            ].compactMap { $0 }
+            return parts.joined(separator: " · ")
+        }
+        return sanitizedOfferTitle(detail.title)
+    }
+
     /// The standby screen shows while an authorized, non-passive controller
-    /// waits and nothing is on screen. It names the newest such controller.
+    /// waits (or while a remote launch/switch is bridging a player swap) and
+    /// nothing is on screen. It names the newest such controller.
     private func refreshStandbyState() {
+        guard !isTitleOnScreen else {
+            standbyState = nil
+            return
+        }
         let waiting = controllers.values.filter { $0.isAuthorized && !$0.passive }
-        guard !isTitleOnScreen, let newest = waiting.max(by: { $0.sequence < $1.sequence }) else {
+        let newest = waiting.max(by: { $0.sequence < $1.sequence })
+        if let transition = remoteTransition {
+            standbyState = TVControlStandbyState(
+                controllerName: transition.controllerName ?? newest?.deviceName,
+                serverName: RemotePlaybackIdentityManager.shared.effectiveServerName,
+                otherControllerCount: max(0, waiting.count - 1),
+                preparing: TVControlStandbyState.Preparing(
+                    title: transition.title,
+                    controllerName: transition.controllerName ?? newest?.deviceName,
+                    isSwitching: transition.kind == .switching
+                )
+            )
+            return
+        }
+        guard let newest else {
             standbyState = nil
             return
         }
@@ -975,6 +1298,21 @@ final class TVControlReceiver {
                 && controller.readyGeneration != activeGeneration
             if controller.readyGeneration != activeGeneration {
                 controller.readyGeneration = nil
+            }
+            if let approval = controller.ownIdentityApproval {
+                let ownServer = ServerRegistry.shared.activeServer
+                let stillMatchesOwn = activeGeneration == nil
+                    && SiloControlReceiverPolicy.canLaunch(
+                        readyGeneration: nil,
+                        activeGeneration: nil,
+                        ownIdentityApproval: approval,
+                        currentOwnServerId: ownServer?.id,
+                        currentOwnServerIdentity: ownServer?.verifiedServerId,
+                        currentOwnProfileId: ServerRegistry.shared.activeProfileId
+                    )
+                if !stillMatchesOwn {
+                    controller.ownIdentityApproval = nil
+                }
             }
             guard controller.didReceiveHello else { continue }
             let wasAuthorized = controller.isAuthorized

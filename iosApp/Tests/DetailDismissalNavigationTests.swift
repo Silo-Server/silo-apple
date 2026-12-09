@@ -36,9 +36,21 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertEqual(party.fileId, 25)
         router.dismissPlayerPresentation(id: previous.id)
         XCTAssertEqual(router.presentedPlayer?.id, party.id)
+        // The room's next selection replaces the player inside the same cover;
+        // a new cover would mount the next player in the outgoing one (#1358).
+        let next = WatchPartyPlaybackContext(roomId: "room", selectionRevision: 2,
+            contentId: "party-episode", fileId: 26, libraryId: 4, startPosition: 0)
+        router.presentWatchParty(next)
+        let switched = try XCTUnwrap(router.presentedPlayer)
+        XCTAssertNotEqual(switched.id, party.id)
+        XCTAssertEqual(switched.coverID, previous.coverID)
+        // A Picture in Picture restore presents its cover again.
+        XCTAssertNotEqual(switched.reopened().coverID, switched.coverID)
         router.presentWatchParty(nil)
         XCTAssertNil(router.presentedPlayer)
         XCTAssertNotNil(router.presentedItemDetail)
+        router.presentPlayer(contentId: "later")
+        XCTAssertNotEqual(try XCTUnwrap(router.presentedPlayer).coverID, previous.coverID)
     }
 
     func testUnfoldingRefitsTheDetailOnlyOnceNothingCoversIt() throws {

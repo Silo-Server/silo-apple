@@ -4,6 +4,10 @@ import SwiftUI
 struct SiloControlTargetPickerView: View {
     let request: SiloControlPlaybackRequest?
     let controller: SiloControlClient
+    /// When provided for a play request, called synchronously on tap before
+    /// dismissing so the caller can open the remote sheet cleanly once the
+    /// picker sheet finishes dismissing while connect + handoff run in parallel.
+    var onStartPlay: ((SiloControlTarget, SiloControlPlaybackRequest) -> Void)? = nil
 
     @State private var browser = SiloControlBrowser()
     @State private var searchTimedOut = false
@@ -72,13 +76,19 @@ struct SiloControlTargetPickerView: View {
     private var foundList: some View {
         List(displayedTargets) { target in
             Button {
-                Task {
-                    if let request {
-                        await controller.play(on: target, request: request)
+                if let request {
+                    if let onStartPlay {
+                        onStartPlay(target, request)
+                        dismiss()
                     } else {
-                        await controller.connect(to: target)
+                        controller.startPlay(on: target, request: request, presentRemote: true)
+                        dismiss()
                     }
-                    dismiss()
+                } else {
+                    Task {
+                        await controller.connect(to: target)
+                        dismiss()
+                    }
                 }
             } label: {
                 HStack(spacing: 12) {

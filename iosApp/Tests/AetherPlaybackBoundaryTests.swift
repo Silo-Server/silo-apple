@@ -564,6 +564,40 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         XCTAssertFalse(spec.options.audioOnly)
         XCTAssertFalse(spec.options.autoplay)
         XCTAssertFalse(spec.options.nativeRemoteHLS)
+        XCTAssertTrue(spec.options.progressiveSegmentDelivery)
+        XCTAssertEqual(spec.options.probesize, 4 * 1024 * 1024)
+        XCTAssertEqual(spec.options.maxAnalyzeDuration, 2_000_000)
+        XCTAssertTrue(spec.options.skipsContainerAttachments)
+    }
+
+    /// The bounded probe skips sparse tracks a Matroska or MP4 header already
+    /// describes. An MPEG-TS or M2TS original states its stream parameters
+    /// only in packets, so it keeps the engine's default budget.
+    func testBoundedProbeOnlyForContainersWhoseHeaderDescribesTheStreams() throws {
+        for (container, bounded) in [("mkv", true), ("mp4", true), ("ts", false), ("m2ts", false)] {
+            var object = try PlaybackV3FixtureTestSupport.v2DecisionObject(bundleClass: Self.self)
+            var planObject = try XCTUnwrap(object["playback_plan"] as? [String: Any])
+            var stream = try XCTUnwrap(planObject["stream"] as? [String: Any])
+            stream["container"] = container
+            planObject["stream"] = stream
+            object["playback_plan"] = planObject
+            guard case .playable(let plan, let sessionID) = try PlaybackV3FixtureTestSupport.v2Decision(object)
+                .validatedForApple() else {
+                return XCTFail("Expected a playable \(container) fixture")
+            }
+            let spec = try AetherLoadSpec(
+                validating: plan,
+                sessionID: sessionID,
+                matchContentEnabled: true,
+                resolveURL: { URL(string: $0, relativeTo: URL(string: "https://dev.example.test")) }
+            )
+            XCTAssertEqual(spec.options.probesize, bounded ? AetherLoadSpec.networkProbeSizeBytes : nil, container)
+            XCTAssertEqual(
+                spec.options.maxAnalyzeDuration,
+                bounded ? AetherLoadSpec.networkMaxAnalyzeDurationMicros : nil,
+                container
+            )
+        }
     }
 
     func testServerHLSUsesAetherAuthenticatedRemoteBypass() throws {

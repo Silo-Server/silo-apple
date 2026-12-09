@@ -166,8 +166,8 @@ actor HTTPClient {
         let task: Task<RefreshFlightFailure?, Never>
     }
 
-    /// A refresh answer that reaches the waiting requests as their error.
-    /// Neither costs the user the session.
+    /// A refresh failure that reaches the waiting requests as their error.
+    /// None of these costs the user the session.
     private enum RefreshFlightFailure: Sendable {
         /// A version mismatch (see `noteRefreshUpdateRequirement`).
         case updateRequired(UpdateRequirement)
@@ -177,11 +177,16 @@ actor HTTPClient {
         /// reads as a transient outage, instead of the 401 that sent them
         /// to refresh (which would read as an ended session).
         case unavailable(body: String)
+        /// A transport failure reaching the refresh endpoint (offline,
+        /// timeout, connection refused). Waiting requests with an expired
+        /// bearer fail with the network error instead of a synthetic 401.
+        case network(Error)
 
         var error: Error {
             switch self {
             case .updateRequired(let requirement): return requirement
             case .unavailable(let body): return HTTPError.http(statusCode: 503, body: body)
+            case .network(let error): return HTTPError.network(underlying: error, duringRefresh: true)
             }
         }
     }
@@ -658,9 +663,11 @@ actor HTTPClient {
         let renewed: Bool
         do {
             renewed = try await refreshScopedTokens(auth: auth, expected: requestIdentity, dispatchRevision: dispatchRevision)
-        } catch let error where Self.isOutageRefresh(error) && !Self.hasExpired(auth.accessToken) {
-            // The bearer still works; the next renewal asks again.
-            renewed = false
+        } catch let error where Self.isOutageRefresh(error) {
+            // Keep sending a bearer that still works; once it has expired,
+            // surface the outage itself instead of synthesizing a 401.
+            guard !Self.hasExpired(auth.accessToken) else { throw error }
+            return auth
         }
         if renewed {
             guard let refreshed = try? await tokenStore.captureRequestAuth(expected: requestIdentity),
@@ -1042,22 +1049,21 @@ actor HTTPClient {
         // to before anything is sent (see `scopedAuthRefreshedBeforeDispatch`).
         if let current = capturedAuth, !Self.isPublicAuthPath(path), let accessToken = current.accessToken,
            MediaAccessTokenExpiry.shouldRefresh(accessToken, now: Date()) {
-            let renewed: CapturedOrdinaryRequestAuth?
             do {
-                renewed = try await refreshTokens(expected: current, dispatchRevision: dispatchRevision)
-            } catch let error where Self.isOutageRefresh(error) && !Self.hasExpired(accessToken) {
-                // The bearer still works; the next renewal asks again.
-                renewed = nil
-            }
-            if let refreshed = renewed {
-                guard expectedAuth.map({ refreshed.sameCredentialIdentity(as: $0) }) ?? true,
-                      refreshed.accessToken != nil,
-                      await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: refreshed) == refreshed else {
-                    throw HTTPError.requestIdentityChanged
+                if let refreshed = try await refreshTokens(expected: current, dispatchRevision: dispatchRevision) {
+                    guard expectedAuth.map({ refreshed.sameCredentialIdentity(as: $0) }) ?? true,
+                          refreshed.accessToken != nil,
+                          await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: refreshed) == refreshed else {
+                        throw HTTPError.requestIdentityChanged
+                    }
+                    capturedAuth = refreshed
+                } else {
+                    capturedAuth = try Self.keepingUnexpiredBearer(current, token: accessToken, method: method)
                 }
-                capturedAuth = refreshed
-            } else {
-                capturedAuth = try Self.keepingUnexpiredBearer(current, token: accessToken, method: method)
+            } catch let error where Self.isOutageRefresh(error) {
+                // Keep sending a bearer that still works; once it has expired,
+                // surface the outage itself instead of synthesizing a 401.
+                guard !Self.hasExpired(accessToken) else { throw error }
             }
         }
         let serverUrl = if let capturedAuth {
@@ -1791,13 +1797,16 @@ actor HTTPClient {
 
     /// Only the absence of an HTTP response is a reachability signal. Decode,
     /// validation, and other response-processing errors still prove that the
-    /// server answered and must not start the offline reprobe loop.
-    private static func noteServerUnreachable(for error: Error) async {
+    /// server answered and must not start the offline reprobe loop. Returns
+    /// true when `error` is a non-cancelled transport error.
+    @discardableResult
+    private static func noteServerUnreachable(for error: Error) async -> Bool {
         guard let urlError = error as? URLError,
-              urlError.code != .cancelled else { return }
+              urlError.code != .cancelled else { return false }
         await MainActor.run {
             ConnectionMonitor.shared.noteServerUnreachable()
         }
+        return true
     }
 
     private func ensureSuccess(_ data: Data, _ response: HTTPURLResponse, method: String, quietStatuses: Set<Int> = []) throws {
@@ -1967,9 +1976,9 @@ actor HTTPClient {
         }
     }
 
-    /// Throws the flight's failure when the refresh endpoint answered
-    /// update-required or 503 `provider_unavailable`; the credentials are
-    /// kept in both cases.
+    /// Throws the flight's failure when the refresh endpoint could not be
+    /// reached, answered update-required, or answered 503 `provider_unavailable`
+    /// or `dependency_unavailable`; the credentials are kept in every case.
     private func refreshScopedTokens(
         auth: CapturedHTTPRequestAuth,
         expected: HTTPRequestIdentity,
@@ -1999,7 +2008,9 @@ actor HTTPClient {
         let key = auth.account
         if let existing = inFlightRefreshes[key] {
             refreshFlightJoinObserver?(.scoped)
-            if let failure = await existing.task.value { throw failure.error }
+            if let failure = await existing.task.value {
+                try throwRefreshFailure(failure, dispatchRevision: dispatchRevision)
+            }
             return await scopedCredentialsChanged(since: auth, expected: expected)
         }
 
@@ -2018,8 +2029,16 @@ actor HTTPClient {
         if inFlightRefreshes[key]?.id == flightId {
             inFlightRefreshes.removeValue(forKey: key)
         }
-        if let failure { throw failure.error }
+        if let failure {
+            try throwRefreshFailure(failure, dispatchRevision: dispatchRevision)
+        }
         return await scopedCredentialsChanged(since: auth, expected: expected)
+    }
+
+    private func throwRefreshFailure(_ failure: RefreshFlightFailure, dispatchRevision: UInt64) throws -> Never {
+        try ensureRequestDispatchAllowed(expectedRevision: dispatchRevision)
+        try Task.checkCancellation()
+        throw failure.error
     }
 
     private func scopedCredentialsChanged(
@@ -2111,9 +2130,9 @@ actor HTTPClient {
             }
             return nil
         } catch {
-            await noteServerUnreachable(for: error)
             Self.logger.error("Scoped refresh threw: \(String(describing: error), privacy: .public)")
-            return nil
+            guard !Task.isCancelled, await noteServerUnreachable(for: error) else { return nil }
+            return .network(error)
         }
     }
 
@@ -2209,9 +2228,9 @@ actor HTTPClient {
     /// use a token rotated by another flight only when the rest of that exact
     /// request identity is still current.
     ///
-    /// Throws the flight's failure when the refresh endpoint answered
-    /// update-required or 503 `provider_unavailable`; the credentials are
-    /// kept in both cases.
+    /// Throws the flight's failure when the refresh endpoint could not be
+    /// reached, answered update-required, or answered 503 `provider_unavailable`
+    /// or `dependency_unavailable`; the credentials are kept in every case.
     private func refreshTokens(
         expected: CapturedOrdinaryRequestAuth,
         dispatchRevision: UInt64
@@ -2233,7 +2252,9 @@ actor HTTPClient {
         let key = expected.account
         if let existing = inFlightRefreshes[key] {
             refreshFlightJoinObserver?(.ordinary)
-            if let failure = await existing.task.value { throw failure.error }
+            if let failure = await existing.task.value {
+                try throwRefreshFailure(failure, dispatchRevision: dispatchRevision)
+            }
             return await rotatedAuth(since: expected)
         }
 
@@ -2252,7 +2273,9 @@ actor HTTPClient {
         if inFlightRefreshes[key]?.id == flightId {
             inFlightRefreshes.removeValue(forKey: key)
         }
-        if let failure { throw failure.error }
+        if let failure {
+            try throwRefreshFailure(failure, dispatchRevision: dispatchRevision)
+        }
         return await rotatedAuth(since: expected)
     }
 
@@ -2267,9 +2290,10 @@ actor HTTPClient {
     /// Replaces the active account's access token now, through the shared
     /// refresh flight, however long it has left. A changed temporary password
     /// needs this: the token that changed it keeps the server's restriction
-    /// until it is replaced. Returns false when no persistent session is
-    /// active, or the token did not rotate: the server was unreachable, or it
-    /// rejected the session, which signs it out as any rejected refresh does.
+    /// until it is replaced. Throws when the server is unreachable or answers
+    /// an outage or update-required failure; returns false when no persistent
+    /// session is active or the server rejected the session (which signs it
+    /// out as any rejected refresh does).
     func refreshActiveSession() async throws -> Bool {
         let revision = try captureRequestDispatchRevision()
         guard let current = await tokenStore.captureOrdinaryRequestAuth(),
@@ -2361,9 +2385,9 @@ actor HTTPClient {
                 return nil
             }
         } catch {
-            await noteServerUnreachable(for: error)
             Self.logger.error("Refresh threw: \(String(describing: error), privacy: .public)")
-            return nil
+            guard !Task.isCancelled, await noteServerUnreachable(for: error) else { return nil }
+            return .network(error)
         }
     }
 
@@ -2571,10 +2595,17 @@ actor HTTPClient {
         return isProviderUnavailable(statusCode: statusCode, body: body ?? "")
     }
 
-    /// Whether `error` is a refresh flight's outage failure (`isRefreshOutage`).
+    /// Whether `error` is a refresh flight's outage failure (`isRefreshOutage`
+    /// or a transport failure reaching the refresh endpoint).
     private static func isOutageRefresh(_ error: Error) -> Bool {
-        guard case HTTPError.http(let statusCode, let body) = error else { return false }
-        return isRefreshOutage(statusCode: statusCode, body: body ?? "")
+        switch error {
+        case HTTPError.network(_, true):
+            return true
+        case HTTPError.http(let statusCode, let body):
+            return isRefreshOutage(statusCode: statusCode, body: body ?? "")
+        default:
+            return false
+        }
     }
 
     /// Match Android's refresh-failure classifier (AuthInterceptorImpl.kt).
@@ -2685,7 +2716,11 @@ enum HTTPError: LocalizedError, CustomStringConvertible {
     case authorityChanged
     case invalidURL(String)
     case invalidResponse
-    case network(underlying: Error)
+    /// A transport-layer failure. `duringRefresh` is true when the failure
+    /// happened reaching `/api/v2/auth/refresh` rather than sending the
+    /// caller's request, so mutation delivery classifiers know the caller's
+    /// operation did not apply.
+    case network(underlying: Error, duringRefresh: Bool = false)
     case decodingFailed(type: String, underlying: Error)
     case http(statusCode: Int, body: String?)
 
@@ -2701,7 +2736,7 @@ enum HTTPError: LocalizedError, CustomStringConvertible {
             return AppLanguage.string(.errorsAppleHttpInvalidUrl(url))
         case .invalidResponse:
             return AppLanguage.string(.errorsAppleHttpInvalidResponse)
-        case .network(let error):
+        case .network(let error, _):
             return AppLanguage.string(.errorsAppleHttpNetwork(error.localizedDescription))
         case .decodingFailed(let type, let error):
             return AppLanguage.string(.errorsAppleHttpDecodingFailed(type, error.localizedDescription))

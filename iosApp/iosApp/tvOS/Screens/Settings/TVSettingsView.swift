@@ -780,6 +780,9 @@ enum TVSettingsDetailFocus: Hashable {
     case subtitleBackgroundOpacity
     case subtitleBackgroundColor
     case subtitlePosition
+    case subtitleBrightnessSdr
+    case subtitleBrightnessHdr
+    case subtitleBrightnessDolbyVision
     case serverPrivacyPolicy
     case serverOpenSourceLicenses
     case serverExperimental(ExperimentalFeature)

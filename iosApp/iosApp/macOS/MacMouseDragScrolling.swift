@@ -167,19 +167,31 @@ final class MacMouseDragScroller {
     }
 
     /// The registered rail under the pointer, if the innermost scroll view
-    /// there is one. A sheet or popover over a rail hit-tests to itself.
+    /// there is one. A sheet or popover over a rail hit-tests to itself. A
+    /// registered rail whose content fits (a short row of tabs on a card)
+    /// passes the drag on to a registered rail around it that can scroll;
+    /// with none, the innermost rail keeps the drag, so a drag across a
+    /// short row still doesn't open the item under it.
     private func rail(at event: NSEvent) -> NSScrollView? {
         guard let contentView = event.window?.contentView else { return nil }
         let point = contentView.superview?.convert(event.locationInWindow, from: nil)
             ?? event.locationInWindow
         var view = contentView.hitTest(point)
+        var innermost: NSScrollView?
         while let current = view {
             if let scrollView = current as? NSScrollView {
-                return rails.contains(scrollView) ? scrollView : nil
+                guard rails.contains(scrollView) else { return innermost }
+                if Self.scrollsHorizontally(scrollView) { return scrollView }
+                innermost = innermost ?? scrollView
             }
             view = current.superview
         }
-        return nil
+        return innermost
+    }
+
+    private static func scrollsHorizontally(_ rail: NSScrollView) -> Bool {
+        guard let documentView = rail.documentView else { return false }
+        return documentView.frame.width > rail.contentView.bounds.width + 0.5
     }
 
     /// Scrolls `rail` horizontally, kept within its content. Returns whether

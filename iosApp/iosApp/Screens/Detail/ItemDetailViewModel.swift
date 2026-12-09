@@ -1318,7 +1318,9 @@ class ItemDetailViewModel {
         guard let playedIndex = ordered.firstIndex(where: { $0.seasonNumber == playback.seasonNumber }) else {
             return nil
         }
-        if !loadedSeriesEpisodes.contains(where: { $0.contentId == playback.episodeContentId }) {
+        // An episode a multi-episode video plays (E16 of E15–E16) counts as
+        // loaded when the row that plays it is.
+        if loadedSeriesEpisodes.row(for: playback.episodeContentId) == nil {
             // Autoplay can carry playback into a season the page is not showing.
             guard await selectSeasonForPlaybackReturn(ordered[playedIndex], fetchEpisodes: fetchEpisodes) else {
                 return nil
@@ -1332,8 +1334,7 @@ class ItemDetailViewModel {
         guard let next = ordered[(playedIndex + 1)...].first(where: {
             $0.episodeCount > 0 && !($0.isSpecials == true || $0.seasonNumber == 0)
         }) else {
-            return loadedSeriesEpisodes.contains(where: { $0.contentId == playback.episodeContentId })
-                ? playback.episodeContentId : nil
+            return loadedSeriesEpisodes.row(for: playback.episodeContentId)?.contentId
         }
         guard await selectSeasonForPlaybackReturn(next, fetchEpisodes: fetchEpisodes),
               let first = episodes.first,
@@ -2130,6 +2131,19 @@ extension ItemDetail {
         type != "series" && type != "season" && type != "episode"
     }
 
+    /// The versions a detail page lists once `/watch` answers. `/watch`
+    /// answers every version the profile can play, while a catalog read
+    /// made with a library lists only that library's when the server scopes
+    /// versions to the library. The catalog decides which files are listed;
+    /// `/watch` supplies their fields. Without a catalog list, every `/watch`
+    /// version is listed.
+    func listedVersions(from watchVersions: [FileVersion]) -> [FileVersion] {
+        guard let versions, !versions.isEmpty else { return watchVersions }
+        let listed = Set(versions.map(\.fileId))
+        let scoped = watchVersions.filter { listed.contains($0.fileId) }
+        return scoped.isEmpty ? versions : scoped
+    }
+
     /// This catalog payload with the playback-only fields of `watchDetail`
     /// folded in, as a detail page shows it once `/watch` answers.
     func applyingPlaybackMetadata(_ watchDetail: WatchDetail) -> ItemDetail {
@@ -2189,7 +2203,7 @@ extension ItemDetail {
             episodeLabels: episodeLabels,
             isSpecials: isSpecials,
             userData: userData,
-            versions: watchDetail.versions,
+            versions: listedVersions(from: watchDetail.versions),
             playbackVariants: playbackVariants,
             subtitles: watchDetail.subtitles,
             intro: watchDetail.intro,

@@ -70,11 +70,12 @@ struct PhoneMediaInfoSection: View {
         AppLanguage.string(.webDetailMediaInfoTitle, locale: locale)
     }
 
-    /// "S1·E3", as the page's Play button names the episode.
+    /// "S1·E3" ("S1·E4–E5" for a multi-episode video), as the page's Play
+    /// button names the episode.
     private var episodeCode: String? {
         guard let episode else { return nil }
         return EpisodeLabel.text(
-            season: episode.seasonNumber, episode: episode.episodeNumber, style: .dotted,
+            season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd, style: .dotted,
             labels: episodeLabels, airDate: episode.airDate, locale: locale
         )
     }
@@ -82,7 +83,7 @@ struct PhoneMediaInfoSection: View {
     private var spokenEpisode: String? {
         guard let episode else { return nil }
         return EpisodeLabel.text(
-            season: episode.seasonNumber, episode: episode.episodeNumber, style: .spoken,
+            season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd, style: .spoken,
             labels: episodeLabels, airDate: episode.airDate, locale: locale
         )
     }

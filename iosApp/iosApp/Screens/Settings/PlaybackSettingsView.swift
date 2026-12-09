@@ -44,7 +44,7 @@ struct PlaybackSettingsView: View {
         // Reloads on another network, whose speed and limit differ.
         .task(id: BandwidthProbeScheduler.shared.connectionRevision) { await viewModel.loadPlaybackConnection() }
         .settingsListChrome()
-        .navigationTitle(Text(.settingsPlayback))
+        .settingsPage(title: .settingsPlayback)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .alert(
@@ -522,7 +522,7 @@ struct SettingsChoiceList: View {
             .listRowBackground(Color.siloGroupedCell)
         }
         .settingsListChrome()
-        .navigationTitle(Text(title))
+        .settingsPage(title: title)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
     }

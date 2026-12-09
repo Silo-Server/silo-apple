@@ -20,6 +20,7 @@ struct IOSSettingsOverview: View {
     /// Set once the server reports the Not interested list.
     @State private var showsNotInterested = false
     @Environment(\.locale) private var locale
+    @Environment(\.systemStatusBand) private var systemStatusBand
 
     var body: some View {
         List {
@@ -76,10 +77,11 @@ struct IOSSettingsOverview: View {
         .siloGroupedListStyle()
         .siloScrollContentBackgroundHidden()
         .scrollDismissesKeyboard(.interactively)
-        .frame(maxWidth: 760)
+        // The open iPhone Duo sets its own narrower column (`settingsPage`).
+        .frame(maxWidth: systemStatusBand == nil ? 760 : nil)
         .frame(maxWidth: .infinity)
         .background(Color.siloBackground.ignoresSafeArea())
-        .navigationTitle(Text(.settingsTitle))
+        .settingsPage(title: .settingsTitle, isOverview: true)
         .siloNavigationTitleDisplayMode(.large)
         .siloToolbarColorSchemeDark()
         .onAppear(perform: navPrefs.refresh)

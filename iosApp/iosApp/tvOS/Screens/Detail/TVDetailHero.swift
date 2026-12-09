@@ -130,6 +130,10 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// This keeps the selector and season tabs from moving when summaries have
     /// different lengths.
     var synopsisReservedHeight: CGFloat = 0
+    /// A row drawn as the synopsis block's last line, in place of its third
+    /// line of text, so it moves nothing below it: a multi-episode video's
+    /// episode tabs.
+    var synopsisAccessory: AnyView? = nil
     /// Keeps the playback summary on one baseline whether the Show credit is
     /// present or the focused episode has no credit of its own.
     var creditReservedHeight: CGFloat = 0
@@ -163,13 +167,20 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
         }
     }
 
+    /// The hero lays out in an overlay on a slot of its fixed size, so the
+    /// page never measures it. Laid out in the page's stack, every focus move
+    /// in a rail below measured the facts row and synopsis again, which
+    /// stalled older Apple TVs on each Up and Down.
     private var heroComposition: some View {
-        ZStack(alignment: .topLeading) {
-            backdrop
-            content
-        }
-        .frame(height: heroHeight)
-        .frame(maxWidth: .infinity)
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: heroHeight)
+            .overlay(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    backdrop
+                    content
+                }
+            }
     }
 
     // MARK: - Backdrop
@@ -213,10 +224,23 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
             // with that greedy child and leave the section too narrow.
             // Still a full-width focus destination so lower rails can move
             // "up" into this cluster even from a far-right card.
-            actions()
-                .padding(.top, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .focusSection()
+            //
+            // The cluster hangs from an empty slot as an overlay, so its
+            // layout never feeds back into the hero's. A focused action
+            // widens with an animation on every Left and Right; laid out in
+            // the stack, each frame of it measured the title, facts row and
+            // synopsis again, which stalled older Apple TVs for about a
+            // quarter of a second per press. Nothing sits below the cluster,
+            // so the slot needs no height.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: 0)
+                .overlay(alignment: .topLeading) {
+                    actions()
+                        .padding(.top, 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .focusSection()
+                }
         }
         .padding(.top, topInset)
         .padding(.horizontal, TVDetailLayout.horizontalInset)
@@ -330,13 +354,23 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     @ViewBuilder
     private var synopsisBlock: some View {
         if synopsisReservedHeight > 0 {
-            Group {
+            synopsisContent
+                .frame(height: synopsisReservedHeight, alignment: .topLeading)
+                .clipped()
+        } else {
+            synopsisContent
+        }
+    }
+
+    @ViewBuilder
+    private var synopsisContent: some View {
+        if let synopsisAccessory {
+            VStack(alignment: .leading, spacing: 8) {
                 if let overview, !overview.isEmpty {
-                    TVHeroSynopsis(overview: overview, status: synopsisStatus)
+                    TVHeroSynopsis(overview: overview, status: synopsisStatus, maxLines: 2)
                 }
+                synopsisAccessory
             }
-            .frame(height: synopsisReservedHeight, alignment: .topLeading)
-            .clipped()
         } else if let overview, !overview.isEmpty {
             TVHeroSynopsis(overview: overview, status: synopsisStatus)
         }

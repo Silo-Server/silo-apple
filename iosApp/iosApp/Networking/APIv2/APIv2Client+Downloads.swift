@@ -286,7 +286,9 @@ extension APIv2Client {
         case HTTPError.requestIdentityChanged, HTTPError.serverUrlNotConfigured,
              HTTPError.invalidURL, is EncodingError:
             return .notApplied
-        case HTTPError.network(let underlying as URLError) where neverConnected.contains(underlying.code):
+        case HTTPError.network(_, true):
+            return .notApplied
+        case HTTPError.network(let underlying as URLError, false) where neverConnected.contains(underlying.code):
             return .notApplied
         default:
             // Includes an owner change noticed on the way back and an answer

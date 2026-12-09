@@ -70,10 +70,14 @@ private struct WatchPartyMediaChoice: Hashable {
         contentId = episode.contentId
         type = "episode"
         title = series.title
+        // A multi-episode row keeps its first episode's title beside the
+        // range code ("S1·E4–E5 · Title").
         subtitle = Self.sentEpisodeLine(season: episode.seasonNumber, episode: episode.episodeNumber,
-                                        labels: series.episodeLabels, airDate: episode.airDate, title: episode.title)
+                                        end: episode.episodeNumberEnd, labels: series.episodeLabels,
+                                        airDate: episode.airDate, title: episode.title)
         shownSubtitle = Self.episodeLine(season: episode.seasonNumber, episode: episode.episodeNumber,
-                                         labels: series.episodeLabels, airDate: episode.airDate, title: episode.title)
+                                         end: episode.episodeNumberEnd, labels: series.episodeLabels,
+                                         airDate: episode.airDate, title: episode.title)
         posterURL = series.posterUrl
         posterIsEpisodeStill = false
         posterThumbhash = series.posterThumbhash
@@ -85,7 +89,7 @@ private struct WatchPartyMediaChoice: Hashable {
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { facts = [runtime] }
         lobbyTitle = episode.title ?? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episode.episodeNumber)))
         lobbySubtitle = Self.lobbyLine(series: series.title, season: episode.seasonNumber, episode: episode.episodeNumber,
-                                       labels: series.episodeLabels, airDate: episode.airDate)
+                                       end: episode.episodeNumberEnd, labels: series.episodeLabels, airDate: episode.airDate)
         runtimeMinutes = episode.runtime
     }
 
@@ -160,23 +164,26 @@ private struct WatchPartyMediaChoice: Hashable {
 
     /// "S1 · E2 · Title" on this page, or "Nov 20, 2026 · Title" for a
     /// date-labeled series (sports).
-    private static func episodeLine(season: Int, episode: Int, labels: String?, airDate: String?, title: String?) -> String {
-        EpisodeLabel.text(season: season, episode: episode, style: .watchPartyLine, labels: labels, airDate: airDate)
+    private static func episodeLine(season: Int, episode: Int, end: Int? = nil, labels: String?, airDate: String?,
+                                    title: String?) -> String {
+        EpisodeLabel.text(season: season, episode: episode, end: end, style: .watchPartyLine, labels: labels, airDate: airDate)
             + (title.map { " · \(AppLanguage.isolated($0))" } ?? "")
     }
 
     /// `episodeLine` as the party is sent it: in English (D44).
-    private static func sentEpisodeLine(season: Int, episode: Int, labels: String?, airDate: String?, title: String?) -> String {
+    private static func sentEpisodeLine(season: Int, episode: Int, end: Int? = nil, labels: String?, airDate: String?,
+                                        title: String?) -> String {
         AppLanguage.inEnglish {
-            EpisodeLabel.text(season: season, episode: episode, style: .caption, labels: labels, airDate: airDate)
+            EpisodeLabel.text(season: season, episode: episode, end: end, style: .caption, labels: labels, airDate: airDate)
         } + (title.map { " · \($0)" } ?? "")
     }
 
     /// "Series · S1:E2" under the episode's title in the lobby, or
     /// "Series · Nov 20, 2026" for a date-labeled series.
-    private static func lobbyLine(series: String, season: Int, episode: Int, labels: String?, airDate: String?) -> String {
+    private static func lobbyLine(series: String, season: Int, episode: Int, end: Int? = nil, labels: String?,
+                                  airDate: String?) -> String {
         "\(AppLanguage.isolated(series)) · "
-            + EpisodeLabel.text(season: season, episode: episode, style: .watchParty, labels: labels, airDate: airDate)
+            + EpisodeLabel.text(season: season, episode: episode, end: end, style: .watchParty, labels: labels, airDate: airDate)
     }
 }
 
@@ -408,7 +415,7 @@ struct WatchPartyMediaPicker: View {
                     focusRequest: feedFocusRequest,
                     isTopMenuFocused: chromeHasFocus,
                     onTopMenuFocusRequest: { chromeFocus = .search },
-                    onItemTap: { _, item in openSection(item) }
+                    onItemTap: { _, item, _ in openSection(item) }
                 )
             }
             tvChrome
@@ -883,10 +890,11 @@ private struct WatchPartyEpisodePicker: View {
         #endif
     }
 
-    /// The episode the viewer came from, else their own next episode in this
-    /// season, as on the series page.
+    /// The episode the viewer came from (the row whose video plays it, when it
+    /// is folded into one), else their own next episode in this season, as on
+    /// the series page.
     private var resumeEpisode: EpisodeListItem? {
-        episodes.first { $0.contentId == initialEpisodeId } ?? episodes.preferredResumeEpisode()
+        initialEpisodeId.flatMap { episodes.row(for: $0) } ?? episodes.preferredResumeEpisode()
     }
 
     #if os(tvOS)
@@ -1012,7 +1020,8 @@ private struct WatchPartyEpisodePicker: View {
     }
 
     private func episodeLine(_ episode: EpisodeListItem) -> String {
-        var parts = [EpisodeLabel.text(season: episode.seasonNumber, episode: episode.episodeNumber, style: .watchPartyLine,
+        var parts = [EpisodeLabel.text(season: episode.seasonNumber, episode: episode.episodeNumber,
+                                       end: episode.episodeNumberEnd, style: .watchPartyLine,
                                        labels: series.episodeLabels, airDate: episode.airDate)]
         if let title = episode.title, !title.isEmpty { parts.append(title) }
         if let runtime = MediaTextFormatting.runtime(minutes: episode.runtime) { parts.append(runtime) }
@@ -1135,9 +1144,21 @@ private struct WatchPartyEpisodePicker: View {
         ))
     }
 
-    /// The runtime, after the air date for a date-labeled series.
+    /// The runtime, after the air date for a date-labeled series. A
+    /// multi-episode video leads with its range code and episode count
+    /// ("S1·E4–E5 · 2 episodes").
     private func phoneRowMetadata(_ episode: EpisodeListItem) -> String? {
         var parts: [String] = []
+        if let count = episode.rangeCountText() {
+            // A date-labeled series (sports) never shows its synthetic numbers.
+            if !EpisodeLabel.isNamedByDate(labels: series.episodeLabels, airDate: episode.airDate) {
+                parts.append(EpisodeLabel.code(
+                    season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                    style: .dotted
+                ))
+            }
+            parts.append(count)
+        }
         if let date = EpisodeLabel.airDate(labels: series.episodeLabels, airDate: episode.airDate) {
             parts.append(date)
         }

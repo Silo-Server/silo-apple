@@ -60,6 +60,10 @@ struct SectionCatalogView: View {
                 }
             }
         }
+        .modifier(SectionCatalogDuoLandscapeChrome(
+            title: target.displayTitle(in: locale),
+            onClose: onClose
+        ))
         #endif
         .task(id: target) {
             // Coming back from a card's detail page keeps the pages read.
@@ -120,3 +124,90 @@ struct SectionCatalogView: View {
         await viewModel.load(target, reset: reset)
     }
 }
+
+#if os(iOS)
+/// The open iPhone Duo in landscape reports the strip under the time as a
+/// trailing safe area, where the navigation bar puts Close and Back, and the
+/// grid stops short of it. There the page draws its own row instead: Close
+/// or Back on the leading side with the title beside it, in the band beside
+/// the time, and the grid runs the full width below it, as the library grid
+/// does. Every other window keeps the navigation bar.
+private struct SectionCatalogDuoLandscapeChrome: ViewModifier {
+    let title: String
+    let onClose: (() -> Void)?
+
+    @Environment(\.systemStatusBand) private var band
+    @Environment(\.isPresented) private var isPresented
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// Fades in glass behind the row once the grid scrolls under it.
+    @State private var scrollState = PageChromeScrollState()
+
+    func body(content: Content) -> some View {
+        // Always the same structure, so the grid keeps its scroll position
+        // when turning the device adds or removes the row.
+        let isActive = band?.isLandscape == true
+        content
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                guard isActive else { return 0 }
+                let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                return min(offset, PageChromeGlass.fadeEnd)
+            } action: { _, offset in
+                scrollState.update(offset)
+            }
+            // The time is on the physical right in both layout directions.
+            .ignoresSafeArea(
+                .container,
+                edges: isActive ? (layoutDirection == .rightToLeft ? .leading : .trailing) : []
+            )
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if isActive {
+                    header
+                }
+            }
+            .toolbar(isActive ? .hidden : .automatic, for: .navigationBar)
+            .keepsBackSwipeWithHiddenBar(isEnabled: isActive && onClose == nil)
+            .systemStatusBandPage(isEnabled: isActive)
+    }
+
+    private var header: some View {
+        HStack(spacing: SiloTheme.smallPadding) {
+            SidebarToggleButton()
+            if let onClose {
+                circleButton(systemName: "xmark", label: .rowPageClose, action: onClose)
+            } else if isPresented {
+                circleButton(systemName: "chevron.backward", label: .commonBack) { dismiss() }
+            }
+            Text(verbatim: title)
+                .rootPageTitleFont()
+                .foregroundStyle(Color.siloOnSurface)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: SystemStatusBand.rowHeight)
+        .systemStatusBandHeaderRow()
+        .padding(.horizontal, SiloTheme.padding)
+        .padding(.top, SystemStatusBand.rowTopPadding)
+        .padding(.bottom, SiloTheme.smallPadding)
+        .background(PageChromeGlass(scrollState: scrollState))
+    }
+
+    private func circleButton(
+        systemName: String,
+        label: LocalizedStringResource,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Color.siloOnSurface)
+                .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
+                .siloGlass(in: Circle(), interactive: true)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(label))
+    }
+}
+#endif

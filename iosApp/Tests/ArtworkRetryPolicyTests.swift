@@ -32,6 +32,20 @@ final class ArtworkRetryPolicyTests: XCTestCase {
         XCTAssertFalse(ArtworkRetryPolicy.isRetryable(URLError(.timedOut)), "unwrapped errors do not come from a load")
     }
 
+    /// Only an image the server says is gone is remembered as missing; an
+    /// auth, rate-limit, or transport failure can pass on a later visit.
+    func testOnlyNotFoundAndGoneAreKnownMissing() {
+        for status in [404, 410] {
+            XCTAssertTrue(ArtworkRetryPolicy.isKnownMissing(loadingFailed(DataLoader.Error.statusCodeUnacceptable(status))), "\(status)")
+        }
+        for status in [401, 403, 429, 500, 503] {
+            XCTAssertFalse(ArtworkRetryPolicy.isKnownMissing(loadingFailed(DataLoader.Error.statusCodeUnacceptable(status))), "\(status)")
+        }
+        XCTAssertFalse(ArtworkRetryPolicy.isKnownMissing(loadingFailed(URLError(.timedOut))))
+        XCTAssertFalse(ArtworkRetryPolicy.isKnownMissing(ImagePipeline.Error.cancelled))
+        XCTAssertFalse(ArtworkRetryPolicy.isKnownMissing(ImagePipeline.Error.dataIsEmpty))
+    }
+
     func testActivationRetriesOnlyARetryableFailureWhileLoadingIsAllowed() {
         let transient = loadingFailed(URLError(.timedOut))
         XCTAssertTrue(ArtworkRetryPolicy.retriesOnActivation(after: transient, loadingEnabled: true))

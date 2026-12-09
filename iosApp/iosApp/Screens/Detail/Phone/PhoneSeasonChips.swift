@@ -14,6 +14,9 @@ struct PhoneSeasonChips: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
+    /// Under a centred column the chips centre too, while they fit.
+    @Environment(\.detailUsesCenteredColumn) private var centersChips
+    @State private var visibleWidth: CGFloat = 0
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -31,7 +34,15 @@ struct PhoneSeasonChips: View {
                 }
                 .padding(.horizontal, SiloTheme.safePadding)
                 .padding(.vertical, 4)
+                .frame(minWidth: centersChips ? visibleWidth : 0)
                 .mouseDragScrolling()
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                // Down, so the centred chips never outgrow the scroll view.
+                proxy.size.width.rounded(.down)
+            } action: { width in
+                guard centersChips, width != visibleWidth else { return }
+                visibleWidth = width
             }
             .onAppear {
                 scrollToSelection(selected?.id, using: proxy, animated: false)

@@ -18,6 +18,7 @@ struct HomeCollectionsRow: View {
     /// collection. Read once the row appears, so a Home painted before the
     /// profile list arrives still gets its "by Name" lines.
     @State private var profiles: [UserProfile]?
+    @Environment(\.homeFeedCardWidths) private var cardWidths
 
     var body: some View {
         VStack(alignment: .leading, spacing: HomeFeedMetrics.headerGap) {
@@ -39,7 +40,11 @@ struct HomeCollectionsRow: View {
                 .phoneMediaRailBounds()
                 .mouseDragScrolling()
             }
+            #if os(iOS)
+            .statusColumnRailBleed(gutter: HomeFeedMetrics.gutter)
+            #else
             .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)
+            #endif
             .scrollClipDisabled()
             .mediaRailScrolling()
         }
@@ -64,7 +69,11 @@ struct HomeCollectionsRow: View {
         } label: {
             LibraryCollectionCard(
                 collection: collection,
-                cardWidthOverride: HomeFeedRow.posterWidth,
+                // The page's poster width, where it sets one, so these
+                // cards match the title rails around them.
+                cardWidthOverride: cardWidths.map {
+                    $0.poster * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
+                } ?? HomeFeedRow.posterWidth,
                 showItemCount: showsCount,
                 byline: byline
             )

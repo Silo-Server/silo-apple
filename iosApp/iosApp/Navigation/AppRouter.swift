@@ -435,6 +435,10 @@ final class AppRouter {
     struct PlayerPresentation: Identifiable, Equatable {
         var libraryId: Int? = nil
         let id = UUID()
+        /// The full-screen cover this player shows in. A new cover identity
+        /// dismisses the cover and presents another, so a presentation that
+        /// replaces a player in place keeps the outgoing one's.
+        var coverID = UUID()
         let contentId: String
         let fileId: Int?
         /// The viewer picked `fileId` in a version picker.
@@ -464,6 +468,13 @@ final class AppRouter {
         /// catalog item solely for poster URLs. Either may be nil.
         let posterURL: String?
         let backdropURL: String?
+    }
+
+    /// A presentation as the item of its full-screen cover, keyed on the
+    /// cover rather than on the player inside it.
+    struct PlayerCover: Identifiable {
+        let presentation: PlayerPresentation
+        var id: UUID { presentation.coverID }
     }
 
     var presentedPlayer: PlayerPresentation?
@@ -501,15 +512,19 @@ final class AppRouter {
         if watchPartySheetPresented, presentedPlayer?.watchPartyContext == nil { return }
         pendingWatchPartyPresentation = nil
         guard presentedPlayer?.watchPartyContext != context else { return }
-        // Reuse the active presenter's cover, including a detail-owned player.
-        // Replacing its content avoids racing a dismissal with a new cover.
-        presentedPlayer = PlayerPresentation(libraryId: context.libraryId,
+        // Reuse the active presenter's cover, including a detail-owned player,
+        // and replace only the player inside it. Presenting a new cover would
+        // race its dismissal, and SwiftUI briefly mounts the next player in
+        // the outgoing cover: that player binds the room, then leaves it.
+        var presentation = PlayerPresentation(libraryId: context.libraryId,
             contentId: context.contentId, fileId: context.fileId,
             audioTrackIndex: nil, subtitleTrackIndex: nil,
             startFromBeginning: false, resumePosition: context.startPosition,
             prefersLastUsedVersion: false, returnToContentId: nil,
             detailPresentationID: presentedPlayer?.detailPresentationID ?? currentDetailPresentationID,
             watchPartyContext: context, posterURL: nil, backdropURL: nil)
+        if let presentedPlayer { presentation.coverID = presentedPlayer.coverID }
+        presentedPlayer = presentation
     }
 
     #if os(iOS)
@@ -1071,6 +1086,28 @@ final class AppRouter {
         guard !path.isEmpty else { return }
         recordScreenBreadcrumb(target: "previous", action: "back")
         path.removeLast()
+    }
+
+    /// Puts `route` at the bottom of the stack, under the pages already
+    /// pushed, so Back from them ends on it. The iPhone Duo uses this when it
+    /// turns a sidebar row the tab bar lacks into a page pushed over Home.
+    func pushBeneathStack(_ route: Route) {
+        rebuildStack(dropping: 0, prepending: [PushedRoute(route: route, fromRelatedRail: false)])
+    }
+
+    /// Drops the bottom page of the stack and keeps the pages pushed over
+    /// it; the reverse of `pushBeneathStack`.
+    func removeStackBottom() {
+        rebuildStack(dropping: 1, prepending: [])
+    }
+
+    /// `NavigationPath` only grows and shrinks at the top, so changing its
+    /// bottom rebuilds it from the mirror, which must cover every page.
+    private func rebuildStack(dropping count: Int, prepending: [PushedRoute]) {
+        guard pushedRoutes.count >= path.count, path.count >= count else { return }
+        let kept = Array(pushedRoutes.prefix(path.count).dropFirst(count))
+        pushedRoutes = prepending + kept
+        path = NavigationPath(pushedRoutes.map(\.route))
     }
 
     /// Pop to root of the current navigation stack.

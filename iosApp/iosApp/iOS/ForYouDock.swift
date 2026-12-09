@@ -159,6 +159,7 @@ struct ForYouDockedView: View {
     @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
+    @Environment(\.statusColumn) private var statusColumn
 
     private var selectedPage: ForYouPage { dock.selectedTab }
 
@@ -168,10 +169,6 @@ struct ForYouDockedView: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPage)
             .safeAreaInset(edge: .top, spacing: 0) {
                 header
-                    .pageChromeBacking(
-                        scrollState: chrome,
-                        outset: EdgeInsets(top: 0, leading: -8, bottom: -8, trailing: -8)
-                    )
                     .background {
                         PageChromeGlass(scrollState: chrome)
                     }
@@ -205,9 +202,10 @@ struct ForYouDockedView: View {
     }
 
     /// The tab bar shows the dock in its accessory slot (iOS 26.1 and
-    /// later) unless a now-playing bar holds the slot.
+    /// later) unless a now-playing bar holds the slot or navigation lives in
+    /// the folded iPhone Duo status column.
     private var dockIsInSlot: Bool {
-        guard PageDockHost.slotIsAvailable, isDockVisible,
+        guard statusColumn == nil, PageDockHost.slotIsAvailable, isDockVisible,
               let dockHost, dockHost.dock === dock else { return false }
         return !NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
     }
@@ -295,6 +293,7 @@ struct ForYouDockedView: View {
                 }
                 .padding(.bottom, SiloTheme.largePadding)
             }
+            .scrollClipDisabled(statusColumn != nil)
             .reportsPageChromeScroll()
             .scrollsToTopOnLibraryDockRequest()
         } else if !viewModel.sections.isEmpty {
@@ -324,7 +323,7 @@ struct ForYouDockedView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(selectedPage.headerTitle)
-                    .font(.siloTitle)
+                    .rootPageTitleFont()
                     .foregroundStyle(Color.siloOnSurface)
                     .lineLimit(1)
                 if let caption {
@@ -336,6 +335,10 @@ struct ForYouDockedView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            .pageChromeBacking(
+                scrollState: pageChromeStates[selectedPage] ?? PageChromeScrollState(),
+                outset: EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+            )
             .pageChromeTitleFadesOut(scrollState: pageChromeStates[selectedPage])
 
             Spacer(minLength: 8)
@@ -349,8 +352,9 @@ struct ForYouDockedView: View {
                 chromeScrollState: pageChromeStates[selectedPage]
             )
         }
+        .systemStatusBandHeaderRow()
         .padding(.horizontal, SiloTheme.padding)
-        .padding(.top, SiloTheme.smallPadding)
+        .padding(.top, SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6))
         .padding(.bottom, SiloTheme.smallPadding)
     }
 

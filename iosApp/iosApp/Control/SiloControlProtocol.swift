@@ -38,9 +38,13 @@ enum SiloControlFeature {
     /// The receiver can't change playback speed (Roku), so the controller
     /// hides its speed menu.
     static let noPlaybackSpeed = "no_playback_speed"
+    /// The controller sends `handoff_approved` as soon as the server accepts
+    /// its approval, so the receiver can collect the tokens immediately
+    /// instead of waiting out a `pending` poll interval.
+    static let handoffApproved = "handoff_approved"
 
-    static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence]
-    static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation]
+    static let receiverFeatures = [multiController, closeReason, resumeToken, replaceConfirmation, presence, handoffApproved]
+    static let phoneFeatures = [closeReason, resumeToken, replaceConfirmation, handoffApproved]
 }
 
 /// Why a peer closed the session. Sent only to peers that list
@@ -183,6 +187,14 @@ struct SiloControlHandoffCancel: Codable, Equatable, Sendable {
     /// With reason `replace_confirmation_required`: the title the handoff
     /// would replace, so the controller can ask its user.
     var nowPlaying: SiloControlNowPlayingSummary? = nil
+}
+
+/// Hint from the controller that it just finished approving `requestId` on
+/// the server. Sent only to receivers that list `SiloControlFeature.handoffApproved`,
+/// letting the receiver poll immediately instead of sleeping through a
+/// premature `pending` poll interval.
+struct SiloControlHandoffApproved: Codable, Equatable, Sendable {
+    let requestId: String
 }
 
 enum SiloControlHandoffCancelReason {
@@ -423,6 +435,7 @@ enum SiloControlMessage: Equatable, Sendable {
     case handoffChallenge(SiloControlHandoffChallenge)
     case handoffReady(SiloControlHandoffReady)
     case handoffCancel(SiloControlHandoffCancel)
+    case handoffApproved(SiloControlHandoffApproved)
     case launch(SiloControlLaunchRequest)
     case control(SiloControlCommand)
     /// A well-formed `control` frame naming a command this build doesn't
@@ -453,7 +466,7 @@ extension SiloControlMessage: Codable {
     private enum CodingKeys: String, CodingKey {
         case type, v
         case hello, launch, control, state, error, close, presence
-        case handoffOffer, handoffChallenge, handoffReady, handoffCancel
+        case handoffOffer, handoffChallenge, handoffReady, handoffCancel, handoffApproved
     }
 
     private enum Kind: String, Codable {
@@ -462,6 +475,7 @@ extension SiloControlMessage: Codable {
         case handoffChallenge = "handoff_challenge"
         case handoffReady = "handoff_ready"
         case handoffCancel = "handoff_cancel"
+        case handoffApproved = "handoff_approved"
         case launch
         case control
         case state
@@ -491,6 +505,9 @@ extension SiloControlMessage: Codable {
         case .handoffCancel(let cancel):
             try c.encode(Kind.handoffCancel, forKey: .type)
             try c.encode(cancel, forKey: .handoffCancel)
+        case .handoffApproved(let approved):
+            try c.encode(Kind.handoffApproved, forKey: .type)
+            try c.encode(approved, forKey: .handoffApproved)
         case .launch(let launch):
             try c.encode(Kind.launch, forKey: .type)
             try c.encode(launch, forKey: .launch)
@@ -552,6 +569,8 @@ extension SiloControlMessage: Codable {
             self = .handoffReady(try c.decode(SiloControlHandoffReady.self, forKey: .handoffReady))
         case .handoffCancel:
             self = .handoffCancel(try c.decode(SiloControlHandoffCancel.self, forKey: .handoffCancel))
+        case .handoffApproved:
+            self = .handoffApproved(try c.decode(SiloControlHandoffApproved.self, forKey: .handoffApproved))
         case .launch:
             self = .launch(try c.decode(SiloControlLaunchRequest.self, forKey: .launch))
         case .control:

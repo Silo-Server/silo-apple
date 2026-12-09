@@ -647,6 +647,10 @@ struct ResolvedSection: Codable, Identifiable {
     /// A row of collections' cards, in the row's order. Such a row has no
     /// `items`; every other row has no collections.
     let collections: [SectionCollectionCard]
+    /// The one library the row's filter names, when the viewer can open it.
+    /// Its cards open in that library, as a library page's do, so
+    /// `catalog.scope_versions_to_library` applies to them.
+    let libraryId: Int?
 
     /// Whether this row's cards are collections. Rows like this have no
     /// titles, so they have no full page, are never the hero, and are left
@@ -679,7 +683,8 @@ struct ResolvedSection: Codable, Identifiable {
             items: items,
             titleKey: titleKey,
             titleArgs: titleArgs,
-            collections: collections
+            collections: collections,
+            libraryId: libraryId
         )
     }
 
@@ -705,7 +710,8 @@ struct ResolvedSection: Codable, Identifiable {
         items: [SectionItem],
         titleKey: String? = nil,
         titleArgs: [String: String]? = nil,
-        collections: [SectionCollectionCard] = []
+        collections: [SectionCollectionCard] = [],
+        libraryId: Int? = nil
     ) {
         self.id = id
         self.sectionType = sectionType
@@ -719,6 +725,7 @@ struct ResolvedSection: Codable, Identifiable {
         self.titleKey = titleKey
         self.titleArgs = titleArgs
         self.collections = collections
+        self.libraryId = libraryId
     }
 
     init(from decoder: Decoder) throws {
@@ -740,6 +747,11 @@ struct ResolvedSection: Codable, Identifiable {
         // collections the viewer can't see; the row keeps the others.
         collections = ((try? c.decodeIfPresent([LossyElement<SectionCollectionCard>].self, forKey: .collections)) ?? nil)?
             .compactMap(\.value) ?? []
+        // The API sends the id as a string; a cached row holds an Int. A
+        // malformed one opens the row's cards without a library.
+        let rawLibraryId = (try? c.decode(Int.self, forKey: .libraryId))
+            ?? (try? c.decode(String.self, forKey: .libraryId)).flatMap { Int($0) }
+        libraryId = rawLibraryId.flatMap { $0 > 0 ? $0 : nil }
     }
 }
 
@@ -1214,7 +1226,24 @@ struct EpisodeListItem: Codable, Identifiable, Hashable {
     /// This profile's metadata language when the episode's description is
     /// not in it yet. The season's translation job covers it.
     var pendingTranslationLanguage: String? = nil
+    /// The last episode this row's video plays when it holds several
+    /// consecutive episodes (a multi-episode file); nil for a single episode.
+    /// See `EpisodeRange`.
+    var episodeNumberEnd: Int? = nil
+    /// The later episodes the row's video also plays, in order. The season
+    /// list leaves them out as rows of their own.
+    var spannedEpisodes: [SpannedEpisode]? = nil
     var id: String { contentId }
+}
+
+/// A later episode a multi-episode row's video plays.
+struct SpannedEpisode: Codable, Hashable {
+    let contentId: String
+    let episodeNumber: Int
+    let title: String?
+    let overview: String?
+    /// This episode's fields machine-translated by AI (`overview`).
+    var machineTranslatedFields: [String]? = nil
 }
 
 struct EpisodeFile: Codable, Hashable {
@@ -1647,6 +1676,11 @@ struct WatchDetail {
     /// The server's watch choices; their order breaks the last tie between
     /// cuts. Nil from servers that predate it.
     var playbackVariants: [PlaybackVariant]? = nil
+    /// Audio track ordinals folded in from unsettled local writes
+    /// (`TrackSelectionPersistence.Settlement`), keyed by `fileId`. Unlike a
+    /// server-resolved `effectiveAudioTrackIndex`, these are explicit viewer
+    /// choices not yet stored on the server and must be sent at playback start.
+    var unsettledAudioTrackIndexByFileId: [Int: Int] = [:]
 
     /// "Show forced subtitles" for this content. The server omits
     /// `effective_show_forced_subtitles` when no stored setting applies, and

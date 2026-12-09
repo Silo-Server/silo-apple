@@ -5,6 +5,7 @@ import SwiftUI
 /// popover with native focusable options and restores focus after selection.
 struct TVPlaybackActionSelectors: View {
     let versions: [FileVersion]
+    var variants: [PlaybackVariant]? = nil
     let currentVersion: FileVersion?
     let selectedVersionFileId: Int?
     let selectedAudioTrackIndex: Int?
@@ -19,9 +20,9 @@ struct TVPlaybackActionSelectors: View {
     let onSelectEdition: (String) -> Void
     let onSelectAudioTrack: (Int?) -> Void
     let onSelectSubtitleTrack: (Int?) -> Void
-    /// The action row's focus binding, so the row can return to the selector
-    /// the viewer left.
-    let focusedAction: FocusState<TVDetailAction?>.Binding
+    /// The action row's focus, so the row can return to the selector the
+    /// viewer left.
+    let focus: TVDetailActionFocus
 
     @Environment(\.locale) private var locale
 
@@ -29,14 +30,14 @@ struct TVPlaybackActionSelectors: View {
         HStack(spacing: 18) {
             if showsEditions {
                 editionMenu
-                    .focused(focusedAction, equals: .edition)
+                    .tvDetailActionFocus(.edition, focus)
             }
             versionMenu
-                .focused(focusedAction, equals: .version)
+                .tvDetailActionFocus(.version, focus)
             audioMenu
-                .focused(focusedAction, equals: .audio)
+                .tvDetailActionFocus(.audio, focus)
             subtitleMenu
-                .focused(focusedAction, equals: .subtitles)
+                .tvDetailActionFocus(.subtitles, focus)
         }
         .preference(key: TVDisabledDetailActionsKey.self, value: disabledActions)
         // The parent observes the store, so hydration repaints it.
@@ -44,19 +45,27 @@ struct TVPlaybackActionSelectors: View {
     }
 
     private var editions: [PlaybackEditions.Edition] {
-        PlaybackEditions.editions(from: versions)
+        PlaybackEditions.editions(from: versions, variants: variants)
     }
 
     /// Edition appears only when the title has more than one, as on iPhone.
     private var showsEditions: Bool { editions.count > 1 }
 
     private var currentEdition: PlaybackEditions.Edition? {
-        DetailPlaybackFormatting.currentEdition(versions: versions, currentVersion: currentVersion)
+        DetailPlaybackFormatting.currentEdition(
+            versions: versions,
+            currentVersion: currentVersion,
+            variants: variants
+        )
     }
 
     /// The current edition's files when editions show, else every file.
     private var scopedVersions: [FileVersion] {
-        DetailPlaybackFormatting.versionSelectorVersions(versions: versions, currentVersion: currentVersion)
+        DetailPlaybackFormatting.versionSelectorVersions(
+            versions: versions,
+            currentVersion: currentVersion,
+            variants: variants
+        )
     }
 
     private var isEditionDisabled: Bool { currentVersion == nil || !showsEditions }

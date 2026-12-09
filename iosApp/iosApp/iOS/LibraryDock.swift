@@ -35,6 +35,11 @@ final class LibraryDockModel: PageDockModel {
 
     /// Recommended, Browse, Collections: the order the dock shows them.
     var visibleTabs: [LibraryPageTab] {
+        Self.visibleTabs(hasCollections: hasCollections)
+    }
+
+    /// The segments for a library that has (or lacks) collections.
+    nonisolated static func visibleTabs(hasCollections: Bool) -> [LibraryPageTab] {
         [.recommended, .library, .collections].filter { $0 != .collections || hasCollections }
     }
 

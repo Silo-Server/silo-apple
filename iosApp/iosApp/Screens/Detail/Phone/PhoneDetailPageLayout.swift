@@ -30,6 +30,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     /// rebuild the whole page.
     @State private var page = PageGeometry()
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         Group {
@@ -71,6 +72,11 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
         .ignoresSafeArea(edges: statusColumn == nil ? [.top, .horizontal] : .top)
         .scrollClipDisabled(statusColumn != nil)
         .environment(\.statusColumn, statusColumn)
+        .environment(\.detailUsesCenteredColumn, PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        ))
         #endif
         .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
         .detailScrollDismissal()
@@ -159,6 +165,38 @@ struct PhoneDetailPage<Hero: View, SidebarExtras: View, BelowOverview: View, Bel
     }
 }
 
+/// Which iPhone Duo pose a single-column detail page is in, read from the
+/// environment `PhoneDetailPageLayout` sets inside its column. A page's own
+/// view sits outside that column, so the parts that move with the pose read
+/// it here, where they are placed.
+enum PhoneDetailDuoPose: Equatable {
+    /// The folded iPhone Duo, beside the status column.
+    case folded
+    /// The open iPhone Duo in portrait (`detailUsesCenteredColumn`).
+    case openPortrait
+    /// Every other window, and any split page.
+    case other
+}
+
+struct PhoneDetailDuoPoseReader<Content: View>: View {
+    @ViewBuilder let content: (PhoneDetailDuoPose) -> Content
+    @Environment(\.detailUsesCenteredColumn) private var usesCenteredColumn
+    #if os(iOS)
+    @Environment(\.statusColumn) private var statusColumn
+    #endif
+
+    var body: some View {
+        content(pose)
+    }
+
+    private var pose: PhoneDetailDuoPose {
+        #if os(iOS)
+        if statusColumn != nil { return .folded }
+        #endif
+        return usesCenteredColumn ? .openPortrait : .other
+    }
+}
+
 /// `PhoneDetailPageLayout`'s split page. Its own view, so the top safe area
 /// it reads does not rebuild a single-column page as the area settles.
 private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneContent: View>: View {
@@ -169,7 +207,13 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
 
     @State private var contentScroll = ContentPaneScroll()
     @State private var leadEnd: CGFloat?
+    @State private var sidebarOwnsCover = false
+    /// The sidebar panel's height, read only where `centersSidebar`.
+    @State private var sidebarHeight: CGFloat = 0
     @Environment(\.detailPageTopSafeArea) private var topSafeArea
+    #if os(iOS)
+    @Environment(\.systemStatusBand) private var systemStatusBand
+    #endif
 
     /// Clears the floating Close and Remote buttons, which sit 9pt below the
     /// top edge and are 44pt tall. The content pane scrolls beneath this inset
@@ -177,32 +221,79 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
     static var contentPaneTopInset: CGFloat { 9 + SiloTheme.topBarIconHitSize + 12 }
     /// Room left below the lead section when it pulls the sections up.
     static var contentPaneBottomInset: CGFloat { 20 }
+    static var sidebarBottomInset: CGFloat { 20 }
+
+    /// The open iPhone Duo, the one iPhone whose detail splits, has a short
+    /// sidebar holding little more than the title and actions. Centred down
+    /// the panel they no longer leave its lower part empty. iPad sidebars
+    /// keep their content at the top, where taller windows leave it.
+    static var centersSidebar: Bool {
+        PhoneDetailHeroLayout.isPhoneIdiom
+    }
+
+    /// On the open iPhone Duo the time and connection status stand in the
+    /// content pane's top corner, under the artwork's top shade, so a pane
+    /// that starts at the top (beside a cover) starts below them instead, as
+    /// the pane beside a backdrop does. Zero elsewhere.
+    private var coverContentTopBesideStatus: CGFloat {
+        #if os(iOS)
+        guard let systemStatusBand else { return 0 }
+        return max(
+            (topSafeArea + Self.contentPaneTopInset).rounded(.up),
+            (systemStatusBand.statusFrame.maxY + SiloTheme.padding).rounded(.up)
+        )
+        #else
+        return 0
+        #endif
+    }
 
     var body: some View {
         let artworkHeight = page.artworkHeight
         // The sections begin where the artwork starts fading out, or higher
         // when the marked lead section would otherwise end below the window.
+        // When the sidebar itself holds the cover (audiobooks), the right pane
+        // starts cleanly at the top so Chapters and synopsis show immediately.
         let fadeTop = artworkHeight * 0.66
         let leadTop = leadEnd.map { page.size.height - Self.contentPaneBottomInset - $0 } ?? fadeTop
         let paneTop = (topSafeArea + Self.contentPaneTopInset).rounded(.up)
+        let coverContentTop = max(
+            (topSafeArea + PhoneDetailHeroLayout.splitSidebarMargin + 10).rounded(.up),
+            coverContentTopBesideStatus
+        )
         // Align to whole points so the top padding moves by whole pixels at
         // every display scale instead of oscillating against subpixel-rounded
         // coordinate-space measurements from `splitPaneLeadEnd()`.
-        let contentTop = max(paneTop, min(fadeTop, leadTop).rounded(.down))
+        let contentTop = sidebarOwnsCover
+            ? coverContentTop
+            : max(paneTop, min(fadeTop, leadTop).rounded(.down))
         return HStack(alignment: .top, spacing: 0) {
             ScrollView(.vertical, showsIndicators: false) {
                 paneSidebar()
                     .padding(.horizontal, 18)
-                    // Clears the Close button, which moves into the sidebar.
-                    .padding(.top, paneTop)
-                    .padding(.bottom, 20)
+                    .frame(
+                        minHeight: Self.centersSidebar
+                            ? max(sidebarHeight - Self.contentPaneTopInset - Self.sidebarBottomInset, 0)
+                            : nil
+                    )
+                    // Clears Close + Remote, which sit 10pt inside the top of the sidebar.
+                    .padding(.top, Self.contentPaneTopInset)
+                    .padding(.bottom, Self.sidebarBottomInset)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.height
+            } action: { height in
+                guard Self.centersSidebar, abs(height - sidebarHeight) >= 1 else { return }
+                sidebarHeight = height
+            }
+            .onPreferenceChange(SplitSidebarOwnsCoverKey.self) { sidebarOwnsCover = $0 }
             .scrollBounceBehavior(.basedOnSize)
             .frame(width: page.sidebarWidth)
             .clipShape(.rect(cornerRadius: 32, style: .continuous))
             .siloGlass(in: .rect(cornerRadius: 32, style: .continuous), tint: .black.opacity(0.32))
-            .padding(PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.horizontal, PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.bottom, PhoneDetailHeroLayout.splitSidebarMargin)
+            .padding(.top, topSafeArea + PhoneDetailHeroLayout.splitSidebarMargin)
 
             ScrollView(.vertical, showsIndicators: false) {
                 paneContent()
@@ -552,6 +643,12 @@ extension EnvironmentValues {
     /// measure themselves. Zero when the presenter does not set it.
     @Entry var detailPageWidthHint: CGFloat = 0
 
+    /// Set inside a single-column detail page that lays its hero and
+    /// sections out in a centred column (see
+    /// `PhoneDetailHeroLayout.usesCenteredColumn`): the open iPhone Duo in
+    /// portrait. False everywhere else.
+    @Entry var detailUsesCenteredColumn = false
+
     #if os(macOS)
     /// The detail page's height in the window, set by `PhoneDetailPageSurface`.
     /// Zero until measured.
@@ -571,6 +668,16 @@ extension View {
                 )
             }
         }
+    }
+}
+
+/// Set by a split sidebar that embeds the cover itself (audiobooks), so the
+/// right pane starts near the top instead of leaving backdrop runway.
+struct SplitSidebarOwnsCoverKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 
@@ -621,7 +728,7 @@ private struct PageGeometry: Equatable {
     /// Wide enough for the five labelled actions in a row. On iPhone Duo the
     /// sidebar ends well before the fold.
     var sidebarWidth: CGFloat {
-        min(max(size.width * 0.37, 340), 400)
+        PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: size.width)
     }
 }
 #endif

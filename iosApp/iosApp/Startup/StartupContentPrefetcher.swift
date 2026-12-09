@@ -263,7 +263,7 @@ enum StartupContentPrefetcher {
             return "no_server"
         case .requestIdentityChanged, .authorityChanged:
             return "identity_changed"
-        case .network(let underlying):
+        case .network(let underlying, _):
             // HTTPClient wraps every transport error, cancellation included,
             // in `.network`; cancellation is not a connectivity failure.
             return indicatesCancellation(underlying) ? "cancelled" : "network"
