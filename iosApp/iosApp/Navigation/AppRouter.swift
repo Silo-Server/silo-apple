@@ -1088,6 +1088,28 @@ final class AppRouter {
         path.removeLast()
     }
 
+    /// Puts `route` at the bottom of the stack, under the pages already
+    /// pushed, so Back from them ends on it. The iPhone Duo uses this when it
+    /// turns a sidebar row the tab bar lacks into a page pushed over Home.
+    func pushBeneathStack(_ route: Route) {
+        rebuildStack(dropping: 0, prepending: [PushedRoute(route: route, fromRelatedRail: false)])
+    }
+
+    /// Drops the bottom page of the stack and keeps the pages pushed over
+    /// it; the reverse of `pushBeneathStack`.
+    func removeStackBottom() {
+        rebuildStack(dropping: 1, prepending: [])
+    }
+
+    /// `NavigationPath` only grows and shrinks at the top, so changing its
+    /// bottom rebuilds it from the mirror, which must cover every page.
+    private func rebuildStack(dropping count: Int, prepending: [PushedRoute]) {
+        guard pushedRoutes.count >= path.count, path.count >= count else { return }
+        let kept = Array(pushedRoutes.prefix(path.count).dropFirst(count))
+        pushedRoutes = prepending + kept
+        path = NavigationPath(pushedRoutes.map(\.route))
+    }
+
     /// Pop to root of the current navigation stack.
     func popToRoot() {
         recordScreenBreadcrumb(target: "root", action: "popToRoot")

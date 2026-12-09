@@ -103,7 +103,7 @@ struct InterfaceCustomizationView: View {
         #else
         .siloGroupedListStyle()
         #endif
-        .navigationTitle(Text(.settingsInterfaceTitle))
+        .settingsPage(title: .settingsInterfaceTitle)
         .task {
             async let preferencesRefresh: Void = preferences.refresh()
             async let titleArtRefresh: Void = titleArt.refresh()

@@ -87,6 +87,45 @@ final class AdaptivePosterGridTests: XCTestCase {
         }
     }
 
+    /// The open iPhone Duo's library grid beside the expanded landscape
+    /// sidebar runs under the status area's column below the header, which
+    /// gives it five columns (648pt measured); inside that column's inset it
+    /// would hold only four.
+    func testDuoLandscapeLibraryGridBesideSidebarHasFiveColumns() throws {
+        let fit = try XCTUnwrap(
+            AdaptiveColumns.widePhonePosterFit(containerWidth: 648, posterSize: .standard, verticalSizeClass: .regular)
+        )
+        XCTAssertEqual(fit.columnCount, 5)
+        XCTAssertEqual(fit.cardWidth, 120, accuracy: 0.01)
+        let insideInset = try XCTUnwrap(
+            AdaptiveColumns.widePhonePosterFit(containerWidth: 564, posterSize: .standard, verticalSizeClass: .regular)
+        )
+        XCTAssertEqual(insideInset.columnCount, 4)
+    }
+
+    #if !os(tvOS)
+    /// Home on the open iPhone Duo fits three resume stills across the page
+    /// instead of one and a peek, keeps phone-size posters in portrait, and
+    /// narrows posters in landscape. Widths are the measured Home page.
+    func testOpenDuoHomeCardWidths() {
+        let portrait = HomeFeedCardWidths.openDuo(rowWidth: 669, isLandscape: false)
+        XCTAssertEqual(portrait.still, 205)
+        XCTAssertEqual(portrait.poster, HomeFeedMetrics.posterWidth)
+        let besideSidebar = HomeFeedCardWidths.openDuo(rowWidth: 608, isLandscape: true)
+        XCTAssertEqual(besideSidebar.still, 185)
+        XCTAssertEqual(besideSidebar.poster, 118)
+        // Three always fit: no wider than the row allows, never wider than
+        // the phone's still.
+        for width in stride(from: CGFloat(560), through: 1_000, by: 1) {
+            let still = HomeFeedCardWidths.openDuo(rowWidth: width, isLandscape: true).still
+            XCTAssertLessThanOrEqual(still, HomeFeedMetrics.stillWidth)
+            XCTAssertLessThanOrEqual(
+                3 * still + 2 * HomeFeedMetrics.cardSpacing + 2 * HomeFeedMetrics.gutter, width, "width \(width)"
+            )
+        }
+    }
+    #endif
+
     /// Split View and Stage Manager can size the window to any width. Cards
     /// always fill the row exactly and stay between the minimum and twice it.
     func testEveryWidthFillsTheRowWithoutGaps() throws {

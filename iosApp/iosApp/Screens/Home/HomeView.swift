@@ -43,6 +43,10 @@ struct HomeView: View {
     }
     @Environment(\.statusColumn) private var statusColumn
     @Environment(\.hidesHeaderTopBarActions) private var hidesHeaderTopBarActions
+    @Environment(\.systemStatusBand) private var systemStatusBand
+    /// The page's width, for the open iPhone Duo's card widths. Measured
+    /// only there, so other devices store nothing while they resize.
+    @State private var pageWidth: CGFloat = 0
     #endif
     #endif
     @Environment(AppRouter.self) private var router
@@ -180,13 +184,7 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.2), value: isCustomizingHome)
 
-            #if os(iOS)
-            if !hidesHeaderTopBarActions {
-                homeHeader
-            }
-            #else
             homeHeader
-            #endif
 
             if ConnectionMonitor.shared.isOffline, !viewModel.sections.isEmpty {
                 // Cached sections are painted but the server can't be
@@ -199,6 +197,12 @@ struct HomeView: View {
 
         }
         .animation(.easeInOut(duration: 0.18), value: ConnectionMonitor.shared.isOffline)
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            systemStatusBand == nil ? 0 : proxy.size.width.rounded()
+        } action: { pageWidth = $0 }
+        .environment(\.homeFeedCardWidths, openDuoCardWidths)
+        #endif
         #if !os(macOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -477,16 +481,19 @@ struct HomeView: View {
             // over the glass strip instead of scrolling away with the feed.
             // It occupies the same 44pt row as the icon buttons so its
             // centre lines up with theirs.
-            #if !os(macOS)
-            SiloWordmarkView(width: 72)
-                .frame(height: SiloTheme.topBarIconHitSize)
-                .pageChromeBacking(
-                    scrollState: chromeScrollState,
-                    outset: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-                )
-                #if os(iOS)
-                .padding(.leading, statusColumn == nil ? 0 : 8)
-                #endif
+            #if os(iOS)
+            if hidesHeaderTopBarActions {
+                // The sidebar beside the page shows the wordmark.
+                Text(.tabHome)
+                    .rootPageTitleFont()
+                    .foregroundStyle(Color.siloOnSurface)
+                    .accessibilityAddTraits(.isHeader)
+                    .pageChromeTitleFadesOut(scrollState: chromeScrollState)
+            } else {
+                homeWordmark
+            }
+            #elseif !os(macOS)
+            homeWordmark
             #endif
             Spacer(minLength: 8)
 
@@ -503,6 +510,7 @@ struct HomeView: View {
             )
         }
         .clearsWindowControls()
+        .systemStatusBandHeaderRow()
         .padding(.horizontal, SiloTheme.padding)
         #if os(iOS)
         .padding(.top, headerTopInset)
@@ -516,6 +524,29 @@ struct HomeView: View {
         }
     }
 
+    #if os(iOS)
+    /// Card widths for the open iPhone Duo's nearly square screen; nil
+    /// elsewhere, where rows keep the phone and iPad widths.
+    private var openDuoCardWidths: HomeFeedCardWidths? {
+        guard let systemStatusBand, pageWidth > 0 else { return nil }
+        return .openDuo(rowWidth: pageWidth, isLandscape: systemStatusBand.isLandscape)
+    }
+    #endif
+
+    #if !os(macOS)
+    private var homeWordmark: some View {
+        SiloWordmarkView(width: 72)
+            .frame(height: SiloTheme.topBarIconHitSize)
+            .pageChromeBacking(
+                scrollState: chromeScrollState,
+                outset: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+            )
+            #if os(iOS)
+            .padding(.leading, statusColumn == nil ? 0 : 8)
+            #endif
+    }
+    #endif
+
     private func topRunwaySpacing(topSafeAreaInset: CGFloat) -> CGFloat {
         // Mirror the floating header's vertical footprint (top inset +
         // icon-frame height + bottom padding) so the first row starts right
@@ -527,8 +558,10 @@ struct HomeView: View {
         return 0
         #else
         #if os(iOS)
-        if hidesHeaderTopBarActions {
-            return SiloTheme.padding
+        // Beside the open iPhone Duo's status area the header can need
+        // more room than its row, so no row starts under the status.
+        if let systemStatusBand {
+            return topSafeAreaInset + systemStatusBand.headerRunway
         }
         #endif
         var runway = topSafeAreaInset + SiloTheme.topBarIconHitSize + SiloTheme.smallPadding

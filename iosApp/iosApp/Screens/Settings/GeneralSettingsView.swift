@@ -19,7 +19,7 @@ struct GeneralSettingsView: View {
             }
         }
         .settingsListChrome()
-        .navigationTitle(Text(.settingsGeneral))
+        .settingsPage(title: .settingsGeneral)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .task {

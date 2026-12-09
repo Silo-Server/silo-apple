@@ -128,6 +128,121 @@ extension PhoneEpisodeRail {
     }
 }
 
+/// The selected season's episodes laid out down the page instead of across a
+/// rail, for pages with the room: a two-column grid that fills a centred
+/// detail column's page width (the open iPhone Duo in portrait), or a list
+/// of rows beside the iPhone Duo's status column, where a rail shows one
+/// card and a sliver. Same cards, actions and menus as `PhoneEpisodeRail`.
+struct PhoneEpisodeStack: View {
+    enum Style: Equatable {
+        case grid
+        case list
+    }
+
+    let style: Style
+    let episodes: [EpisodeListItem]
+    let onSelect: (String) -> Void
+    var onPlay: ((String) -> Void)? = nil
+    var currentContentId: String? = nil
+    var episodeLabels: String? = nil
+    var onSetWatched: ((EpisodeListItem, Bool) -> Void)? = nil
+    var isUpdatingWatched = false
+    var favoriteStates: [String: Bool] = [:]
+    var watchlistStates: [String: Bool] = [:]
+    var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
+    var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
+
+    @Environment(\.detailPageWidthHint) private var pageWidthHint
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let layout = PhoneEpisodeStackLayout(
+            style: style,
+            width: width > 0 ? width : pageWidthHint
+        )
+        Group {
+            switch style {
+            case .grid:
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.fixed(layout.cardWidth), spacing: layout.spacing, alignment: .top),
+                        count: layout.columns
+                    ),
+                    alignment: .leading,
+                    spacing: 20
+                ) {
+                    cards(layout: layout)
+                }
+            case .list:
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    cards(layout: layout)
+                }
+            }
+        }
+        .padding(.horizontal, SiloTheme.safePadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            guard abs(newWidth - width) >= 0.5 else { return }
+            width = newWidth
+        }
+    }
+
+    private func cards(layout: PhoneEpisodeStackLayout) -> some View {
+        ForEach(episodes) { episode in
+            PhoneEpisodeCard(
+                episode: episode,
+                reservesPartTabs: false,
+                isCurrent: currentContentId == episode.contentId,
+                episodeLabels: episodeLabels,
+                cardWidth: layout.cardWidth,
+                stillHeight: layout.cardWidth * 9 / 16,
+                stillCornerRadius: 8,
+                onSelect: { onSelect(episode.contentId) },
+                onPlay: onPlay.map { play in
+                    { play(episode.contentId) }
+                },
+                onSetWatched: onSetWatched,
+                isUpdatingWatched: isUpdatingWatched,
+                isFavorite: favoriteStates[episode.contentId] ?? false,
+                inWatchlist: watchlistStates[episode.contentId] ?? false,
+                onSetFavorite: onSetFavorite,
+                onSetWatchlist: onSetWatchlist,
+                isRow: style == .list
+            )
+            .id(episode.contentId)
+        }
+    }
+}
+
+/// Card sizes for `PhoneEpisodeStack` in a container `width` points wide,
+/// its side padding included.
+struct PhoneEpisodeStackLayout: Equatable {
+    let columns: Int
+    let cardWidth: CGFloat
+    let spacing: CGFloat
+
+    /// A list row's still: wide enough to recognise the scene, narrow
+    /// enough to leave the text beside it most of the row.
+    static let rowStillWidth: CGFloat = 128
+
+    init(style: PhoneEpisodeStack.Style, width: CGFloat) {
+        switch style {
+        case .grid:
+            columns = 2
+            spacing = 16
+            let content = max(width - 2 * SiloTheme.safePadding, 0)
+            // Two cards across, never narrower than a rail card's smallest.
+            cardWidth = max(((content - spacing) / 2).rounded(.down), 120)
+        case .list:
+            columns = 1
+            spacing = 14
+            cardWidth = Self.rowStillWidth
+        }
+    }
+}
+
 /// Scroll geometry for the phone episode rail.
 enum PhoneEpisodeRailLayout {
     /// Trailing margin that lets the last card snap to the leading edge.
@@ -167,6 +282,9 @@ private struct PhoneEpisodeCard: View {
     let inWatchlist: Bool
     let onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)?
     let onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)?
+    /// A list row: the still on the leading side, then the title, its
+    /// metadata and one line of description beside it.
+    var isRow = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var actionFeedback = MediaActionFeedback()
@@ -175,14 +293,28 @@ private struct PhoneEpisodeCard: View {
     @State private var selectedPartId: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            thumbnailControls
+        Group {
+            if isRow {
+                // The card's caption beside the still, episode tabs, range
+                // tag and translation marker included, with one line of
+                // description.
+                HStack(alignment: .top, spacing: 12) {
+                    thumbnailControls
+                    caption
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    thumbnailControls
 
-            caption
+                    caption
+                }
+                .frame(width: cardWidth, alignment: .leading)
+            }
         }
-        .frame(width: cardWidth, alignment: .leading)
         .mediaActionFeedback(actionFeedback)
     }
+
 
     private var thumbnailControls: some View {
         ZStack {
@@ -196,10 +328,13 @@ private struct PhoneEpisodeCard: View {
             if let onPlay {
                 Button(action: onPlay) {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 15, weight: .bold))
+                        .font(.system(size: isRow ? 12 : 15, weight: .bold))
                         .foregroundStyle(.black)
-                        .frame(width: 44, height: 44)
+                        .frame(width: isRow ? 32 : 44, height: isRow ? 32 : 44)
                         .background(Circle().fill(Color.white.opacity(0.94)))
+                        // The row's smaller disc keeps a full-size target.
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(playButtonAccessibilityLabel)
@@ -233,7 +368,7 @@ private struct PhoneEpisodeCard: View {
     }
 
     private var caption: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: isRow ? 3 : 4) {
             Button(action: onSelect) {
                 captionHeader
             }
@@ -260,7 +395,12 @@ private struct PhoneEpisodeCard: View {
                 }
             }
         }
-        .frame(width: cardWidth, alignment: .leading)
+        .captionWidth(captionWidth)
+    }
+
+    /// The caption's width: the card's, or the rest of a list row.
+    private var captionWidth: CGFloat? {
+        isRow ? nil : cardWidth
     }
 
     /// The tabs and title line a tabbed card adds, invisible, plus the Now
@@ -300,7 +440,7 @@ private struct PhoneEpisodeCard: View {
             }
             // Keep the full clamp: the row is sized by the cards built first.
             .fixedSize(horizontal: false, vertical: true)
-            .frame(width: cardWidth, alignment: .leading)
+            .captionWidth(captionWidth)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -308,7 +448,7 @@ private struct PhoneEpisodeCard: View {
     }
 
     private var captionHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: isRow ? 3 : 4) {
             if isCurrent {
                 nowViewingTag
             }
@@ -339,7 +479,7 @@ private struct PhoneEpisodeCard: View {
                 }
             }
         }
-        .frame(width: cardWidth, alignment: .leading)
+        .captionWidth(captionWidth)
         .contentShape(Rectangle())
     }
 
@@ -351,10 +491,13 @@ private struct PhoneEpisodeCard: View {
             let description = Text(overview)
                 .font(.caption)
                 .foregroundStyle(Color.siloSecondaryText)
-                .lineSpacing(2)
+                .lineSpacing(isRow ? 0 : 2)
                 .multilineTextAlignment(.leading)
-                .frame(width: cardWidth, alignment: .leading)
-            if dynamicTypeSize.isAccessibilitySize {
+                .captionWidth(captionWidth)
+            if isRow {
+                // A list row is as tall as its still; one line keeps it so.
+                description.lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            } else if dynamicTypeSize.isAccessibilitySize {
                 description
             } else {
                 description.lineLimit(3, reservesSpace: true)
@@ -478,6 +621,18 @@ private struct PhoneEpisodeCard: View {
 
     private var progressFraction: Double? {
         PhoneEpisodeFormatting.progressFraction(for: episode)
+    }
+}
+
+private extension View {
+    /// A fixed width, or all the width offered when `width` is nil.
+    @ViewBuilder
+    func captionWidth(_ width: CGFloat?) -> some View {
+        if let width {
+            frame(width: width, alignment: .leading)
+        } else {
+            frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

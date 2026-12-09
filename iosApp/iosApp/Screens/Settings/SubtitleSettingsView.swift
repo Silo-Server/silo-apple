@@ -31,7 +31,7 @@ struct SubtitleSettingsView: View {
             }
         }
         .settingsListChrome()
-        .navigationTitle(Text(.settingsSubtitles))
+        .settingsPage(title: .settingsSubtitles)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
     }

@@ -1588,23 +1588,35 @@ func shouldPresentProfileSelectionAfterRecovery(
 }
 
 #if os(iOS)
-/// Reports whether the hosting window scene fills its screen. Size classes
-/// can't tell: a two-thirds Split View or a large Stage Manager window is
-/// still regular width. The scene's effective geometry changes on every
-/// resize, rotation, and multitasking transition.
+/// The hosting window scene's size and whether it fills its screen.
+struct WindowSceneGeometry: Equatable {
+    var fillsScreen: Bool
+    /// The window's size in its current orientation. Unlike a view's size,
+    /// it never shrinks for the keyboard.
+    var size: CGSize
+}
+
+/// Reports the hosting window scene's geometry. Size classes can't tell
+/// whether it fills the screen: a two-thirds Split View or a large Stage
+/// Manager window is still regular width. The scene's effective geometry
+/// changes on every resize, rotation, and multitasking transition.
 private struct WindowSceneFullScreenReader: UIViewRepresentable {
-    let onChange: (Bool) -> Void
+    /// The hosting page's size. A change reads the scene again: unfolding
+    /// an iPhone Duo straight into landscape could leave the last observed
+    /// geometry at an in-between size.
+    let pageSize: CGSize
+    let onChange: (WindowSceneGeometry) -> Void
 
     /// Best guess before the reader joins a window, so launch doesn't build
     /// one layout and immediately swap it for the other.
-    static func currentWindowFillsScreen() -> Bool {
+    static func currentGeometry() -> WindowSceneGeometry {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        guard let scene else { return true }
-        return fillsScreen(scene)
+        guard let scene else { return WindowSceneGeometry(fillsScreen: true, size: .zero) }
+        return geometry(scene)
     }
 
-    static func fillsScreen(_ scene: UIWindowScene) -> Bool {
+    static func geometry(_ scene: UIWindowScene) -> WindowSceneGeometry {
         let window: CGSize
         if #available(iOS 26.0, *) {
             window = scene.effectiveGeometry.coordinateSpace.bounds.size
@@ -1612,7 +1624,17 @@ private struct WindowSceneFullScreenReader: UIViewRepresentable {
             window = scene.coordinateSpace.bounds.size
         }
         let screen = scene.screen.bounds.size
-        return window.width >= screen.width - 1 && window.height >= screen.height - 1
+        // The size decides only the open iPhone Duo's layout (the one
+        // iPhone-idiom window regular in both size classes); elsewhere it
+        // stays zero, so rotating or resizing stores nothing new.
+        let traits = scene.traitCollection
+        let mayBeOpenDuo = traits.userInterfaceIdiom == .phone
+            && traits.horizontalSizeClass == .regular
+            && traits.verticalSizeClass == .regular
+        return WindowSceneGeometry(
+            fillsScreen: window.width >= screen.width - 1 && window.height >= screen.height - 1,
+            size: mayBeOpenDuo ? window : .zero
+        )
     }
 
     func makeUIView(context: Context) -> ReaderView {
@@ -1621,14 +1643,19 @@ private struct WindowSceneFullScreenReader: UIViewRepresentable {
 
     func updateUIView(_ view: ReaderView, context: Context) {
         view.onChange = onChange
+        if view.pageSize != pageSize {
+            view.pageSize = pageSize
+            view.refresh()
+        }
     }
 
     final class ReaderView: UIView {
-        var onChange: (Bool) -> Void
+        var onChange: (WindowSceneGeometry) -> Void
+        var pageSize: CGSize = .zero
         private var observation: NSKeyValueObservation?
-        private var lastReported: Bool?
+        private var lastReported: WindowSceneGeometry?
 
-        init(onChange: @escaping (Bool) -> Void) {
+        init(onChange: @escaping (WindowSceneGeometry) -> Void) {
             self.onChange = onChange
             super.init(frame: .zero)
             isUserInteractionEnabled = false
@@ -1644,17 +1671,25 @@ private struct WindowSceneFullScreenReader: UIViewRepresentable {
             observation = window?.windowScene?.observe(
                 \.effectiveGeometry,
                 options: [.initial, .new]
-            ) { [weak self] scene, _ in
-                let fillsScreen = WindowSceneFullScreenReader.fillsScreen(scene)
-                // KVO can fire inside a SwiftUI update; publish afterwards.
-                DispatchQueue.main.async { self?.report(fillsScreen) }
+            ) { [weak self] _, _ in
+                self?.refresh()
             }
         }
 
-        private func report(_ fillsScreen: Bool) {
-            guard fillsScreen != lastReported else { return }
-            lastReported = fillsScreen
-            onChange(fillsScreen)
+        /// Reads the scene once the current update has finished: KVO and
+        /// SwiftUI updates can both arrive mid-transition, and publishing
+        /// inside a SwiftUI update is not allowed.
+        func refresh() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let scene = self.window?.windowScene else { return }
+                self.report(WindowSceneFullScreenReader.geometry(scene))
+            }
+        }
+
+        private func report(_ geometry: WindowSceneGeometry) {
+            guard geometry != lastReported else { return }
+            lastReported = geometry
+            onChange(geometry)
         }
     }
 }
@@ -2510,11 +2545,22 @@ struct MainTabView: View {
     }
     /// The Siri request Search fills its field from; Search clears it.
     @State private var siriSearchRequest: AppRouter.SearchRequest?
+    /// The query of the Search page on screen, which the shell hands to the
+    /// Search page it rebuilds when the iPhone Duo rotates between the tab
+    /// bar and the sidebar.
+    @State private var searchQueryHandoff = SearchQueryHandoff()
+    @State private var searchClosedCheck: Task<Void, Never>?
     #endif
     #if os(iOS)
-    /// Whether the app's window fills its screen. Split View, Slide Over,
-    /// Stage Manager, and resized windows all report `false`.
-    @State private var windowFillsScreen = WindowSceneFullScreenReader.currentWindowFillsScreen()
+    /// The app window's size and whether it fills its screen. Split View,
+    /// Slide Over, Stage Manager, and resized windows don't fill it.
+    @State private var windowGeometry = WindowSceneFullScreenReader.currentGeometry()
+    /// The shell's size with its safe area, which prompts the window reader
+    /// to look again. Measured only in the open iPhone Duo's window (iPhone
+    /// idiom, regular in both size classes), so other devices store nothing
+    /// while they resize; the safe area is added back so the keyboard never
+    /// changes it.
+    @State private var pageSize: CGSize = .zero
     /// Set on the iPhone Duo's folded screen, where navigation moves into
     /// the status column beside the page.
     @State private var statusColumn: StatusColumnLayout?
@@ -2536,13 +2582,23 @@ struct MainTabView: View {
         }
         #if os(iOS)
         .background {
-            WindowSceneFullScreenReader { windowFillsScreen = $0 }
+            WindowSceneFullScreenReader(pageSize: pageSize) { windowGeometry = $0 }
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
         .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
             StatusColumnLayout(safeArea: proxy.safeAreaInsets)
         } action: { statusColumn = $0 }
+        .onGeometryChange(for: CGSize.self) { proxy in
+            guard !isPad, !ProcessInfo.processInfo.isiOSAppOnMac,
+                  hSize == .regular, vSize == .regular else { return .zero }
+            let insets = proxy.safeAreaInsets
+            return CGSize(
+                width: (proxy.size.width + insets.leading + insets.trailing).rounded(),
+                height: (proxy.size.height + insets.top + insets.bottom).rounded()
+            )
+        } action: { pageSize = $0 }
+        .environment(\.systemStatusBand, systemStatusBand)
         #endif
         .tint(.siloOnSurface)
         #if os(iOS)
@@ -2620,6 +2676,19 @@ struct MainTabView: View {
         #if os(iOS)
         .onChange(of: prefersSidebarLayout) { _, usesSidebar in
             reconcileDestinationForShellChange(usesSidebar: usesSidebar)
+            restoreSearchQueryAfterShellChange()
+        }
+        .onChange(of: searchIsShowing) { _, isShowing in
+            searchClosedCheck?.cancel()
+            guard !isShowing else { return }
+            // A shell change can leave Search off the stack for a frame
+            // while it moves between a sidebar row and a pushed page, so
+            // the kept query is dropped only once Search stays closed.
+            searchClosedCheck = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, !searchIsShowing else { return }
+                searchQueryHandoff.dropKeptQuery()
+            }
         }
         #endif
         .onChange(of: librarySnapshot) { _, _ in
@@ -2655,6 +2724,9 @@ struct MainTabView: View {
         .modifier(AudioPlayerPresentationModifier(router: router))
         .modifier(PlayerPresentationModifier(router: router))
         .modifier(ItemDetailPresentationModifier(router: router, zoomNamespace: detailZoomNamespace))
+        // The detail cover sits outside the shell's own environment; its
+        // Close and Remote buttons move into the open Duo's status band.
+        .environment(\.systemStatusBand, systemStatusBand)
         .onGeometryChange(for: Bool.self) { proxy in
             PhoneDetailHeroLayout.usesSplitLayout(pageSize: proxy.size, verticalSizeClass: vSize)
         } action: { splitsDetail in
@@ -2720,9 +2792,10 @@ struct MainTabView: View {
         Self.prefersSidebarLayout(
             isPad: isPad,
             isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
-            windowFillsScreen: windowFillsScreen,
+            windowFillsScreen: windowGeometry.fillsScreen,
             horizontalSizeClass: hSize,
-            verticalSizeClass: vSize
+            verticalSizeClass: vSize,
+            windowSize: windowGeometry.size
         )
         #else
         false
@@ -2734,10 +2807,23 @@ struct MainTabView: View {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
-    /// True when an iPhone-idiom device (Open iPhone Duo) is presenting the
-    /// sidebar shell rather than an iPad or iOS-app-on-Mac.
+    /// True when an iPhone-idiom device (the open iPhone Duo in landscape)
+    /// is presenting the sidebar shell rather than an iPad or iOS-app-on-Mac.
     private var isOpenDuo: Bool {
         !isPad && !ProcessInfo.processInfo.isiOSAppOnMac && prefersSidebarLayout
+    }
+
+    /// Where the system status sits on the open iPhone Duo, in either
+    /// orientation; nil everywhere else.
+    private var systemStatusBand: SystemStatusBand? {
+        guard Self.isOpenDuoWindow(
+            isPad: isPad,
+            isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
+            windowFillsScreen: windowGeometry.fillsScreen,
+            horizontalSizeClass: hSize,
+            verticalSizeClass: vSize
+        ) else { return nil }
+        return .openDuo(windowSize: windowGeometry.size)
     }
 
     @Environment(\.horizontalSizeClass) private var hSize
@@ -2746,8 +2832,14 @@ struct MainTabView: View {
 
     /// Macs always use the sidebar. iPad uses it only while the app fills the
     /// screen; Split View, Slide Over, and smaller windows get the iPhone tab
-    /// bar. Open iPhone Duo (`regular x regular` in both landscape 951x669 and
-    /// portrait 669x951) uses the collapsible left sidebar. Standard Plus/Max
+    /// bar. The open iPhone Duo uses the collapsible left sidebar in landscape
+    /// (951x669) and the tab bar in portrait (669x951), where the sidebar
+    /// would take a third of the width. The orientation comes from the
+    /// window, which unlike the page never shrinks for the keyboard. Its
+    /// folded screen (466x678, compact width) keeps tabs with the status
+    /// column as the rail. The open landscape window also reports a wide
+    /// trailing inset for the time, which reads as a status column, so the
+    /// column is no test of the pose. Standard Plus/Max
     /// iPhones rotated to landscape report `regular x compact` and keep tabs
     /// so rotating the video player never rebuilds the tab tree underneath.
     static func prefersSidebarLayout(
@@ -2755,11 +2847,30 @@ struct MainTabView: View {
         isiOSAppOnMac: Bool,
         windowFillsScreen: Bool,
         horizontalSizeClass: UserInterfaceSizeClass? = nil,
-        verticalSizeClass: UserInterfaceSizeClass? = nil
+        verticalSizeClass: UserInterfaceSizeClass? = nil,
+        windowSize: CGSize
     ) -> Bool {
         if isiOSAppOnMac { return true }
         if isPad { return windowFillsScreen }
-        return windowFillsScreen
+        return isOpenDuoWindow(
+            isPad: isPad,
+            isiOSAppOnMac: isiOSAppOnMac,
+            windowFillsScreen: windowFillsScreen,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        ) && windowSize.width > windowSize.height
+    }
+
+    /// The open iPhone Duo in either orientation: the one iPhone-idiom
+    /// window that fills a screen regular in both dimensions.
+    static func isOpenDuoWindow(
+        isPad: Bool,
+        isiOSAppOnMac: Bool,
+        windowFillsScreen: Bool,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) -> Bool {
+        !isPad && !isiOSAppOnMac && windowFillsScreen
             && horizontalSizeClass == .regular
             && verticalSizeClass == .regular
     }
@@ -2801,25 +2912,106 @@ struct MainTabView: View {
     #endif
 
     #if os(iOS)
-    /// Bridges library selection cleanly when folding/unfolding iPhone Duo
-    /// between the direct-library sidebar and the consolidated Libraries tab.
+    /// Keeps the iPhone Duo on the same page when it folds, unfolds, or
+    /// rotates between the direct-library sidebar and the tab bar: a library
+    /// row maps to the Libraries tab showing that library and back, and
+    /// Search or Requests, which the tab bar opens from page headers, open
+    /// over Home, and back in the sidebar become its rows again.
     private func reconcileDestinationForShellChange(usesSidebar: Bool) {
-        if usesSidebar && isOpenDuo {
-            if selectedDestinationID == .app(.libraries) {
-                selectedDestinationID = resolvedOpenDuoLibraryDestination()
-                return
-            }
-        } else if !usesSidebar, case .library(let libraryId) = selectedDestinationID {
+        switch Self.shellChangeDestination(
+            from: selectedDestinationID,
+            usesSidebar: usesSidebar,
+            isOpenDuo: isOpenDuo,
+            pushedRoutes: router.visiblePushedRoutes
+        ) {
+        case .sidebarRow(let destination):
+            guard visibleDestinations.contains(where: { $0.id == destination }) else { break }
+            router.removeStackBottom()
+            selectedDestinationID = destination
+        case .storedLibraryRow:
+            selectedDestinationID = resolvedOpenDuoLibraryDestination()
+        case .librariesTab(let libraryId):
             if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
                 UserDefaults.standard.set(libraryId, forKey: key)
             }
             selectedDestinationID = .app(.libraries)
-            return
+        case .home(let route):
+            selectedDestinationID = .app(.home)
+            // Pages already open over Search or Requests stay on top, and
+            // Back from them still ends there.
+            router.pushBeneathStack(route)
+        case .unchanged:
+            selectedDestinationID = resolvedVisibleMainTabDestination(
+                selectedDestinationID,
+                visibleDestinations: visibleDestinations
+            )
         }
-        selectedDestinationID = resolvedVisibleMainTabDestination(
-            selectedDestinationID,
-            visibleDestinations: visibleDestinations
-        )
+    }
+
+    /// Where the selection goes when the shell switches between the sidebar
+    /// and the tab bar.
+    enum ShellChangeDestination: Equatable {
+        /// The sidebar row of the library the Libraries tab was showing.
+        case storedLibraryRow
+        /// The Libraries tab, showing this library.
+        case librariesTab(showing: Int)
+        /// Home, with this page opened over it, beneath any pages already
+        /// pushed.
+        case home(opening: Route)
+        /// This sidebar row, in place of the same page at the bottom of the
+        /// stack over Home; pages pushed over that page stay.
+        case sidebarRow(MainTabDestinationID)
+        /// The same destination, if the new shell still shows it.
+        case unchanged
+    }
+
+    static func shellChangeDestination(
+        from current: MainTabDestinationID,
+        usesSidebar: Bool,
+        isOpenDuo: Bool,
+        pushedRoutes: [Route] = []
+    ) -> ShellChangeDestination {
+        if usesSidebar {
+            guard isOpenDuo else { return .unchanged }
+            if current == .app(.libraries) { return .storedLibraryRow }
+            // Undoes `.home(opening:)`: in the sidebar, Search and Requests
+            // are rows, which have no Cancel or Back to leave them by.
+            if current == .app(.home) {
+                switch pushedRoutes.first {
+                case .search?: return .sidebarRow(.app(.search))
+                case .requestsHub?: return .sidebarRow(.app(.requests))
+                default: break
+                }
+            }
+            return .unchanged
+        }
+        switch current {
+        case .library(let libraryId):
+            return .librariesTab(showing: libraryId)
+        case .app(.search):
+            return .home(opening: .search)
+        case .app(.requests):
+            return .home(opening: .requestsHub)
+        default:
+            return .unchanged
+        }
+    }
+
+    /// The other shell builds its own Search page, which would open empty;
+    /// the pages it builds take the query back until Search closes. Only an iPhone-idiom
+    /// window switches shells by rotating, so iPad keeps its own behaviour
+    /// when it enters or leaves Split View.
+    private func restoreSearchQueryAfterShellChange() {
+        guard !isPad, !ProcessInfo.processInfo.isiOSAppOnMac, searchIsShowing else { return }
+        searchQueryHandoff.keepQueryForNextPage()
+    }
+
+    /// Search is open: the selected destination or a page in the stack, on
+    /// top or under the pages pushed over it. The two forms swap when the
+    /// shell changes, so the kept query outlives the swap, and a Search page
+    /// rebuilt under another page still opens with it on Back.
+    private var searchIsShowing: Bool {
+        router.visiblePushedRoutes.contains(.search) || selectedDestinationID == .app(.search)
     }
 
     private func resolvedOpenDuoLibraryDestination() -> MainTabDestinationID {
@@ -2889,6 +3081,9 @@ struct MainTabView: View {
             }
             .navigationDestination(for: Route.self) { route in
                 routeContent(for: route)
+                    #if os(iOS)
+                    .reservesOpenDuoNowPlayingCardRoom()
+                    #endif
             }
             #if os(iOS)
             .environment(\.statusColumn, statusColumn)
@@ -2905,6 +3100,23 @@ struct MainTabView: View {
             }
             #endif
         }
+        #if os(iOS)
+        // A pushed page covers the tab bar and its now-playing accessory.
+        // On the open iPhone Duo, which used to show these pages beside the
+        // sidebar's card, the card floats over them instead, and each page
+        // reserves its room. The keyboard leaves the card where it is,
+        // behind the keys, rather than lifting it over a page's first
+        // results.
+        .overlay(alignment: .bottom) {
+            if systemStatusBand != nil, !router.path.isEmpty {
+                NowPlayingShelf(style: .card)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+            }
+        }
+        // On the stack, so the pages a pushed page pushes itself (Settings'
+        // own pages) read it too. Root tabs never reserve the room.
+        .environment(\.openDuoNowPlayingCardCoversPage, systemStatusBand != nil)
+        #endif
     }
 
     #if os(iOS)
@@ -2926,10 +3138,10 @@ struct MainTabView: View {
 
     /// iPad regular width: the native sidebar overlays the detail pane without
     /// changing its original system material or row-selection appearance.
-    /// Open iPhone Duo: floating Liquid Glass left sidebar (collapsible
-    /// side-by-side in landscape, overlay drawer in portrait) with direct
-    /// library shortcuts, Search pill, Now Playing card, and Profile/Remote
-    /// footer. macOS keeps the standard side-by-side split-view layout.
+    /// Open iPhone Duo in landscape: floating Liquid Glass left sidebar,
+    /// collapsible, with direct library shortcuts, a Search row, the Now
+    /// Playing card, and a Profile/Remote footer. macOS keeps the standard
+    /// side-by-side split-view layout.
     private var sidebarLayout: some View {
         Group {
             #if os(iOS)
@@ -3137,10 +3349,12 @@ struct MainTabView: View {
                         }
                     }
                 }
+                .reservesOpenDuoNowPlayingCardRoom()
                 #endif
                 .navigationDestination(for: Route.self) { route in
                     routeContent(for: route)
                         #if os(iOS)
+                        .reservesOpenDuoNowPlayingCardRoom()
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 SidebarToggleButton()
@@ -3236,15 +3450,32 @@ struct MainTabView: View {
 
     @ViewBuilder
     private func destinationContent(for destination: MainTabDestination) -> some View {
-        switch destination.id {
-        case .app(let tab):
-            tabContent(for: tab)
-        case .library(let libraryId):
-            LibrariesTabView(
-                fixedLibraryId: libraryId,
-                libraryAuthority: currentLibraryAuthority,
-                onLibrariesLoaded: acceptLoadedLibraries
-            )
+        Group {
+            switch destination.id {
+            case .app(let tab):
+                tabContent(for: tab)
+            case .library(let libraryId):
+                LibrariesTabView(
+                    fixedLibraryId: libraryId,
+                    libraryAuthority: currentLibraryAuthority,
+                    onLibrariesLoaded: acceptLoadedLibraries
+                )
+            }
+        }
+        #if os(iOS)
+        .systemStatusBandPage(isEnabled: Self.destinationDrawsOwnHeader(destination.id))
+        #endif
+    }
+
+    /// Root pages that hide the navigation bar and draw their own header
+    /// row, which moves up beside the open iPhone Duo's system status.
+    /// The others keep the system navigation bar and its place.
+    static func destinationDrawsOwnHeader(_ destinationID: MainTabDestinationID) -> Bool {
+        switch destinationID {
+        case .app(.home), .app(.libraries), .app(.recommendations), .app(.calendar), .library:
+            true
+        default:
+            false
         }
     }
 
@@ -3271,6 +3502,7 @@ struct MainTabView: View {
         case .search:
             #if os(iOS)
             SearchView(seededQuery: $siriSearchRequest)
+                .environment(\.searchQueryHandoff, searchQueryHandoff)
             #else
             SearchView()
             #endif
@@ -3385,6 +3617,7 @@ struct MainTabView: View {
         case .search:
             #if os(iOS)
             SearchView(seededQuery: $siriSearchRequest)
+                .environment(\.searchQueryHandoff, searchQueryHandoff)
             #else
             SearchView()
             #endif

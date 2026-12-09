@@ -108,6 +108,13 @@ struct PhoneDetailScrollGlassTiming: Equatable {
         title: 250...330
     )
 
+    /// Centred-column hero (open iPhone Duo, portrait): shorter artwork than
+    /// the compact hero, with the title on its lower edge.
+    static let centered = PhoneDetailScrollGlassTiming(
+        strip: 200...300,
+        title: 300...370
+    )
+
     static func forHero(isExpanded: Bool) -> Self {
         isExpanded ? .expanded : .compact
     }
@@ -145,14 +152,23 @@ struct PhoneDetailTopChrome: View {
     /// The status bar's height, which the soft edge covers above the buttons.
     @State private var topSafeAreaInset: CGFloat = 0
     @Environment(\.detailPageWidthHint) private var pageWidthHint
+    @Environment(\.layoutDirection) private var layoutDirection
     #if os(iOS)
     @State private var statusColumn: StatusColumnLayout?
+    @Environment(\.systemStatusBand) private var systemStatusBand
     #endif
 
     /// Follows the hero's own compact/expanded choice, so the soft edge and
     /// the title arrive as that hero's title scrolls away.
     private var scrollGlass: PhoneDetailScrollGlassTiming? {
         guard isScrollGlassEnabled, !isBesideStatusColumn else { return nil }
+        if !pairsTrailingInSplitSidebar, PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        ) {
+            return .centered
+        }
         return .forHero(isExpanded: PhoneDetailHeroLayout.usesExpandedLayout(
             availableWidth: layoutWidth,
             horizontalSizeClass: horizontalSizeClass,
@@ -176,7 +192,9 @@ struct PhoneDetailTopChrome: View {
             PhoneDetailScrollTitle(
                 title: title,
                 timing: scrollGlass,
-                scrollState: scrollState
+                scrollState: scrollState,
+                topInset: cornerInset == nil ? buttonsTopInset : 9,
+                horizontalInset: max(96, scrollTitleInsetBesideStatus)
             )
 
             if pairsTrailingInSplitSidebar {
@@ -224,7 +242,9 @@ struct PhoneDetailTopChrome: View {
                     }
                 }
                 .padding(.horizontal, cornerInset ?? 18)
-                .padding(.top, cornerInset ?? 9)
+                // The time is on the physical right in both layout directions.
+                .padding(layoutDirection == .rightToLeft ? .leading : .trailing, trailingInsetBesideStatus)
+                .padding(.top, buttonsTopInset)
             }
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -232,7 +252,7 @@ struct PhoneDetailTopChrome: View {
         } action: { width in
             // As in `PhoneDetailHero`: a width matching the hint the first
             // layout used changes nothing.
-            guard abs(width - layoutWidth) > 1 else { return }
+            guard width.isFinite, abs(width - layoutWidth) > 1 else { return }
             pageWidth = width
         }
         .onGeometryChange(for: CGFloat.self) { proxy in
@@ -270,6 +290,42 @@ struct PhoneDetailTopChrome: View {
         }
         #endif
         .zIndex(20)
+    }
+
+    /// The open iPhone Duo's status band, when the buttons float across the
+    /// top of a page that reaches the top of the window: not paired in a
+    /// split page's sidebar, and not in a sheet, which starts below the time.
+    private var floatingStatusBand: SystemStatusBand? {
+        guard !pairsTrailingInSplitSidebar, topSafeAreaInset > 0 else { return nil }
+        return systemStatusBand
+    }
+
+    /// The buttons' distance below the top safe area. On the open iPhone Duo
+    /// they move up into the row beside the time, which the window's
+    /// status-bar-height inset would otherwise leave empty above them.
+    private var buttonsTopInset: CGFloat {
+        if let cornerInset { return cornerInset }
+        guard let band = floatingStatusBand else { return 9 }
+        return band.rowTop - topSafeAreaInset
+    }
+
+    /// Extra trailing room that ends Remote left of the open Duo's time.
+    ///
+    /// Measured from the window's width, which the floating row spans, not
+    /// from this view's own: the inset widens the row and the scroll title,
+    /// so a width that included them grew without bound when the window
+    /// changed size under an open page (unfolding the Duo).
+    private var trailingInsetBesideStatus: CGFloat {
+        guard let band = floatingStatusBand else { return 0 }
+        return band.trailingInset(forEdgeAt: band.windowWidth - (cornerInset ?? 18))
+    }
+
+    /// Keeps the centred scroll title clear of Remote when it sits beside
+    /// the open Duo's time; zero elsewhere.
+    private var scrollTitleInsetBesideStatus: CGFloat {
+        let trailing = trailingInsetBesideStatus
+        guard trailing > 0 else { return 0 }
+        return (cornerInset ?? 18) + trailing + SiloTheme.topBarIconHitSize + 12
     }
 
     /// On the folded iPhone Duo, Close and Back go at the top of the status
@@ -425,6 +481,9 @@ private struct PhoneDetailScrollTitle: View {
     let title: String
     let timing: PhoneDetailScrollGlassTiming?
     let scrollState: PhoneDetailScrollState
+    /// Level with the floating buttons.
+    let topInset: CGFloat
+    let horizontalInset: CGFloat
 
     @ViewBuilder
     var body: some View {
@@ -435,13 +494,13 @@ private struct PhoneDetailScrollTitle: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.82)
-                .padding(.horizontal, 96)
+                .padding(.horizontal, horizontalInset)
                 .frame(
                     maxWidth: .infinity,
                     minHeight: SiloTheme.topBarIconHitSize,
                     alignment: .center
                 )
-                .padding(.top, 9)
+                .padding(.top, topInset)
                 .opacity(progress)
                 .allowsHitTesting(false)
                 .accessibilityHidden(progress < 0.5)

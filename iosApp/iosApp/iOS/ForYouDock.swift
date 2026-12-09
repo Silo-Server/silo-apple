@@ -323,7 +323,7 @@ struct ForYouDockedView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(selectedPage.headerTitle)
-                    .font(.siloTitle)
+                    .rootPageTitleFont()
                     .foregroundStyle(Color.siloOnSurface)
                     .lineLimit(1)
                 if let caption {
@@ -352,6 +352,7 @@ struct ForYouDockedView: View {
                 chromeScrollState: pageChromeStates[selectedPage]
             )
         }
+        .systemStatusBandHeaderRow()
         .padding(.horizontal, SiloTheme.padding)
         .padding(.top, SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6))
         .padding(.bottom, SiloTheme.smallPadding)

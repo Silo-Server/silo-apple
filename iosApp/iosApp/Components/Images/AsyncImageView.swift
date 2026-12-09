@@ -31,6 +31,9 @@ struct AsyncImageView: View {
     /// slot never falls back to the ThumbHash.
     var fallbackUrl: String? = nil
     var onImageLoaded: (() -> Void)? = nil
+    /// Called when a load that was made fails; retries carry on as for any
+    /// other caller. Not called for a cancelled or unstarted load.
+    var onLoadFailed: ((Error) -> Void)? = nil
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -167,6 +170,9 @@ struct AsyncImageView: View {
         case .success:
             backoff.reset()
         case let .failure(error):
+            if let onLoadFailed, !Self.isUnstartedRequest(error), !Self.isCancellation(error) {
+                onLoadFailed(error)
+            }
             guard let delay = backoff.delay(afterFailure: error) else { return }
             cancelPendingRetry()
             pendingRetry = Task { @MainActor in
@@ -199,6 +205,12 @@ struct AsyncImageView: View {
     /// after the request arrives.
     private static func isUnstartedRequest(_ error: Error) -> Bool {
         if case .imageRequestMissing = error as? ImagePipeline.Error { return true }
+        return false
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if case .cancelled = error as? ImagePipeline.Error { return true }
         return false
     }
 

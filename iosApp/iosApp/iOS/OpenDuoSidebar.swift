@@ -1,32 +1,17 @@
 #if os(iOS)
 import SwiftUI
 
-/// Pure layout rules for the Open iPhone Duo collapsible left sidebar.
+/// Pure layout rules for the open iPhone Duo's collapsible left sidebar,
+/// shown in landscape (`951 x 669 pt`). Portrait uses the tab bar.
 enum OpenDuoSidebarLayout {
-    enum Mode: Equatable {
-        /// Open Duo landscape (`951 x 669 pt`): persistent side-by-side sidebar,
-        /// collapsible by the user to reclaim the full canvas.
-        case sideBySide
-        /// Open Duo portrait (`669 x 951 pt`): collapsed by default, slides over
-        /// the detail column as a floating Liquid Glass drawer when invoked.
-        case overlay
-    }
-
-    static let sideBySideWidth: CGFloat = 248
-    static let overlayWidth: CGFloat = 272
+    static let width: CGFloat = 248
     static let panelCornerRadius: CGFloat = 24
+    /// The panel's distance from the screen's top, bottom and leading edges.
+    /// The panel runs under the home indicator rather than stopping above
+    /// it, so its top and bottom margins match.
+    static let panelInset: CGFloat = 10
     static let edgeSwipeActivationWidth: CGFloat = 24
-
-    static func mode(for size: CGSize) -> Mode {
-        size.width > size.height ? .sideBySide : .overlay
-    }
-
-    static func defaultExpanded(for mode: Mode) -> Bool {
-        mode == .sideBySide
-    }
-
     static let revealSwipeThreshold: CGFloat = 42
-    static let dismissSwipeThreshold: CGFloat = 48
 
     /// Whether a drag translation moves inward from the leading edge enough
     /// to reveal the collapsed sidebar (rightward in LTR, leftward in RTL).
@@ -34,17 +19,10 @@ enum OpenDuoSidebarLayout {
         let inward = layoutDirection == .rightToLeft ? -translation.width : translation.width
         return inward > revealSwipeThreshold && abs(translation.width) > abs(translation.height)
     }
-
-    /// Whether a drag translation moves back toward the leading edge enough
-    /// to dismiss the expanded overlay drawer (leftward in LTR, rightward in RTL).
-    static func triggersDismiss(translation: CGSize, layoutDirection: LayoutDirection) -> Bool {
-        let inward = layoutDirection == .rightToLeft ? -translation.width : translation.width
-        return inward < -dismissSwipeThreshold && abs(translation.width) > abs(translation.height)
-    }
 }
 
-/// Hosts the Open iPhone Duo collapsible Liquid Glass left sidebar beside (in
-/// landscape) or overlaid above (in portrait) the detail navigation stack.
+/// Hosts the open iPhone Duo's collapsible Liquid Glass left sidebar beside
+/// the detail navigation stack.
 struct OpenDuoSidebarShell<Detail: View>: View {
     let sections: [MacSidebarSection]
     let highlightedDestinationID: MainTabDestinationID?
@@ -58,74 +36,44 @@ struct OpenDuoSidebarShell<Detail: View>: View {
 
     @Environment(AppRouter.self) private var router
     @Environment(SiloControlClient.self) private var siloControl
-    @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
 
-    @State private var mode: OpenDuoSidebarLayout.Mode = .sideBySide
     @State private var isExpanded = true
-    @State private var hasMeasuredInitialSize = false
     @State private var isShowingControlPicker = false
-
-    private var showsSideBySideSidebar: Bool {
-        mode == .sideBySide && isExpanded
-    }
-
-    private var showsOverlaySidebar: Bool {
-        mode == .overlay && isExpanded
-    }
 
     private var sidebarAnimation: Animation? {
         reduceMotion ? nil : .easeInOut(duration: 0.24)
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            HStack(spacing: 0) {
-                if showsSideBySideSidebar {
-                    sidebarPanel(dismissAfterSelection: false)
-                        .frame(width: OpenDuoSidebarLayout.sideBySideWidth)
-                        .padding(.leading, 10)
-                        .padding(.vertical, 10)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-
-                detailContainer
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+        HStack(spacing: 0) {
+            if isExpanded {
+                OpenDuoSidebarPanel(
+                    sections: sections,
+                    highlightedDestinationID: highlightedDestinationID,
+                    onSelect: onSelect,
+                    onCollapse: { setExpanded(false) },
+                    onOpenControlPicker: { isShowingControlPicker = true },
+                    onOpenSettings: onOpenSettings,
+                    onOpenRequests: onOpenRequests,
+                    onOpenWatchParty: { router.navigate(to: .watchParty) },
+                    onSwitchProfile: onSwitchProfile,
+                    onSignOut: onSignOut
+                )
+                .frame(width: OpenDuoSidebarLayout.width)
+                .padding(.leading, OpenDuoSidebarLayout.panelInset)
+                .padding(.vertical, OpenDuoSidebarLayout.panelInset)
+                // Also under the keyboard, which would otherwise squeeze the
+                // panel while Search is typed into.
+                .ignoresSafeArea(edges: .vertical)
+                .transition(.move(edge: .leading).combined(with: .opacity))
             }
-            .background(Color.siloPageCanvas.ignoresSafeArea())
 
-            if showsOverlaySidebar {
-                Color.black.opacity(0.45)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { dismissSidebar() }
-                    .transition(.opacity)
-                    .zIndex(1)
-
-                sidebarPanel(dismissAfterSelection: true)
-                    .frame(width: OpenDuoSidebarLayout.overlayWidth)
-                    .padding(.leading, 12)
-                    .padding(.vertical, 12)
-                    .gesture(dismissSwipeGesture)
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-                    .zIndex(2)
-            }
+            detailContainer
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onGeometryChange(for: OpenDuoSidebarLayout.Mode.self) { proxy in
-            OpenDuoSidebarLayout.mode(for: proxy.size)
-        } action: { newMode in
-            if !hasMeasuredInitialSize {
-                hasMeasuredInitialSize = true
-                mode = newMode
-                isExpanded = OpenDuoSidebarLayout.defaultExpanded(for: newMode)
-            } else if newMode != mode {
-                mode = newMode
-                withAnimation(sidebarAnimation) {
-                    isExpanded = OpenDuoSidebarLayout.defaultExpanded(for: newMode)
-                }
-            }
-        }
+        .background(Color.siloPageCanvas.ignoresSafeArea())
         .sheet(isPresented: $isShowingControlPicker) {
             SiloControlTargetPickerView(request: nil, controller: siloControl)
         }
@@ -135,14 +83,24 @@ struct OpenDuoSidebarShell<Detail: View>: View {
         detail()
             .environment(
                 \.sidebarToggle,
-                showsSideBySideSidebar ? nil : SidebarToggleAction(perform: toggleSidebar)
+                isExpanded ? nil : SidebarToggleAction { setExpanded(true) }
             )
             .environment(\.reservesSidebarToggleSpace, false)
-            .environment(\.hidesHeaderTopBarActions, showsSideBySideSidebar)
+            .environment(\.hidesHeaderTopBarActions, isExpanded)
             .environment(\.isSidebarLayout, true)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !showsSideBySideSidebar {
+            // Expanded, the sidebar's footer holds the now-playing card.
+            // Collapsed, the card floats over the page. A safe-area inset
+            // here never reached the pages inside the navigation stack, so
+            // each page reserves the card's room itself
+            // (`reservesOpenDuoNowPlayingCardRoom()`).
+            .environment(\.openDuoNowPlayingCardCoversPage, !isExpanded)
+            .overlay(alignment: .bottom) {
+                if !isExpanded {
+                    // Stays at the bottom, behind the keyboard, rather than
+                    // riding up over the page's first rows while Search is
+                    // typed into.
                     NowPlayingShelf(style: .card)
+                        .ignoresSafeArea(.keyboard, edges: .bottom)
                 }
             }
             .overlay(alignment: .leading) {
@@ -152,57 +110,15 @@ struct OpenDuoSidebarShell<Detail: View>: View {
                         .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                         .gesture(revealEdgeSwipeGesture)
-                        .allowsHitTesting(true)
                         .accessibilityHidden(true)
                 }
             }
     }
 
-    private func sidebarPanel(dismissAfterSelection: Bool) -> some View {
-        OpenDuoSidebarPanel(
-            sections: sections,
-            highlightedDestinationID: highlightedDestinationID,
-            onSelect: { destinationID in
-                onSelect(destinationID)
-                if dismissAfterSelection {
-                    dismissSidebar()
-                }
-            },
-            onCollapse: { dismissSidebar() },
-            onOpenControlPicker: { isShowingControlPicker = true },
-            onOpenSettings: {
-                if dismissAfterSelection { dismissSidebar() }
-                onOpenSettings()
-            },
-            onOpenRequests: {
-                if dismissAfterSelection { dismissSidebar() }
-                onOpenRequests()
-            },
-            onOpenWatchParty: {
-                if dismissAfterSelection { dismissSidebar() }
-                router.navigate(to: .watchParty)
-            },
-            onSwitchProfile: {
-                if dismissAfterSelection { dismissSidebar() }
-                onSwitchProfile()
-            },
-            onSignOut: {
-                if dismissAfterSelection { dismissSidebar() }
-                onSignOut()
-            }
-        )
-    }
-
-    private func toggleSidebar() {
+    private func setExpanded(_ expanded: Bool) {
+        guard expanded != isExpanded else { return }
         withAnimation(sidebarAnimation) {
-            isExpanded.toggle()
-        }
-    }
-
-    private func dismissSidebar() {
-        guard isExpanded else { return }
-        withAnimation(sidebarAnimation) {
-            isExpanded = false
+            isExpanded = expanded
         }
     }
 
@@ -213,21 +129,60 @@ struct OpenDuoSidebarShell<Detail: View>: View {
                     translation: value.translation,
                     layoutDirection: layoutDirection
                 ) else { return }
-                withAnimation(sidebarAnimation) {
-                    isExpanded = true
-                }
+                setExpanded(true)
             }
     }
+}
 
-    private var dismissSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 16, coordinateSpace: .local)
-            .onEnded { value in
-                guard OpenDuoSidebarLayout.triggersDismiss(
-                    translation: value.translation,
-                    layoutDirection: layoutDirection
-                ) else { return }
-                dismissSidebar()
+extension EnvironmentValues {
+    /// Set on the open iPhone Duo where the now-playing card floats over the
+    /// bottom of the page: by the sidebar shell while it is collapsed, and
+    /// by the tab shell for pages pushed over the tabs.
+    @Entry var openDuoNowPlayingCardCoversPage = false
+}
+
+extension View {
+    /// Keeps a page's last row clear of the now-playing card the open iPhone
+    /// Duo floats over it (`openDuoNowPlayingCardCoversPage`), sized by an
+    /// invisible copy of the card (nothing while nothing plays). Apply to
+    /// every page inside the shell's navigation stacks: the shells apply it
+    /// to their root and pushed routes, and pages that push their own pages
+    /// (Settings) apply it to those. A page reserves the room once however
+    /// many of its layers apply this: the innermost one does. No-op
+    /// everywhere else.
+    func reservesOpenDuoNowPlayingCardRoom() -> some View {
+        modifier(OpenDuoNowPlayingCardRoom())
+    }
+}
+
+/// True when a layer inside the view already reserves the now-playing
+/// card's room. Preferences flow up only within a page, never from a page
+/// pushed over it, so this tells the layers of one page apart from the
+/// pages it pushes.
+private struct OpenDuoNowPlayingCardRoomReserved: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+private struct OpenDuoNowPlayingCardRoom: ViewModifier {
+    @Environment(\.openDuoNowPlayingCardCoversPage) private var cardCoversPage
+    @State private var innerLayerReserves = false
+
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(OpenDuoNowPlayingCardRoomReserved.self) { innerLayerReserves = $0 }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if cardCoversPage, !innerLayerReserves {
+                    NowPlayingShelf(style: .card)
+                        .hidden()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
+            .preference(key: OpenDuoNowPlayingCardRoomReserved.self, value: true)
     }
 }
 
@@ -264,22 +219,22 @@ private struct OpenDuoSidebarPanel: View {
     }
 
     var body: some View {
-        // Keep the header/search and footer pinned whenever there is room for
-        // at least ~120pt of scrollable destinations; otherwise scroll the
-        // entire sidebar panel so every action stays reachable in short
-        // windows and at large accessibility text sizes.
+        // The header, the Search row and the footer stay put and only the
+        // destinations scroll, however many libraries there are. The list
+        // asks for a fixed ideal height, so the number of libraries never
+        // decides the fit; only when the pinned parts themselves do not fit
+        // (accessibility text sizes) does the whole panel scroll instead,
+        // which keeps every control reachable.
         ViewThatFits(in: .vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                searchPill
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                paddedSearchRow
 
                 ScrollView(.vertical, showsIndicators: false) {
                     destinationsList
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(minHeight: 120)
+                .frame(minHeight: 120, idealHeight: 120, maxHeight: .infinity, alignment: .top)
 
                 footerSection
             }
@@ -287,9 +242,7 @@ private struct OpenDuoSidebarPanel: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                    searchPill
-                        .padding(.horizontal, 12)
-                        .padding(.bottom, 10)
+                    paddedSearchRow
                     destinationsList
                     footerSection
                 }
@@ -368,49 +321,49 @@ private struct OpenDuoSidebarPanel: View {
         .padding(.bottom, 8)
     }
 
-    private var searchPill: some View {
-        let isSelected = highlightedDestinationID == .app(.search)
-        return Button {
-            onSelect(.app(.search))
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloSecondaryText)
-                Text(.topBarSearch)
-                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                    .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloSecondaryText)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            .background(
-                Capsule()
-                    .fill(Color.white.opacity(isSelected ? 0.18 : 0.08))
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color.white.opacity(isSelected ? 0.16 : 0.06), lineWidth: 0.75)
-                    )
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(.topBarSearch)
-        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+    /// Search is a destination like the rows below it, so it reads as one
+    /// and shows as selected while Search is open; the page has the field.
+    private var searchRow: some View {
+        sidebarRow(
+            id: .app(.search),
+            title: Text(.topBarSearch),
+            icon: "magnifyingglass",
+            selectedIcon: "magnifyingglass"
+        )
+    }
+
+    private var paddedSearchRow: some View {
+        searchRow
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
     }
 
     private func sidebarRow(_ destination: MainTabDestination) -> some View {
-        let isSelected = highlightedDestinationID == destination.id
+        sidebarRow(
+            id: destination.id,
+            title: Text(destination.title),
+            icon: destination.icon,
+            selectedIcon: destination.selectedIcon
+        )
+    }
+
+    private func sidebarRow(
+        id: MainTabDestinationID,
+        title: Text,
+        icon: String,
+        selectedIcon: String
+    ) -> some View {
+        let isSelected = highlightedDestinationID == id
         return Button {
-            onSelect(destination.id)
+            onSelect(id)
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: isSelected ? destination.selectedIcon : destination.icon)
+                Image(systemName: isSelected ? selectedIcon : icon)
                     .font(.system(size: 16, weight: .semibold))
                     .frame(width: 22)
                     .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloOnSurface.opacity(0.72))
 
-                Text(destination.title)
+                title
                     .font(.subheadline.weight(isSelected ? .semibold : .medium))
                     .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloOnSurface.opacity(0.84))
                     .lineLimit(1)
