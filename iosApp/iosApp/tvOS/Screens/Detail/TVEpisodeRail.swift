@@ -59,6 +59,11 @@ struct TVEpisodeRail: View {
         let episodeIds: [String]
     }
     @State private var appliedScrollRequest = 0
+    /// Moves focus back to a folded run's stack (see `pendingFoldTarget`).
+    /// Ends once the stack holds focus, the viewer moves focus elsewhere,
+    /// or the rail goes away.
+    @State private var foldFocusTask: Task<Void, Never>?
+    @State private var foldFocusTarget: String?
     @State private var scrollViewport = ScrollViewport()
     @State private var focusTrace = TVEpisodeRailFocusTrace()
 
@@ -376,16 +381,27 @@ struct TVEpisodeRail: View {
                     guard let index = episodes.firstIndex(where: { $0.contentId == target }) else { return }
                     anchoredContentId = target
                     moveAnchoredScroll(to: index, viewportWidth: geometry.size.width, timing: nil)
-                    Task { @MainActor in
+                    // The focus engine drops a write to a card lazy layout
+                    // has not mounted yet, so re-assert for a moment.
+                    foldFocusTask?.cancel()
+                    foldFocusTarget = target
+                    foldFocusTask = Task { @MainActor in
                         for _ in 0..<10 {
                             await Task.yield()
-                            guard focusedCardId != target else { return }
+                            guard !Task.isCancelled, focusedCardId != target else { return }
                             focusedCardId = target
                             try? await Task.sleep(for: .milliseconds(60))
                         }
                     }
                 }
                 .onChange(of: focusedCardId) { oldId, contentId in
+                    // The viewer moved on from a card still in the rail
+                    // before the stack took focus. A move off the removed
+                    // end card is the focus engine's, not the viewer's.
+                    if let contentId, contentId != foldFocusTarget,
+                       let oldId, episodes.contains(where: { $0.contentId == oldId }) {
+                        foldFocusTask?.cancel()
+                    }
                     focusTrace.railFocusChanged(contentId != nil)
                     if let contentId,
                        let index = episodes.firstIndex(where: { $0.contentId == contentId }) {
@@ -406,6 +422,7 @@ struct TVEpisodeRail: View {
             }
         }
         .onDisappear {
+            foldFocusTask?.cancel()
             scrollViewport.stopScroll()
             scrollViewport.scrollView = nil
             focusTrace.stop()
