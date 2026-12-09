@@ -477,18 +477,38 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.merged(realEpisodes).items.map(\.contentId), ["e1", "e3"])
     }
 
-    /// A failed request says why, and the card can be requested again.
-    func testAFailedRequestSaysWhyAndCanBeRetried() async throws {
-        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
-        server.create = { _ in throw HTTPError.http(statusCode: 403, body: nil) }
-        let store = requestsStore(server)
-        await load(store, "season-1")
-        let gap = try gap("s1e2", in: store)
-        await store.request(gap)
-        XCTAssertEqual(
-            store.requestError,
-            "You don't have permission to do this. Ask your server admin if you need access."
-        )
-        XCTAssertEqual(store.requestState(for: gap), .requestable)
+    /// A request that failed on the server's side (5xx) or met a request
+    /// made meanwhile (409) says why, and the read that follows decides
+    /// whether the card can be requested again.
+    func testAFailedRequestSaysWhyAndTheReadDecides() async throws {
+        for status in [503, 409] {
+            let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+            server.create = { _ in throw HTTPError.http(statusCode: status, body: nil) }
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            let gap = try gap("s1e2", in: store)
+            await store.request(gap)
+            XCTAssertNotNil(store.requestError, "\(status)")
+            XCTAssertEqual(store.requestState(for: gap), .requestable, "\(status)")
+        }
+    }
+
+    /// The request state reads no TMDB data, so it can offer a season TMDB
+    /// does not list, which the server then refuses (4xx). The page stops
+    /// offering that season, though the read still says requestable.
+    func testASeasonTheServerRefusedIsNotOfferedAgain() async throws {
+        for status in [422, 403] {
+            let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requestable(2)])
+            server.create = { _ in throw HTTPError.http(statusCode: status, body: nil) }
+            let store = requestsStore(server)
+            await load(store, "season-1", "season-2")
+            let refused = try gap("s1e2", in: store)
+            await store.request(refused)
+            XCTAssertNotNil(store.requestError, "\(status)")
+            XCTAssertEqual(store.requestState(for: refused), .none, "\(status)")
+            XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .requestable, "\(status)")
+            await store.reloadRequestStates()
+            XCTAssertEqual(store.requestState(for: refused), .none, "\(status)")
+        }
     }
 }

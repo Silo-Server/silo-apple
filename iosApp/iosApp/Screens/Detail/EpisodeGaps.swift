@@ -401,6 +401,10 @@ final class EpisodeGapsStore {
     /// The profile changed under an unconfirmed request, so no read on this
     /// page can settle it.
     private var isUnconfirmedForGood = false
+    /// Seasons whose request the server refused. The request state reads
+    /// no TMDB data, so it can offer a season TMDB does not list, which
+    /// createRequest refuses; it is not offered again on this page.
+    private var refusedSeasons: Set<String> = []
     /// Ids of the runs the viewer unfolded in `unfoldedSeasonId`.
     private var unfoldedRuns: Set<String> = []
     private var unfoldedSeasonId: String?
@@ -589,7 +593,7 @@ final class EpisodeGapsStore {
         switch answer.state {
         case .requested:
             return .requested
-        case .requestable where answer.request != nil:
+        case .requestable where answer.request != nil && !refusedSeasons.contains(gap.seasonId):
             return isSending || isUnconfirmed ? .pending : .requestable
         case .requestable, .none:
             return .none
@@ -618,8 +622,11 @@ final class EpisodeGapsStore {
                 readsAgain = false
             }
         } catch {
-            // As on the request page: say why, and offer the season again.
+            // As on the request page: say why. The read below decides
+            // whether to offer the season again, unless the server refused
+            // the season itself.
             requestError = RequestErrorCopy.message(for: error)
+            if Self.isRefusal(error) { refusedSeasons.insert(gap.seasonId) }
         }
         isSending = false
         if readsAgain {
@@ -642,6 +649,20 @@ final class EpisodeGapsStore {
     func concerns(_ record: MediaRequest?) -> Bool {
         guard let record, let seriesTmdbId else { return false }
         return record.mediaType == .series && record.tmdbId == seriesTmdbId
+    }
+
+    /// The server answered the request with a 4xx other than 409 (a
+    /// request for the title made meanwhile, which the read settles).
+    private static func isRefusal(_ error: Error) -> Bool {
+        let status: Int?
+        switch error {
+        case APIv2Error.problem(let problem): status = problem.status
+        case APIv2Error.httpStatus(let code): status = code
+        case let error as HTTPError: status = error.statusCode
+        default: status = nil
+        }
+        guard let status else { return false }
+        return (400..<500).contains(status) && status != 409
     }
 
     func clearRequestError() {
