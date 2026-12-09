@@ -269,6 +269,26 @@ final class TopShelfHTTPClientTests: XCTestCase {
         XCTAssertEqual(rowRead.header("X-Profile-Id"), "profile")
     }
 
+    func testRecommendedMoviesAreTheDiscoverMoviesOnceEachAndNotAlreadyShown() async throws {
+        let h = try harness()
+        func card(_ id: String, _ type: String) -> String {
+            #"{"content_id":"\#(id)","type":"\#(type)","title":"\#(id)"}"#
+        }
+        h.stub.reply(path: "/api/v2/recommendations/discover", 200, """
+            {"items":[
+              {"type":"for_you","title":"For You","items":[\(card("m1", "movie")),\(card("s1", "series")),\(card("cw", "movie"))]},
+              {"type":"because_you_watched","title":"Because","items":[\(card("m1", "movie")),\(card("m2", "Movie")),\(card("m3", "movie"))]}
+            ]}
+            """)
+
+        let response = try await h.client.fetchRecommendations(imageSizeQuery: ["image_size": "large"])
+
+        XCTAssertEqual(response.movies(excluding: ["cw"], limit: 2).map(\.contentId), ["m1", "m2"])
+        let read = try XCTUnwrap(h.stub.requests.first { $0.path == "/api/v2/recommendations/discover" })
+        XCTAssertEqual(read.query, ["image_size": "large"])
+        XCTAssertEqual(read.header("X-Profile-Id"), "profile")
+    }
+
     func testAFailedOrRetypedRowIsLeftOutAndTheOthersKept() async throws {
         let h = try harness()
         stubHome(h, [

@@ -232,6 +232,11 @@ struct TopShelfHTTPClient {
         }
     }
 
+    /// The Recommendations screen's rows, with their cards.
+    func fetchRecommendations(imageSizeQuery: [String: String]) async throws -> TopShelfDiscoverResponse {
+        try await get("/api/v2/recommendations/discover", query: imageSizeQuery)
+    }
+
     func fetchSeasons(
         seriesId: String,
         imageSizeQuery: [String: String]

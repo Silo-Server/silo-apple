@@ -28,6 +28,29 @@ enum TopShelfRow {
     }
 }
 
+/// `GET /api/v2/recommendations/discover`: the rows of the Recommendations
+/// screen, in the server's order.
+struct TopShelfDiscoverResponse: Decodable {
+    struct Row: Decodable {
+        let items: [TopShelfItem]
+    }
+
+    let items: [Row]
+
+    /// The recommended movies, once each, in row order, leaving out the
+    /// titles the shelf already shows.
+    func movies(excluding shownIds: Set<String>, limit: Int) -> [TopShelfItem] {
+        var seen = shownIds
+        var movies: [TopShelfItem] = []
+        for item in items.lazy.flatMap(\.items) where movies.count < limit {
+            if item.isMovie, seen.insert(item.contentId).inserted {
+                movies.append(item)
+            }
+        }
+        return movies
+    }
+}
+
 /// `GET /api/v2/home/layout` without cards: every Home row in display order.
 struct TopShelfHomeLayout: Decodable {
     struct Entry: Decodable {
@@ -82,7 +105,16 @@ struct TopShelfItem: Decodable {
 
     /// Matches `SiloMediaType.isEpisode`, which the extension does not compile.
     var isEpisode: Bool {
-        ["episode", "episodes"].contains(type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        ["episode", "episodes"].contains(normalizedType)
+    }
+
+    /// Matches `SiloMediaType.isMovieLibrary`.
+    var isMovie: Bool {
+        ["movie", "movies"].contains(normalizedType)
+    }
+
+    private var normalizedType: String {
+        type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
     /// The season's poster, else the series', when the card carries them.

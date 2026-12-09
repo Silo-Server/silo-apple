@@ -7,8 +7,9 @@ import TVServices
 /// focused. We have a tight budget (a few seconds) to return content
 /// before the system falls back to the static top-shelf image.
 ///
-/// Content model: two poster-shape sections — Continue Watching and
-/// Next Up — sorted most-recently-progressed first. Selecting a tile
+/// Content model: three poster-shape sections — Continue Watching and
+/// Next Up, sorted most-recently-progressed first, then the recommended
+/// movies in the Recommendations screen's order. Selecting a tile
 /// opens the main app at the detail screen via the `silo://item/`
 /// URL scheme; pressing Play on the Siri remote jumps straight to
 /// playback via `silo://play/`.
@@ -46,6 +47,8 @@ final class ContentProvider: TVTopShelfContentProvider {
         )
         let response: TopShelfSectionsResponse
         let imageSizeQuery = await http.fetchImageSizeQuery()
+        // Optional: the shelf still shows the Home rows when this read fails.
+        async let recommendations = try? http.fetchRecommendations(imageSizeQuery: imageSizeQuery)
         do {
             response = try await http.fetchHomeSections(imageSizeQuery: imageSizeQuery)
         } catch {
@@ -58,6 +61,10 @@ final class ContentProvider: TVTopShelfContentProvider {
 
         let cwItems = items(from: response, matching: TopShelfRow.isContinueWatching)
         let nuItems = items(from: response, matching: TopShelfRow.isNextUp)
+        let recItems = await recommendations?.movies(
+            excluding: Set((cwItems + nuItems).map(\.contentId)),
+            limit: Self.maxItemsPerCollection
+        ) ?? []
         let seriesPosters = await fetchSeriesPosters(
             for: cwItems + nuItems,
             using: http,
@@ -83,12 +90,19 @@ final class ContentProvider: TVTopShelfContentProvider {
             seriesPosters: seriesPosters,
             hidesEpisodeStills: hidesEpisodeStills
         )
+        let recommendedMovies = collection(
+            title: AppLanguage.string(.homeSectionDiscoverRecommendedMovies),
+            items: recItems,
+            seriesPosters: seriesPosters,
+            hidesEpisodeStills: hidesEpisodeStills
+        )
 
-        let collections = [continueWatching, nextUp].compactMap { $0 }
+        let collections = [continueWatching, nextUp, recommendedMovies].compactMap { $0 }
         let cwCount = continueWatching?.items.count ?? 0
         let nuCount = nextUp?.items.count ?? 0
+        let recCount = recommendedMovies?.items.count ?? 0
         defaults.set(
-            "ok: sections=\(response.sections.count) failed=\(response.failedSectionCount) cw=\(cwCount) nu=\(nuCount) types=\(response.sections.map(\.sectionType).joined(separator: ","))",
+            "ok: sections=\(response.sections.count) failed=\(response.failedSectionCount) cw=\(cwCount) nu=\(nuCount) rec=\(recCount) types=\(response.sections.map(\.sectionType).joined(separator: ","))",
             forKey: SharedStorage.topShelfLastStatusKey
         )
         guard !collections.isEmpty else { return nil }
