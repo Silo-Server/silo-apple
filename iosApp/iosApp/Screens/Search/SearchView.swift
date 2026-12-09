@@ -242,6 +242,13 @@ struct SearchResultSection: Identifiable {
     static let postersAcross = 5
     static let posterSpacing: CGFloat = 12
 
+    /// True when every row shows all its posters at once, so no row end is
+    /// left to scroll to and the markers already on screen will not appear
+    /// again: the next page then has to be asked for directly.
+    static func allRowsFitOnScreen(_ sections: [SearchResultSection]) -> Bool {
+        sections.allSatisfy { $0.items.count <= postersAcross }
+    }
+
     /// The poster width that fits `postersAcross` in a row `rowWidth` wide.
     static func posterWidth(rowWidth: CGFloat) -> CGFloat {
         let across = CGFloat(postersAcross)
@@ -1015,6 +1022,11 @@ struct SearchView: View {
                     .tint(.siloOnSurface)
                     .frame(maxWidth: .infinity)
                     .padding()
+            }
+        }
+        .onChange(of: viewModel.results.count) {
+            if viewModel.hasMore, SearchResultSection.allRowsFitOnScreen(sections) {
+                Task { await viewModel.loadMore() }
             }
         }
     }

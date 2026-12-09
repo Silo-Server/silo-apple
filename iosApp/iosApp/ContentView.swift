@@ -2549,6 +2549,7 @@ struct MainTabView: View {
     /// Search page it rebuilds when the iPhone Duo rotates between the tab
     /// bar and the sidebar.
     @State private var searchQueryHandoff = SearchQueryHandoff()
+    @State private var searchClosedCheck: Task<Void, Never>?
     #endif
     #if os(iOS)
     /// The app window's size and whether it fills its screen. Split View,
@@ -2678,7 +2679,16 @@ struct MainTabView: View {
             restoreSearchQueryAfterShellChange()
         }
         .onChange(of: searchIsShowing) { _, isShowing in
-            if !isShowing { searchQueryHandoff.dropKeptQuery() }
+            searchClosedCheck?.cancel()
+            guard !isShowing else { return }
+            // A shell change can leave Search off the stack for a frame
+            // while it moves between a sidebar row and a pushed page, so
+            // the kept query is dropped only once Search stays closed.
+            searchClosedCheck = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, !searchIsShowing else { return }
+                searchQueryHandoff.dropKeptQuery()
+            }
         }
         #endif
         .onChange(of: librarySnapshot) { _, _ in
@@ -2996,11 +3006,12 @@ struct MainTabView: View {
         searchQueryHandoff.keepQueryForNextPage()
     }
 
-    /// Search is on screen, pushed or as the selected destination. The two
-    /// swap when the shell changes, so the kept query outlives the swap.
+    /// Search is open: the selected destination or a page in the stack, on
+    /// top or under the pages pushed over it. The two forms swap when the
+    /// shell changes, so the kept query outlives the swap, and a Search page
+    /// rebuilt under another page still opens with it on Back.
     private var searchIsShowing: Bool {
-        router.visiblePushedRoutes.last == .search
-            || (router.visiblePushedRoutes.isEmpty && selectedDestinationID == .app(.search))
+        router.visiblePushedRoutes.contains(.search) || selectedDestinationID == .app(.search)
     }
 
     private func resolvedOpenDuoLibraryDestination() -> MainTabDestinationID {

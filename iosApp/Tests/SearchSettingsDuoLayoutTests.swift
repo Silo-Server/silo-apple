@@ -47,6 +47,15 @@ final class SearchSettingsDuoLayoutTests: XCTestCase {
         XCTAssertTrue(SearchResultSection.sections(for: []).isEmpty)
     }
 
+    func testNextPageIsAskedForDirectlyOnlyWhileEveryRowFits() throws {
+        let short = SearchResultSection.sections(for: try (1...5).map { try item("m\($0)", type: "movie") }
+            + [try item("s1", type: "series")])
+        XCTAssertTrue(SearchResultSection.allRowsFitOnScreen(short))
+        // A sixth poster gives the row an end to scroll to.
+        let long = SearchResultSection.sections(for: try (1...6).map { try item("m\($0)", type: "movie") })
+        XCTAssertFalse(SearchResultSection.allRowsFitOnScreen(long))
+    }
+
     func testFivePostersFillTheRow() {
         // Open portrait: 669pt page less 16pt gutters.
         let width = SearchResultSection.posterWidth(rowWidth: 637)
