@@ -631,18 +631,25 @@ actor SiloAPI {
     /// cancelled or failed read, or an owner change), so callers keep the
     /// answer they already have.
     func notInterestedListSupported() async -> Bool? {
+        guard let auth = try? await detailReadAuth() else { return nil }
+        let supported: Bool
         do {
-            let auth = try await detailReadAuth()
-            let capability = try await apiV2Client.notInterestedCapability(auth: auth)
-            try await requireCurrentOwner(auth)
-            return capability.isAvailable
+            supported = try await apiV2Client.notInterestedCapability(auth: auth).isAvailable
         } catch APIv2Error.httpStatus(404), APIv2Error.serverUpdateRequired {
-            return false
+            supported = false
         } catch APIv2Error.problem(let problem) where problem.status == 404 {
-            return false
+            supported = false
         } catch {
             return nil
         }
+        // A missing route answers for the profile that asked, the same as
+        // the capability does.
+        do {
+            try await requireCurrentOwner(auth)
+        } catch {
+            return nil
+        }
+        return supported
     }
 
     // --- Collections (personal) ---

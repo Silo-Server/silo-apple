@@ -5,7 +5,9 @@ import XCTest
 /// Settings' Not interested list: the `/api/v2/not-interested` pages and
 /// capability, and the list model's paging, clearing and sync rules.
 final class NotInterestedListAPITests: XCTestCase {
-    private func client(stub: APIv2TestStub) async throws -> SiloAPI {
+    /// With `profileChangesAfterAnswer`, the profile switches once a read's
+    /// answer has arrived, before the read hands it back.
+    private func client(stub: APIv2TestStub, profileChangesAfterAnswer: Bool = false) async throws -> SiloAPI {
         let name = "NotInterestedListAPITests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
@@ -15,7 +17,10 @@ final class NotInterestedListAPITests: XCTestCase {
         await tokens.setServerUrl("https://marks.example")
         await tokens.setProfileId("profile-one")
         let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens)
-        return SiloAPI(http: http, tokenStore: tokens)
+        guard profileChangesAfterAnswer else { return SiloAPI(http: http, tokenStore: tokens) }
+        return SiloAPI(http: http, tokenStore: tokens, ownerRecheckBarrier: {
+            await tokens.setProfileId("profile-two")
+        })
     }
 
     private func page(_ ids: [String], next: String?, hasMore: Bool? = nil) -> String {
@@ -90,6 +95,16 @@ final class NotInterestedListAPITests: XCTestCase {
         XCTAssertNil(dropped, "a dropped read is no answer, so the entry keeps its state")
         XCTAssertNil(unavailable, "a transient server error is no answer either")
         XCTAssertEqual(stub.requests.map(\.path).first, "/api/v2/capabilities/not-interested")
+    }
+
+    func testAMissingRouteForAReplacedProfileIsNoAnswer() async throws {
+        let stub = APIv2TestStub()
+        let api = try await client(stub: stub, profileChangesAfterAnswer: true)
+        stub.sequence([.json(404, #"{"type":"about:blank","status":404}"#)])
+
+        let supported = await api.notInterestedListSupported()
+
+        XCTAssertNil(supported, "the 404 answered the replaced profile, so the entry keeps its state")
     }
 
     func testRealtimeFilterPassesOnlyNotInterestedChangesForTheProfile() throws {
