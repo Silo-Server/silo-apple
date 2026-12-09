@@ -1,6 +1,6 @@
 {
   "api_version": 1,
-  "revision": 30,
+  "revision": 32,
   "option_sets": {
     "playback_audio_languages": {
       "type": "language_tag",
@@ -509,6 +509,21 @@
       "description": "How subtitles are drawn during playback.",
       "recommended_control": "panel",
       "notes": "Renamed from the unprefixed legacy key \"subtitle_appearance\". Every other canonical key carries a domain prefix, and preserving accidental key names is an explicit non-goal of the design. The rename touches three URL paths in internal/api/router.go, the admin device-settings routes, and the key constant in every client, so it cannot land without them. Migration copies the account-level legacy fallback to every existing profile and leaves device overrides unchanged, rewriting the key on each row. Revision 6 changes the fallback background from shadow to a 75% opaque box, matching the previous intended web default and the current Apple fallback. Connected clients receive the complete effective default from the server; clients should adopt revision 6 so their local and sparse-object decoding fallbacks match it. Stored profile and device overrides remain authoritative. Revision 14 adds the optional textOpacity property (1-100, default 100) controlling the opacity of the subtitle text itself, independent of backgroundOpacity; a value stored without it resolves to fully opaque text, matching pre-14 rendering."
+    },
+    {
+      "key": "playback.subtitle_brightness",
+      "introduced_in": 32,
+      "persistence": "remote",
+      "allowed_scopes": ["profile", "profile_device"],
+      "resolution_order": ["profile_device", "profile", "default"],
+      "value_schema": { "type": "object", "schema_ref": "subtitle-brightness.json" },
+      "default_value": { "sdr": 100, "hdr": 100, "dolbyVision": 100 },
+      "platforms": ["web", "ios", "tvos", "macos", "android", "android_tv"],
+      "category": "playback",
+      "label": "Subtitle brightness",
+      "description": "Set separate subtitle brightness for SDR, HDR, and Dolby Vision playback.",
+      "recommended_control": "panel",
+      "notes": "Revision 32 adds independent per-dynamic-range subtitle luminance scaling (10-100%) for SDR, HDR (HDR10/HDR10+/HLG), and Dolby Vision. Kept separate from playback.subtitle_appearance so older clients editing appearance never clobber brightness, and so each device (for example an OLED TV) can override HDR/Dolby Vision brightness independently while keeping the profile's font, size, and layout."
     },
     {
       "key": "playback.preferred_quality",
@@ -1682,6 +1697,28 @@
       "description": "Who can play and pause in Watch Parties you host. Changing it in a party saves it for your next one.",
       "recommended_control": "select",
       "notes": "The server reads it when the profile creates a Watch Party room and starts the room with this guest_control_policy instead of always host_only. The server also writes it at profile scope whenever the host changes a room's policy (updateWatchTogetherRoomPolicy), so the choice made in any client's party options carries to the next party on every client without each client storing or sending it. Profile scope because each household member hosts with their own choice. The enum members are the room's guest_control_policy values."
+    },
+    {
+      "key": "playback.connection_path",
+      "introduced_in": 31,
+      "persistence": "client_local",
+      "allowed_scopes": ["client_local"],
+      "resolution_order": ["client_local", "default"],
+      "value_schema": {
+        "type": "enum",
+        "ordered": false,
+        "values": [
+          { "value": "automatic", "label": "Automatic" },
+          { "value": "direct_only", "label": "Direct only" }
+        ]
+      },
+      "default_value": "automatic",
+      "platforms": ["ios", "macos", "android", "android_tv"],
+      "category": "playback",
+      "label": "Connection path",
+      "description": "Direct only still uses the local network connection when one is available.",
+      "recommended_control": "select",
+      "notes": "Contract-known local: the device chooses how its media reaches it, so the value does not roam. A client sends it as connection_path when it enrolls the device for direct connections (POST /api/v2/direct-connections/enrollment). Automatic lets the server fall back to the regular connection when no direct path is live; direct_only never plays over the regular connection except on a local-network route the client already holds."
     }
   ]
 }

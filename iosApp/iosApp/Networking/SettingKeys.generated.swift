@@ -67,6 +67,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case playbackCellularMaxBitrateKbps = "playback.cellular_max_bitrate_kbps"
     /// Cellular quality
     case playbackCellularPreferredQuality = "playback.cellular_preferred_quality"
+    /// Connection path
+    case playbackConnectionPath = "playback.connection_path"
     /// Skip intros
     case playbackIntroSkipMode = "playback.intro_skip_mode"
     /// Maximum bitrate
@@ -83,6 +85,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case playbackShowMarkerSource = "playback.show_marker_source"
     /// Subtitle appearance
     case playbackSubtitleAppearance = "playback.subtitle_appearance"
+    /// Subtitle brightness
+    case playbackSubtitleBrightness = "playback.subtitle_brightness"
     /// Preferred subtitle language
     case playbackSubtitleLanguage = "playback.subtitle_language"
     /// Subtitles
@@ -182,7 +186,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 30
+    static let revision = 32
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -211,6 +215,7 @@ public extension SettingKey {
         .playbackShowMarkerConfidence,
         .playbackShowMarkerSource,
         .playbackSubtitleAppearance,
+        .playbackSubtitleBrightness,
         .playbackSubtitleLanguage,
         .playbackSubtitleMode,
         .playerAudioSyncMs,
@@ -262,6 +267,7 @@ public extension SettingKey {
         .downloadsKeepWatched,
         .downloadsWifiOnly,
         .navShowAudiobooks,
+        .playbackConnectionPath,
         .playerPassoutThreshold,
         .playerPictureInPictureEnabled,
         .playerResumeRewindSeconds,

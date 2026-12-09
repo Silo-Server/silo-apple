@@ -111,6 +111,22 @@ actor ASSOverlayPresenter {
         /// Spacing for frames Aether does not report, from the source's
         /// nominal frame rate.
         let frameInterval: Double
+        /// 8-bit luminance multiplier (`26...255`) applied per `ASS_Image`.
+        let brightnessScale: Int
+
+        init(
+            canvas: ASSSubtitleRenderer.Canvas,
+            cueOffset: Double,
+            axis: ClockAxis,
+            frameInterval: Double,
+            brightnessScale: Int = 255
+        ) {
+            self.canvas = canvas
+            self.cueOffset = cueOffset
+            self.axis = axis
+            self.frameInterval = frameInterval
+            self.brightnessScale = brightnessScale
+        }
 
         /// Which of Aether's frame reports describe this clock.
         var frameSource: ASSFrameSchedule.Source { axis == .source ? .software : .native }
@@ -268,7 +284,8 @@ actor ASSOverlayPresenter {
         for (frame, reported) in frames.prefix(Self.maximumFramesPerStep) {
             let started = ContinuousClock.now
             let output = renderer.render(time: frame.source + timing.cueOffset, canvas: timing.canvas,
-                                         force: renderedThrough == nil || forceNextRender)
+                                         force: renderedThrough == nil || forceNextRender,
+                                         brightnessScale: timing.brightnessScale)
             forceNextRender = false
             let seconds = Self.seconds(ContinuousClock.now - started)
             report.renderSeconds += seconds
@@ -308,7 +325,7 @@ actor ASSOverlayPresenter {
 
     /// Renders one cue time for tests and diagnostics, queuing nothing.
     func snapshot(cueTime: Double, canvas: ASSSubtitleRenderer.Canvas,
-                  generation expected: UInt64) throws -> CVPixelBuffer? {
+                  generation expected: UInt64, brightnessScale: Int = 255) throws -> CVPixelBuffer? {
         guard let generation, generation == expected else { return nil }
         if appliedCueRevision != cueRevision, renderedThrough != nil {
             // Applying cues here hides from the next step whether its queued
@@ -318,7 +335,8 @@ actor ASSOverlayPresenter {
         }
         _ = try applyCues(window: cueTime...cueTime)
         forceNextRender = true
-        if case .frame(let buffer) = renderer.render(time: cueTime, canvas: canvas, force: true) { return buffer }
+        if case .frame(let buffer) = renderer.render(time: cueTime, canvas: canvas, force: true,
+                                                     brightnessScale: brightnessScale) { return buffer }
         return nil
     }
 

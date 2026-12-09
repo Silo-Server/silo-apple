@@ -7,6 +7,7 @@ struct ASSSubtitleLayer: View {
     let session: ASSSubtitleSession
     let videoRect: CGRect
     let delaySeconds: Double
+    var brightnessPercent: Int = SubtitleBrightness.maxPercent
     @Environment(\.displayScale) private var displayScale
 
     private struct RenderSize: Hashable {
@@ -14,6 +15,7 @@ struct ASSSubtitleLayer: View {
         let height: Double
         let scale: Double
         let delay: Double
+        let brightnessPercent: Int
     }
 
     var body: some View {
@@ -31,9 +33,12 @@ struct ASSSubtitleLayer: View {
         }
         .onAppear { session.overlayWillAppear() }
         .task(id: RenderSize(width: videoRect.width, height: videoRect.height,
-                             scale: displayScale, delay: delaySeconds)) {
+                             scale: displayScale, delay: delaySeconds,
+                             brightnessPercent: brightnessPercent)) {
             while !Task.isCancelled {
-                await session.step(size: videoRect.size, scale: displayScale, delaySeconds: delaySeconds)
+                await session.step(size: videoRect.size, scale: displayScale,
+                                   delaySeconds: delaySeconds,
+                                   brightnessPercent: brightnessPercent)
                 // Each step queues frames 0.3 s ahead, so a late wake-up
                 // costs nothing on screen.
                 do { try await Task.sleep(for: .milliseconds(30)) }
