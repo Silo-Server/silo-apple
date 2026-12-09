@@ -249,10 +249,12 @@ struct TVSeriesDetailView: View {
             // logo or title block that determines the page geometry.
             title: detail.title,
             logoUrl: detail.logoUrl,
-            // Deliberately never switch to episode artwork. The series image
-            // remains a stable visual anchor while episode details change.
-            backdropUrl: detail.backdropUrl,
-            backdropThumbhash: detail.backdropThumbhash,
+            // Deliberately never switch to a real episode's artwork. The
+            // series image remains a stable visual anchor while episode
+            // details change. A gap card has no page of its own, so the
+            // header shows the card's art instead.
+            backdropUrl: heroBackdrop.url,
+            backdropThumbhash: heroBackdrop.thumbhash,
             eyebrow: nil,
             sourceTokens: heroSourceTokens,
             ratingChip: TVHeroMetadata.contentRatingChip(from: detail),
@@ -575,13 +577,25 @@ struct TVSeriesDetailView: View {
         }
     }
 
-    /// "Season 4 · Episode 3", or "Missing · Season 60 · S60E101–E200" for a run.
+    /// The series backdrop, or while a gap card has focus that card's art:
+    /// its still, the season poster, the series poster, or nothing.
+    private var heroBackdrop: (url: String?, thumbhash: String?) {
+        guard let heroGap else { return (detail.backdropUrl, detail.backdropThumbhash) }
+        switch heroGap.leadingGap.art {
+        case .image(let url, let thumbhash): return (url, thumbhash)
+        case .blank: return (nil, nil)
+        }
+    }
+
+    /// "S04E03", or "Missing · Season 60 · S60E101–E200" for a run.
     private func gapHeroSourceTokens(_ entry: EpisodeGapEntry) -> [String] {
         let gap = entry.leadingGap
         let season = heroSeasonName(gap.episode.seasonNumber)
         switch entry {
         case .gap:
-            return [season, heroEpisodeName(gap.episode.episodeNumber)]
+            return [EpisodeLabel.code(
+                season: gap.episode.seasonNumber, episode: gap.episode.episodeNumber, end: nil, locale: locale
+            )]
         case .stack(let stack), .fold(let stack):
             return [gap.kind.tagText(locale: locale), season, stack.rangeCode(locale: locale)]
         }
