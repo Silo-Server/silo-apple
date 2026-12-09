@@ -17,7 +17,8 @@ struct PhoneEpisodeRail: View {
     var watchlistStates: [String: Bool] = [:]
     var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
-    /// Upcoming and missing episodes merged into `episodes`.
+    /// Upcoming and missing episodes merged into `episodes`, by id.
+    var gapEntries: [String: EpisodeGapEntry] = [:]
     var gaps: EpisodeGapsStore? = nil
 
     private var uiCustomization: UICustomizationPreferences { .shared }
@@ -42,7 +43,7 @@ struct PhoneEpisodeRail: View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: cardSpacing) {
                 ForEach(episodes) { episode in
-                    if let gaps, let entry = gaps.entry(for: episode.contentId) {
+                    if let gaps, let entry = gapEntries[episode.contentId] {
                         gapCard(entry, id: episode.contentId, store: gaps)
                             .id(episode.contentId)
                     } else {
@@ -96,7 +97,7 @@ struct PhoneEpisodeRail: View {
                   let visibleEpisodeId,
                   visibleEpisodeId != currentContentId,
                   // A gap card has nothing to select.
-                  gaps?.isGap(visibleEpisodeId) != true else { return }
+                  gapEntries[visibleEpisodeId] == nil else { return }
             // Native scroll settling has already animated the card into place.
             // A second enclosing animation makes every dependent view animate
             // its layout and is the source of the apparent vertical judder.

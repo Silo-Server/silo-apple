@@ -189,8 +189,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await store.load(EpisodeGapsSeason(
             contentId: "season-1", poster: EpisodeGapImage(), seriesPoster: EpisodeGapImage(), seriesTmdbId: 42
         ))
-        _ = store.merged([Self.episode("e1", number: 1), Self.episode("e3", number: 3)])
-        guard case .gap(let gap) = store.entry(for: "e2") else {
+        let merge = store.merged([Self.episode("e1", number: 1), Self.episode("e3", number: 3)])
+        XCTAssertEqual(merge.items.map(\.contentId), ["e1", "e2", "e3"])
+        guard case .gap(let gap) = merge.entries["e2"] else {
             XCTFail("E2 is not a gap card")
             throw CancellationError()
         }
@@ -242,7 +243,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         ))
         await store.load(season())
         XCTAssertEqual(listCalls, 0)
-        XCTAssertEqual(store.merged(realEpisodes).map(\.contentId), ["e1", "e3"])
+        XCTAssertEqual(store.merged(realEpisodes).items.map(\.contentId), ["e1", "e3"])
     }
 
     /// A probe cut short (the season changed while it ran) or lost to the
@@ -287,7 +288,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
             createRequest: { _ in throw CancellationError() }
         ))
         await store.load(season())
-        XCTAssertEqual(store.merged(realEpisodes).map(\.contentId), ["e1", "e3"])
+        XCTAssertEqual(store.merged(realEpisodes).items.map(\.contentId), ["e1", "e3"])
     }
 
     /// A refused request says why, and the card can be requested again.

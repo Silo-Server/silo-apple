@@ -807,8 +807,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, SiloTheme.safePadding)
                     } else if hierarchyError == nil || !episodes.isEmpty {
+                        let gapMerge = episodeGaps.merged(episodes, spoilers: EpisodeSpoilerPreferences.shared.settings)
                         PhoneEpisodeCarousel(
-                            episodes: episodeGaps.merged(episodes, spoilers: EpisodeSpoilerPreferences.shared.settings),
+                            episodes: gapMerge.items,
                             isLoading: isLoadingEpisodes,
                             onSelect: handleEpisodeSelection,
                             onPlay: { contentId in
@@ -826,6 +827,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             watchlistStates: episodeWatchlistStates,
                             onSetFavorite: onSetEpisodeFavorite,
                             onSetWatchlist: onSetEpisodeWatchlist,
+                            gapEntries: gapMerge.entries,
                             gaps: episodeGaps
                         )
                         .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail) }) {

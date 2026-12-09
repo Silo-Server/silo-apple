@@ -17,7 +17,8 @@ struct PhoneEpisodeCarousel: View {
     var watchlistStates: [String: Bool] = [:]
     var onSetFavorite: ((String, Bool) async -> PersonalStateOutcome)? = nil
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
-    /// Upcoming and missing episode cards merged into `episodes`.
+    /// Upcoming and missing episode cards merged into `episodes`, by id.
+    var gapEntries: [String: EpisodeGapEntry] = [:]
     var gaps: EpisodeGapsStore? = nil
 
     /// The last real page height is retained while a new season is loading.
@@ -83,6 +84,7 @@ struct PhoneEpisodeCarousel: View {
                     watchlistStates: watchlistStates,
                     onSetFavorite: onSetFavorite,
                     onSetWatchlist: onSetWatchlist,
+                    gapEntries: gapEntries,
                     gaps: gaps
                 )
             }

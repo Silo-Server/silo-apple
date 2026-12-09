@@ -119,6 +119,8 @@ struct TVSeriesDetailView: View {
     /// The gap card (upcoming, missing, stack, or Fold) focused in the rail
     /// last; the hero describes it until a real episode takes focus.
     @State private var focusedGapId: String?
+    /// The rail's gap cards by id, as of its last merge, for the hero.
+    @State private var gapEntries: [String: EpisodeGapEntry] = [:]
     @State private var hierarchyRetryTask: Task<Void, Never>?
     @State private var isUpdatingWatched = false
     @State private var watchedUpdateFailed = false
@@ -551,7 +553,7 @@ struct TVSeriesDetailView: View {
 
     /// The focused gap card's entry, while it still exists in the rail.
     private var heroGap: EpisodeGapEntry? {
-        focusedGapId.flatMap { episodeGaps.entry(for: $0) }
+        focusedGapId.flatMap { gapEntries[$0] }
     }
 
     private func gapHeroOverview(_ entry: EpisodeGapEntry) -> String? {
@@ -848,9 +850,10 @@ struct TVSeriesDetailView: View {
                 .foregroundStyle(Color.siloSecondaryText)
                 .frame(maxWidth: .infinity, minHeight: episodeRailReservedHeight, alignment: .topLeading)
         } else {
+            let gapMerge = episodeGaps.merged(carouselEpisodes, spoilers: EpisodeSpoilerPreferences.shared.settings)
             SeasonSelectionReader(focus: focusRegion) { isSelectingSeason in
                 TVEpisodeRail(
-                    episodes: episodeGaps.merged(carouselEpisodes, spoilers: EpisodeSpoilerPreferences.shared.settings),
+                    episodes: gapMerge.items,
                     onSelect: quickPlayEpisode,
                     onPlay: quickPlayEpisode,
                     onFocusedEpisodeChange: focusEpisode,
@@ -872,8 +875,12 @@ struct TVSeriesDetailView: View {
                     isSelectingSeason: isSelectingSeason,
                     onRequestPrevious: episodeWindow.previousSeason == nil ? nil : onLoadMoreEpisodes,
                     onRequestNext: episodeWindow.nextSeason == nil ? nil : onLoadMoreEpisodes,
+                    gapEntries: gapMerge.entries,
                     gaps: episodeGaps
                 )
+            }
+            .onChange(of: gapMerge.entries, initial: true) { _, entries in
+                gapEntries = entries
             }
             .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail) }) {
                 guard let selectedSeason else { return }
@@ -937,7 +944,7 @@ struct TVSeriesDetailView: View {
 
         // A gap card has no episode to activate; the hero describes it
         // instead (see `heroGap`).
-        let isGap = episodeGaps.isGap(contentId)
+        let isGap = gapEntries[contentId] != nil
         focusedGapId = isGap ? contentId : nil
         guard !isGap, activeEpisodeContentId != contentId else { return }
         onActivateEpisode(contentId)

@@ -268,7 +268,7 @@ struct EpisodeGapStack: Hashable {
 }
 
 /// What a gap card id in the merged rail stands for.
-enum EpisodeGapEntry {
+enum EpisodeGapEntry: Hashable {
     case gap(EpisodeGap)
     /// A folded run.
     case stack(EpisodeGapStack)
@@ -287,6 +287,17 @@ enum EpisodeGapEntry {
         case .gap(let gap): return gap
         case .stack(let stack), .fold(let stack): return stack.first
         }
+    }
+}
+
+/// A season list with its gap cards placed: the rail's items, and what
+/// each gap card id among them stands for.
+struct EpisodeGapMerge {
+    var items: [EpisodeListItem]
+    var entries: [String: EpisodeGapEntry]
+
+    static func plain(_ episodes: [EpisodeListItem]) -> EpisodeGapMerge {
+        EpisodeGapMerge(items: episodes, entries: [:])
     }
 }
 
@@ -371,21 +382,9 @@ final class EpisodeGapsStore {
     /// Why the last request failed, until it is dismissed or retried.
     private(set) var requestError: String?
 
-    /// Cards found by the last `merged(_:)`, by id. Derived from the rail's
-    /// own list, so they are a cache rather than observed state.
-    @ObservationIgnored private var entries: [String: EpisodeGapEntry] = [:]
-
     init(service: EpisodeGapsService = .live, requests: RequestsFeatureStore? = nil) {
         self.service = service
         self.requests = requests ?? .shared
-    }
-
-    func entry(for contentId: String) -> EpisodeGapEntry? {
-        entries[contentId]
-    }
-
-    func isGap(_ contentId: String?) -> Bool {
-        contentId.map { entries[$0] != nil } ?? false
     }
 
     /// Unfolds a folded run, or folds an unfolded one. `cardId` is the card
@@ -429,16 +428,14 @@ final class EpisodeGapsStore {
     /// its season, long missing runs folded into one stack card (or, while
     /// unfolded, a Fold card, the run, and a second Fold card). A gap whose
     /// season has no real episode in the list is left out, and so is one the
-    /// list already holds (a file arrived since).
+    /// list already holds (a file arrived since). Reads the store only, so
+    /// a view body can call it.
     func merged(
         _ episodes: [EpisodeListItem],
         spoilers: EpisodeSpoilerSettings = .off,
         today: Date = Date()
-    ) -> [EpisodeListItem] {
-        guard !seasons.isEmpty, !episodes.isEmpty else {
-            entries = [:]
-            return episodes
-        }
+    ) -> EpisodeGapMerge {
+        guard !seasons.isEmpty, !episodes.isEmpty else { return .plain(episodes) }
         let listed = Set(episodes.map(\.contentId))
         var realNumbers: [Int: [Int]] = [:]
         for episode in episodes {
@@ -504,8 +501,7 @@ final class EpisodeGapsStore {
                 .sorted { ($0.element.number, $0.offset) < ($1.element.number, $1.offset) }
                 .map(\.element)
         }
-        entries = found
-        guard !inserts.isEmpty else { return episodes }
+        guard !inserts.isEmpty else { return .plain(episodes) }
 
         var result: [EpisodeListItem] = []
         result.reserveCapacity(episodes.count + found.count)
@@ -526,7 +522,7 @@ final class EpisodeGapsStore {
                 inserts[season] = []
             }
         }
-        return result
+        return EpisodeGapMerge(items: result, entries: found)
     }
 
     /// A rail item standing for a run's card, in its first episode's place.
