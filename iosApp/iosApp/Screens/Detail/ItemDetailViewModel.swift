@@ -1433,9 +1433,9 @@ class ItemDetailViewModel {
         selectLoadedSeason(episode.seasonNumber)
     }
 
-    /// Selects an already loaded season without activating any episode: an
-    /// upcoming or missing card of that season took focus, and season-level
-    /// actions must act on its season.
+    /// Selects an already loaded season without activating any episode: a
+    /// card of that season took focus (a gap card, or the active episode
+    /// again after one), and season-level actions must act on its season.
     func selectLoadedSeason(_ seasonNumber: Int) {
         guard selectedSeason?.seasonNumber != seasonNumber,
               let season = seasons.first(where: { $0.seasonNumber == seasonNumber }),

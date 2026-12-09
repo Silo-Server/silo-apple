@@ -76,8 +76,9 @@ struct TVSeriesDetailView: View {
     let onSetSeasonWatched: (Season, Bool) async -> PersonalStateOutcome
     /// `nil` restores the show overview and its suggested next episode.
     let onActivateEpisode: (_ contentId: String?) -> Void
-    /// An upcoming or missing card of another loaded season took focus:
-    /// select that season without activating an episode.
+    /// A card of another loaded season took focus (a gap card, or the
+    /// active episode again after one): select that season without
+    /// activating an episode.
     var onSelectLoadedSeason: ((_ seasonNumber: Int) -> Void)? = nil
     let onPlayEpisode: (_ contentId: String, _ fileId: Int?, _ startFromBeginning: Bool) -> Void
     let onSetEpisodeWatched: (_ contentId: String, _ played: Bool) async -> PersonalStateOutcome
@@ -975,7 +976,13 @@ struct TVSeriesDetailView: View {
         // instead (see `heroGap`).
         let gap = gapEntries[contentId]
         focusedGapId = gap == nil ? nil : contentId
-        if let season = gap?.leadingGap.episode.seasonNumber, season != selectedSeason?.seasonNumber {
+        // The focused card's season is the selected one, so the season row
+        // and More act on it. A real card that is already the active episode
+        // is not activated again, but a gap card focused meanwhile may have
+        // selected its own season.
+        let season = gap?.leadingGap.episode.seasonNumber
+            ?? episodeWindow.episodes.first(where: { $0.contentId == contentId })?.seasonNumber
+        if let season, season != selectedSeason?.seasonNumber {
             onSelectLoadedSeason?(season)
         }
         if let seasonId = gap?.leadingGap.seasonId {
