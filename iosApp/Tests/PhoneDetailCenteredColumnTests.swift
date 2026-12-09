@@ -1,0 +1,80 @@
+#if os(iOS)
+import SwiftUI
+import XCTest
+@testable import Silo
+
+/// The open iPhone Duo's portrait detail page: which windows get the centred
+/// column, and how wide its column and episode cards are.
+@MainActor
+final class PhoneDetailCenteredColumnTests: XCTestCase {
+    func testOnlyAnIPhoneRegularInBothSizeClassesCentresTheColumn() {
+        // Open iPhone Duo, portrait (669 x 951pt).
+        XCTAssertTrue(PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: true, horizontalSizeClass: .regular, verticalSizeClass: .regular
+        ))
+        // Folded iPhone Duo and every iPhone in portrait.
+        XCTAssertFalse(PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: true, horizontalSizeClass: .compact, verticalSizeClass: .regular
+        ))
+        // Plus and Pro Max iPhones in landscape keep their expanded hero.
+        XCTAssertFalse(PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: true, horizontalSizeClass: .regular, verticalSizeClass: .compact
+        ))
+        // Smaller iPhones in landscape.
+        XCTAssertFalse(PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: true, horizontalSizeClass: .compact, verticalSizeClass: .compact
+        ))
+        // iPad full screen and in Split View, and iPhone apps on a Mac.
+        XCTAssertFalse(PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: false, horizontalSizeClass: .regular, verticalSizeClass: .regular
+        ))
+        XCTAssertFalse(PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: false, horizontalSizeClass: .compact, verticalSizeClass: .regular
+        ))
+    }
+
+    func testColumnIsAtMost520PointsAndKeepsThePageGutters() {
+        // The open Duo's 669pt page leaves room for the full column.
+        XCTAssertEqual(PhoneDetailHeroLayout.centeredColumnWidth(forPageWidth: 669), 520)
+        // A narrower page keeps its side padding instead.
+        XCTAssertEqual(
+            PhoneDetailHeroLayout.centeredColumnWidth(forPageWidth: 500),
+            500 - 2 * SiloTheme.safePadding
+        )
+        // Before the page is measured the column is not collapsed to nothing.
+        XCTAssertEqual(PhoneDetailHeroLayout.centeredColumnWidth(forPageWidth: 0), 520)
+    }
+
+    func testCentredArtworkLeavesTheTitleAndActionsOnTheFirstScreen() {
+        let height = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: 669)
+        // Shorter than the compact hero's artwork at the same width, which
+        // would push Play below the middle of the 951pt window.
+        XCTAssertLessThan(height, PhoneDetailHeroLayout.compactArtworkHeight(forWidth: 669))
+        XCTAssertLessThanOrEqual(height, 951 / 2)
+    }
+
+    func testEpisodeGridFillsThePageInTwoColumns() {
+        let layout = PhoneEpisodeStackLayout(style: .grid, width: 669)
+        XCTAssertEqual(layout.columns, 2)
+        let used = CGFloat(layout.columns) * layout.cardWidth + layout.spacing + 2 * SiloTheme.safePadding
+        // The two cards and the gutters span the page to within two points.
+        XCTAssertLessThanOrEqual(used, 669)
+        XCTAssertGreaterThanOrEqual(used, 667)
+    }
+
+    func testEpisodeListRowsUseAFixedStill() {
+        let layout = PhoneEpisodeStackLayout(style: .list, width: 382)
+        XCTAssertEqual(layout.columns, 1)
+        XCTAssertEqual(layout.cardWidth, PhoneEpisodeStackLayout.rowStillWidth)
+    }
+
+    func testFoldedDuoArtworkLeavesRoomForTheOverview() {
+        // The folded cover screen is 678pt tall; the title block, Play and
+        // the actions need about 290pt under the artwork.
+        let full = PhoneDetailHeroLayout.compactArtworkHeight(forWidth: 466)
+        XCTAssertLessThanOrEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: full), 340)
+        // A page that already asked for shorter artwork keeps it.
+        XCTAssertEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: 250), 250)
+    }
+}
+#endif

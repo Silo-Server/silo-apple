@@ -116,7 +116,7 @@ struct RecommendationsView: View {
             SidebarToggleButton(chromeScrollState: chromeScrollState)
 
             Text(.forYouRecommendations)
-                .font(.siloTitle)
+                .rootPageTitleFont()
                 .foregroundColor(.siloOnSurface)
                 .pageChromeBacking(
                     scrollState: chromeScrollState,
@@ -138,6 +138,7 @@ struct RecommendationsView: View {
             )
         }
         .clearsWindowControls()
+        .systemStatusBandHeaderRow()
         .padding(.horizontal, SiloTheme.padding)
         .padding(.top, SiloTheme.smallPadding)
         .padding(.bottom, SiloTheme.smallPadding)

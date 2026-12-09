@@ -20,7 +20,7 @@ struct DiagnosticsSettingsView: View {
             sentHistorySection
         }
         .settingsListChrome()
-        .navigationTitle(Text(.settingsDiagnostics))
+        .settingsPage(title: .settingsDiagnostics)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .task {

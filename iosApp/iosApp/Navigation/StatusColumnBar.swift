@@ -63,7 +63,236 @@ struct StatusColumnLayout: Equatable {
     }
 }
 
+/// Where the system draws the time and connection status on the open iPhone
+/// Duo, which has no status bar strip: a pill in the top-trailing corner in
+/// portrait, the time stacked over the connection ring in landscape. The
+/// window still reports a full status-bar-height top inset, which left an
+/// empty strip above every root page's header.
+///
+/// Root pages instead put their header row in the band beside the status
+/// area. The shell publishes the band as `\.systemStatusBand` (nil in every
+/// other window: the folded screen, standard iPhones, iPad, Mac) and gives
+/// each root page with its own header `systemStatusBandPage()`; a page's
+/// header row then adopts `systemStatusBandHeaderRow()`:
+///
+///     HStack { title; Spacer(); TabTopBarActions(...) }
+///         .systemStatusBandHeaderRow()        // ends left of the status area
+///         .padding(.horizontal, SiloTheme.padding)
+///         .padding(.top, SiloTheme.smallPadding)
+///
+/// A page that pads its content by its header's height (instead of placing
+/// the header in a top safe-area inset) reads `headerRunway` for that height.
+struct SystemStatusBand: Equatable {
+    /// The status area in window points, with a little margin around the
+    /// glyphs. Its position is the system's; nothing reports it, so
+    /// `openDuo(windowSize:)` carries the measured values.
+    let statusFrame: CGRect
+    /// The window's width, so a row placed relative to the window's
+    /// trailing edge can be compared with `statusFrame`.
+    let windowWidth: CGFloat
+
+    /// Room kept between a header row and the status area beside it.
+    static let horizontalClearance: CGFloat = 8
+    /// Room kept between the status area and the content below it.
+    static let verticalClearance: CGFloat = 4
+    /// The height of a root header row: the shared icon buttons' hit size.
+    static let rowHeight: CGFloat = SiloTheme.topBarIconHitSize
+    /// Root headers sit this far below the page's top safe area.
+    static let rowTopPadding: CGFloat = SiloTheme.smallPadding
+    /// The part of the status area a header row lines up with: the line
+    /// holding the time.
+    private static let alignedHeight: CGFloat = 52
+
+    init(statusFrame: CGRect, windowWidth: CGFloat) {
+        self.statusFrame = statusFrame
+        self.windowWidth = windowWidth
+    }
+
+    /// The open iPhone Duo's status area for a window of `windowSize`
+    /// (669 x 951pt portrait, 951 x 669pt landscape). Measured on the
+    /// simulator: the portrait pill's glyphs span x 552-641, y 27-68; the
+    /// landscape stack's x 882-923, y 34-97. Both sit at a fixed distance
+    /// from the trailing edge.
+    static func openDuo(windowSize: CGSize) -> SystemStatusBand {
+        if windowSize.width > windowSize.height {
+            return SystemStatusBand(statusFrame: CGRect(
+                x: windowSize.width - 79, y: 24, width: 62, height: 80
+            ), windowWidth: windowSize.width)
+        }
+        return SystemStatusBand(statusFrame: CGRect(
+            x: windowSize.width - 123, y: 22, width: 100, height: 50
+        ), windowWidth: windowSize.width)
+    }
+
+    /// Where a header row's top goes, in window points: centred on the
+    /// line holding the time.
+    var rowTop: CGFloat {
+        statusFrame.minY + max(0, (min(statusFrame.height, Self.alignedHeight) - Self.rowHeight) / 2)
+    }
+
+    /// The top safe-area inset root pages get in place of the window's, so a
+    /// header row `rowTopPadding` below it lands on `rowTop`.
+    var pageTopInset: CGFloat {
+        rowTop - Self.rowTopPadding
+    }
+
+    /// The height, below `pageTopInset`, a root header takes before the page
+    /// content starts: the row with its paddings, or more where the status
+    /// area reaches lower (the landscape stack), so no content starts under it.
+    var headerRunway: CGFloat {
+        max(
+            Self.rowTopPadding + Self.rowHeight + SiloTheme.smallPadding,
+            statusFrame.maxY + Self.verticalClearance - pageTopInset
+        )
+    }
+
+    /// Padding a header row whose outer trailing edge sits at `maxX` (window
+    /// points) needs on that side to end left of the status area.
+    func trailingInset(forEdgeAt maxX: CGFloat) -> CGFloat {
+        max(0, maxX - (statusFrame.minX - Self.horizontalClearance))
+    }
+
+    /// Padding a header row whose bottom sits at `maxY` (window points)
+    /// needs below it so content under the header starts below the status
+    /// area. The header's own `SiloTheme.smallPadding` below the row counts
+    /// toward it.
+    func bottomExtension(forRowBottomAt maxY: CGFloat) -> CGFloat {
+        max(0, statusFrame.maxY + Self.verticalClearance - SiloTheme.smallPadding - maxY)
+    }
+
+    /// The trailing and bottom padding of a header row placed in a root
+    /// page: its outer trailing edge `trailingGap` points in from the page's
+    /// trailing edge, which is `pageTrailingSafeArea` points from the
+    /// window's, and its bottom at `rowBottom` (window points). The
+    /// horizontal inputs hold still while the navigation stack slides a
+    /// page in or out, where window x positions move. Rounded up to whole
+    /// points.
+    func headerRowPadding(
+        trailingGap: CGFloat,
+        rowBottom: CGFloat,
+        pageTrailingSafeArea: CGFloat
+    ) -> (trailing: CGFloat, bottom: CGFloat) {
+        let edge = windowWidth - pageTrailingSafeArea - trailingGap
+        return (
+            trailingInset(forEdgeAt: edge).rounded(.up),
+            bottomExtension(forRowBottomAt: rowBottom).rounded(.up)
+        )
+    }
+
+    /// The coordinate space `systemStatusBandPage()` gives its page, which
+    /// header rows measure themselves in.
+    static let pageCoordinateSpace = "SystemStatusBandPage"
+}
+
+extension View {
+    /// Moves a root page's top safe area up to the system status band, so
+    /// its header row sits beside the status area instead of below it.
+    /// No-op outside the open iPhone Duo. Apply to the page, outside its
+    /// header inset; pushed pages with a system navigation bar keep theirs.
+    func systemStatusBandPage(isEnabled: Bool = true) -> some View {
+        modifier(SystemStatusBandPageModifier(isEnabled: isEnabled))
+    }
+
+    /// Keeps a root page's header row clear of the system status area: it
+    /// ends left of it, and in landscape, where the status area is taller
+    /// than the row, it reserves room below so the content under the header
+    /// starts below the status area. Apply to the row itself, inside the
+    /// page's horizontal and vertical padding, in a page that has
+    /// `systemStatusBandPage()`, which the row measures itself against.
+    /// No-op outside the open iPhone Duo.
+    func systemStatusBandHeaderRow() -> some View {
+        modifier(SystemStatusBandHeaderRowModifier())
+    }
+}
+
+private struct SystemStatusBandPageModifier: ViewModifier {
+    let isEnabled: Bool
+    @Environment(\.systemStatusBand) private var band
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// The safe area between the page and the window's physical right edge,
+    /// for the header rows inside it. Changes only with the window.
+    @State private var trailingSafeArea: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        // Always the same structure, so the page keeps its state when the
+        // band comes and goes (folding, unfolding).
+        let inset = isEnabled ? band?.pageTopInset : nil
+        let isRightToLeft = layoutDirection == .rightToLeft
+        content
+            .environment(\.systemStatusBandPageTrailingSafeArea, trailingSafeArea)
+            .safeAreaPadding(.top, inset ?? 0)
+            .ignoresSafeArea(.container, edges: inset == nil ? [] : .top)
+            // Measured only with a band, so other windows store nothing.
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                guard inset != nil else { return 0 }
+                return (isRightToLeft ? proxy.safeAreaInsets.leading : proxy.safeAreaInsets.trailing).rounded()
+            } action: { trailingSafeArea = $0 }
+            .coordinateSpace(.named(SystemStatusBand.pageCoordinateSpace))
+    }
+}
+
+/// Where a header row sits, in whole points.
+private struct HeaderRowPlacement: Equatable {
+    /// From the row's outer trailing edge to its page's.
+    var trailingGap: CGFloat
+    /// The row's bottom in the window.
+    var rowBottom: CGFloat
+}
+
+private struct SystemStatusBandHeaderRowModifier: ViewModifier {
+    @Environment(\.systemStatusBand) private var band
+    @Environment(\.systemStatusBandPageTrailingSafeArea) private var pageTrailingSafeArea
+    @Environment(\.layoutDirection) private var layoutDirection
+    /// The horizontal edge is measured in the page rather than the window,
+    /// so a page the navigation stack is sliding in or out reads the same
+    /// value as one at rest; pushes never move a page vertically. Rounded,
+    /// so sub-point layout changes never write it.
+    @State private var placement: HeaderRowPlacement?
+
+    func body(content: Content) -> some View {
+        let padding = band.flatMap { band in
+            placement.map {
+                band.headerRowPadding(
+                    trailingGap: $0.trailingGap,
+                    rowBottom: $0.rowBottom,
+                    pageTrailingSafeArea: pageTrailingSafeArea
+                )
+            }
+        }
+        // Always the same structure, so the row keeps its state when the
+        // band comes and goes. The status area is on the physical right in
+        // both layout directions.
+        content
+            .padding(layoutDirection == .rightToLeft ? .leading : .trailing, padding?.trailing ?? 0)
+            // The measured edge is the space the row is offered, not the
+            // row's own width, so the trailing padding can never move it;
+            // the bottom padding is added outside the measurement. A row
+            // that wraps with its width only changes the bottom, which
+            // feeds nothing back.
+            .frame(maxWidth: band == nil ? nil : .infinity)
+            // Measured only with a band, so other windows store nothing.
+            .onGeometryChange(for: HeaderRowPlacement?.self) { proxy in
+                guard band != nil,
+                      let page = proxy.bounds(of: .named(SystemStatusBand.pageCoordinateSpace)) else {
+                    return nil
+                }
+                // `page` is in the row's own coordinates: the row spans
+                // 0...width.
+                return HeaderRowPlacement(
+                    trailingGap: (page.maxX - proxy.size.width).rounded(),
+                    rowBottom: proxy.frame(in: .global).maxY.rounded()
+                )
+            } action: { placement = $0 }
+            .padding(.bottom, padding?.bottom ?? 0)
+    }
+}
+
 extension EnvironmentValues {
+    /// The system status band of the open iPhone Duo; nil in every other
+    /// window. See `SystemStatusBand`.
+    @Entry var systemStatusBand: SystemStatusBand? = nil
+    /// Set by `systemStatusBandPage()` for the header rows in its page.
+    @Entry var systemStatusBandPageTrailingSafeArea: CGFloat = 0
     /// The status column beside the page, when there is one. Horizontal rails
     /// bleed underneath it, and detail pages keep their controls aligned with it.
     @Entry var statusColumn: StatusColumnLayout? = nil
@@ -339,5 +568,16 @@ private struct StatusColumnSheetWidth: UIViewRepresentable {
             return controllers.last?.presentingViewController == nil ? nil : controllers
         }
     }
+}
+#endif
+
+#if !os(iOS)
+import SwiftUI
+
+/// Only the open iPhone Duo has a system status band; elsewhere a page's
+/// header keeps its usual place.
+extension View {
+    func systemStatusBandPage(isEnabled: Bool = true) -> some View { self }
+    func systemStatusBandHeaderRow() -> some View { self }
 }
 #endif

@@ -59,6 +59,40 @@ enum HomeFeedMetrics {
     }
 }
 
+/// Card widths Home's rows use in place of `HomeFeedMetrics`' phone widths,
+/// before the Poster Size setting. Nil in the environment everywhere but
+/// the open iPhone Duo.
+struct HomeFeedCardWidths: Equatable {
+    var still: CGFloat
+    var poster: CGFloat
+
+    /// Narrowest a resume still gets, so its progress rail stays readable.
+    static let minimumStillWidth: CGFloat = 160
+    /// Poster width in landscape, where the screen is as short as it is
+    /// wide in portrait: a resume row and a full poster row fit above the
+    /// fold, and about five posters show beside the sidebar.
+    static let landscapePosterWidth: CGFloat = 118
+
+    /// The open iPhone Duo's inner screen is nearly square. At the phone's
+    /// width a resume still showed one card and a peek on a page that holds
+    /// three, so stills shrink until three fit across the row (`rowWidth`,
+    /// including any part the row bleeds under). Posters keep the phone width
+    /// in portrait (about four and a half across) and narrow in landscape.
+    static func openDuo(rowWidth: CGFloat, isLandscape: Bool) -> HomeFeedCardWidths {
+        let gaps = 2 * HomeFeedMetrics.gutter + 2 * HomeFeedMetrics.cardSpacing
+        let fitted = ((rowWidth - gaps) / 3).rounded(.down)
+        return HomeFeedCardWidths(
+            still: min(HomeFeedMetrics.stillWidth, max(minimumStillWidth, fitted)),
+            poster: isLandscape ? landscapePosterWidth : HomeFeedMetrics.posterWidth
+        )
+    }
+}
+
+extension EnvironmentValues {
+    /// Overrides Home's card widths; see `HomeFeedCardWidths`.
+    @Entry var homeFeedCardWidths: HomeFeedCardWidths? = nil
+}
+
 // MARK: - Feed helpers
 
 /// Row-shaping helpers shared by the Home feed.

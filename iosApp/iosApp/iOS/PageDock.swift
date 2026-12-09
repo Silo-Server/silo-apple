@@ -150,22 +150,28 @@ private struct FloatingPageDock<Model: PageDockModel>: ViewModifier {
     func body(content: Content) -> some View {
         if statusColumn != nil {
             // Beside the folded iPhone Duo's status column there is no
-            // collapsing bottom tab bar; using a bottom safe-area inset floats
-            // the dock neatly above the home indicator and any Now Playing bar
-            // while giving vertical scroll views proper bottom runway.
+            // collapsing bottom tab bar; a bottom safe-area inset floats the
+            // dock above the home indicator while giving vertical scroll
+            // views proper bottom runway. The now-playing card stacks above
+            // the dock here, in place of the shell's, so the two never overlap.
             content
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if isShown {
-                        PageDock(model: model)
-                            .background(alignment: .bottom) {
-                                LinearGradient(
-                                    colors: [.clear, Color.siloPageCanvas.opacity(0.92)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                                .ignoresSafeArea(edges: .bottom)
-                                .allowsHitTesting(false)
-                            }
+                    VStack(spacing: 0) {
+                        NowPlayingShelf(style: .card)
+                        if isShown {
+                            PageDock(model: model)
+                        }
+                    }
+                    .background(alignment: .bottom) {
+                        if isShown {
+                            LinearGradient(
+                                colors: [.clear, Color.siloPageCanvas.opacity(0.92)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .ignoresSafeArea(edges: .bottom)
+                            .allowsHitTesting(false)
+                        }
                     }
                 }
         } else {

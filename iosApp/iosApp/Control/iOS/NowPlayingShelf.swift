@@ -51,7 +51,8 @@ struct NowPlayingShelf: View {
 /// in its page.
 struct NowPlayingShelfAttachment: ViewModifier {
     /// Shows the shelf as a card above the page instead of the tab bar
-    /// accessory, for layouts that hide the system tab bar.
+    /// accessory, for layouts that hide the system tab bar. A page with a
+    /// dock shows the card itself, above the dock (`floatingPageDock`).
     var showsCard = false
 
     @Environment(SiloControlClient.self) private var siloControl
@@ -86,7 +87,7 @@ struct NowPlayingShelfAttachment: ViewModifier {
                     .modifier(NowPlayingAccessoryPlacementReader())
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if isActive && showsCard {
+                    if isActive && showsCard && dockHost?.dock == nil {
                         NowPlayingShelf(style: .card)
                     }
                 }
