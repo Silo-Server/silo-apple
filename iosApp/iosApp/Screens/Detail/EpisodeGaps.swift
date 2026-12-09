@@ -464,12 +464,17 @@ final class EpisodeGapsStore {
             guard let episodes = try? await service.unavailableEpisodes(season.contentId) else { return }
             seasons[season.contentId] = (episodes, season.poster, season.seriesPoster)
         }
-        if isUnconfirmed {
-            // The last read after a request failed: try again.
-            await reloadRequestStates()
-        } else if seasonRequests[season.contentId] == nil {
-            await readRequestStates(only: season.contentId)
-        }
+        await retryRequestState(for: season.contentId)
+    }
+
+    /// Reads `seasonId`'s request state when the viewer comes to it and no
+    /// read has answered for it yet, a request outdated its answer, or the
+    /// title is still held. A read already under way is shared.
+    func retryRequestState(for seasonId: String) async {
+        guard !isSending, !isUnconfirmedForGood, seasons[seasonId] != nil,
+              seasonRequests[seasonId] == nil || staleSeasons.contains(seasonId) || isUnconfirmed
+        else { return }
+        await readRequestStates(only: seasonId)
     }
 
     /// The real episodes with every loaded gap placed by episode number in

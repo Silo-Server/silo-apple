@@ -972,6 +972,11 @@ struct TVSeriesDetailView: View {
         if let season = gap?.leadingGap.episode.seasonNumber, season != selectedSeason?.seasonNumber {
             onSelectLoadedSeason?(season)
         }
+        if let seasonId = gap?.leadingGap.seasonId {
+            // Focus on a card, even the same one again, retries a
+            // request-state read of its season that failed.
+            Task { await episodeGaps.retryRequestState(for: seasonId) }
+        }
         guard gap == nil, activeEpisodeContentId != contentId else { return }
         onActivateEpisode(contentId)
     }

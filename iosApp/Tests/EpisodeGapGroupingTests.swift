@@ -621,4 +621,38 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: gap), .requestable)
         XCTAssertNotNil(store.requestError)
     }
+
+    /// A season whose read failed after a request is read again when the
+    /// viewer comes back to it (its card takes focus, its tab is tapped, the
+    /// page or app reappears). Asking twice while that read runs shares it,
+    /// and a season that answered is not read again.
+    func testASeasonWhoseReadFailedIsReadAgainWhenTheViewerComesBack() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        server.create = { _ in
+            server.readsFail = true
+            return try Self.record()
+        }
+        let gap = try gap("s1e2", in: store)
+        await store.request(gap)
+        XCTAssertEqual(store.requestState(for: gap), .pending)
+
+        server.readsFail = false
+        server.answers["season-1"] = Self.requested(1)
+        let retry = Gate()
+        server.heldReads["season-1"] = retry
+        let first = Task { await store.retryRequestState(for: "season-1") }
+        let second = Task { await store.retryRequestState(for: "season-1") }
+        await server.untilRead("season-1", count: 3)
+        for _ in 0..<5 { await Task.yield() }
+        retry.open()
+        await first.value
+        await second.value
+        XCTAssertEqual(server.reads.count, 3)
+        XCTAssertEqual(store.requestState(for: gap), .requested)
+
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(server.reads.count, 3)
+    }
 }

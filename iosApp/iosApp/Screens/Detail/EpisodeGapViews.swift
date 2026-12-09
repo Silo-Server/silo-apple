@@ -312,6 +312,13 @@ extension View {
         }
     }
 
+    /// Reads the season's request state again when the page reappears or
+    /// the app becomes active, if its last read failed or a request
+    /// outdated it.
+    func retriesEpisodeGapRequestState(_ store: EpisodeGapsStore, seasonId: String?) -> some View {
+        modifier(EpisodeGapRequestRetry(store: store, seasonId: seasonId))
+    }
+
     /// Reads the season request states again when a request for the title
     /// is made, cancelled or removed elsewhere (My Requests, the request
     /// page).
@@ -325,5 +332,24 @@ extension View {
             guard store.concerns(record) else { return }
             Task { await store.reloadRequestStates() }
         }
+    }
+}
+
+private struct EpisodeGapRequestRetry: ViewModifier {
+    let store: EpisodeGapsStore
+    let seasonId: String?
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear(perform: retry)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { retry() }
+            }
+    }
+
+    private func retry() {
+        guard let seasonId else { return }
+        Task { await store.retryRequestState(for: seasonId) }
     }
 }

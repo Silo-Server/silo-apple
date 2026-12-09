@@ -534,6 +534,8 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     private func handleSeasonSelection(_ season: Season) {
         pendingEpisodePlayRequest = nil
         onSelectSeason(season)
+        // A tap on the season on screen retries a request-state read that failed.
+        Task { await episodeGaps.retryRequestState(for: season.contentId) }
     }
 
     private func setSeasonWatched(_ season: Season, _ played: Bool) {
@@ -836,6 +838,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         }
                         .episodeGapRequestErrorAlert(episodeGaps)
                         .reloadsEpisodeGapRequests(episodeGaps)
+                        .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
                     }
                 }
             }
