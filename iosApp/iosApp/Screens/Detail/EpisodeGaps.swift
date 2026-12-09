@@ -95,6 +95,16 @@ enum EpisodeGapRequestState: Equatable {
     case requestable
     case pending
     case requested
+
+    /// "Requesting…" or "Requested", the chip's text on every platform once
+    /// the season is no longer offered.
+    var statusLabel: LocalizedStringResource? {
+        switch self {
+        case .pending: .detailMissingRequesting
+        case .requested: .detailMissingRequested
+        case .none, .requestable: nil
+        }
+    }
 }
 
 /// A season's request state as the server reads it: what its missing

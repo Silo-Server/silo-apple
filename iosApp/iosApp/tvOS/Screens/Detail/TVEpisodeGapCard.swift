@@ -60,10 +60,8 @@ private struct TVEpisodeGapCardLabel: View {
             ) {
                 TVEpisodeGapRequestChip(
                     state: requestState,
-                    requestableText: AppLanguage.string(
-                        isFocused ? .detailMissingRequestSeason(gap.episode.seasonNumber) : .detailMissingRequest,
-                        locale: locale
-                    ),
+                    requestableText: isFocused
+                        ? .detailMissingRequestSeason(gap.episode.seasonNumber) : .detailMissingRequest,
                     highlighted: isFocused
                 )
                 .padding(12)
@@ -168,10 +166,8 @@ private struct TVEpisodeGapStackLabel: View {
                 ) {
                     TVEpisodeGapRequestChip(
                         state: requestState,
-                        requestableText: AppLanguage.string(
-                            isFocused ? .detailMissingHoldToRequest(stack.seasonNumber) : .detailMissingRequest,
-                            locale: locale
-                        ),
+                        requestableText: isFocused
+                            ? .detailMissingHoldToRequest(stack.seasonNumber) : .detailMissingRequest,
                         highlighted: false
                     )
                     .padding(12)
@@ -271,9 +267,8 @@ private struct TVEpisodeGapCaption: View {
 
 /// The Request / Requesting / Requested chip on a missing card's still.
 private struct TVEpisodeGapRequestChip: View {
-    @Environment(\.locale) private var locale
     let state: EpisodeGapRequestState
-    let requestableText: String
+    let requestableText: LocalizedStringResource
     let highlighted: Bool
 
     @ViewBuilder
@@ -283,14 +278,14 @@ private struct TVEpisodeGapRequestChip: View {
             EmptyView()
         case .requestable:
             chip(systemImage: "plus", text: requestableText, highlighted: highlighted)
-        case .pending:
-            chip(systemImage: "hourglass", text: AppLanguage.string(.detailMissingRequesting, locale: locale), highlighted: false)
-        case .requested:
-            chip(systemImage: "checkmark", text: AppLanguage.string(.detailMissingRequested, locale: locale), highlighted: false)
+        case .pending, .requested:
+            if let label = state.statusLabel {
+                chip(systemImage: state == .pending ? "hourglass" : "checkmark", text: label, highlighted: false)
+            }
         }
     }
 
-    private func chip(systemImage: String, text: String, highlighted: Bool) -> some View {
+    private func chip(systemImage: String, text: LocalizedStringResource, highlighted: Bool) -> some View {
         HStack(spacing: 7) {
             Image(systemName: systemImage)
                 .font(.system(size: 16, weight: .bold))

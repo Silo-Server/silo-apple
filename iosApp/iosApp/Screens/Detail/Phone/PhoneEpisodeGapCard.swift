@@ -46,24 +46,25 @@ struct PhoneEpisodeGapRequestControl: View {
 
     @ViewBuilder
     var body: some View {
-        switch store.requestState(for: gap) {
+        let state = store.requestState(for: gap)
+        switch state {
         case .none:
             EmptyView()
         case .requestable:
             Button {
                 Task { await store.request(gap) }
             } label: {
-                EpisodeGapChipLabel(systemImage: "plus", text: AppLanguage.string(.detailMissingRequest, locale: locale))
+                EpisodeGapChipLabel(systemImage: "plus", text: .detailMissingRequest)
             }
             .buttonStyle(.plain)
             .accessibilityHint(AppLanguage.string(.detailMissingRequestHint(gap.episode.seasonNumber), locale: locale))
-        case .pending:
-            EpisodeGapChipLabel(
-                systemImage: nil, text: AppLanguage.string(.detailMissingRequesting, locale: locale), showsProgress: true
-            )
-        case .requested:
-            EpisodeGapChipLabel(systemImage: "checkmark", text: AppLanguage.string(.detailMissingRequested, locale: locale))
-                .opacity(0.9)
+        case .pending, .requested:
+            if let label = state.statusLabel {
+                EpisodeGapChipLabel(
+                    systemImage: state == .requested ? "checkmark" : nil, text: label, showsProgress: state == .pending
+                )
+                .opacity(state == .requested ? 0.9 : 1)
+            }
         }
     }
 }
@@ -182,7 +183,7 @@ private struct PhoneEpisodeGapCaption: View {
 /// The Request / Requesting / Requested chip's look.
 private struct EpisodeGapChipLabel: View {
     let systemImage: String?
-    let text: String
+    let text: LocalizedStringResource
     var scale: CGFloat = 1
     var showsProgress = false
 
