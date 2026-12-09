@@ -767,13 +767,15 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     /// Play stands in for an action that cannot take focus: Start Over once
     /// the episode is no longer in progress, or a selector disabled while a
     /// newly focused episode's versions load. Watchlist, always enabled,
-    /// stands in for Play while Series episodes are still loading.
+    /// stands in for Play while Series episodes are still loading, and while
+    /// Play is hidden or disabled (the Series hero's air date or Requested
+    /// for a gap card).
     private var entryAction: TVDetailAction {
         var action = lastFocusedAction
         if action == .startOver, onStartOver == nil { action = .play }
         if action == .rating, rating == nil { action = .play }
         if disabledActions.contains(action) { action = .play }
-        if action == .play, playTitle == nil || !showsPlayButton { return .watchlist }
+        if action == .play, playTitle == nil || !showsPlayButton || isPlayDisabled { return .watchlist }
         return action
     }
 
