@@ -460,6 +460,11 @@ final class EpisodeGapsStore {
         }
     }
 
+    /// Folds a run if it is unfolded; folding it again changes nothing.
+    func foldRun(_ id: String) {
+        unfoldedRuns.remove(id)
+    }
+
     func clearPendingFoldTarget() {
         pendingFoldTarget = nil
     }

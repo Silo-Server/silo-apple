@@ -743,6 +743,14 @@ final class EpisodeGapGroupingTests: XCTestCase {
         guard case .stack = store.merged(episodes).entries[stackId] else {
             return XCTFail("the run stayed open after a reset")
         }
+
+        // A double tap on the end Fold card folds once and stays folded.
+        store.toggleRun(stackId, from: stackId)
+        store.foldRun(stackId)
+        store.foldRun(stackId)
+        guard case .stack = store.merged(episodes).entries[stackId] else {
+            return XCTFail("folding twice opened the run again")
+        }
     }
 
     /// The page's own request comes back through the requests event bus.

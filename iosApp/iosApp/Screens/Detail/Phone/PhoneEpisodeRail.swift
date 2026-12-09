@@ -177,11 +177,15 @@ extension PhoneEpisodeRail {
             withAnimation(animation) { store.toggleRun(stack.id, from: stack.id) }
             return
         }
+        // A second tap while the rail moves back to the run is ignored.
+        guard !isFoldingToStack else { return }
         isFoldingToStack = true
         withAnimation(animation, completionCriteria: .logicallyComplete) {
             visibleEpisodeId = stack.id
         } completion: {
-            withAnimation(animation) { store.toggleRun(stack.id, from: stack.id) }
+            // Folds only: after a season change meanwhile the run is already
+            // folded and stays so.
+            withAnimation(animation) { store.foldRun(stack.id) }
             Task { @MainActor in
                 // Past the collapse, so its settling selects nothing.
                 try? await Task.sleep(for: .milliseconds(450))
