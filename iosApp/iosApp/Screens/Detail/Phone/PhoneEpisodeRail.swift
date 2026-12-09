@@ -295,9 +295,12 @@ private struct PhoneEpisodeCard: View {
     var body: some View {
         Group {
             if isRow {
+                // The card's caption beside the still, episode tabs, range
+                // tag and translation marker included, with one line of
+                // description.
                 HStack(alignment: .top, spacing: 12) {
                     thumbnailControls
-                    rowCaption
+                    caption
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -312,40 +315,6 @@ private struct PhoneEpisodeCard: View {
         .mediaActionFeedback(actionFeedback)
     }
 
-    /// The row's text beside the still. The still's button carries the
-    /// episode's name and action for accessibility.
-    private var rowCaption: some View {
-        Button(action: onSelect) {
-            VStack(alignment: .leading, spacing: 3) {
-                if isCurrent {
-                    nowViewingTag
-                }
-                Text(EpisodeCardCaption.railTitle(for: episode, episodeLabels: episodeLabels, locale: locale))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(titleColor)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                    .multilineTextAlignment(.leading)
-                if let metadataLine = EpisodeCardCaption.railMetadata(for: episode) {
-                    Text(metadataLine)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .lineLimit(1)
-                }
-                if !spoilers.hidesOverview(for: watchState),
-                   let overview = episode.overview, !overview.isEmpty {
-                    Text(overview)
-                        .font(.caption)
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHidden(true)
-    }
 
     private var thumbnailControls: some View {
         ZStack {
@@ -399,7 +368,7 @@ private struct PhoneEpisodeCard: View {
     }
 
     private var caption: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: isRow ? 3 : 4) {
             Button(action: onSelect) {
                 captionHeader
             }
@@ -426,7 +395,12 @@ private struct PhoneEpisodeCard: View {
                 }
             }
         }
-        .frame(width: cardWidth, alignment: .leading)
+        .captionWidth(captionWidth)
+    }
+
+    /// The caption's width: the card's, or the rest of a list row.
+    private var captionWidth: CGFloat? {
+        isRow ? nil : cardWidth
     }
 
     /// The tabs and title line a tabbed card adds, invisible, plus the Now
@@ -466,7 +440,7 @@ private struct PhoneEpisodeCard: View {
             }
             // Keep the full clamp: the row is sized by the cards built first.
             .fixedSize(horizontal: false, vertical: true)
-            .frame(width: cardWidth, alignment: .leading)
+            .captionWidth(captionWidth)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -474,7 +448,7 @@ private struct PhoneEpisodeCard: View {
     }
 
     private var captionHeader: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: isRow ? 3 : 4) {
             if isCurrent {
                 nowViewingTag
             }
@@ -505,7 +479,7 @@ private struct PhoneEpisodeCard: View {
                 }
             }
         }
-        .frame(width: cardWidth, alignment: .leading)
+        .captionWidth(captionWidth)
         .contentShape(Rectangle())
     }
 
@@ -517,10 +491,13 @@ private struct PhoneEpisodeCard: View {
             let description = Text(overview)
                 .font(.caption)
                 .foregroundStyle(Color.siloSecondaryText)
-                .lineSpacing(2)
+                .lineSpacing(isRow ? 0 : 2)
                 .multilineTextAlignment(.leading)
-                .frame(width: cardWidth, alignment: .leading)
-            if dynamicTypeSize.isAccessibilitySize {
+                .captionWidth(captionWidth)
+            if isRow {
+                // A list row is as tall as its still; one line keeps it so.
+                description.lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            } else if dynamicTypeSize.isAccessibilitySize {
                 description
             } else {
                 description.lineLimit(3, reservesSpace: true)
@@ -644,6 +621,18 @@ private struct PhoneEpisodeCard: View {
 
     private var progressFraction: Double? {
         PhoneEpisodeFormatting.progressFraction(for: episode)
+    }
+}
+
+private extension View {
+    /// A fixed width, or all the width offered when `width` is nil.
+    @ViewBuilder
+    func captionWidth(_ width: CGFloat?) -> some View {
+        if let width {
+            frame(width: width, alignment: .leading)
+        } else {
+            frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }
 

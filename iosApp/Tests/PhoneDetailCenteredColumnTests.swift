@@ -72,9 +72,16 @@ final class PhoneDetailCenteredColumnTests: XCTestCase {
         // The folded cover screen is 678pt tall; the title block, Play and
         // the actions need about 290pt under the artwork.
         let full = PhoneDetailHeroLayout.compactArtworkHeight(forWidth: 466)
-        XCTAssertLessThanOrEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: full), 340)
+        XCTAssertLessThanOrEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: full, style: .backdrop), 340)
         // A page that already asked for shorter artwork keeps it.
-        XCTAssertEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: 250), 250)
+        XCTAssertEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: 250, style: .backdrop), 250)
+    }
+
+    /// A book cover stands above its title; the shorter band would overlap them.
+    func testFoldedDuoKeepsBookCoverArtworkFullHeight() {
+        let full = PhoneDetailHeroLayout.compactArtworkHeight(forWidth: 466)
+        let cover = PhoneDetailArtworkStyle.cover(aspectRatio: 1, placeholderSymbol: "book")
+        XCTAssertEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: full, style: cover), full)
     }
 }
 #endif

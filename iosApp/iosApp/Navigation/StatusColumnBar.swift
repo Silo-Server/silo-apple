@@ -226,7 +226,10 @@ private struct SystemStatusBandPageModifier: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { proxy in
                 guard inset != nil else { return 0 }
                 return (isRightToLeft ? proxy.safeAreaInsets.leading : proxy.safeAreaInsets.trailing).rounded()
-            } action: { trailingSafeArea = $0 }
+            } action: { newValue in
+                guard newValue != trailingSafeArea else { return }
+                trailingSafeArea = newValue
+            }
             .coordinateSpace(.named(SystemStatusBand.pageCoordinateSpace))
     }
 }
@@ -282,7 +285,10 @@ private struct SystemStatusBandHeaderRowModifier: ViewModifier {
                     trailingGap: (page.maxX - proxy.size.width).rounded(),
                     rowBottom: proxy.frame(in: .global).maxY.rounded()
                 )
-            } action: { placement = $0 }
+            } action: { newValue in
+                guard newValue != placement else { return }
+                placement = newValue
+            }
             .padding(.bottom, padding?.bottom ?? 0)
     }
 }

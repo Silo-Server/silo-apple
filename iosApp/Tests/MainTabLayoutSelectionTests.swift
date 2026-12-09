@@ -223,6 +223,19 @@ final class MainTabLayoutSelectionTests: XCTestCase {
             ),
             .sidebarRow(.app(.requests))
         )
+        // A page pushed over Search stays over the Search row.
+        XCTAssertEqual(
+            MainTabView.shellChangeDestination(
+                from: .app(.home), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.search, .settings]
+            ),
+            .sidebarRow(.app(.search))
+        )
+        XCTAssertEqual(
+            MainTabView.shellChangeDestination(
+                from: .app(.home), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.requestsHub, .myRequests]
+            ),
+            .sidebarRow(.app(.requests))
+        )
         XCTAssertEqual(
             MainTabView.shellChangeDestination(
                 from: .app(.home), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.settings, .search]
@@ -241,6 +254,31 @@ final class MainTabLayoutSelectionTests: XCTestCase {
             ),
             .unchanged
         )
+    }
+
+    /// The shell change keeps pages pushed over Search or Requests on top:
+    /// in portrait the root page goes beneath them, so Back ends on it, and
+    /// in landscape it comes off the bottom again when it becomes a row.
+    @MainActor
+    func testShellChangeKeepsPagesPushedOverTheRootPage() {
+        let router = AppRouter()
+        router.navigate(to: .myRequests)
+        router.pushBeneathStack(.requestsHub)
+        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub, .myRequests])
+        XCTAssertEqual(router.path.count, 2)
+        router.goBack()
+        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub])
+
+        router.navigate(to: .settings)
+        router.removeStackBottom()
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings])
+        XCTAssertEqual(router.path.count, 1)
+
+        let empty = AppRouter()
+        empty.pushBeneathStack(.search)
+        XCTAssertEqual(empty.visiblePushedRoutes, [.search])
+        empty.removeStackBottom()
+        XCTAssertTrue(empty.path.isEmpty)
     }
 
     func testIOSAppOnMacAlwaysUsesSidebar() {

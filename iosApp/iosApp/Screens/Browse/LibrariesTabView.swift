@@ -350,6 +350,9 @@ struct LibrariesTabView: View {
                 guard headerHoldsPageControls else { return }
                 await loadCollectionPresence(libraryId: activeLibrary.id, authority: libraryAuthority)
             }
+            .onChange(of: headerHoldsPageControls ? activeLibrary.id : nil, initial: true) { _, libraryId in
+                if libraryId != nil { showInDock(activeLibrary) }
+            }
             #endif
             .safeAreaInset(edge: .top, spacing: 0) {
                 topChrome(activeLibrary: activeLibrary)
@@ -401,11 +404,15 @@ struct LibrariesTabView: View {
                 bandHeaderRow(
                     activeLibrary: activeLibrary,
                     // The same segments the dock and the open portrait
-                    // header show for this library.
-                    tabs: LibraryDockModel.visibleTabs(hasCollections: LibraryCollectionPresence.remembered(
-                        authority: libraryAuthority,
-                        libraryId: activeLibrary.id
-                    )),
+                    // header show for this library, fixed when it opens
+                    // (`showInDock`), so a tap never redraws them without
+                    // the page it selected.
+                    tabs: dock.library?.id == activeLibrary.id
+                        ? dock.visibleTabs
+                        : LibraryDockModel.visibleTabs(hasCollections: LibraryCollectionPresence.remembered(
+                            authority: libraryAuthority,
+                            libraryId: activeLibrary.id
+                        )),
                     selection: selectedTab,
                     onSelect: { tab in selectedTab = tab },
                     chromeScrollState: chromeScrollState

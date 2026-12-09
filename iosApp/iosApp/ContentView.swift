@@ -2916,7 +2916,7 @@ struct MainTabView: View {
         ) {
         case .sidebarRow(let destination):
             guard visibleDestinations.contains(where: { $0.id == destination }) else { break }
-            router.popToRoot()
+            router.removeStackBottom()
             selectedDestinationID = destination
         case .storedLibraryRow:
             selectedDestinationID = resolvedOpenDuoLibraryDestination()
@@ -2927,7 +2927,9 @@ struct MainTabView: View {
             selectedDestinationID = .app(.libraries)
         case .home(let route):
             selectedDestinationID = .app(.home)
-            if router.path.isEmpty { router.navigate(to: route) }
+            // Pages already open over Search or Requests stay on top, and
+            // Back from them still ends there.
+            router.pushBeneathStack(route)
         case .unchanged:
             selectedDestinationID = resolvedVisibleMainTabDestination(
                 selectedDestinationID,
@@ -2943,9 +2945,11 @@ struct MainTabView: View {
         case storedLibraryRow
         /// The Libraries tab, showing this library.
         case librariesTab(showing: Int)
-        /// Home, with this page opened over it.
+        /// Home, with this page opened over it, beneath any pages already
+        /// pushed.
         case home(opening: Route)
-        /// This sidebar row, in place of the same page opened over Home.
+        /// This sidebar row, in place of the same page at the bottom of the
+        /// stack over Home; pages pushed over that page stay.
         case sidebarRow(MainTabDestinationID)
         /// The same destination, if the new shell still shows it.
         case unchanged
@@ -2963,9 +2967,9 @@ struct MainTabView: View {
             // Undoes `.home(opening:)`: in the sidebar, Search and Requests
             // are rows, which have no Cancel or Back to leave them by.
             if current == .app(.home) {
-                switch pushedRoutes {
-                case [.search]: return .sidebarRow(.app(.search))
-                case [.requestsHub]: return .sidebarRow(.app(.requests))
+                switch pushedRoutes.first {
+                case .search?: return .sidebarRow(.app(.search))
+                case .requestsHub?: return .sidebarRow(.app(.requests))
                 default: break
                 }
             }
@@ -3067,7 +3071,7 @@ struct MainTabView: View {
             .navigationDestination(for: Route.self) { route in
                 routeContent(for: route)
                     #if os(iOS)
-                    .modifier(OpenDuoRouteNowPlayingCardRoom(route: route))
+                    .reservesOpenDuoNowPlayingCardRoom()
                     #endif
             }
             #if os(iOS)
@@ -3339,7 +3343,7 @@ struct MainTabView: View {
                 .navigationDestination(for: Route.self) { route in
                     routeContent(for: route)
                         #if os(iOS)
-                        .modifier(OpenDuoRouteNowPlayingCardRoom(route: route))
+                        .reservesOpenDuoNowPlayingCardRoom()
                         .toolbar {
                             ToolbarItem(placement: .topBarLeading) {
                                 SidebarToggleButton()

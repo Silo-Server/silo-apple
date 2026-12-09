@@ -448,9 +448,12 @@ enum PhoneDetailHeroLayout {
 
     /// Compact artwork height on the folded iPhone Duo. Its cover screen is
     /// wider than it is tall for a phone, so the width-derived height would
-    /// push the overview off the first screen.
-    static func foldedDuoArtworkHeight(fullHeight: CGFloat) -> CGFloat {
-        min(fullHeight, 340)
+    /// push the overview off the first screen. A book cover keeps the full
+    /// height: its cover stands above the title, and the shorter band would
+    /// put the two on top of each other.
+    static func foldedDuoArtworkHeight(fullHeight: CGFloat, style: PhoneDetailArtworkStyle) -> CGFloat {
+        guard case .backdrop = style else { return fullHeight }
+        return min(fullHeight, 340)
     }
 
     /// Title logo height over the folded Duo's short band, leaving room for
@@ -740,7 +743,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         )
         #if os(iOS)
         if statusColumn != nil, horizontalSizeClass == .compact {
-            return PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: height)
+            return PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: height, style: artworkStyle)
         }
         #endif
         return height
@@ -1812,11 +1815,13 @@ private struct PhoneDetailTitleLogo: View {
                         failedURL = nil
                     },
                     onLoadFailed: { error in
+                        // A smaller decode already painted stays up; marking
+                        // its URL missing would hide it on the next redraw.
+                        guard shownURL != url else { return }
                         if ArtworkRetryPolicy.isKnownMissing(error) {
                             Self.missingURLs.insert(url)
                         }
-                        // A smaller decode already painted stays up.
-                        if shownURL != url { failedURL = url }
+                        failedURL = url
                     }
                 )
                 // Over the slot it takes the slot's size; behind the text

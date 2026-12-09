@@ -38,9 +38,10 @@ struct PhoneSeasonChips: View {
                 .mouseDragScrolling()
             }
             .onGeometryChange(for: CGFloat.self) { proxy in
-                proxy.size.width
+                // Down, so the centred chips never outgrow the scroll view.
+                proxy.size.width.rounded(.down)
             } action: { width in
-                guard centersChips else { return }
+                guard centersChips, width != visibleWidth else { return }
                 visibleWidth = width
             }
             .onAppear {

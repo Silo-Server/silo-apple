@@ -142,43 +142,47 @@ extension EnvironmentValues {
 }
 
 extension View {
-    /// Keeps a page's last row clear of the now-playing card the collapsed
-    /// open iPhone Duo sidebar shell floats over it, sized by an invisible
-    /// copy of the card (nothing while nothing plays). Apply to every page
-    /// inside the shell's navigation stack: the root and each pushed route.
-    /// No-op everywhere else.
+    /// Keeps a page's last row clear of the now-playing card the open iPhone
+    /// Duo floats over it (`openDuoNowPlayingCardCoversPage`), sized by an
+    /// invisible copy of the card (nothing while nothing plays). Apply to
+    /// every page inside the shell's navigation stacks: the shells apply it
+    /// to their root and pushed routes, and pages that push their own pages
+    /// (Settings) apply it to those. A page reserves the room once however
+    /// many of its layers apply this: the innermost one does. No-op
+    /// everywhere else.
     func reservesOpenDuoNowPlayingCardRoom() -> some View {
         modifier(OpenDuoNowPlayingCardRoom())
     }
 }
 
-/// `reservesOpenDuoNowPlayingCardRoom()` for a page pushed as `route`.
-/// Settings pages reserve the room themselves (`settingsPage(title:)`), so
-/// the pages Settings pushes, which never pass through here, keep it too.
-struct OpenDuoRouteNowPlayingCardRoom: ViewModifier {
-    let route: Route
+/// True when a layer inside the view already reserves the now-playing
+/// card's room. Preferences flow up only within a page, never from a page
+/// pushed over it, so this tells the layers of one page apart from the
+/// pages it pushes.
+private struct OpenDuoNowPlayingCardRoomReserved: PreferenceKey {
+    static let defaultValue = false
 
-    func body(content: Content) -> some View {
-        if case .settings = route {
-            content
-        } else {
-            content.reservesOpenDuoNowPlayingCardRoom()
-        }
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 
 private struct OpenDuoNowPlayingCardRoom: ViewModifier {
     @Environment(\.openDuoNowPlayingCardCoversPage) private var cardCoversPage
+    @State private var innerLayerReserves = false
 
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) {
-            if cardCoversPage {
-                NowPlayingShelf(style: .card)
-                    .hidden()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+        content
+            .onPreferenceChange(OpenDuoNowPlayingCardRoomReserved.self) { innerLayerReserves = $0 }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if cardCoversPage, !innerLayerReserves {
+                    NowPlayingShelf(style: .card)
+                        .hidden()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
-        }
+            .preference(key: OpenDuoNowPlayingCardRoomReserved.self, value: true)
     }
 }
 
@@ -215,21 +219,35 @@ private struct OpenDuoSidebarPanel: View {
     }
 
     var body: some View {
-        // The header, the Search row and the footer stay put; only the
-        // destinations scroll, however many libraries there are.
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            searchRow
-                .padding(.horizontal, 10)
-                .padding(.bottom, 6)
+        // The header, the Search row and the footer stay put and only the
+        // destinations scroll, however many libraries there are. The list
+        // asks for a fixed ideal height, so the number of libraries never
+        // decides the fit; only when the pinned parts themselves do not fit
+        // (accessibility text sizes) does the whole panel scroll instead,
+        // which keeps every control reachable.
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                paddedSearchRow
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    destinationsList
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(minHeight: 120, idealHeight: 120, maxHeight: .infinity, alignment: .top)
+
+                footerSection
+            }
 
             ScrollView(.vertical, showsIndicators: false) {
-                destinationsList
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    paddedSearchRow
+                    destinationsList
+                    footerSection
+                }
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: .infinity, alignment: .top)
-
-            footerSection
         }
         .siloGlass(in: RoundedRectangle(cornerRadius: OpenDuoSidebarLayout.panelCornerRadius, style: .continuous))
         .overlay(
@@ -312,6 +330,12 @@ private struct OpenDuoSidebarPanel: View {
             icon: "magnifyingglass",
             selectedIcon: "magnifyingglass"
         )
+    }
+
+    private var paddedSearchRow: some View {
+        searchRow
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
     }
 
     private func sidebarRow(_ destination: MainTabDestination) -> some View {
