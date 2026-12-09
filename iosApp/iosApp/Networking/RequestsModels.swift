@@ -321,6 +321,24 @@ struct CreateRequestInput: Encodable {
     var seasons: [Int]? = nil
 }
 
+extension CreateRequestInput {
+    /// A request for the title `detail` describes.
+    init(detail: RequestMediaDetail, seasons: [Int]? = nil) {
+        self.init(
+            mediaType: detail.mediaType,
+            tmdbId: detail.tmdbId,
+            tvdbId: detail.tvdbId,
+            imdbId: detail.imdbId,
+            title: detail.title,
+            year: detail.year,
+            overview: detail.overview,
+            posterPath: detail.posterPath,
+            backdropPath: detail.backdropPath,
+            seasons: seasons
+        )
+    }
+}
+
 struct CancelRequestBody: Encodable {
     let reason: String?
 }

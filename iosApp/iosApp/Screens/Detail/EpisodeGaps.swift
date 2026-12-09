@@ -528,18 +528,7 @@ final class EpisodeGapsStore {
         defer { pendingSeasons.remove(number) }
         requestError = nil
         do {
-            let record = try await service.createRequest(CreateRequestInput(
-                mediaType: detail.mediaType,
-                tmdbId: detail.tmdbId,
-                tvdbId: detail.tvdbId,
-                imdbId: detail.imdbId,
-                title: detail.title,
-                year: detail.year,
-                overview: detail.overview,
-                posterPath: detail.posterPath,
-                backdropPath: detail.backdropPath,
-                seasons: [number]
-            ))
+            let record = try await service.createRequest(CreateRequestInput(detail: detail, seasons: [number]))
             RequestsEventBus.shared.publish(record)
             requestedSeasons.insert(number)
         } catch {
