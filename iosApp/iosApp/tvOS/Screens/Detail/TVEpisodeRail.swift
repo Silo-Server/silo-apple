@@ -395,13 +395,13 @@ struct TVEpisodeRail: View {
                     }
                 }
                 .onChange(of: focusedCardId) { oldId, contentId in
-                    // The viewer moved on from a card still in the rail,
-                    // to another card or out of the rail, before the stack
-                    // took focus. A move off the removed end card is the
-                    // focus engine's, not the viewer's.
-                    if contentId != foldFocusTarget,
-                       let oldId, episodes.contains(where: { $0.contentId == oldId }) {
+                    if let foldFocusTarget,
+                       EpisodeGapFoldFocus.ends(
+                           from: oldId, to: contentId, target: foldFocusTarget,
+                           isInRail: { id in episodes.contains(where: { $0.contentId == id }) }
+                       ) {
                         foldFocusTask?.cancel()
+                        self.foldFocusTarget = nil
                     }
                     focusTrace.railFocusChanged(contentId != nil)
                     if let contentId,

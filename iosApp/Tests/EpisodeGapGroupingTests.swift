@@ -514,6 +514,26 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertLessThanOrEqual(server.mostInFlight, 4)
     }
 
+    /// After a fold from a run's end card, Apple TV moves focus back to the
+    /// run's stack for a moment. A focus write the engine drops (back to
+    /// nothing) or its move off the removed end card keeps it trying; focus
+    /// reaching the stack, or the viewer moving on from a card still in the
+    /// rail, ends it.
+    func testTheFoldFocusRetryEndsOnlyWhenTheStackHasFocusOrTheViewerMovesOn() {
+        let rail: Set<String> = ["e1", "stack", "e9"]
+        func ends(_ old: String?, _ new: String?) -> Bool {
+            EpisodeGapFoldFocus.ends(from: old, to: new, target: "stack", isInRail: rail.contains)
+        }
+        XCTAssertTrue(ends("end", "stack"), "focus reached the stack")
+        XCTAssertTrue(ends(nil, "stack"), "focus reached the stack")
+        XCTAssertFalse(ends("stack", nil), "a dropped write reverts to nothing")
+        XCTAssertFalse(ends("stack", "e9"), "a dropped write reverts to a neighbour")
+        XCTAssertFalse(ends("end", "e9"), "the engine moves off the removed end card")
+        XCTAssertFalse(ends("end", nil), "the engine clears focus off the removed end card")
+        XCTAssertTrue(ends("e9", "e1"), "the viewer moved to another card")
+        XCTAssertTrue(ends("e9", nil), "the viewer left the rail")
+    }
+
     /// A series whose TMDB id carries a slug ("4242-synthetic") is matched
     /// by its leading digits, as the server stores it on requests.
     func testASluggedTmdbIdIsReadByItsLeadingDigits() {

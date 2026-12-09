@@ -813,3 +813,23 @@ final class EpisodeGapsStore {
         }
     }
 }
+
+/// When Apple TV's rail stops moving focus back to a run's stack after the
+/// run was folded from its end card.
+enum EpisodeGapFoldFocus {
+    /// Whether a focus move from `oldId` to `newId` ends the retry:
+    /// - focus reached the stack (`target`): done;
+    /// - focus left the stack: the engine dropped the retry's write and
+    ///   reverted it (to nothing or a neighbour), so keep trying;
+    /// - focus left a card no longer in the rail (the removed end card) or
+    ///   came from nowhere: the engine's move, so keep trying;
+    /// - focus left a card still in the rail, for another card or for
+    ///   outside the rail: the viewer moved on, so stop.
+    static func ends(
+        from oldId: String?, to newId: String?, target: String, isInRail: (String) -> Bool
+    ) -> Bool {
+        if newId == target { return true }
+        guard let oldId, oldId != target else { return false }
+        return isInRail(oldId)
+    }
+}
