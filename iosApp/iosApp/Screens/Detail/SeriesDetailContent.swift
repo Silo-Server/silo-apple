@@ -809,7 +809,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, SiloTheme.safePadding)
                     } else if hierarchyError == nil || !episodes.isEmpty {
-                        let gapMerge = episodeGaps.merged(episodes, spoilers: EpisodeSpoilerPreferences.shared.settings)
+                        let gapMerge = episodeGaps.merged(episodes, spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings)
                         PhoneEpisodeCarousel(
                             episodes: gapMerge.items,
                             isLoading: isLoadingEpisodes,

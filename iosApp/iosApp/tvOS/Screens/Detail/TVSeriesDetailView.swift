@@ -572,7 +572,7 @@ struct TVSeriesDetailView: View {
                 : heroEpisodeName(episode.episodeNumber)
             // Spoiler protection keeps the title and drops the description;
             // a missing or upcoming episode is always unwatched.
-            guard !EpisodeSpoilerPreferences.shared.settings.hidesOverviews,
+            guard !EpisodeSpoilerPreferences.shared.gapCardSettings.hidesOverviews,
                   let overview = episode.overview, !overview.isEmpty else { return title }
             return "\(AppLanguage.isolated(title)) · \(overview)"
         case .stack(let stack), .fold(let stack):
@@ -871,7 +871,7 @@ struct TVSeriesDetailView: View {
                 .foregroundStyle(Color.siloSecondaryText)
                 .frame(maxWidth: .infinity, minHeight: episodeRailReservedHeight, alignment: .topLeading)
         } else {
-            let gapMerge = episodeGaps.merged(carouselEpisodes, spoilers: EpisodeSpoilerPreferences.shared.settings)
+            let gapMerge = episodeGaps.merged(carouselEpisodes, spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings)
             SeasonSelectionReader(focus: focusRegion) { isSelectingSeason in
                 TVEpisodeRail(
                     episodes: gapMerge.items,
