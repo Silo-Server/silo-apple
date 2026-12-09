@@ -549,10 +549,10 @@ struct TVSeriesDetailView: View {
                     onSelectEdition: onSelectNextUpEdition,
                     onSelectAudioTrack: onSelectNextUpAudioTrack,
                     onSelectSubtitleTrack: onSelectNextUpSubtitleTrack,
-                    focus: focus
+                    focus: focus,
+                    // A gap has no file to pick a version or track of.
+                    isDisabled: heroGap != nil
                 )
-                // A gap has no file to pick a version or track of.
-                .disabled(heroGap != nil)
             },
             moreMenu: { moreMenu }
         )
@@ -820,6 +820,9 @@ struct TVSeriesDetailView: View {
         // A season picked in the season row folds the runs left open; focus
         // crossing into a neighbouring season on the rail does not.
         if season.contentId != selectedSeason?.contentId { episodeGaps.resetUnfoldedRuns() }
+        // The rail moves to the season's first real episode, so the header
+        // leaves any gap card, even when the season stays the same.
+        focusedGapId = nil
         onActivateEpisode(nil)
         seasonSelection.select(season, load: onSelectSeason) { contentId in
             episodeScrollTarget = contentId
@@ -912,6 +915,7 @@ struct TVSeriesDetailView: View {
             }
             .episodeGapRequestErrorAlert(episodeGaps)
             .reloadsEpisodeGapRequests(episodeGaps)
+            .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
             .onChange(of: seasons.map(\.contentId)) { _, _ in
                 episodeGaps.resetUnfoldedRuns()
             }
