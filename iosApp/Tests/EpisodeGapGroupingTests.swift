@@ -530,13 +530,15 @@ final class EpisodeGapGroupingTests: XCTestCase {
     /// nothing) or its move off the removed end card keeps it trying; focus
     /// reaching the stack, or the viewer moving on from a card still in the
     /// rail, ends it.
-    func testTheFoldFocusRetryEndsOnlyWhenTheStackHasFocusOrTheViewerMovesOn() {
+    func testTheFoldFocusRetryEndsOnlyWhenTheViewerMovesOn() {
         let rail: Set<String> = ["e1", "stack", "e9"]
         func ends(_ old: String?, _ new: String?) -> Bool {
             EpisodeGapFoldFocus.ends(from: old, to: new, target: "stack", isInRail: rail.contains)
         }
-        XCTAssertTrue(ends("end", "stack"), "focus reached the stack")
-        XCTAssertTrue(ends(nil, "stack"), "focus reached the stack")
+        // The engine may still drop the write that put focus there; the
+        // retry itself ends once focus has held on the stack.
+        XCTAssertFalse(ends("end", "stack"), "focus reached the stack")
+        XCTAssertFalse(ends(nil, "stack"), "focus reached the stack")
         XCTAssertFalse(ends("stack", nil), "a dropped write reverts to nothing")
         XCTAssertFalse(ends("stack", "e9"), "a dropped write reverts to a neighbour")
         XCTAssertFalse(ends("end", "e9"), "the engine moves off the removed end card")

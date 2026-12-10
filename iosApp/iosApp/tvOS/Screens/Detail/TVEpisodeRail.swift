@@ -382,16 +382,27 @@ struct TVEpisodeRail: View {
                     anchoredContentId = target
                     moveAnchoredScroll(to: index, viewportWidth: geometry.size.width, timing: nil)
                     // The focus engine drops a write to a card lazy layout
-                    // has not mounted yet, so re-assert for a moment.
+                    // has not mounted yet, sometimes after reporting it, so
+                    // re-assert for a moment, until focus holds on the stack
+                    // from one check to the next.
                     foldFocusTask?.cancel()
                     foldFocusTarget = target
                     foldFocusTask = Task { @MainActor in
+                        var held = false
                         for _ in 0..<10 {
                             await Task.yield()
-                            guard !Task.isCancelled, focusedCardId != target else { return }
-                            focusedCardId = target
+                            guard !Task.isCancelled else { return }
+                            if focusedCardId == target {
+                                if held { break }
+                                held = true
+                            } else {
+                                held = false
+                                focusedCardId = target
+                            }
                             try? await Task.sleep(for: .milliseconds(60))
                         }
+                        guard !Task.isCancelled else { return }
+                        foldFocusTarget = nil
                     }
                 }
                 .onChange(of: focusedCardId) { oldId, contentId in
