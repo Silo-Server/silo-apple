@@ -96,15 +96,20 @@ extension SiloAPI {
     }
 
     /// Notify the viewer when a title someone else requested lands.
-    func followRequestMedia(mediaType: RequestMediaType, tmdbId: Int) async throws -> RequestState {
+    /// With `owner`, sent only for the owner of the read that offered it.
+    func followRequestMedia(
+        mediaType: RequestMediaType, tmdbId: Int, owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws -> RequestState {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.followRequestMedia(mediaType: mediaType, tmdbId: tmdbId)
+            try await apiV2Client.followRequestMedia(mediaType: mediaType, tmdbId: tmdbId, owner: owner)
         }
     }
 
-    func unfollowRequestMedia(mediaType: RequestMediaType, tmdbId: Int) async throws {
+    func unfollowRequestMedia(
+        mediaType: RequestMediaType, tmdbId: Int, owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.unfollowRequestMedia(mediaType: mediaType, tmdbId: tmdbId)
+            try await apiV2Client.unfollowRequestMedia(mediaType: mediaType, tmdbId: tmdbId, owner: owner)
         }
     }
 }

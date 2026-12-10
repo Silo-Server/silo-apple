@@ -393,9 +393,12 @@ struct EpisodeGapsService {
     /// Sends the request for the owner of the read that offered it.
     var createRequest: (CreateRequestInput, CapturedOrdinaryRequestAuth) async throws -> MediaRequest
     var isCurrentOwner: (CapturedOrdinaryRequestAuth) async -> Bool
-    /// Follows (`PUT`) or stops following (`DELETE`) the series' request:
-    /// `/api/v2/requests/follows/series/{tmdb_id}`.
-    var setFollowing: (_ tmdbId: Int, _ following: Bool) async throws -> Void = { _, _ in }
+    /// Follows (`PUT`) or stops following (`DELETE`) the series' request,
+    /// `/api/v2/requests/follows/series/{tmdb_id}`, for the owner of the
+    /// read that offered it only.
+    var setFollowing: (
+        _ tmdbId: Int, _ following: Bool, _ owner: CapturedOrdinaryRequestAuth
+    ) async throws -> Void = { _, _, _ in }
 
     static let live = EpisodeGapsService(
         isAvailable: {
@@ -409,11 +412,11 @@ struct EpisodeGapsService {
         requestState: { try await SiloAPI.shared.seasonRequestState(seasonId: $0, libraryId: $1) },
         createRequest: { try await SiloAPI.shared.createRequest($0, owner: $1) },
         isCurrentOwner: { await SiloAPI.shared.isCurrentOwner($0) },
-        setFollowing: { tmdbId, following in
+        setFollowing: { tmdbId, following, owner in
             if following {
-                _ = try await SiloAPI.shared.followRequestMedia(mediaType: .series, tmdbId: tmdbId)
+                _ = try await SiloAPI.shared.followRequestMedia(mediaType: .series, tmdbId: tmdbId, owner: owner)
             } else {
-                try await SiloAPI.shared.unfollowRequestMedia(mediaType: .series, tmdbId: tmdbId)
+                try await SiloAPI.shared.unfollowRequestMedia(mediaType: .series, tmdbId: tmdbId, owner: owner)
             }
         }
     )
@@ -773,20 +776,35 @@ final class EpisodeGapsStore {
     }
 
     /// Follows the title's request from a Notify me chip, or stops
-    /// following it from a Notifying one, then reads every loaded season
-    /// again: a follow covers the title's request, not one season.
+    /// following it from a Notifying one, for the profile whose read
+    /// offered it, then reads every loaded season again: a follow covers
+    /// the title's request, not one season.
     func toggleFollow(_ gap: EpisodeGap) async {
         let state = requestState(for: gap)
         guard state == .notifyMe || state == .notifying,
-              let tmdbId = seasonRequests[gap.seasonId]?.answer.followableTmdbId else { return }
+              let read = seasonRequests[gap.seasonId],
+              let tmdbId = read.answer.followableTmdbId else { return }
         let follow = state == .notifyMe
         isFollowSending = true
         defer { isFollowSending = false }
         requestError = nil
         do {
-            try await service.setFollowing(tmdbId, follow)
+            try await service.setFollowing(tmdbId, follow, read.owner)
         } catch {
             requestError = RequestErrorCopy.message(for: error)
+            // As on the request page: a toggle that may have landed, or one
+            // the server answered with a problem (the request may have
+            // changed meanwhile), is settled by reading again. A read for
+            // another profile says nothing about it.
+            if RequestMutationFailure.isUncertain(error) {
+                guard !RequestMutationFailure.isOwnerChanged(error) else { return }
+                readGeneration += 1
+                await readRequestStates()
+                if seasonRequests[gap.seasonId]?.answer.following == follow { requestError = nil }
+            } else if case APIv2Error.problem = error {
+                readGeneration += 1
+                await readRequestStates()
+            }
             return
         }
         // Every season the same request covers changed with it, whether or

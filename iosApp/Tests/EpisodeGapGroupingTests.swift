@@ -217,11 +217,14 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
         /// Each follow (true, PUT) or unfollow (false, DELETE) and its title.
         private(set) var follows: [(tmdbId: Int, on: Bool)] = []
+        /// Who each follow or unfollow went out for.
+        private(set) var followOwners: [CapturedOrdinaryRequestAuth] = []
         /// What a follow or unfollow does once recorded.
         var followAction: (_ on: Bool) async throws -> Void = { _ in }
 
-        func setFollowing(_ tmdbId: Int, _ on: Bool) async throws {
+        func setFollowing(_ tmdbId: Int, _ on: Bool, for owner: CapturedOrdinaryRequestAuth) async throws {
             follows.append((tmdbId, on))
+            followOwners.append(owner)
             try await followAction(on)
         }
 
@@ -306,7 +309,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 requestState: { id, _ in try await server.read(id) },
                 createRequest: { try await server.post($0, for: $1) },
                 isCurrentOwner: { $0.sameCredentialIdentity(as: server.currentOwner) },
-                setFollowing: { try await server.setFollowing($0, $1) }
+                setFollowing: { try await server.setFollowing($0, $1, for: $2) }
             ),
             requests: requests
         )
@@ -1019,6 +1022,54 @@ final class EpisodeGapGroupingTests: XCTestCase {
             await store.reloadRequestStates()
             XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .none, answer)
         }
+    }
+
+    /// A follow goes out for the profile whose read offered Notify me, not
+    /// for whoever acts when it is sent.
+    func testAFollowGoesOutForTheProfileWhoseReadOfferedIt() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        server.owner = Self.owner("profile-b")
+        await store.toggleFollow(try gap("s1e2", in: store))
+        XCTAssertEqual(server.followOwners.map(\.profileId), ["profile-a"])
+    }
+
+    /// A follow whose answer was lost may have landed: the seasons are read
+    /// again, and a follow the server took shows without an error.
+    func testAFollowWhoseAnswerWasLostIsSettledByReadingAgain() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        server.followAction = { on in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(server.reads, ["season-1", "season-1"])
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+        XCTAssertNil(store.requestError)
+    }
+
+    /// A follow the server refused with a problem says why, and the seasons
+    /// are read again: the request may have changed meanwhile.
+    func testAFollowTheServerRefusedReadsTheSeasonsAgain() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        server.followAction = { _ in
+            server.answers["season-1"] = Self.requestable(1)
+            throw APIv2Error.problem(APIv2Problem(
+                type: "https://silo.example/problems/not_found", title: "Not found", status: 404, detail: "",
+                instance: nil, errors: nil
+            ))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(server.reads, ["season-1", "season-1"])
+        XCTAssertNotNil(store.requestError)
+        XCTAssertEqual(store.requestState(for: gap), .requestable)
     }
 
     /// On someone else's request the header's main button reads Notify me or
