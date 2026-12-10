@@ -68,24 +68,39 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertFalse(StatusColumnLayout.sheetClearsSystemStatus(windowTopInset: 59, sheetTop: 339))
     }
 
-    /// Book posture (951 x 669 half-open, vertical crease at x = 455...495)
+    /// Book posture (centered 951 x 669 half-open and off-center vertical folds)
     /// keeps the split detail sidebar and content pane strictly clear of the
     /// active hinge.
     func testActiveFoldDivisionBookClearance() throws {
-        let bookFold = try XCTUnwrap(ActiveFoldDivision(
-            containerSize: CGSize(width: 951, height: 669),
-            foldFrame: CGRect(x: 455.5, y: 0, width: 40, height: 669),
-            isActive: true
-        ))
-        XCTAssertEqual(bookFold.orientation, .vertical)
-
         let margin = PhoneDetailHeroLayout.splitSidebarMargin
-        let defaultWidth = PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: 951)
-        let sidebarWidth = bookFold.bookSidebarWidth(defaultWidth: defaultWidth, margin: margin)
-        let foldGap = bookFold.bookFoldGap(sidebarWidth: sidebarWidth, margin: margin)
+        let cases: [(name: String, container: CGSize, foldFrame: CGRect)] = [
+            ("centered Duo Book", CGSize(width: 951, height: 669), CGRect(x: 455.5, y: 0, width: 40, height: 669)),
+            ("off-center vertical fold", CGSize(width: 800, height: 600), CGRect(x: 250, y: 0, width: 40, height: 600)),
+        ]
+        for entry in cases {
+            let bookFold = try XCTUnwrap(ActiveFoldDivision(
+                containerSize: entry.container,
+                foldFrame: entry.foldFrame,
+                isActive: true
+            ), entry.name)
+            XCTAssertEqual(bookFold.orientation, .vertical, entry.name)
 
-        XCTAssertLessThanOrEqual(sidebarWidth + margin * 2, bookFold.frame.minX - ActiveFoldDivision.clearance)
-        XCTAssertGreaterThanOrEqual(sidebarWidth + margin * 2 + foldGap, bookFold.frame.maxX + ActiveFoldDivision.clearance)
+            let defaultWidth = PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: entry.container.width)
+            let sidebarWidth = bookFold.bookSidebarWidth(defaultWidth: defaultWidth, margin: margin)
+            let foldGap = bookFold.bookFoldGap(sidebarWidth: sidebarWidth, margin: margin)
+
+            XCTAssertGreaterThan(sidebarWidth, 0, entry.name)
+            XCTAssertLessThanOrEqual(
+                sidebarWidth + margin * 2,
+                bookFold.frame.minX - ActiveFoldDivision.clearance,
+                entry.name
+            )
+            XCTAssertGreaterThanOrEqual(
+                sidebarWidth + margin * 2 + foldGap,
+                bookFold.frame.maxX + ActiveFoldDivision.clearance,
+                entry.name
+            )
+        }
     }
 
     /// Tabletop posture (669 x 951 half-open, horizontal crease) detects a

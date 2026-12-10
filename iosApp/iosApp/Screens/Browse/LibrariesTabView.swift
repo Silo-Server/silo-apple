@@ -287,6 +287,8 @@ struct LibrariesTabView: View {
             .id("\(activeLibrary.id):\(videoScope(for: activeLibrary)?.rawValue ?? "all")")
             .environment(chromeScrollState)
             #if os(iOS)
+            .environment(\.libraryPageDidRefresh) { countRefreshes += 1 }
+            .environment(\.libraryPageFilteredCount, filteredCountReporter(for: selectedTab, library: activeLibrary))
             .navigationTitle(activeLibrary.name)
             .navigationBarTitleDisplayMode(.large)
             .siloNavigationSubtitle(dockCaption(for: activeLibrary))

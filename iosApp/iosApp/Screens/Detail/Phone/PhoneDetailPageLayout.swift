@@ -234,7 +234,7 @@ struct ActiveFoldDivision: Equatable {
 
     func bookSidebarWidth(defaultWidth: CGFloat, margin: CGFloat) -> CGFloat {
         let maxClearWidth = (frame.minX - margin * 2 - Self.clearance).rounded(.down)
-        return min(defaultWidth, max(260, maxClearWidth))
+        return max(0, min(defaultWidth, maxClearWidth))
     }
 
     func bookFoldGap(sidebarWidth: CGFloat, margin: CGFloat) -> CGFloat {

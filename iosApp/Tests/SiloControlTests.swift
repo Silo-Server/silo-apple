@@ -755,6 +755,97 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
             "https://img.example/movie-backdrop.jpg"
         )
     }
+
+    /// When a pending launch has no artwork of its own (defaulting to a 2:3
+    /// ratio) and the artwork resolver asynchronously loads a 16:9 parent
+    /// series backdrop, the foreground aspect ratio must come from the resolver
+    /// that supplied the selected image rather than the stale pending fallback.
+    func testRemoteArtworkSelectionUsesAspectRatioFromWinningSource() {
+        let pendingEpisodeWithoutArt = SiloControlPendingLaunch(
+            contentId: "ep-no-art",
+            posterSlot: nil,
+            backdropSlot: nil,
+            posterAspectRatio: 2.0 / 3.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let seriesBackdrop = SiloControlArtworkSlot(
+            url: "https://img.example/series-backdrop.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let upgradedEpisode = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingEpisodeWithoutArt,
+            resolvedPoster: nil,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+
+        // When a pending movie only has a 16:9 backdrop and the resolver supplies
+        // the 2:3 movie poster, the poster wins and uses the resolver's 2:3 ratio.
+        let movieBackdrop = SiloControlArtworkSlot(
+            url: "https://img.example/movie-backdrop.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let moviePoster = SiloControlArtworkSlot(
+            url: "https://img.example/movie-poster.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let pendingMovieBackdropOnly = SiloControlPendingLaunch(
+            contentId: "mov-backdrop",
+            posterSlot: nil,
+            backdropSlot: movieBackdrop,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedMovie = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingMovieBackdropOnly,
+            resolvedPoster: moviePoster,
+            resolvedBackdrop: movieBackdrop,
+            resolvedAspectRatio: 2.0 / 3.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedMovie.foreground?.url, moviePoster.url)
+        XCTAssertEqual(upgradedMovie.foregroundAspectRatio, 2.0 / 3.0, accuracy: 0.001)
+
+        // When pending itself supplies a 1:1 audiobook cover while the resolver
+        // hasn't caught up, keep pending's 1:1 ratio.
+        let audiobookCover = SiloControlArtworkSlot(
+            url: "https://img.example/book-cover.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let pendingBook = SiloControlPendingLaunch(
+            contentId: "book-1",
+            posterSlot: audiobookCover,
+            backdropSlot: nil,
+            posterAspectRatio: 1.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .preparing
+        )
+        let selectedBook = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingBook,
+            resolvedPoster: nil,
+            resolvedBackdrop: nil,
+            resolvedAspectRatio: 2.0 / 3.0,
+            resolvedMatchesContent: false
+        )
+        XCTAssertEqual(selectedBook.foreground?.url, audiobookCover.url)
+        XCTAssertEqual(selectedBook.foregroundAspectRatio, 1.0, accuracy: 0.001)
+    }
 }
 
 /// Finding and dialing a Roku (silo-roku `docs/silocontrol.md` sections 4.4,

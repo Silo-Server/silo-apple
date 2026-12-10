@@ -65,27 +65,56 @@ final class MainTabLayoutSelectionTests: XCTestCase {
 
     /// Adapting an iPad sidebar-only tab (Search / Requests) into compact mode
     /// transfers pushed sub-routes onto Home beneath the destination root so
-    /// Back returns through the same chain.
+    /// Back returns through the same chain and preserves any existing Home stack.
     @MainActor
-    func testTransferStackPreservesPushedSubRoutes() {
+    func testTransferStackPreservesPushedSubRoutesAndExistingHomeStack() {
         let router = AppRouter()
         router.authState = .authenticated
+        router.activeDestinationID = .app(.home)
+        router.navigate(to: .settings)
+
         router.activeDestinationID = .app(.requests)
         router.navigate(to: .myRequests)
 
-        router.transferStack(from: .app(.requests), to: .app(.home), prepending: .requestsHub)
+        router.transferStack(
+            from: .app(.requests),
+            to: .app(.home),
+            prepending: .requestsHub,
+            preservingDestination: true
+        )
         router.activeDestinationID = .app(.home)
 
-        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub, .myRequests])
-        XCTAssertEqual(router.path.count, 2)
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings, .requestsHub, .myRequests])
+        XCTAssertEqual(router.path.count, 3)
         XCTAssertTrue(router.visiblePushedRoutes(for: .app(.requests)).isEmpty)
+        XCTAssertTrue(router.pathBinding(for: .app(.requests)).wrappedValue.isEmpty)
 
         router.goBack()
-        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub])
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings, .requestsHub])
+        router.goBack()
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings])
+
+        // Empty Home still pops cleanly from sub-route -> Search -> Home.
+        let freshRouter = AppRouter()
+        freshRouter.authState = .authenticated
+        freshRouter.activeDestinationID = .app(.search)
+        freshRouter.navigate(to: .personDetail(personId: "42"))
+        freshRouter.transferStack(
+            from: .app(.search),
+            to: .app(.home),
+            prepending: .search,
+            preservingDestination: true
+        )
+        freshRouter.activeDestinationID = .app(.home)
+        XCTAssertEqual(freshRouter.visiblePushedRoutes, [.search, .personDetail(personId: "42")])
+        freshRouter.goBack()
+        XCTAssertEqual(freshRouter.visiblePushedRoutes, [.search])
+        freshRouter.goBack()
+        XCTAssertTrue(freshRouter.visiblePushedRoutes.isEmpty)
     }
 
     /// Turning Requests off closes Requests routes across background tabs too,
-    /// not just the currently selected tab.
+    /// emptying the underlying NavigationPath without changing the active tab.
     @MainActor
     func testCloseRequestsScreensSweepsAllTabs() {
         let router = AppRouter()
@@ -98,6 +127,81 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         router.closeRequestsScreens()
 
         XCTAssertTrue(router.visiblePushedRoutes(for: .app(.home)).isEmpty)
+        XCTAssertTrue(router.pathBinding(for: .app(.home)).wrappedValue.isEmpty)
+        XCTAssertEqual(router.activeDestinationID, .app(.calendar))
+    }
+
+    /// Deep-linking to Downloads resets only the Downloads tab's stack instead
+    /// of wiping the currently selected tab.
+    @MainActor
+    func testDownloadsDeepLinkResetsOnlyDownloadsStack() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.downloads)
+        router.navigate(to: .settings)
+
+        router.activeDestinationID = .app(.home)
+        router.navigate(to: .search)
+
+        router.popToRoot(for: .app(.downloads))
+        router.switchTab(to: .downloads)
+
+        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.downloads)).isEmpty)
+        XCTAssertTrue(router.pathBinding(for: .app(.downloads)).wrappedValue.isEmpty)
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.home)), [.search])
+        XCTAssertEqual(router.requestedTab, .downloads)
+    }
+
+    /// Siri search pops the sidebar Search tab's stack on regular-width iPad
+    /// without clearing the previous tab, and pushes Search onto the active
+    /// tab's cleared stack on compact layouts.
+    @MainActor
+    func testRouteRequestedSearchPopsTargetStackWithoutWipingOtherTabs() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.search)
+        router.navigate(to: .personDetail(personId: "7"))
+
+        router.activeDestinationID = .app(.calendar)
+        router.navigate(to: .settings)
+
+        MainTabView.routeRequestedSearch(on: router, usesSidebarSearchTab: true)
+
+        XCTAssertEqual(router.activeDestinationID, .app(.search))
+        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.search)).isEmpty)
+        XCTAssertTrue(router.pathBinding(for: .app(.search)).wrappedValue.isEmpty)
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.calendar)), [.settings])
+
+        // Compact / phone route clears the active tab and pushes Search.
+        router.activeDestinationID = .app(.calendar)
+        MainTabView.routeRequestedSearch(on: router, usesSidebarSearchTab: false)
+        XCTAssertEqual(router.activeDestinationID, .app(.calendar))
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.calendar)), [.search])
+    }
+
+    /// Short-page scroll-minimization suppression is scoped per tab so an empty
+    /// For You or Libraries page does not stop Home from minimizing bars.
+    @MainActor
+    func testPageDockHostScopesShortPageStatePerDestination() {
+        let host = PageDockHost()
+        host.setActiveDestination(.app(.recommendations))
+        host.setPageIsTooShortToMinimize(true, for: .app(.recommendations))
+        XCTAssertFalse(host.tabBarMinimizesOnScroll)
+        XCTAssertFalse(host.tabBarMinimizesOnScroll(for: .app(.recommendations)))
+        XCTAssertTrue(host.tabBarMinimizesOnScroll(for: .app(.home)))
+
+        host.setActiveDestination(.app(.home))
+        XCTAssertTrue(host.tabBarMinimizesOnScroll)
+
+        // Late report from inactive For You must not disable Home minimization.
+        host.setPageIsTooShortToMinimize(true, for: .app(.recommendations))
+        XCTAssertTrue(host.tabBarMinimizesOnScroll)
+
+        // Returning to For You restores its state until it reports scrollable.
+        host.setActiveDestination(.app(.recommendations))
+        XCTAssertFalse(host.tabBarMinimizesOnScroll)
+        host.setPageIsTooShortToMinimize(false, for: .app(.recommendations))
+        XCTAssertTrue(host.tabBarMinimizesOnScroll)
     }
 
     /// `pushBeneathStack` and `removeStackBottom` keep stacked routes in order.

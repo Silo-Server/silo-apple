@@ -77,7 +77,20 @@ final class PageDockHost {
     func withdraw(_ dock: any PageDockModel) {
         if self.dock === dock {
             self.dock = nil
-            pageIsTooShortToMinimize = false
+            shortDestinations.remove(activeDestination)
+        }
+    }
+
+    /// The tab currently selected in `MainTabView`. Short-page reports are
+    /// scoped per tab so an empty or short Libraries/For You page cannot keep
+    /// the tab bar or navigation bar pinned expanded after switching to Home
+    /// or another tab.
+    private(set) var activeDestination: MainTabDestinationID = .app(.home)
+    private var shortDestinations: Set<MainTabDestinationID> = []
+
+    func setActiveDestination(_ destination: MainTabDestinationID) {
+        if activeDestination != destination {
+            activeDestination = destination
         }
     }
 
@@ -85,10 +98,24 @@ final class PageDockHost {
     /// a page overshoots its end and springs back, and the tab bar takes
     /// each spring back for a scroll up: it minimised and expanded on
     /// alternate flicks. It stays expanded on these pages instead.
-    private(set) var pageIsTooShortToMinimize = false
+    var pageIsTooShortToMinimize: Bool {
+        shortDestinations.contains(activeDestination)
+    }
 
-    func setPageIsTooShortToMinimize(_ isShort: Bool) {
-        if pageIsTooShortToMinimize != isShort { pageIsTooShortToMinimize = isShort }
+    func isPageTooShortToMinimize(for destination: MainTabDestinationID) -> Bool {
+        shortDestinations.contains(destination)
+    }
+
+    func setPageIsTooShortToMinimize(
+        _ isShort: Bool,
+        for destination: MainTabDestinationID? = nil
+    ) {
+        let target = destination ?? activeDestination
+        if isShort {
+            shortDestinations.insert(target)
+        } else {
+            shortDestinations.remove(target)
+        }
     }
 
     /// Screens open that keep the tab bar expanded, such as the row editor,
@@ -99,9 +126,15 @@ final class PageDockHost {
     func holdTabBarExpanded() { expandedHolds += 1 }
     func releaseTabBarExpanded() { expandedHolds = max(expandedHolds - 1, 0) }
 
-    /// The tab bar minimises when the page scrolls down.
+    /// The tab bar minimises when the active page scrolls down.
     var tabBarMinimizesOnScroll: Bool {
-        !pageIsTooShortToMinimize && expandedHolds == 0
+        tabBarMinimizesOnScroll(for: activeDestination)
+    }
+
+    /// Whether scroll minimization is allowed for a specific tab destination
+    /// (falling back to the active destination when nil).
+    func tabBarMinimizesOnScroll(for destination: MainTabDestinationID?) -> Bool {
+        !shortDestinations.contains(destination ?? activeDestination) && expandedHolds == 0
     }
 
     /// The tab bar can host the dock: iOS 26.1 and later, where the slot

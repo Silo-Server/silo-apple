@@ -1077,7 +1077,11 @@ struct ContentView: View {
             // Select the tab rather than pushing the route — a push stacks
             // a duplicate Downloads screen when that tab is already showing,
             // and hides the tab context from anywhere else.
+            #if os(iOS)
+            router.popToRoot(for: .app(.downloads))
+            #else
             router.popToRoot()
+            #endif
             router.switchTab(to: .downloads)
             return
         }
@@ -1783,6 +1787,14 @@ enum MainTabDestinationID: Hashable {
     case library(Int)
 }
 
+#if os(iOS)
+extension EnvironmentValues {
+    /// The `MainTabDestinationID` of the enclosing root tab, used to scope
+    /// per-tab scroll-minimization state.
+    @Entry var mainTabDestinationID: MainTabDestinationID? = nil
+}
+#endif
+
 struct MainTabDestination: Identifiable, Equatable {
     let id: MainTabDestinationID
     let title: String
@@ -2077,11 +2089,14 @@ struct MainTabView: View {
             router.requestedTab = nil
         }
         #if os(iOS)
+        .onChange(of: router.activeDestinationID, initial: true) { _, destination in
+            pageDockHost.setActiveDestination(destination)
+        }
         .onChange(of: router.requestedSearch) { _, _ in
             openRequestedSearch()
         }
         .task { openRequestedSearch() }
-        .onChange(of: hSize) { _, newSize in
+        .onChange(of: hSize, initial: true) { _, newSize in
             if newSize == .compact {
                 reconcileCompactDestinationIfNeeded()
             }
@@ -2189,10 +2204,18 @@ struct MainTabView: View {
         audioStore.dismissFullPlayer()
         siloControl.hideRemoteControl()
         router.dismissItemDetail()
-        router.popToRoot()
-        if usesSidebarCapableIdiom, hSize != .compact {
+        Self.routeRequestedSearch(
+            on: router,
+            usesSidebarSearchTab: usesSidebarCapableIdiom && hSize != .compact
+        )
+    }
+
+    static func routeRequestedSearch(on router: AppRouter, usesSidebarSearchTab: Bool) {
+        if usesSidebarSearchTab {
+            router.popToRoot(for: .app(.search))
             router.activeDestinationID = .app(.search)
         } else {
+            router.popToRoot()
             router.navigate(to: .search)
         }
     }
@@ -2268,7 +2291,12 @@ struct MainTabView: View {
             router.transferStack(from: current, to: .app(.libraries))
             router.activeDestinationID = .app(.libraries)
         case .home(let route):
-            router.transferStack(from: current, to: .app(.home), prepending: route)
+            router.transferStack(
+                from: current,
+                to: .app(.home),
+                prepending: route,
+                preservingDestination: true
+            )
             router.activeDestinationID = .app(.home)
         case .unchanged:
             break
@@ -2418,6 +2446,7 @@ struct MainTabView: View {
                         routeContent(for: route)
                     }
             }
+            .environment(\.mainTabDestinationID, destination.id)
         }
     }
     #endif

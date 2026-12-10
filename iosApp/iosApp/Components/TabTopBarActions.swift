@@ -69,8 +69,8 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
     @Environment(AppRouter.self) private var router
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(PageDockHost.self) private var dockHost: PageDockHost?
+    @Environment(\.mainTabDestinationID) private var tabDestinationID
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
-    @Environment(\.scenePhase) private var scenePhase
     @State private var isShowingControlPicker = false
     private let profileStore = CurrentProfileStore.shared
 
@@ -140,18 +140,12 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             }
             .siloVerticalBarPrefersTabBar()
             .siloNavigationBarMinimizeOnScroll(
-                isEnabled: isEnabled && minimizesNavigationBar && (dockHost?.tabBarMinimizesOnScroll ?? true)
+                isEnabled: isEnabled
+                    && minimizesNavigationBar
+                    && (dockHost?.tabBarMinimizesOnScroll(for: tabDestinationID) ?? true)
             )
             .sheet(isPresented: $isShowingControlPicker) {
                 SiloControlTargetPickerView(request: nil, controller: siloControl)
-            }
-            .task {
-                await profileStore.refresh()
-                _ = try? await StartupContentPrefetcher.fetchProfiles()
-            }
-            .onChange(of: scenePhase) { _, phase in
-                guard phase == .active else { return }
-                Task { _ = try? await StartupContentPrefetcher.fetchProfiles() }
             }
     }
 

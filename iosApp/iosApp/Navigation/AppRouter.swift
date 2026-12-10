@@ -338,21 +338,32 @@ final class AppRouter {
     }
 
     /// Moves all visible routes from `source`'s stack onto `destination`'s
-    /// stack, optionally inserting `bottomRoute` underneath them. Used when
-    /// an iPad sidebar-only destination (Search, Requests) adapts into compact
+    /// stack, optionally inserting `bottomRoute` underneath them. When
+    /// `preservingDestination` is true, keeps `destination`'s existing visible
+    /// stack underneath the transferred chain so Back returns through the
+    /// user's prior screen on that tab. Used when an iPad sidebar-only
+    /// destination (Search, Requests, or a direct library) adapts into compact
     /// tabs so pushed sub-screens stay intact with working Back navigation.
     func transferStack(
         from source: MainTabDestinationID,
         to destination: MainTabDestinationID,
-        prepending bottomRoute: Route? = nil
+        prepending bottomRoute: Route? = nil,
+        preservingDestination: Bool = false
     ) {
+        guard source != destination else { return }
         let sourcePath = tabPaths[source] ?? NavigationPath()
         let sourceRoutes = Array((tabPushedRoutes[source] ?? []).prefix(sourcePath.count))
         tabPaths[source] = NavigationPath()
         tabPushedRoutes[source] = []
 
-        var combined: [PushedRoute] = []
-        if let bottomRoute {
+        var combined: [PushedRoute]
+        if preservingDestination {
+            let destinationPath = tabPaths[destination] ?? NavigationPath()
+            combined = Array((tabPushedRoutes[destination] ?? []).prefix(destinationPath.count))
+        } else {
+            combined = []
+        }
+        if let bottomRoute, combined.last?.route != bottomRoute {
             combined.append(PushedRoute(route: bottomRoute, fromRelatedRail: false))
         }
         combined.append(contentsOf: sourceRoutes)

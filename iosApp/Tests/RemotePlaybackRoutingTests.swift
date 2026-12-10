@@ -373,13 +373,16 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         )
 
         // Layout split predicate: portrait stays stacked; open Duo landscape,
-        // closed Duo landscape, and regular iPhone landscape split cleanly.
-        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 669, height: 951)), "Open Duo Portrait")
-        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 384, height: 678)), "Closed Duo Portrait")
-        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 869, height: 669)), "Open Duo Landscape")
-        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 596, height: 466)), "Closed Duo Landscape")
-        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 514, height: 466)), "Closed Duo Landscape inside side column")
-        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 734, height: 372)), "Regular iPhone Landscape")
+        // closed Duo landscape, and regular iPhone landscape split cleanly on
+        // phone idioms while iPad stays stacked at every size.
+        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 669, height: 951), isPhoneIdiom: true), "Open Duo Portrait")
+        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 384, height: 678), isPhoneIdiom: true), "Closed Duo Portrait")
+        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 869, height: 669), isPhoneIdiom: true), "Open Duo Landscape")
+        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 596, height: 466), isPhoneIdiom: true), "Closed Duo Landscape")
+        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 514, height: 466), isPhoneIdiom: true), "Closed Duo Landscape inside side column")
+        XCTAssertTrue(RemoteNowPlayingContent.splits(CGSize(width: 734, height: 372), isPhoneIdiom: true), "Regular iPhone Landscape")
+        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 869, height: 669), isPhoneIdiom: false), "iPad Landscape stays stacked")
+        XCTAssertFalse(RemoteNowPlayingContent.splits(CGSize(width: 734, height: 372), isPhoneIdiom: false), "iPad compact landscape stays stacked")
 
         let cases: [(name: String, size: CGSize, state: SiloControlPlaybackState, ratio: CGFloat)] = [
             ("remote_portrait_movie", CGSize(width: 669, height: 951), movieState, 2.0 / 3.0),

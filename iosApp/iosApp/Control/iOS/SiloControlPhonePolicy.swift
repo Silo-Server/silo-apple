@@ -143,6 +143,99 @@ struct SiloControlArtworkSlot: Equatable, Sendable {
     }
 }
 
+/// Resolved foreground/background artwork and natural display aspect ratio for
+/// the full-screen TV remote, combining any in-flight `SiloControlPendingLaunch`
+/// with the asynchronously resolved `SiloControlArtworkResolver` slots.
+struct SiloControlRemoteArtworkSelection: Equatable, Sendable {
+    let background: SiloControlArtworkSlot?
+    let foreground: SiloControlArtworkSlot?
+    let foregroundAspectRatio: Double
+
+    private enum Source {
+        case pending
+        case artwork
+    }
+
+    static func resolve(
+        pending: SiloControlPendingLaunch?,
+        resolvedPoster: SiloControlArtworkSlot?,
+        resolvedBackdrop: SiloControlArtworkSlot?,
+        resolvedAspectRatio: Double,
+        resolvedMatchesContent: Bool
+    ) -> SiloControlRemoteArtworkSelection {
+        let artworkPoster = resolvedMatchesContent ? resolvedPoster : nil
+        let artworkBackdrop = resolvedMatchesContent ? resolvedBackdrop : nil
+
+        let poster: (slot: SiloControlArtworkSlot, source: Source)? =
+            if let pendingPoster = pending?.posterSlot {
+                (pendingPoster, .pending)
+            } else if let artworkPoster {
+                (artworkPoster, .artwork)
+            } else {
+                nil
+            }
+
+        let backdrop: (slot: SiloControlArtworkSlot, source: Source)? =
+            if let pendingBackdrop = pending?.backdropSlot {
+                (pendingBackdrop, .pending)
+            } else if let artworkBackdrop {
+                (artworkBackdrop, .artwork)
+            } else {
+                nil
+            }
+
+        let background = backdrop?.slot ?? poster?.slot
+        let selectedForeground: (slot: SiloControlArtworkSlot, source: Source, isBackdrop: Bool)?
+        if backdrop?.slot.isEpisode == true || poster?.slot.isEpisode == true {
+            if let backdrop {
+                selectedForeground = (backdrop.slot, backdrop.source, true)
+            } else if let poster {
+                selectedForeground = (poster.slot, poster.source, false)
+            } else {
+                selectedForeground = nil
+            }
+        } else if let poster {
+            selectedForeground = (poster.slot, poster.source, false)
+        } else if let backdrop {
+            selectedForeground = (backdrop.slot, backdrop.source, true)
+        } else {
+            selectedForeground = nil
+        }
+
+        let aspectRatio: Double
+        if let selectedForeground {
+            switch selectedForeground.source {
+            case .pending:
+                if let pendingRatio = pending?.posterAspectRatio {
+                    aspectRatio = pendingRatio
+                } else if selectedForeground.isBackdrop || selectedForeground.slot.isEpisode {
+                    aspectRatio = 16.0 / 9.0
+                } else {
+                    aspectRatio = 2.0 / 3.0
+                }
+            case .artwork:
+                aspectRatio = resolvedAspectRatio
+            }
+        } else if let pending {
+            if let pendingRatio = pending.posterAspectRatio {
+                aspectRatio = pendingRatio
+            } else if resolvedMatchesContent {
+                aspectRatio = resolvedAspectRatio
+            } else {
+                aspectRatio = 2.0 / 3.0
+            }
+        } else {
+            aspectRatio = resolvedMatchesContent ? resolvedAspectRatio : (2.0 / 3.0)
+        }
+
+        return SiloControlRemoteArtworkSelection(
+            background: background,
+            foreground: selectedForeground?.slot,
+            foregroundAspectRatio: aspectRatio
+        )
+    }
+}
+
 /// A title on its way to the TV, from the moment the user taps Play (or Next)
 /// until the TV reports the item playing or fails. Drives immediate loading
 /// and switching feedback on the phone remote and mini-bar without letting

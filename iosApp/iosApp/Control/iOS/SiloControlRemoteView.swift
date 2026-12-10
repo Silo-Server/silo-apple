@@ -132,42 +132,26 @@ struct SiloControlRemoteView: View {
         return artwork.artworkContentId == displayedContentId
     }
 
-    private var resolvedPosterSlot: SiloControlArtworkSlot? {
-        if let pending = controller.pendingLaunch {
-            return pending.posterSlot ?? (artworkMatchesDisplayedContent ? artwork.posterSlot : nil)
-        }
-        return artworkMatchesDisplayedContent ? artwork.posterSlot : nil
-    }
-
-    private var resolvedBackdropSlot: SiloControlArtworkSlot? {
-        if let pending = controller.pendingLaunch {
-            return pending.backdropSlot ?? (artworkMatchesDisplayedContent ? artwork.backdropSlot : nil)
-        }
-        return artworkMatchesDisplayedContent ? artwork.backdropSlot : nil
-    }
-
-    private var backgroundArtworkSlot: SiloControlArtworkSlot? {
-        resolvedBackdropSlot ?? resolvedPosterSlot
-    }
-
-    private var foregroundPosterSlot: SiloControlArtworkSlot? {
-        SiloControlArtworkSlot.remoteForeground(
-            poster: resolvedPosterSlot,
-            backdrop: resolvedBackdropSlot
+    private var remoteArtworkSelection: SiloControlRemoteArtworkSelection {
+        SiloControlRemoteArtworkSelection.resolve(
+            pending: controller.pendingLaunch,
+            resolvedPoster: artwork.posterSlot,
+            resolvedBackdrop: artwork.backdropSlot,
+            resolvedAspectRatio: artwork.posterAspectRatio,
+            resolvedMatchesContent: artworkMatchesDisplayedContent
         )
     }
 
+    private var backgroundArtworkSlot: SiloControlArtworkSlot? {
+        remoteArtworkSelection.background
+    }
+
+    private var foregroundPosterSlot: SiloControlArtworkSlot? {
+        remoteArtworkSelection.foreground
+    }
+
     private var foregroundPosterAspectRatio: CGFloat {
-        if let pending = controller.pendingLaunch {
-            if let ratio = pending.posterAspectRatio { return CGFloat(ratio) }
-            if artworkMatchesDisplayedContent { return CGFloat(artwork.posterAspectRatio) }
-            if resolvedBackdropSlot != nil,
-               resolvedBackdropSlot?.isEpisode == true || resolvedPosterSlot == nil {
-                return 16.0 / 9.0
-            }
-            return 2.0 / 3.0
-        }
-        return CGFloat(artwork.posterAspectRatio)
+        CGFloat(remoteArtworkSelection.foregroundAspectRatio)
     }
 
     var body: some View {
@@ -438,7 +422,7 @@ struct RemoteNowPlayingContent: View {
 
     var body: some View {
         GeometryReader { proxy in
-            if Self.splits(proxy.size) {
+            if Self.splits(proxy.size, isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone) {
                 splitLayout(in: proxy.size)
             } else {
                 stackedLayout
@@ -452,8 +436,8 @@ struct RemoteNowPlayingContent: View {
     /// regular iPhone landscape) puts what's playing beside the controls
     /// instead of crushing the stacked portrait layout into short height. iPad
     /// keeps the stacked remote in its portrait-proportioned sheet.
-    static func splits(_ size: CGSize) -> Bool {
-        UIDevice.current.userInterfaceIdiom == .phone
+    static func splits(_ size: CGSize, isPhoneIdiom: Bool) -> Bool {
+        isPhoneIdiom
             && size.width > size.height
             && ((size.width >= 560 && size.width >= size.height * 1.15)
                 || (size.width >= 480 && size.height < 520))
