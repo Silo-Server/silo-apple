@@ -779,7 +779,11 @@ struct LibraryRecommendedView: View {
                     ErrorView(state: error, onRetry: { Task { await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope) } })
                 } else if viewModel.isLoading {
                     PosterRowsSkeleton()
+                        #if os(iOS)
+                        .padding(.top, SiloTheme.smallPadding)
+                        #else
                         .padding(.top, SiloTheme.padding)
+                        #endif
                 } else if viewModel.scopeIncomplete {
                     scopeNotice
                 } else {
@@ -877,6 +881,9 @@ struct LibraryRecommendedView: View {
                 .padding(.top, 8)
                 #endif
             }
+            #if os(iOS)
+            .padding(.top, SiloTheme.smallPadding)
+            #endif
             .padding(.bottom, SiloTheme.largePadding)
         }
         .siloScrollEdgeEffect()

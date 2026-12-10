@@ -174,9 +174,7 @@ struct ForYouDockedView: View {
     var body: some View {
         pages
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPage)
-            .navigationTitle(Text(selectedPage.headerTitle))
-            .navigationBarTitleDisplayMode(.large)
-            .siloNavigationSubtitle(caption)
+            .siloRootLeadingTitle(selectedPage.headerTitle, subtitle: caption)
             .siloToolbarColorSchemeDark()
             .siloRootToolbar {
                 forYouSectionsToolbarMenu
@@ -340,6 +338,7 @@ struct ForYouDockedView: View {
                         )
                     }
                 }
+                .padding(.top, SiloTheme.smallPadding)
                 .padding(.bottom, SiloTheme.largePadding)
             }
             .siloScrollEdgeEffect()

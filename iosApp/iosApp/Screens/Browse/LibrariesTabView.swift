@@ -289,16 +289,15 @@ struct LibrariesTabView: View {
             #if os(iOS)
             .environment(\.libraryPageDidRefresh) { countRefreshes += 1 }
             .environment(\.libraryPageFilteredCount, filteredCountReporter(for: selectedTab, library: activeLibrary))
-            .navigationTitle(activeLibrary.name)
-            .navigationBarTitleDisplayMode(.large)
-            .siloNavigationSubtitle(dockCaption(for: activeLibrary))
+            .siloRootLeadingTitleMenu(
+                activeLibrary.name,
+                subtitle: dockCaption(for: activeLibrary),
+                isMenuEnabled: canSwitchLibraries
+            ) {
+                LibraryDockLibraryMenu(model: dock)
+            }
             .siloToolbarColorSchemeDark()
             .siloRootToolbar(minimizesNavigationBar: false)
-            .toolbarTitleMenu {
-                if canSwitchLibraries {
-                    LibraryDockLibraryMenu(model: dock)
-                }
-            }
             .onAppear { configureDock(activeLibrary: activeLibrary) }
             .onChange(of: activeLibrary) { showInDock(activeLibrary) }
             .onChange(of: visibleLibraries) { dock.libraries = visibleLibraries }
@@ -391,17 +390,16 @@ struct LibrariesTabView: View {
             // Forces every page to reset when switching libraries, so stale
             // content never flashes on screen.
             .id(id)
-            .navigationTitle(activeLibrary.name)
-            .navigationBarTitleDisplayMode(.large)
-            .siloNavigationSubtitle(dockCaption(for: activeLibrary))
+            .siloRootLeadingTitleMenu(
+                activeLibrary.name,
+                subtitle: dockCaption(for: activeLibrary),
+                isMenuEnabled: canSwitchLibraries
+            ) {
+                LibraryDockLibraryMenu(model: dock)
+            }
             .siloToolbarColorSchemeDark()
             .siloRootToolbar {
                 librarySectionsToolbarMenu
-            }
-            .toolbarTitleMenu {
-                if canSwitchLibraries {
-                    LibraryDockLibraryMenu(model: dock)
-                }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if activeLibrary.isMixedLibrary {

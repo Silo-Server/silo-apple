@@ -97,8 +97,7 @@ struct RecommendationsView: View {
     private var shortcutLayout: some View {
         #if os(iOS)
         pageContent
-            .navigationTitle(Text(.forYouRecommendations))
-            .navigationBarTitleDisplayMode(.large)
+            .siloRootLeadingTitle(.forYouRecommendations)
             .siloToolbarColorSchemeDark()
             .siloRootToolbar()
         #else
@@ -323,6 +322,9 @@ struct RecommendationsView: View {
                     )
                 }
             }
+            #if os(iOS)
+            .padding(.top, SiloTheme.smallPadding)
+            #endif
             .padding(.bottom, SiloTheme.largePadding)
         }
         .reportsPageChromeScroll()

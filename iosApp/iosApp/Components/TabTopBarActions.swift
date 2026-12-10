@@ -57,6 +57,159 @@ extension View {
             leadingAction: leadingAction
         ))
     }
+
+    /// Places a single-row leading root page title (and optional compact
+    /// subtitle) in `.topBarLeading` alongside the trailing toolbar actions,
+    /// matching `HomeView`'s inline bar height so the first card row starts at
+    /// the same vertical position across Home, Libraries, and For You in every
+    /// horizontal and vertical bar pose.
+    func siloRootLeadingTitle(
+        _ title: LocalizedStringResource,
+        subtitle: LocalizedStringResource? = nil
+    ) -> some View {
+        self
+            .navigationTitle(Text(title))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloRootLeadingTitleLabel(
+                        title: Text(title),
+                        subtitle: subtitle,
+                        showsChevron: false
+                    )
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+                ToolbarItem(placement: .principal) {
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                }
+                .siloHorizontalOnlyAxis()
+            }
+    }
+
+    /// Single-row leading root title wrapped in a native switcher `Menu` when
+    /// `isMenuEnabled` is true (used on Libraries to switch libraries from the
+    /// header without adding a second large-title navigation bar row).
+    func siloRootLeadingTitleMenu<MenuContent: View>(
+        _ title: String,
+        subtitle: LocalizedStringResource? = nil,
+        isMenuEnabled: Bool,
+        @ViewBuilder menuContent: () -> MenuContent
+    ) -> some View {
+        self
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if isMenuEnabled {
+                        Menu {
+                            menuContent()
+                        } label: {
+                            SiloRootLeadingTitleLabel(
+                                title: Text(title),
+                                subtitle: subtitle,
+                                showsChevron: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .menuOrder(.fixed)
+                    } else {
+                        SiloRootLeadingTitleLabel(
+                            title: Text(title),
+                            subtitle: subtitle,
+                            showsChevron: false
+                        )
+                    }
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+                ToolbarItem(placement: .principal) {
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                }
+                .siloHorizontalOnlyAxis()
+            }
+    }
+}
+
+private struct SiloRootLeadingTitleLabel: View {
+    let title: Text
+    let subtitle: LocalizedStringResource?
+    let showsChevron: Bool
+
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var maxTitleWidth: CGFloat {
+        if verticalToolbarEdge != nil || horizontalSizeClass == .regular {
+            return 320
+        }
+        return 184
+    }
+
+    var body: some View {
+        CappedIdealWidthLayout(maxWidth: maxTitleWidth) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 5) {
+                    title
+                        .font(.title2)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Color.siloOnSurface)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if showsChevron {
+                        Image(systemName: "chevron.down")
+                            .font(.caption)
+                            .fontWeight(.bold)
+                            .foregroundStyle(Color.siloSecondaryText)
+                    }
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.siloCaption)
+                        .foregroundStyle(Color.siloSecondaryText)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Sizes a leading toolbar title to its natural width capped at `maxWidth`,
+/// preventing UIKit's inline navigation bar from squeezing plain text items
+/// down to a narrow button width while still truncating unusually long names
+/// before they reach the trailing toolbar actions.
+private struct CappedIdealWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let natural = subview.sizeThatFits(.unspecified)
+        let cappedWidth = min(natural.width, maxWidth)
+        let fitted = subview.sizeThatFits(ProposedViewSize(width: cappedWidth, height: natural.height))
+        return CGSize(width: cappedWidth, height: fitted.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
 }
 
 private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
