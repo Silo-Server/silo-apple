@@ -15,8 +15,8 @@ final class SiloControlArtworkResolver {
     var posterURL: String? { posterSlot?.url }
     var backdropURL: String? { backdropSlot?.url }
     var tilePosterURL: String? { tilePosterSlot?.url }
-    /// Natural display aspect ratio for `posterURL ?? backdropURL` (2:3 for
-    /// movie posters, 16:9 for episode stills and backdrop fallbacks).
+    /// Natural display aspect ratio for the remote's foreground artwork (2:3
+    /// for movie posters, 16:9 for episodes and backdrop fallbacks).
     private(set) var posterAspectRatio: Double = 2.0 / 3.0
     /// The `contentId` whose `posterSlot`/`backdropSlot`/`tilePosterSlot` are
     /// currently loaded (updated as soon as item detail resolves, before the
@@ -82,7 +82,17 @@ final class SiloControlArtworkResolver {
             }
         }
         guard isStillCurrent() else { return }
-        let seed = SiloControlPendingLaunch.MetadataSeed.from(detail)
+        let isEpisode = SiloMediaType.isEpisode(detail.type)
+        let cachedSeries: ItemDetail? = if isEpisode, let seriesId = detail.seriesId, !seriesId.isEmpty {
+            ResponseCache.shared.get(CacheKey.itemDetail(seriesId))
+        } else {
+            nil
+        }
+        let seed = SiloControlPendingLaunch.MetadataSeed.from(
+            detail,
+            seriesPosterURL: cachedSeries?.posterUrl,
+            seriesBackdropURL: cachedSeries?.backdropUrl
+        )
         resolvedContentId = nil
         posterSlot = seed.posterSlot
         backdropSlot = seed.backdropSlot
@@ -90,47 +100,61 @@ final class SiloControlArtworkResolver {
         posterAspectRatio = seed.posterAspectRatio
         artworkContentId = contentId
 
-        let seriesPoster = await seriesPosterURL(for: detail, isCurrent: isStillCurrent)
-        // Marked resolved only once the series lookup finishes, so an
-        // interrupted lookup runs again when the task restarts.
-        guard isStillCurrent() else { return }
-        if let seriesPoster {
-            let isEpisode = SiloMediaType.isEpisode(detail.type)
-            let watchState: EpisodeWatchState? = isEpisode
-                ? EpisodeWatchState(detail.userData, playedOverride: detail.userData?.played ?? detail.userState?.played)
-                : nil
-            tilePosterSlot = SiloControlArtworkSlot(
-                url: seriesPoster,
-                isEpisode: isEpisode,
-                watchState: watchState,
-                isEpisodeStill: false
+        let needsSeriesPoster = isEpisode
+            && detail.seriesPosterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+            && cachedSeries?.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
+        let needsSeriesBackdrop = isEpisode && seed.backdropSlot?.isEpisodeStill != false
+        if cachedSeries == nil, needsSeriesPoster || needsSeriesBackdrop,
+           let series = await fetchSeriesDetail(for: detail, isCurrent: isStillCurrent) {
+            // Marked resolved only once the series lookup finishes, so an
+            // interrupted lookup runs again when the task restarts.
+            guard isStillCurrent() else { return }
+            let watchState = EpisodeWatchState(
+                detail.userData,
+                playedOverride: detail.userData?.played ?? detail.userState?.played
             )
+            if needsSeriesPoster,
+               let seriesPoster = series.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !seriesPoster.isEmpty {
+                tilePosterSlot = SiloControlArtworkSlot(
+                    url: seriesPoster,
+                    isEpisode: true,
+                    watchState: watchState,
+                    isEpisodeStill: false
+                )
+            }
+            if needsSeriesBackdrop,
+               let seriesBackdrop = series.backdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !seriesBackdrop.isEmpty {
+                backdropSlot = SiloControlArtworkSlot(
+                    url: seriesBackdrop,
+                    isEpisode: true,
+                    watchState: watchState,
+                    isEpisodeStill: false
+                )
+                posterAspectRatio = 16.0 / 9.0
+            }
         }
+        guard isStillCurrent() else { return }
         resolvedContentId = contentId
     }
 
-    private func seriesPosterURL(
+    private func fetchSeriesDetail(
         for detail: ItemDetail,
         isCurrent: () -> Bool
-    ) async -> String? {
-        guard SiloMediaType.isEpisode(detail.type) else { return nil }
-        if let poster = detail.seriesPosterUrl, !poster.isEmpty { return poster }
+    ) async -> ItemDetail? {
         guard let seriesId = detail.seriesId, !seriesId.isEmpty else { return nil }
         let key = CacheKey.itemDetail(seriesId)
-        let series: ItemDetail
         if let cached: ItemDetail = ResponseCache.shared.get(key) {
-            series = cached
-        } else {
-            let writeToken = ResponseCache.shared.writeToken
-            guard let fetched = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId),
-                  isCurrent() else {
-                return nil
-            }
-            ResponseCache.shared.set(fetched, for: key, fetchedAt: writeToken)
-            series = fetched
+            return cached
         }
-        guard let poster = series.posterUrl, !poster.isEmpty else { return nil }
-        return poster
+        let writeToken = ResponseCache.shared.writeToken
+        guard let fetched = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId),
+              isCurrent() else {
+            return nil
+        }
+        ResponseCache.shared.set(fetched, for: key, fetchedAt: writeToken)
+        return fetched
     }
 }
 

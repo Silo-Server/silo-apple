@@ -57,6 +57,7 @@ struct DownloadsView: View {
         .navigationTitle(isSelecting ? Text(.downloadsSelectCount(count: selectedCount, LocaleFormat.integer(selectedCount))) : Text(.tabDownloads))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
+        .siloRootToolbar(isEnabled: !isSelecting)
         #endif
         .toolbar { toolbarContent }
         .safeAreaInset(edge: .bottom) { bottomBar }
@@ -358,12 +359,6 @@ struct DownloadsView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        #if os(iOS)
-        ToolbarItem(placement: .topBarLeading) {
-            SidebarToggleButton()
-        }
-        #endif
-
         if isSelecting {
             ToolbarItem(placement: .navigation) {
                 Button { toggleSelectAll() } label: {
@@ -375,7 +370,11 @@ struct DownloadsView: View {
             }
         } else if manager.hasRecord(where: { $0.isOnDevice || $0.localStatus.isActive }) {
             ToolbarItem(placement: .primaryAction) {
-                Button(.downloadsSelectStart) { isSelecting = true }
+                Button {
+                    isSelecting = true
+                } label: {
+                    Label(.downloadsSelectStart, systemImage: "checkmark.circle")
+                }
             }
         }
     }

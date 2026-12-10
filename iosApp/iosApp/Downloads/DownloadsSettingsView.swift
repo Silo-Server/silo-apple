@@ -196,10 +196,6 @@ struct DownloadsSettingsView: View {
             }
         }
         .navigationTitle(Text(.downloadsSettingsTitle))
-        #if os(iOS)
-        // Settings pushes this page itself, so no shell route reserves its room.
-        .reservesOpenDuoNowPlayingCardRoom()
-        #endif
         .task {
             await manager.refreshOtherDownloadStorage()
             // The quality picker is hidden when the cached capability only

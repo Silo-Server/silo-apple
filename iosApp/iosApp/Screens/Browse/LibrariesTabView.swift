@@ -172,12 +172,6 @@ struct LibrariesTabView: View {
     /// Bumped when a page or the library list is refreshed, to read the
     /// header's count again.
     @State private var countRefreshes = 0
-    @State private var isDockVisible = false
-    /// Sort, Filter and Shuffle for the header on the open iPhone Duo.
-    @State private var browseControls = BrowseHeaderControls()
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
-    @Environment(SiloControlClient.self) private var siloControl
-    @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
 
@@ -193,12 +187,6 @@ struct LibrariesTabView: View {
 
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    #if os(iOS)
-    @Environment(\.statusColumn) private var statusColumn
-    @Environment(\.isSidebarLayout) private var isSidebarLayout
-    @Environment(\.systemStatusBand) private var systemStatusBand
-    @Environment(\.layoutDirection) private var layoutDirection
-    #endif
 
     init(
         fixedLibraryId: Int? = nil,
@@ -230,9 +218,6 @@ struct LibrariesTabView: View {
             }
         }
         .siloPageBackground()
-        #if !os(macOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
         .task(id: libraryRootScopeID(
             fixedLibraryId: fixedLibraryId,
             authority: libraryAuthority
@@ -254,7 +239,7 @@ struct LibrariesTabView: View {
             guard let response = notification.object as? LibrariesResponse else { return }
             acceptRefreshedLibraries(response)
         }
-        // The top bar's library selector; the iPhone dock uses a menu.
+        // The top bar's library selector on macOS; iOS uses the native title menu and dock menu.
         .sheet(isPresented: $showPicker) {
             LibraryPickerSheet(
                 libraries: visibleLibraries,
@@ -263,40 +248,7 @@ struct LibrariesTabView: View {
                 onSelect: selectLibrary
             )
         }
-        #if os(iOS)
-        .onChange(of: activeLibrary?.id, initial: true) { restoreDuoPage() }
-        .onAppear { restoreDuoPage() }
-        .onChange(of: selectedTab) { rememberDuoPage() }
-        #endif
     }
-
-    #if os(iOS)
-    /// Folding, unfolding or turning the iPhone Duo can swap the sidebar
-    /// shell for the tab shell, which builds this view afresh. Each pose's
-    /// copy takes up the page the last one showed for the same library.
-    /// Other iPhones never store a page, so they open on Recommended as
-    /// before.
-    private var remembersPageAcrossShells: Bool {
-        statusColumn != nil || systemStatusBand != nil
-    }
-
-    private func restoreDuoPage() {
-        guard remembersPageAcrossShells, let library = activeLibrary else { return }
-        if let tab = LibraryPageMemory.page(authority: libraryAuthority, libraryId: library.id) {
-            let tabs = LibraryDockModel.visibleTabs(hasCollections: LibraryCollectionPresence.remembered(
-                authority: libraryAuthority,
-                libraryId: library.id
-            ))
-            if tabs.contains(tab), tab != selectedTab { selectedTab = tab }
-        }
-        rememberDuoPage()
-    }
-
-    private func rememberDuoPage() {
-        guard remembersPageAcrossShells, let library = activeLibrary else { return }
-        LibraryPageMemory.remember(selectedTab, authority: libraryAuthority, libraryId: library.id)
-    }
-    #endif
 
     private func selectLibrary(_ id: Int) {
         selectedLibraryId = id
@@ -327,46 +279,51 @@ struct LibrariesTabView: View {
 
     @ViewBuilder
     private func tabbedContent(activeLibrary: Library) -> some View {
-        // Switch tab content directly here so we can hoist the top bar + tab
-        // selector into a single `safeAreaInset` overlay shared by all three
-        // tabs.
+        // Switch tab content directly here so we can hoist the tab selector
+        // into a single `safeAreaInset` overlay shared by all three tabs.
         page(selectedTab, activeLibrary: activeLibrary)
             // Forces the whole tab subtree to reset when switching
             // libraries, so stale content never flashes on screen.
             .id("\(activeLibrary.id):\(videoScope(for: activeLibrary)?.rawValue ?? "all")")
             .environment(chromeScrollState)
             #if os(iOS)
-            .environment(\.browseHeaderControls, headerHoldsPageControls ? browseControls : nil)
-            // Below the header the page runs under the open iPhone Duo's
-            // landscape status area, which only reaches as low as the header.
-            // The status area is on the physical right in both directions.
-            .ignoresSafeArea(
-                .container,
-                edges: headerHoldsPageControls ? (layoutDirection == .rightToLeft ? .leading : .trailing) : []
-            )
-            // The open iPhone Duo's header shows the dock's segments, so it
-            // reads whether the library has collections as the dock does.
-            .task(id: headerHoldsPageControls ? collectionPresenceKey(for: activeLibrary) : nil) {
-                guard headerHoldsPageControls else { return }
-                await loadCollectionPresence(libraryId: activeLibrary.id, authority: libraryAuthority)
+            .navigationTitle(activeLibrary.name)
+            .navigationBarTitleDisplayMode(.large)
+            .siloNavigationSubtitle(dockCaption(for: activeLibrary))
+            .siloToolbarColorSchemeDark()
+            .siloRootToolbar(minimizesNavigationBar: false)
+            .toolbarTitleMenu {
+                if canSwitchLibraries {
+                    LibraryDockLibraryMenu(model: dock)
+                }
             }
-            .onChange(of: headerHoldsPageControls ? activeLibrary.id : nil, initial: true) { _, libraryId in
-                if libraryId != nil { showInDock(activeLibrary) }
+            .onAppear { configureDock(activeLibrary: activeLibrary) }
+            .onChange(of: activeLibrary) { showInDock(activeLibrary) }
+            .onChange(of: visibleLibraries) { dock.libraries = visibleLibraries }
+            .task(id: "\(countKey(for: activeLibrary))#\(countRefreshes)") {
+                await loadLibraryCount(activeLibrary, key: countKey(for: activeLibrary), authority: libraryAuthority)
             }
-            #endif
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if activeLibrary.isMixedLibrary {
+                        LibraryVideoScopePicker(selection: $selectedVideoScope)
+                    }
+                    LibraryPageTabSelector(selectedTab: $selectedTab, scrolls: true)
+                        .padding(.top, SiloTheme.smallPadding)
+                        .padding(.bottom, SiloTheme.smallPadding)
+                }
+                .background {
+                    PageChromeGlass(scrollState: chromeScrollState)
+                }
+            }
+            #else
             .safeAreaInset(edge: .top, spacing: 0) {
                 topChrome(activeLibrary: activeLibrary)
-                    // The title and tab selector share one rounded panel.
-                    .pageChromeBacking(
-                        scrollState: chromeScrollState,
-                        outset: EdgeInsets(top: 0, leading: -8, bottom: -8, trailing: -8)
-                    )
-                    // Same scroll-driven glass as the Detail page chrome so
-                    // the selector and actions stay legible over posters.
                     .background {
                         PageChromeGlass(scrollState: chromeScrollState)
                     }
             }
+            #endif
     }
 
     @ViewBuilder
@@ -381,135 +338,45 @@ struct LibrariesTabView: View {
         }
     }
 
+    #if !os(iOS)
     @ViewBuilder
     private func topChrome(activeLibrary: Library) -> some View {
-        if centersHeader {
-            // The title and tabs center as one block, the title lined up
-            // with the first tab, while they fit side by side.
-            ViewThatFits(in: .horizontal) {
-                headerStack(activeLibrary: activeLibrary, scrollsTabs: false)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(maxWidth: .infinity)
-                headerStack(activeLibrary: activeLibrary, scrollsTabs: true)
-            }
-        } else {
-            headerStack(activeLibrary: activeLibrary, scrollsTabs: true)
-        }
-    }
-
-    private func headerStack(activeLibrary: Library, scrollsTabs: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            #if os(iOS)
-            if headerHoldsPageControls {
-                bandHeaderRow(
-                    activeLibrary: activeLibrary,
-                    // The same segments the dock and the open portrait
-                    // header show for this library, fixed when it opens
-                    // (`showInDock`), so a tap never redraws them without
-                    // the page it selected.
-                    tabs: dock.library?.id == activeLibrary.id
-                        ? dock.visibleTabs
-                        : LibraryDockModel.visibleTabs(hasCollections: LibraryCollectionPresence.remembered(
-                            authority: libraryAuthority,
-                            libraryId: activeLibrary.id
-                        )),
-                    selection: selectedTab,
-                    onSelect: { tab in selectedTab = tab },
-                    chromeScrollState: chromeScrollState
-                )
-                if activeLibrary.isMixedLibrary {
-                    LibraryVideoScopePicker(selection: $selectedVideoScope)
-                }
-            } else {
-                classicHeaderStack(activeLibrary: activeLibrary, scrollsTabs: scrollsTabs)
+            LibrariesTopBar(
+                activeLibrary: activeLibrary,
+                canSwitch: canSwitchLibraries,
+                onLibraryTap: { showPicker = true },
+                onSearch: { router.navigate(to: .search) },
+                onOpenSettings: { router.navigate(to: .settings) },
+                onOpenRequests: { router.navigate(to: .requestsHub) },
+                onSwitchProfile: {
+                    router.switchProfile()
+                },
+                onSignOut: { router.signOutAndReset() },
+                chromeScrollState: chromeScrollState
+            )
+            .padding(.horizontal, SiloTheme.padding)
+            .padding(.top, SiloTheme.smallPadding)
+            .padding(.bottom, SiloTheme.smallPadding)
+
+            if activeLibrary.isMixedLibrary {
+                LibraryVideoScopePicker(selection: $selectedVideoScope)
             }
-            #else
-            classicHeaderStack(activeLibrary: activeLibrary, scrollsTabs: scrollsTabs)
-            #endif
+            LibraryPageTabSelector(selectedTab: $selectedTab, scrolls: true)
+                .padding(.bottom, SiloTheme.padding)
         }
-    }
-
-    @ViewBuilder
-    private func classicHeaderStack(activeLibrary: Library, scrollsTabs: Bool) -> some View {
-        LibrariesTopBar(
-            activeLibrary: activeLibrary,
-            canSwitch: canSwitchLibraries,
-            onLibraryTap: { showPicker = true },
-            onSearch: { router.navigate(to: .search) },
-            onOpenSettings: { router.navigate(to: .settings) },
-            onOpenRequests: { router.navigate(to: .requestsHub) },
-            onSwitchProfile: {
-                router.switchProfile()
-            },
-            onSignOut: { router.signOutAndReset() },
-            chromeScrollState: chromeScrollState
-        )
-        .padding(.horizontal, SiloTheme.padding)
-        .padding(.top, centersHeader ? SiloTheme.padding : SiloTheme.smallPadding)
-        .padding(.bottom, SiloTheme.smallPadding)
-
-        if activeLibrary.isMixedLibrary {
-            LibraryVideoScopePicker(selection: $selectedVideoScope)
-        }
-        LibraryPageTabSelector(selectedTab: $selectedTab, scrolls: scrollsTabs)
-            .padding(.bottom, SiloTheme.padding)
-    }
-
-    #if os(iOS)
-    /// The open iPhone Duo's library header: one row in the band beside the
-    /// status area, with the library's name, the page switcher, and the
-    /// Browse page's Sort and Filter, in place of a header over a separate
-    /// tab row or a dock above the tab bar. The status area leaves the row
-    /// too little room in portrait for Search, Remote and Profile as well;
-    /// they show only where they fit, and stay on the other root pages.
-    private var headerHoldsPageControls: Bool {
-        systemStatusBand != nil
-    }
-
-    private func bandHeaderRow(
-        activeLibrary: Library,
-        tabs: [LibraryPageTab],
-        selection: LibraryPageTab,
-        onSelect: @escaping (LibraryPageTab) -> Void,
-        chromeScrollState: PageChromeScrollState
-    ) -> some View {
-        LibraryBandHeaderRow(
-            library: activeLibrary,
-            canSwitch: canSwitchLibraries,
-            onLibraryTap: { showPicker = true },
-            tabs: tabs,
-            selection: selection,
-            onSelect: onSelect,
-            controls: browseControls,
-            showsPageControls: selection == .library,
-            chromeScrollState: chromeScrollState,
-            actions: {
-                TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
-                    onSwitchProfile: { router.switchProfile() },
-                    onSignOut: { router.signOutAndReset() },
-                    chromeScrollState: chromeScrollState
-                )
-            }
-        )
-        .systemStatusBandHeaderRow()
-        .padding(.horizontal, SiloTheme.padding)
-        .padding(.top, SiloTheme.smallPadding)
-        .padding(.bottom, SiloTheme.smallPadding)
     }
     #endif
 
     #if os(iOS)
-    // MARK: - iPhone dock layout
+    // MARK: - iPhone & iPhone Duo dock layout
 
-    /// iPhone in tab layout (including the folded iPhone Duo cover screen)
-    /// shows one page at a time under a plain header and switches pages from
-    /// the dock. Open iPhone Duo sidebar, iPad, Mac and Apple TV keep the
-    /// header tab-selector layout.
+    /// iPhone (including every iPhone Duo pose: closed, open portrait, open
+    /// landscape, and half-folded) shows one page at a time under the native
+    /// navigation bar and switches pages & libraries from the dock and title
+    /// menu. iPad, Mac and Apple TV keep the header tab-selector layout.
     private var usesDockLayout: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && !isSidebarLayout
+        UIDevice.current.userInterfaceIdiom == .phone
     }
 
     private func pageID(for library: Library) -> String {
@@ -518,55 +385,31 @@ struct LibrariesTabView: View {
 
     private func dockedContent(activeLibrary: Library) -> some View {
         let id = pageID(for: activeLibrary)
-        let chrome = pageChromeStates[selectedTab] ?? chromeScrollState
         return dockPages(activeLibrary: activeLibrary)
             // Forces every page to reset when switching libraries, so stale
             // content never flashes on screen.
             .id(id)
-            .environment(\.browseHeaderControls, headerHoldsPageControls ? browseControls : nil)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Group {
-                    if headerHoldsPageControls {
-                        VStack(alignment: .leading, spacing: 0) {
-                            bandHeaderRow(
-                                activeLibrary: activeLibrary,
-                                tabs: dock.visibleTabs,
-                                selection: dock.selectedTab,
-                                onSelect: { dock.select($0) },
-                                chromeScrollState: chrome
-                            )
-                            if activeLibrary.isMixedLibrary {
-                                LibraryVideoScopePicker(selection: $selectedVideoScope)
-                            }
-                        }
-                    } else {
-                        dockHeader(activeLibrary: activeLibrary)
-                    }
-                }
-                .background {
-                    PageChromeGlass(scrollState: chrome)
+            .navigationTitle(activeLibrary.name)
+            .navigationBarTitleDisplayMode(.large)
+            .siloNavigationSubtitle(dockCaption(for: activeLibrary))
+            .siloToolbarColorSchemeDark()
+            .siloRootToolbar {
+                librarySectionsToolbarMenu
+            }
+            .toolbarTitleMenu {
+                if canSwitchLibraries {
+                    LibraryDockLibraryMenu(model: dock)
                 }
             }
-            // Exactly one dock shows: here, or in the tab bar's slot. The
-            // open iPhone Duo's header holds the switcher instead.
-            .floatingPageDock(dock, isShown: !dockIsInSlot && !headerHoldsPageControls)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if activeLibrary.isMixedLibrary {
+                    LibraryVideoScopePicker(selection: $selectedVideoScope)
+                        .padding(.top, SiloTheme.smallPadding)
+                        .padding(.bottom, SiloTheme.smallPadding)
+                }
+            }
             .onAppear {
                 configureDock(activeLibrary: activeLibrary)
-                isDockVisible = true
-                if !headerHoldsPageControls { dockHost?.present(dock) }
-            }
-            .onDisappear {
-                isDockVisible = false
-                dockHost?.withdraw(dock)
-            }
-            // Folding or unfolding moves the switcher between the header and
-            // the dock, so the tab bar hosts the dock only while it shows.
-            .onChange(of: isDockVisible && !headerHoldsPageControls) { _, hostsDock in
-                if hostsDock {
-                    dockHost?.present(dock)
-                } else {
-                    dockHost?.withdraw(dock)
-                }
             }
             .onChange(of: selectedTab, initial: true) {
                 dock.selectedTab = selectedTab
@@ -577,13 +420,9 @@ struct LibrariesTabView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .homeSectionsShouldRefresh)) { _ in
-                // As when every switch built the page afresh: Browse on
-                // screen is left as it is, and reads again the next time it
-                // is switched to. A page not yet built reads afresh anyway.
                 if mountedTabs.contains(.library) { browseIsStale = true }
             }
             .onChange(of: id) {
-                // The new library's pages start at their tops, read afresh.
                 browseIsStale = false
                 mountedTabs = [selectedTab]
                 for state in pageChromeStates.values { state.update(0) }
@@ -593,11 +432,59 @@ struct LibrariesTabView: View {
             .task(id: collectionPresenceKey(for: activeLibrary)) {
                 await loadCollectionPresence(libraryId: activeLibrary.id, authority: libraryAuthority)
             }
-            // Read each time the library becomes active and after a refresh;
-            // a newer read cancels an older one before it can land.
             .task(id: "\(countKey(for: activeLibrary))#\(countRefreshes)") {
                 await loadLibraryCount(activeLibrary, key: countKey(for: activeLibrary), authority: libraryAuthority)
             }
+    }
+
+    /// Native dynamic toolbar menu for switching library sections (Recommended,
+    /// Browse, Collections) and libraries. Grouped into the primary toolbar
+    /// action pill so it adapts with the system's horizontal and vertical
+    /// Liquid Glass edge bars without crowding Closed Duo into overflow.
+    private var librarySectionsToolbarMenu: some View {
+        Menu {
+            Section {
+                Picker(selection: Binding(
+                    get: { selectedTab },
+                    set: { dock.select($0) }
+                )) {
+                    ForEach(dock.visibleTabs) { tab in
+                        Label {
+                            Text(tab.dockTitle)
+                        } icon: {
+                            Image(systemName: toolbarIcon(for: tab))
+                        }
+                        .tag(tab)
+                    }
+                } label: {
+                    Text(verbatim: LibraryDockPendingText.sectionsLabel)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+
+            if canSwitchLibraries {
+                LibraryDockLibraryMenu(model: dock)
+            }
+        } label: {
+            Label {
+                Text(selectedTab.dockTitle)
+            } icon: {
+                Image(systemName: toolbarIcon(for: selectedTab))
+            }
+        }
+        .menuOrder(.fixed)
+    }
+
+    /// Toolbar SF Symbol for each library section. Uses `rectangle.grid.1x2`
+    /// for Recommended so the menu trigger stays distinct from the For You
+    /// tab's `sparkles` glyph when both share the vertical edge rail.
+    private func toolbarIcon(for tab: LibraryPageTab) -> String {
+        switch tab {
+        case .recommended: return "rectangle.grid.1x2"
+        case .library: return "square.grid.3x3"
+        case .collections: return "square.stack.3d.up"
+        }
     }
 
     /// Every page shown so far, stacked; only the selected one is visible
@@ -624,51 +511,6 @@ struct LibrariesTabView: View {
                         .accessibilityHidden(!isSelected)
                         .zIndex(isSelected ? 1 : 0)
                 }
-            }
-        }
-    }
-
-    /// The library's name with its size, the shared actions, and the
-    /// Movies/Series switch of a mixed library.
-    private func dockHeader(activeLibrary: Library) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: activeLibrary.name)
-                        .font(.siloTitle)
-                        .foregroundStyle(Color.siloOnSurface)
-                        .lineLimit(1)
-                    Text(dockCaption(for: activeLibrary))
-                        .font(.siloCaption)
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .lineLimit(1)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-                .pageChromeBacking(
-                    scrollState: pageChromeStates[selectedTab] ?? chromeScrollState,
-                    outset: EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
-                )
-                .pageChromeTitleFadesOut(scrollState: pageChromeStates[selectedTab] ?? chromeScrollState)
-
-                Spacer(minLength: 8)
-
-                TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
-                    onSwitchProfile: { router.switchProfile() },
-                    onSignOut: { router.signOutAndReset() },
-                    chromeScrollState: pageChromeStates[selectedTab] ?? chromeScrollState
-                )
-            }
-            .systemStatusBandHeaderRow()
-            .padding(.horizontal, SiloTheme.padding)
-            .padding(.top, SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6))
-            .padding(.bottom, SiloTheme.smallPadding)
-
-            if activeLibrary.isMixedLibrary {
-                LibraryVideoScopePicker(selection: $selectedVideoScope)
             }
         }
     }
@@ -707,15 +549,6 @@ struct LibrariesTabView: View {
     /// and scope, so a reused view never shows another session's count.
     private func countKey(for library: Library) -> String {
         "\(libraryRootScopeID(fixedLibraryId: fixedLibraryId, authority: libraryAuthority))|\(pageID(for: library))"
-    }
-
-    /// The tab bar shows the dock in its accessory slot (iOS 26.1 and
-    /// later) unless a now-playing bar holds the slot or navigation lives in
-    /// the folded iPhone Duo status column.
-    private var dockIsInSlot: Bool {
-        guard statusColumn == nil, PageDockHost.slotIsAvailable, isDockVisible,
-              let dockHost, dockHost.dock === dock else { return false }
-        return !NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
     }
 
     /// Put `library` in the dock with the sections it had last time, read
@@ -808,16 +641,6 @@ struct LibrariesTabView: View {
         }
     }
     #endif
-
-    /// The iPhone Duo's cover screen moves the header actions into the
-    /// status column, leaving the title and tabs alone in a rounded panel.
-    private var centersHeader: Bool {
-        #if os(iOS)
-        statusColumn != nil
-        #else
-        false
-        #endif
-    }
 
     private func videoScope(for library: Library) -> LibraryVideoScope? {
         mixedLibraryVideoScope(libraryType: library.type, selection: selectedVideoScope)
@@ -926,10 +749,11 @@ struct LibrariesTabView: View {
     }
 }
 
+#if !os(iOS)
 // MARK: - Top Bar
 
 /// Plex-style top bar: library selector on the left, shared action icons
-/// (search / profile) on the right.
+/// (search / profile) on the right (macOS).
 private struct LibrariesTopBar: View {
     let activeLibrary: Library
     let canSwitch: Bool
@@ -969,192 +793,6 @@ private struct LibrariesTopBar: View {
             )
         }
         .clearsWindowControls()
-        .systemStatusBandHeaderRow()
-    }
-}
-
-#if os(iOS)
-/// The open iPhone Duo's one-row library header: the library's name (which
-/// opens the library picker), the page switcher, the Browse page's Sort and
-/// Filter, and Search, Remote and Profile where the row has room for them.
-private struct LibraryBandHeaderRow<Actions: View>: View {
-    let library: Library
-    let canSwitch: Bool
-    let onLibraryTap: () -> Void
-    let tabs: [LibraryPageTab]
-    let selection: LibraryPageTab
-    let onSelect: (LibraryPageTab) -> Void
-    let controls: BrowseHeaderControls
-    /// Sort and Filter act on the Browse page; elsewhere they keep their
-    /// room, hidden, so the switcher never moves.
-    let showsPageControls: Bool
-    let chromeScrollState: PageChromeScrollState
-    @ViewBuilder let actions: () -> Actions
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            row(showsActions: true)
-            row(showsActions: false)
-        }
-    }
-
-    private func row(showsActions: Bool) -> some View {
-        HStack(spacing: 8) {
-            SidebarToggleButton(chromeScrollState: chromeScrollState)
-            title
-            Spacer(minLength: 0)
-            LibraryBandSwitch(tabs: tabs, selection: selection, onSelect: onSelect)
-            Spacer(minLength: 0)
-            pageControls
-            if showsActions {
-                actions()
-            }
-        }
-    }
-
-    private var title: some View {
-        // The sidebar lists every library itself, so there it is a plain title.
-        Group {
-            if canSwitch {
-                Button(action: onLibraryTap) { titleLabel }
-                    .buttonStyle(.plain)
-            } else {
-                titleLabel
-            }
-        }
-        .accessibilityAddTraits(.isHeader)
-        .pageChromePill(scrollState: chromeScrollState, sideOutset: (leading: 10, trailing: 14))
-    }
-
-    private var titleLabel: some View {
-        HStack(spacing: 6) {
-            // The row is shared with the switcher, so a long name shrinks a
-            // little before it truncates.
-            Text(verbatim: library.name)
-                .rootPageTitleFont()
-                .foregroundStyle(Color.siloOnSurface)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            if canSwitch {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.siloSecondaryText)
-            }
-        }
-        .frame(minHeight: SiloTheme.topBarIconHitSize)
-        .contentShape(Rectangle())
-    }
-
-    private var pageControls: some View {
-        let isShown = showsPageControls && controls.viewModel != nil
-        return HStack(spacing: 8) {
-            Menu {
-                if let viewModel = controls.viewModel {
-                    BrowseSortMenuItems(viewModel: viewModel)
-                }
-                if let shuffle = controls.shuffle {
-                    Section {
-                        Button(action: shuffle) {
-                            Label {
-                                Text(.libraryShufflePill)
-                            } icon: {
-                                Image(systemName: "shuffle")
-                            }
-                        }
-                    }
-                }
-            } label: {
-                circleIcon("arrow.up.arrow.down")
-            }
-            .menuOrder(.fixed)
-            .accessibilityLabel(Text(.librarySortBy))
-
-            Button(action: controls.requestFilters) {
-                circleIcon("line.3.horizontal.decrease")
-                    .overlay(alignment: .topTrailing) {
-                        let count = controls.viewModel?.filterState.activeFacetCount ?? 0
-                        if count > 0 {
-                            Text(verbatim: "\(count)")
-                                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                                .foregroundStyle(Color.siloBackground)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Capsule().fill(Color.siloOnSurface))
-                                .fixedSize()
-                        }
-                    }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(.libraryFilterPill))
-        }
-        .opacity(isShown ? 1 : 0)
-        .allowsHitTesting(isShown)
-        .accessibilityHidden(!isShown)
-    }
-
-    private func circleIcon(_ systemName: String) -> some View {
-        Image(systemName: systemName)
-            .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(Color.siloOnSurface)
-            .frame(width: SiloTheme.topBarIconHitSize, height: SiloTheme.topBarIconHitSize)
-            .siloGlass(in: Circle())
-            .contentShape(Circle())
-    }
-}
-
-/// The library's pages (Recommended, Browse, Collections) as one capsule
-/// of segments, for the open iPhone Duo's header row.
-private struct LibraryBandSwitch: View {
-    let tabs: [LibraryPageTab]
-    let selection: LibraryPageTab
-    let onSelect: (LibraryPageTab) -> Void
-
-    @Namespace private var fill
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(tabs) { tab in
-                segment(tab)
-            }
-        }
-        .padding(4)
-        .siloGlass(in: Capsule())
-        .fixedSize()
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: selection)
-    }
-
-    private func segment(_ tab: LibraryPageTab) -> some View {
-        let isSelected = tab == selection
-        return Button {
-            onSelect(tab)
-        } label: {
-            // Each segment is as wide as its label in the selected weight, so
-            // none moves when the selection does.
-            ZStack {
-                Text(tab.dockTitle)
-                    .font(.siloCaption.weight(.bold))
-                    .hidden()
-                Text(tab.dockTitle)
-                    .font(.siloCaption.weight(isSelected ? .bold : .semibold))
-            }
-            .lineLimit(1)
-            .padding(.horizontal, 10)
-            // Grows with larger text rather than clipping it.
-            .frame(minHeight: 32)
-            .foregroundStyle(isSelected ? Color.siloBackground : Color.siloOnSurface)
-            .background {
-                if isSelected {
-                    Capsule()
-                        .fill(Color.siloOnSurface)
-                        .matchedGeometryEffect(id: "selection", in: fill)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(tab.dockTitle))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 #endif

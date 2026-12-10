@@ -2,35 +2,106 @@
 import Foundation
 import SwiftUI
 
+/// Presentation-mode decisions for `SiloControlRemoteView`.
+enum SiloControlRemotePresentation {
+    /// Covers the whole window on every iPhone Duo pose (folded cover screen
+    /// with a side status column, unfolded portrait `regular × regular`, and
+    /// unfolded landscape / split detail) so rotating or folding while the
+    /// remote is open keeps one continuous presentation instead of dismissing
+    /// a sheet and reopening a full-screen cover. Regular iPhone (portrait and
+    /// landscape) and iPad remain in a native sheet in every orientation.
+    static func coversWindow(
+        isPhoneIdiom: Bool,
+        presentsDetailFullWindow: Bool,
+        hasStatusColumn: Bool,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) -> Bool {
+        guard isPhoneIdiom else { return false }
+        if presentsDetailFullWindow || hasStatusColumn { return true }
+        return horizontalSizeClass == .regular && verticalSizeClass == .regular
+    }
+
+    /// Latches the active presentation mode while the remote is on screen so a
+    /// transient trait or geometry frame during rotation/folding can never
+    /// tear down one presentation to open the other.
+    static func effectiveCoversWindow(
+        isPresented: Bool,
+        liveCoversWindow: Bool,
+        latchedCoversWindow: Bool?
+    ) -> Bool {
+        if isPresented, let latchedCoversWindow {
+            return latchedCoversWindow
+        }
+        return liveCoversWindow
+    }
+}
+
 extension View {
     /// Shows the TV remote as a sheet, or over the whole window where an
-    /// iPhone sheet can't fill it. On the iPhone Duo's open display iOS 27.1
-    /// caps a sheet at about 650pt wide, and on its folded screen the sheet
-    /// is an inset card with the page showing at its edges, so on both the
-    /// remote covers the window. Its Minimize button closes it.
-    ///
-    /// When `coversWindow` changes while the remote is up, it moves between
-    /// the two, and the one it leaves must not close it.
+    /// iPhone sheet can't fill it (all iPhone Duo poses). Latches the chosen
+    /// presentation style while the remote is open so rotating or folding
+    /// rotates the remote in place instead of closing and reopening it.
     func siloRemoteControl(
         isPresented: Binding<Bool>,
         coversWindow: Bool,
         controller: SiloControlClient,
         onDismiss: (() -> Void)? = nil
     ) -> some View {
-        let covers = coversWindow && UIDevice.current.userInterfaceIdiom == .phone
-        return sheet(isPresented: Binding(
-            get: { isPresented.wrappedValue && !covers },
-            set: { if $0 || !covers { isPresented.wrappedValue = $0 } }
-        ), onDismiss: onDismiss) {
-            SiloControlRemoteView(controller: controller)
-                .presentationDetents([.large])
-        }
-        .fullScreenCover(isPresented: Binding(
-            get: { isPresented.wrappedValue && covers },
-            set: { if $0 || covers { isPresented.wrappedValue = $0 } }
-        ), onDismiss: onDismiss) {
-            SiloControlRemoteView(controller: controller)
-        }
+        modifier(SiloRemoteControlPresentationModifier(
+            isPresented: isPresented,
+            coversWindow: coversWindow,
+            controller: controller,
+            onDismiss: onDismiss
+        ))
+    }
+}
+
+private struct SiloRemoteControlPresentationModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let coversWindow: Bool
+    let controller: SiloControlClient
+    let onDismiss: (() -> Void)?
+
+    @State private var latchedCoversWindow: Bool?
+
+    private var liveCoversWindow: Bool {
+        coversWindow && UIDevice.current.userInterfaceIdiom == .phone
+    }
+
+    private var effectiveCoversWindow: Bool {
+        SiloControlRemotePresentation.effectiveCoversWindow(
+            isPresented: isPresented,
+            liveCoversWindow: liveCoversWindow,
+            latchedCoversWindow: latchedCoversWindow
+        )
+    }
+
+    func body(content: Content) -> some View {
+        let covers = effectiveCoversWindow
+        content
+            .onChange(of: isPresented, initial: true) { _, presented in
+                if presented {
+                    if latchedCoversWindow == nil {
+                        latchedCoversWindow = liveCoversWindow
+                    }
+                } else {
+                    latchedCoversWindow = nil
+                }
+            }
+            .sheet(isPresented: Binding(
+                get: { isPresented && !covers },
+                set: { if $0 || !covers { isPresented = $0 } }
+            ), onDismiss: onDismiss) {
+                SiloControlRemoteView(controller: controller)
+                    .presentationDetents([.large])
+            }
+            .fullScreenCover(isPresented: Binding(
+                get: { isPresented && covers },
+                set: { if $0 || covers { isPresented = $0 } }
+            ), onDismiss: onDismiss) {
+                SiloControlRemoteView(controller: controller)
+            }
     }
 }
 
@@ -61,27 +132,39 @@ struct SiloControlRemoteView: View {
         return artwork.artworkContentId == displayedContentId
     }
 
-    private var backgroundArtworkSlot: SiloControlArtworkSlot? {
+    private var resolvedPosterSlot: SiloControlArtworkSlot? {
         if let pending = controller.pendingLaunch {
-            if let slot = pending.backdropSlot ?? pending.posterSlot { return slot }
-            return artworkMatchesDisplayedContent ? (artwork.backdropSlot ?? artwork.posterSlot) : nil
+            return pending.posterSlot ?? (artworkMatchesDisplayedContent ? artwork.posterSlot : nil)
         }
-        return artworkMatchesDisplayedContent ? (artwork.backdropSlot ?? artwork.posterSlot) : nil
+        return artworkMatchesDisplayedContent ? artwork.posterSlot : nil
+    }
+
+    private var resolvedBackdropSlot: SiloControlArtworkSlot? {
+        if let pending = controller.pendingLaunch {
+            return pending.backdropSlot ?? (artworkMatchesDisplayedContent ? artwork.backdropSlot : nil)
+        }
+        return artworkMatchesDisplayedContent ? artwork.backdropSlot : nil
+    }
+
+    private var backgroundArtworkSlot: SiloControlArtworkSlot? {
+        resolvedBackdropSlot ?? resolvedPosterSlot
     }
 
     private var foregroundPosterSlot: SiloControlArtworkSlot? {
-        if let pending = controller.pendingLaunch {
-            if let slot = pending.posterSlot ?? pending.backdropSlot { return slot }
-            return artworkMatchesDisplayedContent ? (artwork.posterSlot ?? artwork.backdropSlot) : nil
-        }
-        return artworkMatchesDisplayedContent ? (artwork.posterSlot ?? artwork.backdropSlot) : nil
+        SiloControlArtworkSlot.remoteForeground(
+            poster: resolvedPosterSlot,
+            backdrop: resolvedBackdropSlot
+        )
     }
 
     private var foregroundPosterAspectRatio: CGFloat {
         if let pending = controller.pendingLaunch {
             if let ratio = pending.posterAspectRatio { return CGFloat(ratio) }
-            if pending.posterSlot == nil, pending.backdropSlot != nil { return 16.0 / 9.0 }
             if artworkMatchesDisplayedContent { return CGFloat(artwork.posterAspectRatio) }
+            if resolvedBackdropSlot != nil,
+               resolvedBackdropSlot?.isEpisode == true || resolvedPosterSlot == nil {
+                return 16.0 / 9.0
+            }
             return 2.0 / 3.0
         }
         return CGFloat(artwork.posterAspectRatio)
@@ -101,6 +184,13 @@ struct SiloControlRemoteView: View {
                     isTransitioning: isTransitioningPlayback
                 )
                 content
+            }
+            // Match detail pages: allow pulling down or swiping away to
+            // minimize the full-window remote cover on Duo (and sideways
+            // swipe-away on sheets) without interfering with scrubber/volume
+            // slider drags.
+            .detailSwipeBack(allowsFullScreenCover: true) {
+                controller.hideRemoteControl()
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -289,8 +379,8 @@ struct SiloControlRemoteView: View {
 }
 
 /// Pure presentational now-playing layout — no controller dependency, so it
-/// previews with mock `SiloControlPlaybackState`.
-private struct RemoteNowPlayingContent: View {
+/// previews and tests cleanly with mock `SiloControlPlaybackState`.
+struct RemoteNowPlayingContent: View {
     let state: SiloControlPlaybackState?
     var pendingLaunch: SiloControlPendingLaunch? = nil
     let clock: RemotePlaybackClock
@@ -349,7 +439,7 @@ private struct RemoteNowPlayingContent: View {
     var body: some View {
         GeometryReader { proxy in
             if Self.splits(proxy.size) {
-                splitLayout
+                splitLayout(in: proxy.size)
             } else {
                 stackedLayout
             }
@@ -358,56 +448,98 @@ private struct RemoteNowPlayingContent: View {
         .animation(transitionAnimation, value: activeContentId)
     }
 
-    /// A wide, short iPhone window (the iPhone Duo's open display) puts
-    /// what's playing beside the controls instead of stacking them in its
-    /// height. iPad keeps the stacked remote.
+    /// A landscape phone window (Open Duo landscape, Closed Duo landscape, and
+    /// regular iPhone landscape) puts what's playing beside the controls
+    /// instead of crushing the stacked portrait layout into short height. iPad
+    /// keeps the stacked remote in its portrait-proportioned sheet.
     static func splits(_ size: CGSize) -> Bool {
         UIDevice.current.userInterfaceIdiom == .phone
-            && size.width >= 700 && size.width >= size.height * 1.2
+            && size.width > size.height
+            && ((size.width >= 560 && size.width >= size.height * 1.15)
+                || (size.width >= 480 && size.height < 520))
+    }
+
+    private var resolvedPosterAspectRatio: CGFloat {
+        posterAspectRatio > 0 ? posterAspectRatio : (2.0 / 3.0)
     }
 
     private var stackedLayout: some View {
         VStack(spacing: 0) {
-            artwork
+            artwork(maxWidth: nil, maxHeight: 300, cornerRadius: 16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.vertical, 12)
-            titleBlock
+            titleBlock(alignment: .center)
             playingOnPill.padding(.top, 10)
             scrubber.padding(.top, 24)
             transport.padding(.top, 20)
-            volumeRow.padding(.top, 20)
-            secondaryControls.padding(.top, 20)
+            volumeRow(fullWidth: false).padding(.top, 20)
+            secondaryControls(inGlassDock: false).padding(.top, 20)
             errorRow
         }
         .padding(.horizontal, 24)
         .padding(.bottom, 12)
     }
 
-    private var splitLayout: some View {
-        HStack(spacing: 48) {
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                artwork
-                titleBlock.padding(.top, 20)
-                playingOnPill.padding(.top, 10)
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity)
-
-            // Controls sit at the bottom, within reach of the thumbs.
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                scrubber
-                transport.padding(.top, 32)
-                volumeRow.padding(.top, 32)
-                secondaryControls.padding(.top, 32)
-                errorRow
-            }
-            .frame(maxWidth: .infinity)
+    private func splitLayout(in size: CGSize) -> some View {
+        let isCompactHeight = size.height < 520
+        let isNarrowLandscape = size.width < 660
+        let isWideArtwork = resolvedPosterAspectRatio >= 1.0
+        let columnSpacing: CGFloat = isNarrowLandscape ? 22 : (isCompactHeight ? 28 : 44)
+        let horizontalPadding: CGFloat = isNarrowLandscape ? 18 : (isCompactHeight ? 24 : 36)
+        let verticalPadding: CGFloat = isCompactHeight ? 12 : 20
+        let artMaxHeight = isWideArtwork
+            ? min(size.height * (isCompactHeight ? 0.62 : 0.54), isCompactHeight ? 220 : 300)
+            : min(size.height * (isCompactHeight ? 0.78 : 0.72), isCompactHeight ? 300 : 460)
+        let artMaxWidth: CGFloat = if isNarrowLandscape {
+            isWideArtwork ? min(size.width * 0.36, 210) : min(size.width * 0.32, 180)
+        } else {
+            isWideArtwork
+                ? min(size.width * 0.44, isCompactHeight ? 320 : 410)
+                : min(size.width * 0.38, isCompactHeight ? 220 : 320)
         }
-        .padding(.horizontal, 32)
-        .padding(.top, 16)
-        .padding(.bottom, 24)
+
+        return HStack(alignment: .center, spacing: columnSpacing) {
+            artwork(
+                maxWidth: artMaxWidth,
+                maxHeight: artMaxHeight,
+                cornerRadius: isCompactHeight ? 16 : 22
+            )
+            .frame(maxWidth: isNarrowLandscape ? artMaxWidth : .infinity, maxHeight: .infinity)
+
+            ViewThatFits(in: .vertical) {
+                splitControlsConsole(compact: isCompactHeight)
+                ScrollView(.vertical, showsIndicators: false) {
+                    splitControlsConsole(compact: isCompactHeight)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(maxWidth: 420)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: 860, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.vertical, verticalPadding)
+    }
+
+    private func splitControlsConsole(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            playingOnPill
+            titleBlock(alignment: .leading)
+                .padding(.top, compact ? 6 : 10)
+            scrubber
+                .padding(.top, compact ? 12 : 24)
+            transport
+                .frame(maxWidth: .infinity)
+                .padding(.top, compact ? 10 : 18)
+            volumeRow(fullWidth: true)
+                .frame(maxWidth: .infinity)
+                .padding(.top, compact ? 12 : 22)
+            secondaryControls(inGlassDock: true)
+                .padding(.top, compact ? 12 : 22)
+            errorRow
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -417,8 +549,13 @@ private struct RemoteNowPlayingContent: View {
         }
     }
 
-    private var artwork: some View {
-        let aspectRatio: CGFloat = (posterURL?.isEmpty == false) ? posterAspectRatio : (2.0 / 3.0)
+    private func artwork(
+        maxWidth: CGFloat?,
+        maxHeight: CGFloat,
+        cornerRadius: CGFloat
+    ) -> some View {
+        let aspectRatio = resolvedPosterAspectRatio
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return ZStack {
             Group {
                 if let posterURL, !posterURL.isEmpty {
@@ -439,10 +576,13 @@ private struct RemoteNowPlayingContent: View {
             .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94)))
         }
         .aspectRatio(aspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        }
         .scaleEffect(isTransitioning && !reduceMotion ? 0.97 : 1.0)
-        .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
-        .frame(maxHeight: 300)
+        .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+        .frame(maxWidth: maxWidth, maxHeight: maxHeight)
     }
 
     private var displayTitleText: Text {
@@ -466,23 +606,25 @@ private struct RemoteNowPlayingContent: View {
         return subtitle
     }
 
-    private var titleBlock: some View {
-        VStack(spacing: 4) {
+    private func titleBlock(alignment: HorizontalAlignment) -> some View {
+        let textAlignment: TextAlignment = alignment == .leading ? .leading : .center
+        return VStack(alignment: alignment, spacing: 4) {
             displayTitleText
-                .font(.title2.weight(.semibold))
-                .multilineTextAlignment(.center)
+                .font(alignment == .leading ? .title2.weight(.bold) : .title2.weight(.semibold))
+                .multilineTextAlignment(textAlignment)
                 .lineLimit(2)
                 .foregroundStyle(Color.siloOnSurface)
                 .contentTransition(.opacity)
             if let subtitle = displaySubtitle {
                 Text(verbatim: subtitle)
                     .font(.subheadline)
-                    .multilineTextAlignment(.center)
+                    .multilineTextAlignment(textAlignment)
                     .lineLimit(2)
                     .foregroundStyle(Color.siloSecondaryText)
                     .contentTransition(.opacity)
             }
         }
+        .frame(maxWidth: alignment == .leading ? .infinity : nil, alignment: Alignment(horizontal: alignment, vertical: .center))
     }
 
     @ViewBuilder
@@ -732,12 +874,12 @@ private struct RemoteNowPlayingContent: View {
     }
 
     @ViewBuilder
-    private var volumeRow: some View {
+    private func volumeRow(fullWidth: Bool) -> some View {
         Group {
             if volumeIsMuteOnly {
                 muteToggle
             } else {
-                volumeSlider
+                volumeSlider(fullWidth: fullWidth)
             }
         }
         .opacity(isTransitioning ? 0.35 : 1.0)
@@ -760,7 +902,7 @@ private struct RemoteNowPlayingContent: View {
         .buttonStyle(.plain)
     }
 
-    private var volumeSlider: some View {
+    private func volumeSlider(fullWidth: Bool) -> some View {
         HStack(spacing: 14) {
             Button { onSetMuted(!isMuted) } label: {
                 Image(systemName: isMuted || volumeLevel <= 0.001
@@ -786,24 +928,39 @@ private struct RemoteNowPlayingContent: View {
                 .frame(width: 28)
                 .foregroundStyle(Color.siloOnSurface.opacity(0.55))
         }
-        .frame(maxWidth: 280)
+        .frame(maxWidth: fullWidth ? .infinity : 280)
         .foregroundStyle(Color.siloOnSurface)
         .buttonStyle(.plain)
     }
 
     @ViewBuilder
-    private var secondaryControls: some View {
+    private func secondaryControls(inGlassDock: Bool) -> some View {
         if let state {
-            RemoteOptionMenus(model: RemoteMenuModel(state: state, supportsPlaybackSpeed: supportsPlaybackSpeed),
-                              onCommand: onCommand)
-                .equatable()
-                .opacity(isTransitioning ? 0.35 : 1.0)
-                .disabled(isTransitioning)
+            let menus = RemoteOptionMenus(
+                model: RemoteMenuModel(state: state, supportsPlaybackSpeed: supportsPlaybackSpeed),
+                onCommand: onCommand
+            )
+            .equatable()
+            .opacity(isTransitioning ? 0.35 : 1.0)
+            .disabled(isTransitioning)
+
+            if inGlassDock {
+                let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+                menus
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 10)
+                    .siloGlass(in: shape, tint: .white.opacity(0.03))
+                    .overlay {
+                        shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    }
+            } else {
+                menus
+            }
         } else {
             // Reserve height during an initial launch so the layout stays
             // anchored when menus appear after playback starts.
             Color.clear
-                .frame(height: 44)
+                .frame(height: inGlassDock ? 64 : 44)
         }
     }
 
@@ -983,8 +1140,10 @@ private struct RemoteChipLabel: View {
         VStack(spacing: 5) {
             Image(systemName: systemImage)
                 .font(.system(size: 20, weight: .regular))
+                .frame(height: 22)
             Text(caption)
                 .font(.caption2)
+                .lineLimit(1)
         }
         .foregroundStyle(Color.siloOnSurface.opacity(0.9))
         .frame(maxWidth: .infinity)

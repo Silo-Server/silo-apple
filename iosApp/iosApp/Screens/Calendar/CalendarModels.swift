@@ -19,6 +19,15 @@ enum CalendarFilter: String, CaseIterable, Identifiable {
         }
     }
 
+    /// SF Symbol representing this scope in the iOS native toolbar menu.
+    var toolbarIcon: String {
+        switch self {
+        case .following: return "bookmark"
+        case .trending: return "flame"
+        case .everything: return "globe"
+        }
+    }
+
     /// Presets an empty week links to: the other two, in filter-bar order.
     var emptyStateLinks: [CalendarFilter] {
         Self.allCases.filter { $0 != self }

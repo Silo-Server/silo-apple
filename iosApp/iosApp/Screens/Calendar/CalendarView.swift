@@ -12,11 +12,14 @@ struct CalendarView: View {
     var onTopMenuFocusRequest: (() -> Void)? = nil
 
     @State private var viewModel = CalendarViewModel()
+    #if os(iOS)
+    /// 0 at rest (leaving the page wash untouched behind the month title),
+    /// ramping to 1 once the user scrolls so cards fade cleanly out before
+    /// peeking above the pinned week strip.
+    @State private var pinnedStripBackdropOpacity: CGFloat = 0
+    #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    #if os(iOS)
-    @Environment(\.systemStatusBand) private var systemStatusBand
-    #endif
     #if os(tvOS)
     @State private var entryFocusRequest = 0
     /// Focus hand-off for day selection: picking a day in the week strip
@@ -62,13 +65,8 @@ struct CalendarView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         #else
-        // No standalone title bar: the search / profile actions live inside
-        // the floating calendar card so the agenda reclaims that height.
         phoneContent
             .siloPageBackground()
-        #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-        #endif
         #endif
     }
 
@@ -78,9 +76,22 @@ struct CalendarView: View {
     private var phoneContent: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
+                #if os(iOS)
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    Section {
+                        shelfArea(proxy: proxy)
+                    } header: {
+                        // Pinned section header: starts below the large month
+                        // title, then rides up to the top of the screen and
+                        // stays sticky as the title pushes away on scroll down.
+                        phoneWeekStrip(proxy: proxy)
+                    }
+                }
+                .padding(.bottom, SiloTheme.largePadding)
+                #else
                 LazyVStack(alignment: .leading, spacing: 0) {
                     // The scope control scrolls away; only the week card
-                    // (the safe-area inset below) stays pinned.
+                    // (the safe-area inset below) stays pinned on macOS.
                     CalendarFilterBar(
                         selected: viewModel.filter,
                         onSelect: { viewModel.select(filter: $0) }
@@ -93,36 +104,95 @@ struct CalendarView: View {
                     shelfArea(proxy: proxy)
                 }
                 .padding(.bottom, SiloTheme.largePadding)
+                #endif
             }
+            #if os(macOS)
             .safeAreaInset(edge: .top, spacing: 0) {
                 phoneWeekStrip(proxy: proxy)
             }
+            #endif
             .siloScrollEdgeEffect()
+            #if os(iOS)
+            .onScrollGeometryChange(for: CGFloat.self) { geo in
+                let scrolled = max(0, geo.contentOffset.y + geo.contentInsets.top)
+                return min(1, max(0, (scrolled - 4) / 36))
+            } action: { _, opacity in
+                if abs(pinnedStripBackdropOpacity - opacity) > 0.01 {
+                    pinnedStripBackdropOpacity = opacity
+                }
+            }
+            .navigationTitle(viewModel.week.monthLabel)
+            .navigationBarTitleDisplayMode(.large)
+            .siloNavigationSubtitle(viewModel.filter.displayLabel)
+            .siloToolbarColorSchemeDark()
+            .siloRootToolbar {
+                calendarFilterToolbarMenu(proxy: proxy)
+            }
+            #endif
         }
     }
 
-    /// Beside the open iPhone Duo's status area the larger month title keeps
-    /// to the band's one line; elsewhere a long month wraps as before.
-    private var monthTitleLineLimit: Int? {
-        #if os(iOS)
-        systemStatusBand == nil ? nil : 1
-        #else
-        nil
-        #endif
-    }
+    #if os(iOS)
+    /// Native dynamic toolbar menu for switching Calendar scope (Following,
+    /// Trending, All) and jumping back to Today when browsing another week.
+    /// Grouped into the primary toolbar action pill just like Libraries so it
+    /// adapts across horizontal top bars and Duo vertical side rails without
+    /// overflowing Closed Duo.
+    private func calendarFilterToolbarMenu(proxy: ScrollViewProxy) -> some View {
+        Menu {
+            Section {
+                Picker(selection: Binding(
+                    get: { viewModel.filter },
+                    set: { viewModel.select(filter: $0) }
+                )) {
+                    ForEach(CalendarFilter.allCases) { filter in
+                        Label {
+                            Text(filter.displayLabel)
+                        } icon: {
+                            Image(systemName: filter.toolbarIcon)
+                        }
+                        .tag(filter)
+                    }
+                } label: {
+                    Text(viewModel.filter.displayLabel)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
 
-    /// Pinned glass card holding the top-bar actions and week strip; content
-    /// scrolls under it. The top safe-area inset offsets `scrollTo`, so a
-    /// tapped day's shelf lands just below the card.
+            if !viewModel.isCurrentWeek {
+                Section {
+                    Button {
+                        returnToToday(proxy: proxy)
+                    } label: {
+                        Label(.calendarToday, systemImage: "calendar.circle")
+                    }
+                    .accessibilityLabel(Text(.calendarJumpToToday))
+                }
+            }
+        } label: {
+            Label {
+                Text(viewModel.filter.displayLabel)
+            } icon: {
+                Image(systemName: viewModel.filter.toolbarIcon)
+            }
+        }
+        .menuOrder(.fixed)
+    }
+    #endif
+
+    /// Pinned glass card holding the week strip; content scrolls under it.
+    /// On iOS the navigation bar owns the month title, Today action, and
+    /// global toolbar actions; macOS keeps the inline month/Today header row.
     private func phoneWeekStrip(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            #if os(macOS)
             HStack(spacing: 10) {
                 SidebarToggleButton()
 
                 // The month is the page's title.
                 Text(viewModel.week.monthLabel)
                     .rootPageTitleFont(.system(size: 17, weight: .semibold))
-                    .lineLimit(monthTitleLineLimit)
                     .foregroundColor(.siloOnSurface)
 
                 if !viewModel.isCurrentWeek {
@@ -149,6 +219,7 @@ struct CalendarView: View {
                 )
             }
             .clearsWindowControls()
+            #endif
 
             CalendarWeekStrip(
                 week: viewModel.week,
@@ -169,12 +240,36 @@ struct CalendarView: View {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
         )
-        // The whole card ends left of the open iPhone Duo's status area.
-        .systemStatusBandHeaderRow()
         .padding(.horizontal, SiloTheme.safePadding)
+        #if os(iOS)
+        .padding(.top, 4)
+        .padding(.bottom, SiloTheme.smallPadding)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .bottom) {
+            // Smoothly fades scrolling shelves into the page canvas before
+            // they cross above the pinned glass week card.
+            LinearGradient(
+                stops: [
+                    .init(color: .siloPageCanvas, location: 0.0),
+                    .init(color: .siloPageCanvas, location: 0.54),
+                    .init(color: .siloPageCanvas.opacity(0.65), location: 0.78),
+                    .init(color: .siloPageCanvas.opacity(0.0), location: 1.0),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 200)
+            // Extend across the horizontal safe area so Closed Duo and Open
+            // Landscape don't show a vertical seam beside the side status rail.
+            .padding(.horizontal, -120)
+            .opacity(pinnedStripBackdropOpacity)
+            .allowsHitTesting(false)
+        }
+        #else
         .padding(.top, SiloTheme.smallPadding)
         .padding(.bottom, SiloTheme.smallPadding)
         .frame(maxWidth: .infinity)
+        #endif
     }
 
     /// "Today" returns to the current week *and* scrolls to today's shelf —

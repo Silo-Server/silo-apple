@@ -29,9 +29,6 @@ struct BrowseView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
     @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
-    #if os(iOS)
-    @Environment(\.statusColumn) private var statusColumn
-    #endif
     @Environment(\.libraryPageFilteredCount) private var reportFilteredCount
     #if os(iOS)
     /// Set when the library's header holds Sort, Filter and Shuffle.
@@ -758,9 +755,6 @@ struct LibraryRecommendedView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
     @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
-    #if os(iOS)
-    @Environment(\.statusColumn) private var statusColumn
-    #endif
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -885,9 +879,6 @@ struct LibraryRecommendedView: View {
             }
             .padding(.bottom, SiloTheme.largePadding)
         }
-        #if os(iOS)
-        .scrollClipDisabled(statusColumn != nil)
-        #endif
         .siloScrollEdgeEffect()
         .reportsPageChromeScroll()
         .scrollsToTopOnLibraryDockRequest()

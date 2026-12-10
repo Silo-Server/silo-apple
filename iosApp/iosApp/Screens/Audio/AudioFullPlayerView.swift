@@ -43,7 +43,7 @@ enum AudioFullPlayerLayout {
         foldedControlsButtonSize * 2
             + foldedControlsSpacing
             + foldedControlsVerticalPadding * 2
-            + StatusColumnBar.bottomMargin
+            + StatusColumnLayout.bottomMargin
     }
     #endif
 
@@ -312,7 +312,7 @@ private struct PortraitPlayerLayout: View {
 
     #if os(iOS)
     /// Bottom-anchored inside the folded status column (matching
-    /// `StatusColumnBar.bottomMargin`) so Minimize and Stop never collide with
+    /// `StatusColumnLayout.bottomMargin`) so Minimize and Stop never collide with
     /// the Now Playing Live Activity or system status indicators at the top.
     private func foldedStatusColumnControls(_ layout: StatusColumnLayout) -> some View {
         HStack(spacing: 0) {
@@ -347,9 +347,9 @@ private struct PortraitPlayerLayout: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.vertical, AudioFullPlayerLayout.foldedControlsVerticalPadding)
-                .frame(width: StatusColumnBar.pillWidth)
+                .frame(width: StatusColumnLayout.pillWidth)
                 .siloGlass(in: Capsule())
-                .padding(.bottom, StatusColumnBar.bottomMargin)
+                .padding(.bottom, StatusColumnLayout.bottomMargin)
             }
             .statusColumnCentered(layout)
             .frame(maxHeight: .infinity)

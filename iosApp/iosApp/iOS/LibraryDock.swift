@@ -124,7 +124,7 @@ struct LibraryDockLibraryButton: View {
 /// The libraries as menu items: one inline picker per group, so the system
 /// draws its own checkmark on the library on screen. Group headings show
 /// only when more than one group has libraries.
-private struct LibraryDockLibraryMenu: View {
+struct LibraryDockLibraryMenu: View {
     let model: LibraryDockModel
 
     var body: some View {
@@ -348,11 +348,17 @@ final class LibraryPageScrollClaimView: UIView {
         observeLength(of: scrollView)
         var responder: UIResponder? = scrollView
         while let next = responder {
-            if let controller = next as? UIViewController, controller.parent is UITabBarController {
-                if controller.contentScrollView(for: .bottom) !== scrollView {
-                    controller.setContentScrollView(scrollView, for: .bottom)
+            if let controller = next as? UIViewController {
+                if controller.parent is UINavigationController,
+                   controller.contentScrollView(for: .top) !== scrollView {
+                    controller.setContentScrollView(scrollView, for: .top)
                 }
-                return
+                if controller.parent is UITabBarController {
+                    if controller.contentScrollView(for: .bottom) !== scrollView {
+                        controller.setContentScrollView(scrollView, for: .bottom)
+                    }
+                    return
+                }
             }
             responder = next.next
         }

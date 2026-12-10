@@ -257,14 +257,13 @@ struct SeriesDetailContent<BelowOverview: View>: View {
 
     /// Under the overview in one column. A split page places the two parts
     /// separately: selectors in the sidebar, the translation under the overview.
-    /// On the iPhone Duo some of it follows the episodes instead (see
-    /// `SeriesDuoListFirstSlot`).
+    /// On the iPhone Duo (both folded and open portrait) playback selectors
+    /// follow the episodes instead, while the overview and translation stay in
+    /// the hero.
     private var heroExtras: some View {
         PhoneDetailDuoPoseReader { pose in
             VStack(spacing: 14) {
-                if pose != .folded {
-                    belowOverview()
-                }
+                belowOverview()
                 if pose == .other {
                     playbackSelectors
                 }
@@ -272,23 +271,16 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
     }
 
-    /// What the iPhone Duo's short hero (`keepsDuoArtworkShort`) leaves for
-    /// after the episodes: the overview, credits and translation on the
-    /// folded screen, and the playback selectors on both the folded screen
-    /// and the open portrait page. Nothing in every other window.
+    /// What the iPhone Duo's portrait detail hero leaves for after the
+    /// episodes: playback selectors on both the folded screen and the open
+    /// portrait page. Nothing in every other window.
     private var afterEpisodesOnDuo: some View {
         PhoneDetailDuoPoseReader { pose in
             if pose != .other {
-                VStack(alignment: .leading, spacing: 14) {
-                    if pose == .folded {
-                        hero(pane: .overview)
-                        belowOverview()
-                    }
-                    playbackSelectors
-                        .frame(maxWidth: PhoneDetailHeroLayout.centeredColumnWidth)
-                        .frame(maxWidth: .infinity)
-                }
-                .padding(.horizontal, SiloTheme.safePadding)
+                playbackSelectors
+                    .frame(maxWidth: PhoneDetailHeroLayout.centeredColumnWidth)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, SiloTheme.safePadding)
             }
         }
     }

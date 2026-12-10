@@ -245,6 +245,28 @@ extension View {
         #endif
     }
 
+    /// Minimizes the native navigation bar when scrolling down on iOS 27+,
+    /// keeping root pages unobstructed alongside the minimizing tab bar.
+    @ViewBuilder
+    func siloNavigationBarMinimizeOnScroll(isEnabled: Bool = true) -> some View {
+        #if os(iOS)
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.0, *) {
+            self.toolbarMinimizationBehavior(
+                isEnabled ? .onScrollDown : .never,
+                for: .navigationBar
+            )
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+        #else
+        self
+        #endif
+    }
+
     @ViewBuilder
     func siloStatusBarHidden() -> some View {
         #if os(tvOS) || os(macOS)

@@ -1588,598 +1588,6 @@ func shouldPresentProfileSelectionAfterRecovery(
 }
 
 #if os(iOS)
-/// The hosting window scene's size and whether it fills its screen.
-struct WindowSceneGeometry: Equatable {
-    var fillsScreen: Bool
-    /// The window's size in its current orientation. Unlike a view's size,
-    /// it never shrinks for the keyboard.
-    var size: CGSize
-}
-
-/// Reports the hosting window scene's geometry. Size classes can't tell
-/// whether it fills the screen: a two-thirds Split View or a large Stage
-/// Manager window is still regular width. The scene's effective geometry
-/// changes on every resize, rotation, and multitasking transition.
-private struct WindowSceneFullScreenReader: UIViewRepresentable {
-    /// The hosting page's size. A change reads the scene again: unfolding
-    /// an iPhone Duo straight into landscape could leave the last observed
-    /// geometry at an in-between size.
-    let pageSize: CGSize
-    let onChange: (WindowSceneGeometry) -> Void
-
-    /// Best guess before the reader joins a window, so launch doesn't build
-    /// one layout and immediately swap it for the other.
-    static func currentGeometry() -> WindowSceneGeometry {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        guard let scene else { return WindowSceneGeometry(fillsScreen: true, size: .zero) }
-        return geometry(scene)
-    }
-
-    static func geometry(_ scene: UIWindowScene) -> WindowSceneGeometry {
-        let window: CGSize
-        if #available(iOS 26.0, *) {
-            window = scene.effectiveGeometry.coordinateSpace.bounds.size
-        } else {
-            window = scene.coordinateSpace.bounds.size
-        }
-        let screen = scene.screen.bounds.size
-        // The size decides only the open iPhone Duo's layout (the one
-        // iPhone-idiom window regular in both size classes); elsewhere it
-        // stays zero, so rotating or resizing stores nothing new.
-        let traits = scene.traitCollection
-        let mayBeOpenDuo = traits.userInterfaceIdiom == .phone
-            && traits.horizontalSizeClass == .regular
-            && traits.verticalSizeClass == .regular
-        return WindowSceneGeometry(
-            fillsScreen: window.width >= screen.width - 1 && window.height >= screen.height - 1,
-            size: mayBeOpenDuo ? window : .zero
-        )
-    }
-
-    func makeUIView(context: Context) -> ReaderView {
-        ReaderView(onChange: onChange)
-    }
-
-    func updateUIView(_ view: ReaderView, context: Context) {
-        view.onChange = onChange
-        if view.pageSize != pageSize {
-            view.pageSize = pageSize
-            view.refresh()
-        }
-    }
-
-    final class ReaderView: UIView {
-        var onChange: (WindowSceneGeometry) -> Void
-        var pageSize: CGSize = .zero
-        private var observation: NSKeyValueObservation?
-        private var lastReported: WindowSceneGeometry?
-
-        init(onChange: @escaping (WindowSceneGeometry) -> Void) {
-            self.onChange = onChange
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            observation = window?.windowScene?.observe(
-                \.effectiveGeometry,
-                options: [.initial, .new]
-            ) { [weak self] _, _ in
-                self?.refresh()
-            }
-        }
-
-        /// Reads the scene once the current update has finished: KVO and
-        /// SwiftUI updates can both arrive mid-transition, and publishing
-        /// inside a SwiftUI update is not allowed.
-        func refresh() {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let scene = self.window?.windowScene else { return }
-                self.report(WindowSceneFullScreenReader.geometry(scene))
-            }
-        }
-
-        private func report(_ geometry: WindowSceneGeometry) {
-            guard geometry != lastReported else { return }
-            lastReported = geometry
-            onChange(geometry)
-        }
-    }
-}
-
-/// SwiftUI treats `navigationSplitViewColumnWidth` as a preference on iPad.
-/// Pin the backing UIKit split controller to the same width so its divider
-/// cannot resize the overlay while retaining the system sidebar presentation.
-private struct FixedPrimarySplitViewWidth: UIViewControllerRepresentable {
-    let width: CGFloat
-    let onSwipeLeft: () -> Void
-    /// Opens the sidebar from a leading-edge swipe. Returns without effect
-    /// when the detail stack has pushed screens, where that edge means Back.
-    let onEdgeSwipe: () -> Void
-
-    func makeUIViewController(context: Context) -> Controller {
-        let controller = Controller(
-            width: width,
-            onSwipeLeft: onSwipeLeft,
-            onEdgeSwipe: onEdgeSwipe
-        )
-        return controller
-    }
-
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.width = width
-        controller.onSwipeLeft = onSwipeLeft
-        controller.onEdgeSwipe = onEdgeSwipe
-        controller.applyWidthLock()
-    }
-
-    static func dismantleUIViewController(_ controller: Controller, coordinator: Void) {
-        controller.tearDown()
-    }
-
-    final class Controller: UIViewController, UIGestureRecognizerDelegate {
-        var width: CGFloat
-        var onSwipeLeft: () -> Void
-        var onEdgeSwipe: () -> Void
-        private var dragStartOffset: CGFloat = 0
-        private var isDismissAnimationRunning = false
-        private weak var managedSplitViewController: UISplitViewController?
-        private weak var dragPresentationView: UIView?
-        private weak var dragDimmingView: UIView?
-        private var dimmingBaseAlpha: CGFloat = 1
-        private weak var swipeHostView: UIView?
-        private weak var edgeSwipeHostView: UIView?
-        /// Width of the leading strip where a rightward drag opens the sidebar.
-        private let edgeSwipeZoneWidth: CGFloat = 20
-        /// UIKit's own reveal gesture (`presentsWithGesture`) never opens the
-        /// overlay sidebar on current iPadOS, and screen-edge recognizers
-        /// don't fire either. A plain pan that only accepts touches starting
-        /// in the leading strip does.
-        private lazy var edgeSwipeRecognizer: UIPanGestureRecognizer = {
-            let recognizer = UIPanGestureRecognizer(
-                target: self,
-                action: #selector(handleEdgeSwipe(_:))
-            )
-            recognizer.maximumNumberOfTouches = 1
-            recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-            recognizer.cancelsTouchesInView = false
-            recognizer.delegate = self
-            return recognizer
-        }()
-
-        private var edgeSwipeDirection: CGFloat {
-            edgeSwipeHostView?.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
-        }
-        private lazy var swipeLeftRecognizer: UIPanGestureRecognizer = {
-            let recognizer = UIPanGestureRecognizer(
-                target: self,
-                action: #selector(handleSwipeLeft(_:))
-            )
-            recognizer.maximumNumberOfTouches = 1
-            recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-            recognizer.cancelsTouchesInView = false
-            recognizer.delegate = self
-            return recognizer
-        }()
-
-        init(
-            width: CGFloat,
-            onSwipeLeft: @escaping () -> Void,
-            onEdgeSwipe: @escaping () -> Void
-        ) {
-            self.width = width
-            self.onSwipeLeft = onSwipeLeft
-            self.onEdgeSwipe = onEdgeSwipe
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            applyWidthLock()
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            applyWidthLock()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            applyWidthLock()
-            resetStrandedSidebarTransformIfNeeded()
-        }
-
-        /// `sidebarPresentationView` walks one level of private hierarchy; if
-        /// an iPadOS release reshuffles it, or an interrupted animation leaks
-        /// a translation, a stale transform would leave the sidebar visually
-        /// offset with no gesture in flight. Layout passes are the safety net:
-        /// when nothing owns the view, force it back to identity.
-        private func resetStrandedSidebarTransformIfNeeded() {
-            guard !isDragActive, !isDismissAnimationRunning,
-                  let strandedView = dragPresentationView,
-                  strandedView.transform != .identity,
-                  strandedView.layer.animationKeys()?.isEmpty != false
-            else { return }
-            strandedView.transform = .identity
-            dragPresentationView = nil
-            releaseDimmingView(restoring: true)
-        }
-
-        func applyWidthLock() {
-            guard let splitViewController = splitViewControllerAncestor else { return }
-            managedSplitViewController = splitViewController
-            // The recognizers below own every sidebar gesture: the
-            // direct-touch pan closes it and the leading-edge pan opens it
-            // on root screens only. UIKit's built-in pan would move the same
-            // column alongside the first, and could open the sidebar on a
-            // pushed screen where the leading edge means Back.
-            splitViewController.presentsWithGesture = false
-            if splitViewController.preferredPrimaryColumnWidth != width {
-                splitViewController.preferredPrimaryColumnWidth = width
-            }
-            if splitViewController.minimumPrimaryColumnWidth != width {
-                splitViewController.minimumPrimaryColumnWidth = width
-            }
-            if splitViewController.maximumPrimaryColumnWidth != width {
-                splitViewController.maximumPrimaryColumnWidth = width
-            }
-            installSwipeRecognizer(in: splitViewController)
-            installEdgeSwipeRecognizer(in: splitViewController)
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            true
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            if gestureRecognizer === edgeSwipeRecognizer {
-                let velocity = edgeSwipeRecognizer.velocity(in: edgeSwipeHostView).x * edgeSwipeDirection
-                return managedSplitViewController?.displayMode == .secondaryOnly
-                    && velocity > 0
-                    && velocity > abs(edgeSwipeRecognizer.velocity(in: edgeSwipeHostView).y) * 1.1
-            }
-            guard let panGesture = gestureRecognizer as? UIPanGestureRecognizer else {
-                return true
-            }
-            let velocity = panGesture.velocity(in: swipeHostView)
-            return velocity.x < 0 && abs(velocity.x) > abs(velocity.y) * 1.1
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldReceive touch: UITouch
-        ) -> Bool {
-            guard gestureRecognizer === edgeSwipeRecognizer else { return true }
-            guard let hostView = edgeSwipeHostView else { return false }
-            let x = touch.location(in: hostView).x
-            return edgeSwipeDirection > 0
-                ? x <= edgeSwipeZoneWidth
-                : x >= hostView.bounds.width - edgeSwipeZoneWidth
-        }
-
-        @objc private func handleEdgeSwipe(_ gestureRecognizer: UIPanGestureRecognizer) {
-            guard gestureRecognizer.state == .ended,
-                  let hostView = edgeSwipeHostView
-            else { return }
-            let translation = gestureRecognizer.translation(in: hostView).x * edgeSwipeDirection
-            let velocity = gestureRecognizer.velocity(in: hostView).x * edgeSwipeDirection
-            guard translation > 40 || velocity > 300 else { return }
-            onEdgeSwipe()
-        }
-
-        @objc private func handleSwipeLeft(_ gestureRecognizer: UIPanGestureRecognizer) {
-            guard let splitViewController = splitViewControllerAncestor else { return }
-
-            let presentationView: UIView
-            if gestureRecognizer.state == .began {
-                guard let resolvedView = sidebarPresentationView(in: splitViewController) else {
-                    return
-                }
-                presentationView = resolvedView
-                dragPresentationView = resolvedView
-            } else {
-                guard let activeView = dragPresentationView else { return }
-                presentationView = activeView
-            }
-
-            switch gestureRecognizer.state {
-            case .began:
-                let visibleTransform = presentationView.layer
-                    .presentation()?
-                    .affineTransform() ?? presentationView.transform
-                presentationView.layer.removeAllAnimations()
-                UIView.performWithoutAnimation {
-                    presentationView.transform = visibleTransform
-                }
-                dragStartOffset = visibleTransform.tx
-                // The dismiss/restore animations also own the scrim's alpha.
-                // Strip that animation alongside the transform one, or the
-                // shared animation transaction outlives the re-grab and its
-                // delayed completion can hide the column mid-drag.
-                if let dimmingView = dragDimmingView {
-                    let visibleAlpha = dimmingView.layer.presentation()?.opacity
-                        ?? Float(dimmingView.alpha)
-                    dimmingView.layer.removeAllAnimations()
-                    UIView.performWithoutAnimation {
-                        dimmingView.alpha = CGFloat(visibleAlpha)
-                    }
-                }
-                resolveDimmingView(
-                    in: splitViewController,
-                    excluding: presentationView
-                )
-
-            case .changed:
-                let translation = gestureRecognizer.translation(in: splitViewController.view)
-                let horizontalOffset = max(
-                    -width,
-                    min(0, dragStartOffset + translation.x)
-                )
-                presentationView.transform = CGAffineTransform(
-                    translationX: horizontalOffset,
-                    y: 0
-                )
-                updateDimming(forSidebarOffset: horizontalOffset)
-
-            case .ended:
-                let translation = gestureRecognizer.translation(in: splitViewController.view)
-                let velocity = gestureRecognizer.velocity(in: splitViewController.view)
-                let horizontalOffset = max(
-                    -width,
-                    min(0, dragStartOffset + translation.x)
-                )
-                let shouldDismiss = horizontalOffset <= -(width * 0.25) || velocity.x <= -700
-                dragStartOffset = 0
-
-                if shouldDismiss {
-                    isDismissAnimationRunning = true
-                    UIView.animate(
-                        withDuration: 0.18,
-                        delay: 0,
-                        options: [.curveEaseOut, .beginFromCurrentState]
-                    ) {
-                        presentationView.transform = CGAffineTransform(
-                            translationX: -self.width,
-                            y: 0
-                        )
-                        self.dragDimmingView?.alpha = 0
-                    } completion: { finished in
-                        self.isDismissAnimationRunning = false
-                        // A new drag re-owns the view mid-animation; leave its
-                        // state alone. Any other interruption (rotation, split
-                        // relayout) must still complete the hide, or the
-                        // sidebar stays "visible" while translated off-screen
-                        // with no toggle button rendered to recover it.
-                        guard finished || !self.isDragActive else { return }
-                        UIView.performWithoutAnimation {
-                            splitViewController.hide(.primary)
-                            self.onSwipeLeft()
-                            presentationView.transform = .identity
-                            // The hide dismantles the overlay presentation,
-                            // but UIKit may reuse the scrim next time the
-                            // sidebar opens — leave it at its resting alpha,
-                            // not the zero we faded it to.
-                            self.releaseDimmingView(restoring: true)
-                            splitViewController.view.layoutIfNeeded()
-                            self.dragPresentationView = nil
-                        }
-                    }
-                } else {
-                    restoreSidebarPosition(presentationView)
-                }
-
-            case .cancelled, .failed:
-                dragStartOffset = 0
-                restoreSidebarPosition(presentationView)
-
-            default:
-                break
-            }
-        }
-
-        /// UIKit's overlay presentation dims the detail pane behind the
-        /// sidebar but knows nothing about our interactive drag, so the dim
-        /// would stay opaque until dismissal completes and then pop off. Track
-        /// the dimming view (identified structurally: a full-size, non-opaque
-        /// scrim under the sidebar surface) and fade it with the drag. If the
-        /// hierarchy doesn't match, everything degrades to the old pop.
-        private func resolveDimmingView(
-            in splitViewController: UISplitViewController,
-            excluding presentationView: UIView
-        ) {
-            guard dragDimmingView == nil else { return }
-            guard let dimmingView = findDimmingView(
-                from: splitViewController.view,
-                excluding: presentationView,
-                depth: 0
-            ) else {
-                #if DEBUG
-                logSidebarHierarchy(splitViewController.view, presentationView: presentationView)
-                #endif
-                return
-            }
-            dragDimmingView = dimmingView
-            dimmingBaseAlpha = dimmingView.alpha
-        }
-
-        #if DEBUG
-        /// One-shot dump of the split view's subtree when no scrim was found,
-        /// so a mismatched iPadOS hierarchy is diagnosable from device logs.
-        private static var didLogSidebarHierarchy = false
-        private func logSidebarHierarchy(_ root: UIView, presentationView: UIView) {
-            guard !Self.didLogSidebarHierarchy else { return }
-            Self.didLogSidebarHierarchy = true
-            func describe(_ view: UIView, indent: String) -> String {
-                let marker = view === presentationView ? " <sidebar-surface>" : ""
-                let color = view.backgroundColor.map { " bg=\($0)" } ?? ""
-                var lines = "\(indent)\(type(of: view)) frame=\(view.frame) alpha=\(view.alpha)\(color)\(marker)\n"
-                guard indent.count < 12 else { return lines }
-                for subview in view.subviews {
-                    lines += describe(subview, indent: indent + "  ")
-                }
-                return lines
-            }
-            DiagLog.d(
-                .other,
-                "SidebarDrag",
-                "No dimming view found; hierarchy:\n\(describe(root, indent: ""))"
-            )
-        }
-        #endif
-
-        /// The scrim is identified by class name ("Dimming"), the same way
-        /// UIKit names it across releases (`UIDimmingView`, knockout backdrop
-        /// variants). The sidebar surface's own subtree is excluded so we
-        /// never fade something that slides with the drag.
-        private func findDimmingView(
-            from root: UIView,
-            excluding presentationView: UIView,
-            depth: Int
-        ) -> UIView? {
-            guard depth <= 6 else { return nil }
-            for candidate in root.subviews {
-                guard candidate !== presentationView else { continue }
-                if !candidate.isHidden,
-                   String(describing: type(of: candidate))
-                       .localizedCaseInsensitiveContains("dimming") {
-                    return candidate
-                }
-                if let nested = findDimmingView(
-                    from: candidate,
-                    excluding: presentationView,
-                    depth: depth + 1
-                ) {
-                    return nested
-                }
-            }
-            return nil
-        }
-
-        private func updateDimming(forSidebarOffset horizontalOffset: CGFloat) {
-            guard let dimmingView = dragDimmingView, width > 0 else { return }
-            let visibleFraction = max(0, min(1, 1 + horizontalOffset / width))
-            dimmingView.alpha = dimmingBaseAlpha * visibleFraction
-        }
-
-        private func releaseDimmingView(restoring: Bool = false) {
-            if restoring {
-                dragDimmingView?.alpha = dimmingBaseAlpha
-            }
-            dragDimmingView = nil
-        }
-
-        /// Whether a pan is actively re-owning the sidebar mid-animation.
-        private var isDragActive: Bool {
-            switch swipeLeftRecognizer.state {
-            case .began, .changed: return true
-            default: return false
-            }
-        }
-
-        private func restoreSidebarPosition(_ presentationView: UIView) {
-            UIView.animate(
-                withDuration: 0.25,
-                delay: 0,
-                usingSpringWithDamping: 0.9,
-                initialSpringVelocity: 0,
-                options: [.beginFromCurrentState, .allowUserInteraction]
-            ) {
-                presentationView.transform = .identity
-                self.dragDimmingView?.alpha = self.dimmingBaseAlpha
-            } completion: { finished in
-                if finished {
-                    self.dragPresentationView = nil
-                    self.releaseDimmingView(restoring: true)
-                }
-            }
-        }
-
-        private func sidebarPresentationView(
-            in splitViewController: UISplitViewController
-        ) -> UIView? {
-            guard let primaryView = splitViewController
-                .viewController(for: .primary)?
-                .view
-            else { return nil }
-
-            // On iPadOS the navigation controller is wrapped by a clipping
-            // view and then by the adaptive column surface that owns the
-            // sidebar's glass background and shadow. Move that complete
-            // fixed-width surface when it matches the primary geometry;
-            // otherwise fall back to the public primary view.
-            guard let columnView = primaryView.superview?.superview,
-                  columnView !== splitViewController.view,
-                  abs(columnView.bounds.width - width) <= 1,
-                  abs(columnView.bounds.height - primaryView.bounds.height) <= 1
-            else { return primaryView }
-            return columnView
-        }
-
-        private func installSwipeRecognizer(in splitViewController: UISplitViewController) {
-            guard let primaryView = splitViewController
-                .viewController(for: .primary)?
-                .view,
-                  swipeHostView !== primaryView
-            else { return }
-
-            swipeHostView?.removeGestureRecognizer(swipeLeftRecognizer)
-            primaryView.addGestureRecognizer(swipeLeftRecognizer)
-            swipeHostView = primaryView
-        }
-
-        private func installEdgeSwipeRecognizer(in splitViewController: UISplitViewController) {
-            let hostView: UIView = splitViewController.view
-            guard edgeSwipeHostView !== hostView else { return }
-            edgeSwipeHostView?.removeGestureRecognizer(edgeSwipeRecognizer)
-            hostView.addGestureRecognizer(edgeSwipeRecognizer)
-            edgeSwipeHostView = hostView
-        }
-
-        func tearDown() {
-            dragPresentationView?.layer.removeAllAnimations()
-            dragPresentationView?.transform = .identity
-            dragPresentationView = nil
-            releaseDimmingView(restoring: true)
-            swipeHostView?.layer.removeAllAnimations()
-            swipeHostView?.transform = .identity
-            swipeHostView?.removeGestureRecognizer(swipeLeftRecognizer)
-            swipeHostView = nil
-            edgeSwipeHostView?.removeGestureRecognizer(edgeSwipeRecognizer)
-            edgeSwipeHostView = nil
-            managedSplitViewController?.presentsWithGesture = true
-            managedSplitViewController = nil
-        }
-
-        private var splitViewControllerAncestor: UISplitViewController? {
-            var ancestor = parent
-            while let controller = ancestor {
-                if let splitViewController = controller as? UISplitViewController {
-                    return splitViewController
-                }
-                ancestor = controller.parent
-            }
-            return nil
-        }
-    }
-}
-#endif
-
-#if os(iOS)
 /// Routes every iOS streaming play through an engaged TV, and asks the
 /// prompts a play can raise while no detail is open over the root view. An
 /// open detail asks them itself (`ItemDetailRemotePlaybackPresentation`).
@@ -2276,6 +1684,8 @@ private struct ItemDetailRemotePlaybackPresentation: ViewModifier {
     let router: AppRouter
 
     @Environment(SiloControlClient.self) private var siloControl
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var statusColumn: StatusColumnLayout?
 
     func body(content: Content) -> some View {
@@ -2289,7 +1699,13 @@ private struct ItemDetailRemotePlaybackPresentation: ViewModifier {
                     get: { siloControl.isShowingRemoteControl },
                     set: { if !$0 { siloControl.hideRemoteControl() } }
                 ),
-                coversWindow: router.presentsItemDetailFullWindow || statusColumn != nil,
+                coversWindow: SiloControlRemotePresentation.coversWindow(
+                    isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone,
+                    presentsDetailFullWindow: router.presentsItemDetailFullWindow,
+                    hasStatusColumn: statusColumn != nil,
+                    horizontalSizeClass: horizontalSizeClass,
+                    verticalSizeClass: verticalSizeClass
+                ),
                 controller: siloControl,
                 onDismiss: { router.refitItemDetail() }
             )
@@ -2505,12 +1921,15 @@ private struct RequestsScreensCloser: ViewModifier {
 #if !os(tvOS)
 struct MainTabView: View {
     @Bindable var router: AppRouter
+    #if !os(iOS)
     @State private var selectedDestinationID: MainTabDestinationID = .app(.home)
+    #endif
     #if os(iOS)
     /// Passes the dock of the iPhone tab on screen (Libraries, For You) to
     /// the tab bar's accessory slot.
     @State private var pageDockHost = PageDockHost()
-    /// Links each card's artwork to the detail it opens.
+    /// Links each card's artwork to the detail it opens (on iOS versions where
+    /// zoom transitions are enabled).
     @Namespace private var detailZoomNamespace
     #endif
     /// The local audiobook opt-in; it hides audiobook libraries.
@@ -2521,12 +1940,11 @@ struct MainTabView: View {
     /// its cache invalidation and network refresh finish.
     @State private var librarySnapshot = MainTabLibrarySnapshot.cachedForCurrentAuthority()
     @State private var librariesStaleSinceBackground = false
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     #if os(macOS)
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
     /// The sidebar's state before the player hid it, restored afterwards.
     @State private var columnVisibilityBeforePlayback: NavigationSplitViewVisibility?
     #endif
-    @State private var iPadColumnVisibility: NavigationSplitViewVisibility = .detailOnly
     @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.scenePhase) private var scenePhase
     /// Tab and sidebar labels resolve through `AppLanguage.string`; reading
@@ -2537,74 +1955,77 @@ struct MainTabView: View {
     /// For You is normally constructed lazily by TabView. Own its model at the
     /// shell level so the existing startup single-flight can fill it before
     /// the user taps the tab, making the destination paint immediately.
-    /// Built on first use: a `@State` initial value runs on every init of
-    /// this view, and this model reads and sorts the cached rows.
     @State private var recommendationsSlot = LazyModel<RecommendationsViewModel>()
     private var recommendationsViewModel: RecommendationsViewModel {
         recommendationsSlot.value { RecommendationsViewModel() }
     }
+    /// Shell-owned Search state so query, results, media-type filter, request
+    /// results, and preview selection survive folding, unfolding, rotation,
+    /// and iPad sidebar/compact transitions without losing state.
+    @State private var searchSessionSlot = LazyModel<SearchSessionState>()
+    private var searchSession: SearchSessionState {
+        searchSessionSlot.value { SearchSessionState() }
+    }
     /// The Siri request Search fills its field from; Search clears it.
     @State private var siriSearchRequest: AppRouter.SearchRequest?
-    /// The query of the Search page on screen, which the shell hands to the
-    /// Search page it rebuilds when the iPhone Duo rotates between the tab
-    /// bar and the sidebar.
-    @State private var searchQueryHandoff = SearchQueryHandoff()
-    @State private var searchClosedCheck: Task<Void, Never>?
-    #endif
-    #if os(iOS)
-    /// The app window's size and whether it fills its screen. Split View,
-    /// Slide Over, Stage Manager, and resized windows don't fill it.
-    @State private var windowGeometry = WindowSceneFullScreenReader.currentGeometry()
-    /// The shell's size with its safe area, which prompts the window reader
-    /// to look again. Measured only in the open iPhone Duo's window (iPhone
-    /// idiom, regular in both size classes), so other devices store nothing
-    /// while they resize; the safe area is added back so the keyboard never
-    /// changes it.
-    @State private var pageSize: CGSize = .zero
-    /// Set on the iPhone Duo's folded screen, where navigation moves into
-    /// the status column beside the page.
+    /// Tracks whether the iOS window has a side status/vertical-bar safe area,
+    /// used only to decide when the TV remote should cover the full window.
     @State private var statusColumn: StatusColumnLayout?
+    /// Tracks the shell window size so expanded regular×regular screens (Open
+    /// Duo and iPad) supply larger horizontal rail cards across Home, Libraries,
+    /// and For You.
+    @State private var shellWindowSize: CGSize = .zero
+    @Environment(\.horizontalSizeClass) private var hSize
+    @Environment(\.verticalSizeClass) private var vSize
     #endif
+
+    /// Single authoritative selection binding: `router.activeDestinationID` on
+    /// iOS (matched with per-tab `NavigationStack` paths in `AppRouter`), and
+    /// local state on macOS.
+    private var currentDestinationID: MainTabDestinationID {
+        get {
+            #if os(iOS)
+            router.activeDestinationID
+            #else
+            selectedDestinationID
+            #endif
+        }
+        nonmutating set {
+            #if os(iOS)
+            router.activeDestinationID = newValue
+            #else
+            selectedDestinationID = newValue
+            #endif
+        }
+    }
 
     var body: some View {
         Group {
-            if prefersSidebarLayout {
-                sidebarLayout
-            } else {
-                tabLayout
-                    #if os(iOS)
-                    // A regular-width iPad window would otherwise move the
-                    // tab bar to the top. Anything short of full screen gets
-                    // the iPhone layout instead.
-                    .environment(\.horizontalSizeClass, isPad ? .compact : hSize)
-                    #endif
-            }
+            #if os(iOS)
+            iOSTabLayout
+            #elseif os(macOS)
+            macSidebarLayout
+                .environment(\.isSidebarLayout, true)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    NowPlayingShelf(style: .card)
+                }
+            #else
+            EmptyView()
+            #endif
         }
         #if os(iOS)
-        .background {
-            WindowSceneFullScreenReader(pageSize: pageSize) { windowGeometry = $0 }
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-        }
         .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
             StatusColumnLayout(safeArea: proxy.safeAreaInsets)
         } action: { statusColumn = $0 }
-        .onGeometryChange(for: CGSize.self) { proxy in
-            guard !isPad, !ProcessInfo.processInfo.isiOSAppOnMac,
-                  hSize == .regular, vSize == .regular else { return .zero }
-            let insets = proxy.safeAreaInsets
-            return CGSize(
-                width: (proxy.size.width + insets.leading + insets.trailing).rounded(),
-                height: (proxy.size.height + insets.top + insets.bottom).rounded()
-            )
-        } action: { pageSize = $0 }
-        .environment(\.systemStatusBand, systemStatusBand)
         #endif
         .tint(.siloOnSurface)
         #if os(iOS)
-        .environment(\.detailZoomNamespace, detailZoomNamespace)
+        .environment(\.detailZoomNamespace, DetailTransitionPolicy.usesZoomTransition ? detailZoomNamespace : nil)
         #endif
         .task(id: currentLibraryAuthority) {
+            #if os(iOS)
+            searchSessionSlot = LazyModel()
+            #endif
             await loadVisibleLibraries(for: currentLibraryAuthority)
         }
         .onChange(of: scenePhase) { _, phase in
@@ -2632,9 +2053,9 @@ struct MainTabView: View {
                   DownloadManager.shared.records.contains(where: { $0.isPlayableOffline }),
                   // Don't clobber a tab the user (or a deep link) already
                   // selected while this task was waiting.
-                  selectedDestinationID == .app(.home), router.requestedTab == nil
+                  currentDestinationID == .app(.home), router.requestedTab == nil
             else { return }
-            selectedDestinationID = .app(.downloads)
+            currentDestinationID = .app(.downloads)
         }
         #endif
         #if os(iOS)
@@ -2649,7 +2070,7 @@ struct MainTabView: View {
         #endif
         .onChange(of: router.requestedTab) { _, tab in
             guard let tab else { return }
-            selectedDestinationID = resolvedRequestedMainTabDestination(
+            currentDestinationID = resolvedRequestedMainTabDestination(
                 tab,
                 visibleDestinations: visibleDestinations
             )
@@ -2660,37 +2081,24 @@ struct MainTabView: View {
             openRequestedSearch()
         }
         .task { openRequestedSearch() }
+        .onChange(of: hSize) { _, newSize in
+            if newSize == .compact {
+                reconcileCompactDestinationIfNeeded()
+            }
+        }
         #endif
         .onChange(of: navPrefs.showAudiobooks) { _, _ in
-            selectedDestinationID = resolvedVisibleMainTabDestination(
-                selectedDestinationID,
+            currentDestinationID = resolvedVisibleMainTabDestination(
+                currentDestinationID,
                 visibleDestinations: visibleDestinations
             )
         }
         .onChange(of: RequestsFeatureStore.shared.isEnabled) { _, _ in
-            selectedDestinationID = resolvedVisibleMainTabDestination(
-                selectedDestinationID,
+            currentDestinationID = resolvedVisibleMainTabDestination(
+                currentDestinationID,
                 visibleDestinations: visibleDestinations
             )
         }
-        #if os(iOS)
-        .onChange(of: prefersSidebarLayout) { _, usesSidebar in
-            reconcileDestinationForShellChange(usesSidebar: usesSidebar)
-            restoreSearchQueryAfterShellChange()
-        }
-        .onChange(of: searchIsShowing) { _, isShowing in
-            searchClosedCheck?.cancel()
-            guard !isShowing else { return }
-            // A shell change can leave Search off the stack for a frame
-            // while it moves between a sidebar row and a pushed page, so
-            // the kept query is dropped only once Search stays closed.
-            searchClosedCheck = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(400))
-                guard !Task.isCancelled, !searchIsShowing else { return }
-                searchQueryHandoff.dropKeptQuery()
-            }
-        }
-        #endif
         .onChange(of: librarySnapshot) { _, _ in
             #if os(macOS)
             // The fallback Libraries row gives way to the real library rows
@@ -2702,14 +2110,9 @@ struct MainTabView: View {
                 )
                 return
             }
-            #elseif os(iOS)
-            if isOpenDuo, selectedDestinationID == .app(.libraries) {
-                selectedDestinationID = resolvedOpenDuoLibraryDestination()
-                return
-            }
             #endif
-            selectedDestinationID = resolvedVisibleMainTabDestination(
-                selectedDestinationID,
+            currentDestinationID = resolvedVisibleMainTabDestination(
+                currentDestinationID,
                 visibleDestinations: visibleDestinations
             )
         }
@@ -2724,19 +2127,30 @@ struct MainTabView: View {
         .modifier(AudioPlayerPresentationModifier(router: router))
         .modifier(PlayerPresentationModifier(router: router))
         .modifier(ItemDetailPresentationModifier(router: router, zoomNamespace: detailZoomNamespace))
-        // The detail cover sits outside the shell's own environment; its
-        // Close and Remote buttons move into the open Duo's status band.
-        .environment(\.systemStatusBand, systemStatusBand)
-        .onGeometryChange(for: Bool.self) { proxy in
-            PhoneDetailHeroLayout.usesSplitLayout(pageSize: proxy.size, verticalSizeClass: vSize)
-        } action: { splitsDetail in
-            router.presentsItemDetailFullWindow = splitsDetail
-            // A detail opened on the iPhone Duo's folded screen would stay a
-            // capped card with black bars beside it once unfolded.
-            if !audioStore.isShowingFullPlayer {
-                router.refitItemDetail()
+        .onGeometryChange(for: CGSize.self) { proxy in
+            CGSize(width: proxy.size.width.rounded(), height: proxy.size.height.rounded())
+        } action: { newSize in
+            if newSize != shellWindowSize {
+                shellWindowSize = newSize
+            }
+            let splitsDetail = PhoneDetailHeroLayout.usesSplitLayout(pageSize: newSize, verticalSizeClass: vSize)
+            if router.presentsItemDetailFullWindow != splitsDetail {
+                router.presentsItemDetailFullWindow = splitsDetail
+                // A detail opened on the iPhone Duo's folded screen would stay a
+                // capped card with black bars beside it once unfolded.
+                if !audioStore.isShowingFullPlayer && !siloControl.isShowingRemoteControl {
+                    router.refitItemDetail()
+                }
             }
         }
+        .environment(
+            \.homeFeedCardWidths,
+            HomeFeedCardWidths.expanded(
+                containerSize: shellWindowSize,
+                horizontalSizeClass: hSize,
+                verticalSizeClass: vSize
+            )
+        )
         // An open detail presents the remote itself, over its own page
         // (`ItemDetailRemotePlaybackPresentation`).
         .siloRemoteControl(
@@ -2746,7 +2160,13 @@ struct MainTabView: View {
                 // user closing it.
                 set: { if !$0, router.presentedItemDetail == nil { siloControl.hideRemoteControl() } }
             ),
-            coversWindow: router.presentsItemDetailFullWindow || statusColumn != nil,
+            coversWindow: SiloControlRemotePresentation.coversWindow(
+                isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone,
+                presentsDetailFullWindow: router.presentsItemDetailFullWindow,
+                hasStatusColumn: statusColumn != nil,
+                horizontalSizeClass: hSize,
+                verticalSizeClass: vSize
+            ),
             controller: siloControl
         )
         #endif
@@ -2757,15 +2177,8 @@ struct MainTabView: View {
     }
 
     #if os(iOS)
-    /// Opens Search for a Siri request: the Search tab when the menu shows
-    /// one, else Search pushed over the current tab. Either way Search comes
-    /// up with the spoken words filled in and its results showing.
-    ///
-    /// Anything presented over the tabs would cover Search, so video
-    /// playback closes, an audiobook's full player steps aside for the mini
-    /// player (as on tvOS), and the TV remote and item detail sheets close.
-    /// A pending remote-playback confirmation is cancelled so accepting it
-    /// later can't start the stale request.
+    /// Opens Search for a Siri request: the iPad sidebar Search tab when
+    /// regular width on iPad, else Search pushed onto the active tab's stack.
     private func openRequestedSearch() {
         guard let request = router.requestedSearch else { return }
         router.requestedSearch = nil
@@ -2777,214 +2190,60 @@ struct MainTabView: View {
         siloControl.hideRemoteControl()
         router.dismissItemDetail()
         router.popToRoot()
-        if visibleDestinations.contains(where: { $0.id == .app(.search) }) {
-            selectedDestinationID = .app(.search)
+        if usesSidebarCapableIdiom, hSize != .compact {
+            router.activeDestinationID = .app(.search)
         } else {
             router.navigate(to: .search)
         }
     }
-    #endif
 
-    private var prefersSidebarLayout: Bool {
-        #if os(macOS)
-        true
-        #elseif os(iOS)
-        Self.prefersSidebarLayout(
-            isPad: isPad,
-            isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
-            windowFillsScreen: windowGeometry.fillsScreen,
-            horizontalSizeClass: hSize,
-            verticalSizeClass: vSize,
-            windowSize: windowGeometry.size
-        )
-        #else
-        false
-        #endif
-    }
-
-    #if os(iOS)
     private var isPad: Bool {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
-    /// True when an iPhone-idiom device (the open iPhone Duo in landscape)
-    /// is presenting the sidebar shell rather than an iPad or iOS-app-on-Mac.
-    private var isOpenDuo: Bool {
-        !isPad && !ProcessInfo.processInfo.isiOSAppOnMac && prefersSidebarLayout
-    }
-
-    /// Where the system status sits on the open iPhone Duo, in either
-    /// orientation; nil everywhere else.
-    private var systemStatusBand: SystemStatusBand? {
-        guard Self.isOpenDuoWindow(
+    /// Only iPad and iOS-app-on-Mac expose a sidebar in `TabView(.sidebarAdaptable)`.
+    /// Regular iPhones and iPhone Duo (across all poses: closed, open portrait,
+    /// open landscape, and half-folded) use native adaptive tabs and dynamic
+    /// vertical/horizontal toolbars with no sidebar.
+    private var usesSidebarCapableIdiom: Bool {
+        Self.allowsSidebarPlacement(
             isPad: isPad,
-            isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
-            windowFillsScreen: windowGeometry.fillsScreen,
-            horizontalSizeClass: hSize,
-            verticalSizeClass: vSize
-        ) else { return nil }
-        return .openDuo(windowSize: windowGeometry.size)
-    }
-
-    @Environment(\.horizontalSizeClass) private var hSize
-    @Environment(\.verticalSizeClass) private var vSize
-    #endif
-
-    /// Macs always use the sidebar. iPad uses it only while the app fills the
-    /// screen; Split View, Slide Over, and smaller windows get the iPhone tab
-    /// bar. The open iPhone Duo uses the collapsible left sidebar in landscape
-    /// (951x669) and the tab bar in portrait (669x951), where the sidebar
-    /// would take a third of the width. The orientation comes from the
-    /// window, which unlike the page never shrinks for the keyboard. Its
-    /// folded screen (466x678, compact width) keeps tabs with the status
-    /// column as the rail. The open landscape window also reports a wide
-    /// trailing inset for the time, which reads as a status column, so the
-    /// column is no test of the pose. Standard Plus/Max
-    /// iPhones rotated to landscape report `regular x compact` and keep tabs
-    /// so rotating the video player never rebuilds the tab tree underneath.
-    static func prefersSidebarLayout(
-        isPad: Bool,
-        isiOSAppOnMac: Bool,
-        windowFillsScreen: Bool,
-        horizontalSizeClass: UserInterfaceSizeClass? = nil,
-        verticalSizeClass: UserInterfaceSizeClass? = nil,
-        windowSize: CGSize
-    ) -> Bool {
-        if isiOSAppOnMac { return true }
-        if isPad { return windowFillsScreen }
-        return isOpenDuoWindow(
-            isPad: isPad,
-            isiOSAppOnMac: isiOSAppOnMac,
-            windowFillsScreen: windowFillsScreen,
-            horizontalSizeClass: horizontalSizeClass,
-            verticalSizeClass: verticalSizeClass
-        ) && windowSize.width > windowSize.height
-    }
-
-    /// The open iPhone Duo in either orientation: the one iPhone-idiom
-    /// window that fills a screen regular in both dimensions.
-    static func isOpenDuoWindow(
-        isPad: Bool,
-        isiOSAppOnMac: Bool,
-        windowFillsScreen: Bool,
-        horizontalSizeClass: UserInterfaceSizeClass?,
-        verticalSizeClass: UserInterfaceSizeClass?
-    ) -> Bool {
-        !isPad && !isiOSAppOnMac && windowFillsScreen
-            && horizontalSizeClass == .regular
-            && verticalSizeClass == .regular
-    }
-
-    /// Visible tabs, plus a Downloads tab when the server advertises the
-    /// downloads capability for this profile. Reading
-    /// `DownloadManager.shared.downloadsEnabled` here registers the tab bar
-    /// as an observer, so the tab appears as soon as capability loads.
-    private var visibleDestinations: [MainTabDestination] {
-        #if os(macOS)
-        macSidebarSectionList.flatMap(\.items)
-        #elseif os(iOS)
-        isOpenDuo
-            ? openDuoSidebarSectionList.flatMap(\.items)
-            : projectedDestinations
-        #else
-        projectedDestinations
-        #endif
-    }
-
-    #if os(macOS) || os(iOS)
-    /// Grouped sidebar destinations (direct library rows + core destinations).
-    private var openDuoSidebarSectionList: [MacSidebarSection] {
-        macSidebarSections(
-            destinations: projectedDestinations,
-            libraries: librarySnapshot.availableLibraries(for: currentLibraryAuthority),
-            showAudiobooks: navPrefs.showAudiobooks,
-            requestsEnabled: RequestsFeatureStore.shared.isEnabled
+            isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac
         )
     }
-    #endif
 
-    #if os(macOS)
-    /// The Mac sidebar's groups. Every library the profile can open gets its
-    /// own row.
-    private var macSidebarSectionList: [MacSidebarSection] {
-        openDuoSidebarSectionList
+    static func allowsSidebarPlacement(isPad: Bool, isiOSAppOnMac: Bool) -> Bool {
+        isPad || isiOSAppOnMac
     }
-    #endif
 
-    #if os(iOS)
-    /// Keeps the iPhone Duo on the same page when it folds, unfolds, or
-    /// rotates between the direct-library sidebar and the tab bar: a library
-    /// row maps to the Libraries tab showing that library and back, and
-    /// Search or Requests, which the tab bar opens from page headers, open
-    /// over Home, and back in the sidebar become its rows again.
-    private func reconcileDestinationForShellChange(usesSidebar: Bool) {
-        switch Self.shellChangeDestination(
-            from: selectedDestinationID,
-            usesSidebar: usesSidebar,
-            isOpenDuo: isOpenDuo,
-            pushedRoutes: router.visiblePushedRoutes
-        ) {
-        case .sidebarRow(let destination):
-            guard visibleDestinations.contains(where: { $0.id == destination }) else { break }
-            router.removeStackBottom()
-            selectedDestinationID = destination
-        case .storedLibraryRow:
-            selectedDestinationID = resolvedOpenDuoLibraryDestination()
-        case .librariesTab(let libraryId):
-            if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
-                UserDefaults.standard.set(libraryId, forKey: key)
+    /// Direct library destinations shown inside the iPad sidebar's Libraries
+    /// section. Filtered by the profile's audiobook preference.
+    private var iPadSidebarLibraryDestinations: [MainTabDestination] {
+        librarySnapshot
+            .availableLibraries(for: currentLibraryAuthority)
+            .filter { navPrefs.showAudiobooks || !$0.isAudiobookLibrary }
+            .map { library in
+                let icon = macSidebarIcon(for: library)
+                return MainTabDestination.library(
+                    id: library.id,
+                    label: library.name,
+                    icon: icon.icon,
+                    selectedIcon: icon.selectedIcon
+                )
             }
-            selectedDestinationID = .app(.libraries)
-        case .home(let route):
-            selectedDestinationID = .app(.home)
-            // Pages already open over Search or Requests stay on top, and
-            // Back from them still ends there.
-            router.pushBeneathStack(route)
-        case .unchanged:
-            selectedDestinationID = resolvedVisibleMainTabDestination(
-                selectedDestinationID,
-                visibleDestinations: visibleDestinations
-            )
-        }
     }
 
-    /// Where the selection goes when the shell switches between the sidebar
-    /// and the tab bar.
-    enum ShellChangeDestination: Equatable {
-        /// The sidebar row of the library the Libraries tab was showing.
-        case storedLibraryRow
-        /// The Libraries tab, showing this library.
+    /// Fallback destination when an iPad sidebar-only tab adapts into a compact
+    /// presentation (Split View / Slide Over) where only core tabs exist.
+    enum CompactFallbackDestination: Equatable {
         case librariesTab(showing: Int)
-        /// Home, with this page opened over it, beneath any pages already
-        /// pushed.
         case home(opening: Route)
-        /// This sidebar row, in place of the same page at the bottom of the
-        /// stack over Home; pages pushed over that page stay.
-        case sidebarRow(MainTabDestinationID)
-        /// The same destination, if the new shell still shows it.
         case unchanged
     }
 
-    static func shellChangeDestination(
-        from current: MainTabDestinationID,
-        usesSidebar: Bool,
-        isOpenDuo: Bool,
-        pushedRoutes: [Route] = []
-    ) -> ShellChangeDestination {
-        if usesSidebar {
-            guard isOpenDuo else { return .unchanged }
-            if current == .app(.libraries) { return .storedLibraryRow }
-            // Undoes `.home(opening:)`: in the sidebar, Search and Requests
-            // are rows, which have no Cancel or Back to leave them by.
-            if current == .app(.home) {
-                switch pushedRoutes.first {
-                case .search?: return .sidebarRow(.app(.search))
-                case .requestsHub?: return .sidebarRow(.app(.requests))
-                default: break
-                }
-            }
-            return .unchanged
-        }
+    static func compactFallbackDestination(
+        from current: MainTabDestinationID
+    ) -> CompactFallbackDestination {
         switch current {
         case .library(let libraryId):
             return .librariesTab(showing: libraryId)
@@ -2997,36 +2256,60 @@ struct MainTabView: View {
         }
     }
 
-    /// The other shell builds its own Search page, which would open empty;
-    /// the pages it builds take the query back until Search closes. Only an iPhone-idiom
-    /// window switches shells by rotating, so iPad keeps its own behaviour
-    /// when it enters or leaves Split View.
-    private func restoreSearchQueryAfterShellChange() {
-        guard !isPad, !ProcessInfo.processInfo.isiOSAppOnMac, searchIsShowing else { return }
-        searchQueryHandoff.keepQueryForNextPage()
-    }
-
-    /// Search is open: the selected destination or a page in the stack, on
-    /// top or under the pages pushed over it. The two forms swap when the
-    /// shell changes, so the kept query outlives the swap, and a Search page
-    /// rebuilt under another page still opens with it on Back.
-    private var searchIsShowing: Bool {
-        router.visiblePushedRoutes.contains(.search) || selectedDestinationID == .app(.search)
-    }
-
-    private func resolvedOpenDuoLibraryDestination() -> MainTabDestinationID {
-        let key = librarySelectionStorageKey(fixedLibraryId: nil)
-        let storedId = storedLibrarySelectionId(for: key)
-        if storedId > 0, visibleDestinations.contains(where: { $0.id == .library(storedId) }) {
-            return .library(storedId)
+    /// Preserves the user's current screen and pushed routes when an iPad
+    /// window narrows to compact width while a sidebar-only destination is open.
+    private func reconcileCompactDestinationIfNeeded() {
+        let current = router.activeDestinationID
+        switch Self.compactFallbackDestination(from: current) {
+        case .librariesTab(let libraryId):
+            if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
+                UserDefaults.standard.set(libraryId, forKey: key)
+            }
+            router.transferStack(from: current, to: .app(.libraries))
+            router.activeDestinationID = .app(.libraries)
+        case .home(let route):
+            router.transferStack(from: current, to: .app(.home), prepending: route)
+            router.activeDestinationID = .app(.home)
+        case .unchanged:
+            break
         }
-        return resolvedRequestedMainTabDestination(.libraries, visibleDestinations: visibleDestinations)
     }
     #endif
 
     private var projectedDestinations: [MainTabDestination] {
         mainTabDestinations(downloadsEnabled: DownloadManager.shared.downloadsEnabled)
     }
+
+    /// Every destination reachable in the current shell.
+    private var visibleDestinations: [MainTabDestination] {
+        #if os(macOS)
+        macSidebarSectionList.flatMap(\.items)
+        #elseif os(iOS)
+        if usesSidebarCapableIdiom {
+            var all = projectedDestinations + iPadSidebarLibraryDestinations + [.app(.search)]
+            if RequestsFeatureStore.shared.isEnabled {
+                all.append(.app(.requests))
+            }
+            return all
+        }
+        return projectedDestinations
+        #else
+        projectedDestinations
+        #endif
+    }
+
+    #if os(macOS)
+    /// The Mac sidebar's groups. Every library the profile can open gets its
+    /// own row.
+    private var macSidebarSectionList: [MacSidebarSection] {
+        macSidebarSections(
+            destinations: projectedDestinations,
+            libraries: librarySnapshot.availableLibraries(for: currentLibraryAuthority),
+            showAudiobooks: navPrefs.showAudiobooks,
+            requestsEnabled: RequestsFeatureStore.shared.isEnabled
+        )
+    }
+    #endif
 
     private var currentLibraryAuthority: MainTabLibraryAuthority? {
         MainTabLibraryAuthority(
@@ -3052,7 +2335,7 @@ struct MainTabView: View {
     }
 
     private var selectedDestination: MainTabDestination {
-        visibleDestinations.first(where: { $0.id == selectedDestinationID })
+        visibleDestinations.first(where: { $0.id == currentDestinationID })
             ?? .app(.home)
     }
 
@@ -3060,202 +2343,86 @@ struct MainTabView: View {
         serverRegistry.activeServer?.displayName ?? "Silo"
     }
 
-    /// iPhone + iPad compact width: bottom tab bar, single navigation stack.
-    private var tabLayout: some View {
-        NavigationStack(path: $router.path) {
-            TabView(selection: $selectedDestinationID) {
-                ForEach(visibleDestinations) { destination in
-                    Tab(
-                        destination.title,
-                        systemImage: selectedDestinationID == destination.id
-                            ? destination.selectedIcon
-                            : destination.icon,
-                        value: destination.id
-                    ) {
-                        destinationContent(for: destination)
-                            #if os(iOS)
-                            .toolbar(statusColumn == nil ? .automatic : .hidden, for: .tabBar)
-                            #endif
+    #if os(iOS)
+    /// Single unified adaptive navigation shell across Regular iPhone, Closed
+    /// iPhone Duo, Open iPhone Duo (Portrait & Landscape), Partially Folded
+    /// iPhone Duo (Book & Tabletop), and iPad (Sidebar, Top Tabs, Split View,
+    /// Slide Over).
+    ///
+    /// Putting each tab's `NavigationStack` inside its `Tab` lets iOS 27.1+
+    /// place navigation bars, toolbars, and tabs natively along the system's
+    /// preferred edge on iPhone Duo (trailing vertical bar when closed or open
+    /// landscape; bottom tabs + top bar when open portrait or on standard
+    /// iPhone) with zero shell teardown on fold/rotate, while iPad gets a
+    /// native collapsible sidebar with direct library sections.
+    private var iOSTabLayout: some View {
+        let directLibraries = usesSidebarCapableIdiom ? iPadSidebarLibraryDestinations : []
+        return TabView(selection: $router.activeDestinationID) {
+            tabItem(for: .app(.home))
+
+            if usesSidebarCapableIdiom && !directLibraries.isEmpty {
+                tabItem(for: .app(.libraries))
+                    .defaultVisibility(.hidden, for: .sidebar)
+            } else {
+                tabItem(for: .app(.libraries))
+            }
+
+            tabItem(for: .app(.recommendations))
+            tabItem(for: .app(.calendar))
+
+            if DownloadManager.shared.downloadsEnabled {
+                tabItem(for: .app(.downloads))
+            }
+
+            if usesSidebarCapableIdiom {
+                if !directLibraries.isEmpty {
+                    TabSection(AppLanguage.string(.shellSidebarSectionLibraries, locale: locale)) {
+                        ForEach(directLibraries) { destination in
+                            tabItem(for: destination)
+                                .tabPlacement(.sidebarOnly)
+                        }
+                    }
+                }
+
+                TabSection(AppLanguage.string(.shellSidebarSectionDiscover, locale: locale)) {
+                    tabItem(for: .app(.search))
+                        .tabPlacement(.sidebarOnly)
+                    if RequestsFeatureStore.shared.isEnabled {
+                        tabItem(for: .app(.requests))
+                            .tabPlacement(.sidebarOnly)
                     }
                 }
             }
-            .navigationDestination(for: Route.self) { route in
-                routeContent(for: route)
-                    #if os(iOS)
-                    .reservesOpenDuoNowPlayingCardRoom()
-                    #endif
-            }
-            #if os(iOS)
-            .environment(\.statusColumn, statusColumn)
-            .siloTabBarMinimizeOnScroll(isEnabled: pageDockHost.tabBarMinimizesOnScroll)
-            .modifier(NowPlayingShelfAttachment(showsCard: statusColumn != nil))
-            // Outside the attachment, so the slot and every tab read it.
-            .environment(pageDockHost)
-            // Outside the shelf's bottom inset, which would otherwise shorten
-            // the column and push its actions up into the system status.
-            .overlay {
-                if let statusColumn {
-                    statusColumnBar(statusColumn)
+        }
+        .tabViewStyle(.sidebarAdaptable)
+        .modifier(AdaptiveTabBarPlacementModifier(prefersSidebar: usesSidebarCapableIdiom))
+        .tabViewSidebarHeader {
+            if usesSidebarCapableIdiom {
+                HStack(spacing: 10) {
+                    SiloWordmarkView(width: 68)
+                    Spacer(minLength: 0)
                 }
-            }
-            #endif
-        }
-        #if os(iOS)
-        // A pushed page covers the tab bar and its now-playing accessory.
-        // On the open iPhone Duo, which used to show these pages beside the
-        // sidebar's card, the card floats over them instead, and each page
-        // reserves its room. The keyboard leaves the card where it is,
-        // behind the keys, rather than lifting it over a page's first
-        // results.
-        .overlay(alignment: .bottom) {
-            if systemStatusBand != nil, !router.path.isEmpty {
-                NowPlayingShelf(style: .card)
-                    .ignoresSafeArea(.keyboard, edges: .bottom)
+                .padding(.vertical, 4)
             }
         }
-        // On the stack, so the pages a pushed page pushes itself (Settings'
-        // own pages) read it too. Root tabs never reserve the room.
-        .environment(\.openDuoNowPlayingCardCoversPage, systemStatusBand != nil)
-        #endif
+        .siloTabBarMinimizeOnScroll(isEnabled: pageDockHost.tabBarMinimizesOnScroll)
+        .modifier(NowPlayingShelfAttachment(showsCard: false))
+        .environment(pageDockHost)
     }
 
-    #if os(iOS)
-    private func statusColumnBar(_ layout: StatusColumnLayout) -> some View {
-        // Fill the page first, then grow into the safe area, so the bar
-        // lands inside the column rather than at the edge of the page.
-        HStack(spacing: 0) {
-            if layout.edge == .trailing { Spacer(minLength: 0) }
-            StatusColumnBar(
-                layout: layout,
-                destinations: visibleDestinations,
-                selection: $selectedDestinationID
-            )
-            if layout.edge == .leading { Spacer(minLength: 0) }
+    private func tabItem(for destination: MainTabDestination) -> some TabContent<MainTabDestinationID> {
+        Tab(destination.title, systemImage: destination.icon, value: destination.id) {
+            NavigationStack(path: router.pathBinding(for: destination.id)) {
+                destinationContent(for: destination)
+                    .navigationDestination(for: Route.self) { route in
+                        routeContent(for: route)
+                    }
+            }
         }
-        .ignoresSafeArea()
     }
     #endif
 
-    /// iPad regular width: the native sidebar overlays the detail pane without
-    /// changing its original system material or row-selection appearance.
-    /// Open iPhone Duo in landscape: floating Liquid Glass left sidebar,
-    /// collapsible, with direct library shortcuts, a Search row, the Now
-    /// Playing card, and a Profile/Remote footer. macOS keeps the standard
-    /// side-by-side split-view layout.
-    private var sidebarLayout: some View {
-        Group {
-            #if os(iOS)
-            if isOpenDuo {
-                OpenDuoSidebarShell(
-                    sections: openDuoSidebarSectionList,
-                    highlightedDestinationID: macSidebarHighlight(
-                        selected: selectedDestinationID,
-                        pushedRoutes: router.visiblePushedRoutes
-                    ),
-                    canRevealFromEdge: router.path.isEmpty,
-                    onSelect: selectSidebarDestination,
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
-                    onSwitchProfile: { router.switchProfile() },
-                    onSignOut: { router.signOutAndReset() }
-                ) {
-                    sidebarDetailContent
-                }
-            } else {
-                iPadSidebarLayout
-                    .environment(
-                        \.sidebarToggle,
-                        iPadColumnVisibility == .detailOnly ? SidebarToggleAction(perform: toggleSidebar) : nil
-                    )
-                    .environment(\.reservesSidebarToggleSpace, true)
-                    .environment(\.isSidebarLayout, true)
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        NowPlayingShelf(style: .card)
-                    }
-            }
-            #elseif os(macOS)
-            // The title bar's system toggle is the Mac's only sidebar
-            // toggle, so pages are handed none of their own.
-            macSidebarLayout
-                .environment(\.isSidebarLayout, true)
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    NowPlayingShelf(style: .card)
-                }
-            #else
-            // tvOS has its own shell and never takes the sidebar layout.
-            EmptyView()
-            #endif
-        }
-    }
-
-    #if os(iOS)
-    private let iPadSidebarWidth: CGFloat = 320
-
-    private var iPadSidebarLayout: some View {
-        NavigationSplitView(columnVisibility: $iPadColumnVisibility) {
-            sidebarList(dismissAfterSelection: true)
-                .navigationSplitViewColumnWidth(
-                    min: iPadSidebarWidth,
-                    ideal: iPadSidebarWidth,
-                    max: iPadSidebarWidth
-                )
-                .toolbar(removing: .sidebarToggle)
-                .toolbar(.hidden, for: .navigationBar)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    iPadSidebarHeader
-                }
-        } detail: {
-            sidebarDetailContent
-                .toolbar(removing: .sidebarToggle)
-                // The detail column is on screen from launch; the hidden
-                // sidebar column isn't, so a shim there wouldn't attach its
-                // gestures until the sidebar had been opened once.
-                .background {
-                    FixedPrimarySplitViewWidth(
-                        width: iPadSidebarWidth,
-                        onSwipeLeft: finishInteractiveSidebarDismissal,
-                        onEdgeSwipe: revealSidebarFromEdge
-                    )
-                        .frame(width: 0, height: 0)
-                }
-        }
-        .navigationSplitViewStyle(.prominentDetail)
-    }
-
-    /// Custom sidebar header replacing the navigation bar so the server name
-    /// and close button can sit lower than the system bar allows.
-    private var iPadSidebarHeader: some View {
-        HStack(spacing: 0) {
-            Color.clear
-                .frame(
-                    width: SiloTheme.topBarIconHitSize,
-                    height: SiloTheme.topBarIconHitSize
-                )
-                .accessibilityHidden(true)
-
-            Text(sidebarTitle)
-                .font(.headline)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .center)
-
-            Button(action: dismissSidebar) {
-                Image(systemName: "arrow.backward")
-                    .font(.body.weight(.semibold))
-                    .frame(
-                        width: SiloTheme.topBarIconHitSize,
-                        height: SiloTheme.topBarIconHitSize
-                    )
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(.shellSidebarClose)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 24)
-        .padding(.bottom, 12)
-    }
-
-    #elseif os(macOS)
+    #if os(macOS)
     private var macSidebarLayout: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             MacSidebar(
@@ -3324,13 +2491,11 @@ struct MainTabView: View {
             }
         )
     }
-    #endif
 
     private var sidebarDetailContent: some View {
         NavigationStack(path: $router.path) {
             destinationContent(for: selectedDestination)
                 .id(selectedDestination.id)
-                #if os(macOS)
                 // The sidebar shows the logo and the selected row; a window
                 // title on root pages would repeat them.
                 .toolbar(removing: .title)
@@ -3340,77 +2505,9 @@ struct MainTabView: View {
                     reclaimsToolbarStrip: selectedDestination.id != .app(.search)
                         && selectedDestination.id != .app(.requests)
                 ))
-                #endif
-                #if os(iOS)
-                .toolbar {
-                    if destinationNeedsSidebarToggle(selectedDestination.id) {
-                        ToolbarItem(placement: .topBarLeading) {
-                            SidebarToggleButton()
-                        }
-                    }
-                }
-                .reservesOpenDuoNowPlayingCardRoom()
-                #endif
                 .navigationDestination(for: Route.self) { route in
                     routeContent(for: route)
-                        #if os(iOS)
-                        .reservesOpenDuoNowPlayingCardRoom()
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                SidebarToggleButton()
-                            }
-                        }
-                        #endif
                 }
-        }
-    }
-
-    private func sidebarList(
-        dismissAfterSelection: Bool
-    ) -> some View {
-        List(selection: Binding<MainTabDestinationID?>(
-            get: { selectedDestinationID },
-            set: { value in
-                guard let value else { return }
-                selectSidebarDestination(value)
-                if dismissAfterSelection {
-                    dismissSidebar()
-                }
-            }
-        )) {
-            ForEach(visibleDestinations) { destination in
-                let isSelected = selectedDestinationID == destination.id
-                Label {
-                    Text(destination.title)
-                } icon: {
-                    Image(systemName: isSelected ? destination.selectedIcon : destination.icon)
-                        #if os(iOS)
-                        // Row icons otherwise take the list's graphite tint,
-                        // which is also the selected row's fill.
-                        .foregroundStyle(isSelected ? .primary : .secondary)
-                        #endif
-                }
-                .tag(destination.id)
-            }
-        }
-        // The sidebar's few rows rarely overflow; without this the list
-        // still rubber-bands on drag, visually dragging the whole bar.
-        .scrollBounceBehavior(.basedOnSize)
-        #if os(iOS)
-        // The shell's near-white tint would fill the selected row under the
-        // system's white text, so the selected row gets a graphite fill.
-        .tint(Color.siloIconTile)
-        #endif
-    }
-
-    /// Collapses or re-expands the sidebar without moving the detail content.
-    private func toggleSidebar() {
-        withAnimation(.easeInOut(duration: 0.25)) {
-            #if os(iOS)
-            iPadColumnVisibility = iPadColumnVisibility == .detailOnly ? .all : .detailOnly
-            #else
-            columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-            #endif
         }
     }
 
@@ -3421,61 +2518,19 @@ struct MainTabView: View {
         router.popToRoot()
         selectedDestinationID = destinationID
     }
-
-    private func dismissSidebar() {
-        #if os(iOS)
-        guard iPadColumnVisibility != .detailOnly else { return }
-        withAnimation(.easeInOut(duration: 0.25)) {
-            iPadColumnVisibility = .detailOnly
-        }
-        #endif
-    }
-
-    #if os(iOS)
-    /// Leading-edge swipe on a root screen. Pushed screens keep that edge
-    /// for the navigation stack's Back gesture.
-    private func revealSidebarFromEdge() {
-        guard router.path.isEmpty, iPadColumnVisibility == .detailOnly else { return }
-        toggleSidebar()
-    }
-
-    private func finishInteractiveSidebarDismissal() {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            iPadColumnVisibility = .detailOnly
-        }
-    }
     #endif
 
     @ViewBuilder
     private func destinationContent(for destination: MainTabDestination) -> some View {
-        Group {
-            switch destination.id {
-            case .app(let tab):
-                tabContent(for: tab)
-            case .library(let libraryId):
-                LibrariesTabView(
-                    fixedLibraryId: libraryId,
-                    libraryAuthority: currentLibraryAuthority,
-                    onLibrariesLoaded: acceptLoadedLibraries
-                )
-            }
-        }
-        #if os(iOS)
-        .systemStatusBandPage(isEnabled: Self.destinationDrawsOwnHeader(destination.id))
-        #endif
-    }
-
-    /// Root pages that hide the navigation bar and draw their own header
-    /// row, which moves up beside the open iPhone Duo's system status.
-    /// The others keep the system navigation bar and its place.
-    static func destinationDrawsOwnHeader(_ destinationID: MainTabDestinationID) -> Bool {
-        switch destinationID {
-        case .app(.home), .app(.libraries), .app(.recommendations), .app(.calendar), .library:
-            true
-        default:
-            false
+        switch destination.id {
+        case .app(let tab):
+            tabContent(for: tab)
+        case .library(let libraryId):
+            LibrariesTabView(
+                fixedLibraryId: libraryId,
+                libraryAuthority: currentLibraryAuthority,
+                onLibrariesLoaded: acceptLoadedLibraries
+            )
         }
     }
 
@@ -3501,8 +2556,7 @@ struct MainTabView: View {
 
         case .search:
             #if os(iOS)
-            SearchView(seededQuery: $siriSearchRequest)
-                .environment(\.searchQueryHandoff, searchQueryHandoff)
+            SearchView(session: searchSession, seededQuery: $siriSearchRequest)
             #else
             SearchView()
             #endif
@@ -3616,8 +2670,7 @@ struct MainTabView: View {
             RequestDiscoverRowView(rowKey: key, title: title)
         case .search:
             #if os(iOS)
-            SearchView(seededQuery: $siriSearchRequest)
-                .environment(\.searchQueryHandoff, searchQueryHandoff)
+            SearchView(session: searchSession, seededQuery: $siriSearchRequest)
             #else
             SearchView()
             #endif
@@ -3661,19 +2714,40 @@ struct MainTabView: View {
                 .siloPageBackground()
         }
     }
+}
+#endif
 
-    #if os(iOS)
-    /// Search and Settings use the system navigation bar at the root. The
-    /// other root screens draw their own header with a `SidebarToggleButton`.
-    private func destinationNeedsSidebarToggle(_ destinationID: MainTabDestinationID) -> Bool {
-        switch destinationID {
-        case .app(.search), .app(.settings):
-            true
-        default:
-            false
+#if os(iOS)
+/// Applies the default tab bar placement for `TabView(.sidebarAdaptable)`:
+/// `.sidebar` on iPad / iOS-app-on-Mac, and `.automatic` on iPhone / iPhone Duo
+/// so iPhone Duo uses native dynamic vertical/horizontal bars with no sidebar.
+private struct AdaptiveTabBarPlacementModifier: ViewModifier {
+    let prefersSidebar: Bool
+
+    func body(content: Content) -> some View {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.0, *) {
+            content.defaultTabBarPlacement(prefersSidebar ? .sidebar : .automatic)
+        } else {
+            content.defaultAdaptableTabBarPlacement(prefersSidebar ? .sidebar : .automatic)
         }
+        #else
+        content.defaultAdaptableTabBarPlacement(prefersSidebar ? .sidebar : .automatic)
+        #endif
     }
-    #endif
+}
+
+/// Controls whether catalog details use the card-originating `.zoom` full-screen
+/// transition. On iOS 27.1+, `.navigationTransition(.zoom(...))` dismissal
+/// restores stale horizontal bar traits after folding (`open Details → unfold
+/// Duo → close Duo → dismiss Details`), breaking native vertical bars on Home.
+enum DetailTransitionPolicy {
+    static var usesZoomTransition: Bool {
+        if #available(iOS 27.1, *) {
+            return false
+        }
+        return true
+    }
 }
 #endif
 
@@ -3730,7 +2804,8 @@ private struct ItemDetailPresentationModifier: ViewModifier {
     /// presented content doesn't inherit it, and the detail's audio player
     /// modifier traps reading it as the sheet appears.
     private func itemDetail(_ presentation: AppRouter.ItemDetailPresentation, zooms: Bool) -> some View {
-        ItemDetailSheet(presentation: presentation, router: router, zoomNamespace: zooms ? zoomNamespace : nil)
+        let activeNamespace = (zooms && DetailTransitionPolicy.usesZoomTransition) ? zoomNamespace : nil
+        return ItemDetailSheet(presentation: presentation, router: router, zoomNamespace: activeNamespace)
             .environment(audioStore)
     }
 }
@@ -3767,7 +2842,10 @@ private struct ItemDetailSheet: View {
                     .equatable()
                     .frame(width: size.width, height: size.height)
                     .environment(\.detailPageWidthHint, size.width)
-                    .detailSwipeBack(onDismiss: router.dismissItemDetail)
+                    .detailSwipeBack(
+                        allowsFullScreenCover: zoomNamespace == nil,
+                        onDismiss: router.dismissItemDetail
+                    )
             }
                 .navigationDestination(for: Route.self) { route in
                     destination(for: route)
@@ -3890,7 +2968,7 @@ private struct DetailZoomTransition: ViewModifier {
     let namespace: Namespace.ID?
 
     func body(content: Content) -> some View {
-        if let namespace {
+        if DetailTransitionPolicy.usesZoomTransition, let namespace {
             content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
         } else {
             content

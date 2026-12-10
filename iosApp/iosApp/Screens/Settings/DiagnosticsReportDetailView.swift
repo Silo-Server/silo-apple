@@ -38,9 +38,6 @@ struct DiagnosticsReportDetailView: View {
         }
         .siloGroupedListStyle()
         .navigationTitle(Text(.diagnosticsReportDetailsTitle))
-        // Settings pushes this page itself; its send and erase buttons end
-        // the list and must scroll clear of the open Duo's now-playing card.
-        .reservesOpenDuoNowPlayingCardRoom()
         .task {
             summary = await model.summary(for: report)
         }

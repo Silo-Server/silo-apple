@@ -8,22 +8,63 @@ final class SearchSettingsDuoLayoutTests: XCTestCase {
             #"{"content_id":"\#(id)","type":"\#(type)","title":"Title \#(id)"}"#.utf8))
     }
 
-    func testOpenDuoNeverSplitsSearchWhateverTheSidebar() {
-        // Beside the open sidebar (~693 x 669) and with it collapsed (951 x 669).
-        for size in [CGSize(width: 693, height: 669), CGSize(width: 951, height: 669)] {
-            XCTAssertFalse(SearchMasterDetailLayout.usesSplitLayout(
+    func testExpandedLandscapeAndActiveFoldsSplitSearch() {
+        // Open Duo landscape (951 x 669, or 882 x 669 beside vertical bar) splits
+        // into results + quick preview.
+        for size in [CGSize(width: 882, height: 669), CGSize(width: 951, height: 669)] {
+            XCTAssertTrue(SearchMasterDetailLayout.usesSplitLayout(
                 containerSize: size,
                 horizontalSizeClass: .regular,
-                verticalSizeClass: .regular,
-                isOpenDuo: true
+                verticalSizeClass: .regular
             ))
         }
-        // A full-screen landscape iPad keeps the list and preview.
+        // Half-open Book landscape inside NavigationStack + .searchable has
+        // safe-area height just under 500pt (~495pt) and must stay split.
+        XCTAssertTrue(SearchMasterDetailLayout.usesSplitLayout(
+            containerSize: CGSize(width: 865, height: 495),
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular,
+            hasActiveFold: true
+        ))
+        // Flat open Duo portrait (669 x 951) stays single-column; bending to
+        // Tabletop at the exact same dimensions splits across the horizontal fold.
+        XCTAssertFalse(SearchMasterDetailLayout.usesSplitLayout(
+            containerSize: CGSize(width: 669, height: 951),
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular,
+            hasActiveFold: false
+        ))
+        XCTAssertTrue(SearchMasterDetailLayout.usesSplitLayout(
+            containerSize: CGSize(width: 669, height: 951),
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular,
+            hasActiveFold: true
+        ))
+        // Closed Duo and regular phones stay single-column.
+        XCTAssertFalse(SearchMasterDetailLayout.usesSplitLayout(
+            containerSize: CGSize(width: 466, height: 678),
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular,
+            hasActiveFold: false
+        ))
+        // Full-screen landscape iPad keeps the list and preview.
         XCTAssertTrue(SearchMasterDetailLayout.usesSplitLayout(
             containerSize: CGSize(width: 1180, height: 820),
             horizontalSizeClass: .regular,
             verticalSizeClass: .regular
         ))
+    }
+
+    @MainActor
+    func testSearchSessionStatePreservesQueryFilterAndPreviewSelection() {
+        let session = SearchSessionState()
+        session.viewModel.query = "Dune"
+        session.viewModel.selectedMediaType = .movie
+        session.selectedPreviewItemID = "movie-42"
+
+        XCTAssertEqual(session.viewModel.query, "Dune")
+        XCTAssertEqual(session.viewModel.selectedMediaType, .movie)
+        XCTAssertEqual(session.selectedPreviewItemID, "movie-42")
     }
 
     func testResultSectionsGroupByKindInFixedOrderKeepingRelevance() throws {

@@ -85,6 +85,9 @@ struct SectionRow: View {
     /// The app language, so a switch re-renders the title.
     @Environment(\.locale) private var locale
     @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
+    #if os(iOS)
+    @Environment(\.homeFeedCardWidths) private var cardWidths
+    #endif
 
     private var isContinueWatching: Bool {
         section.isContinueWatchingSection
@@ -142,6 +145,22 @@ struct SectionRow: View {
         nil
         #else
         HomeFeedMetrics.stillWidth
+        #endif
+    }
+
+    private var effectivePosterCardWidth: CGFloat? {
+        #if os(iOS)
+        cardWidth ?? cardWidths?.poster
+        #else
+        cardWidth
+        #endif
+    }
+
+    private var effectiveThumbnailCardWidth: CGFloat? {
+        #if os(iOS)
+        cardWidths?.still ?? Self.thumbnailCardWidth
+        #else
+        Self.thumbnailCardWidth
         #endif
     }
 
@@ -223,8 +242,8 @@ struct SectionRow: View {
             onMoveUp: onMoveUp,
             onItemFocus: onItemFocus,
             onExploreAllFocus: onExploreAllFocus,
-            cardWidth: cardWidth,
-            thumbnailCardWidth: Self.thumbnailCardWidth,
+            cardWidth: effectivePosterCardWidth,
+            thumbnailCardWidth: effectiveThumbnailCardWidth,
             cardVerticalPadding: cardVerticalPadding,
             onMoveDown: onMoveDown,
             focusRestorationOwner: focusRestorationOwner
