@@ -1034,5 +1034,12 @@ final class EpisodeGapGroupingTests: XCTestCase {
             [EpisodeGapHeroButton.notifyMe, .notifying, .notifyPending(following: false)].map(\.isEnabled),
             [true, true, false]
         )
+        // Focus stays on the button while the toggle sends, so the next
+        // press can undo it; a press does nothing meanwhile.
+        XCTAssertEqual(
+            [EpisodeGapHeroButton.airs, .request, .requesting, .requested, .notifyMe, .notifying,
+             .notifyPending(following: true)].map(\.keepsFocus),
+            [false, true, false, false, true, true, true]
+        )
     }
 }

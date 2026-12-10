@@ -518,7 +518,7 @@ struct TVSeriesDetailView: View {
             // the next button takes its place.
             showsPlayButton: heroGap == nil || gapAction != nil,
             playIcon: gapAction?.icon ?? "play.fill",
-            isPlayDisabled: gapAction.map { !$0.isEnabled } ?? false,
+            isPlayDisabled: gapAction.map { !$0.keepsFocus } ?? false,
             handlesPlayPauseCommand: heroGap == nil,
             isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil,
             allowsInitialPlayFocus: !userNavigated,
@@ -623,7 +623,7 @@ struct TVSeriesDetailView: View {
     /// state) for missing episodes, Notify me / Notifying on someone else's
     /// request, the air date for an upcoming one.
     private var gapPrimaryAction: (
-        title: String, icon: String, isEnabled: Bool, togglesFollow: Bool, gap: EpisodeGap
+        title: String, icon: String, isEnabled: Bool, keepsFocus: Bool, togglesFollow: Bool, gap: EpisodeGap
     )? {
         guard let gap = heroGap?.leadingGap,
               let button = EpisodeGapHeroButton(kind: gap.kind, requestState: episodeGaps.requestState(for: gap))
@@ -631,28 +631,33 @@ struct TVSeriesDetailView: View {
         let notifyMe = AppLanguage.string(.detailMissingNotifyMe, locale: locale)
         let notifying = AppLanguage.string(.detailMissingNotifying, locale: locale)
         let ringing = "bell.and.waves.left.and.right.fill"
+        let (title, icon): (String, String)
         switch button {
         case .airs:
-            return (
+            (title, icon) = (
                 AppLanguage.string(.detailUpcomingAirsButton(gap.dateText(locale: locale)), locale: locale),
-                "calendar", false, false, gap
+                "calendar"
             )
         case .request:
-            return (
+            (title, icon) = (
                 AppLanguage.string(.detailMissingRequestSeason(gap.episode.seasonNumber), locale: locale),
-                "plus", true, false, gap
+                "plus"
             )
         case .requesting:
-            return (AppLanguage.string(.detailMissingRequesting, locale: locale), "hourglass", false, false, gap)
+            (title, icon) = (AppLanguage.string(.detailMissingRequesting, locale: locale), "hourglass")
         case .requested:
-            return (AppLanguage.string(.detailMissingRequested, locale: locale), "checkmark", false, false, gap)
+            (title, icon) = (AppLanguage.string(.detailMissingRequested, locale: locale), "checkmark")
         case .notifyMe:
-            return (notifyMe, "bell", true, true, gap)
+            (title, icon) = (notifyMe, "bell")
         case .notifying:
-            return (notifying, ringing, true, true, gap)
+            (title, icon) = (notifying, ringing)
         case .notifyPending(let following):
-            return (following ? notifying : notifyMe, "hourglass", false, true, gap)
+            // Still focusable (`keepsFocus`); a press does nothing until
+            // the toggle settles.
+            (title, icon) = (following ? notifying : notifyMe, "hourglass")
         }
+        let togglesFollow = button.isNotify
+        return (title, icon, button.isEnabled, button.keepsFocus, togglesFollow, gap)
     }
 
     private var ratingInput: TVDetailRating? {

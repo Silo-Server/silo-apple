@@ -189,6 +189,23 @@ enum EpisodeGapHeroButton: Equatable {
     }
 
     var isEnabled: Bool { self == .request || self == .notifyMe || self == .notifying }
+
+    /// Drawn enabled, so focus stays on it. A Notify me toggle that is
+    /// sending keeps focus while it waits: disabled, tvOS would move focus
+    /// on to the next button, and the press meant to undo the toggle would
+    /// land there.
+    var keepsFocus: Bool {
+        if case .notifyPending = self { return true }
+        return isEnabled
+    }
+
+    /// Notify me, Notifying, or a toggle between them that is sending.
+    var isNotify: Bool {
+        switch self {
+        case .notifyMe, .notifying, .notifyPending: true
+        case .airs, .request, .requesting, .requested: false
+        }
+    }
 }
 
 /// The pure rules behind gap cards, shared with the web client's
