@@ -57,7 +57,8 @@ final class SearchSettingsDuoLayoutTests: XCTestCase {
 
     @MainActor
     func testSearchSessionStatePreservesQueryFilterAndPreviewSelection() {
-        let session = SearchSessionState()
+        let session = SearchSessionState(audiobooksEnabled: false)
+        XCTAssertFalse(session.viewModel.audiobooksEnabled)
         session.viewModel.query = "Dune"
         session.viewModel.selectedMediaType = .movie
         session.selectedPreviewItemID = "movie-42"
@@ -67,14 +68,18 @@ final class SearchSettingsDuoLayoutTests: XCTestCase {
         XCTAssertEqual(session.selectedPreviewItemID, "movie-42")
 
         // Resetting on server/profile change clears state inside the same
-        // SearchSessionState instance so mounted and pushed Search views share
-        // one session identity.
+        // SearchSessionState instance while keeping the active profile's
+        // audiobook preference applied to the replacement view model.
         let beforeReset = session
-        session.reset()
+        session.reset(audiobooksEnabled: false)
         XCTAssertTrue(session === beforeReset)
         XCTAssertEqual(session.viewModel.query, "")
         XCTAssertEqual(session.viewModel.selectedMediaType, .all)
+        XCTAssertFalse(session.viewModel.audiobooksEnabled)
         XCTAssertNil(session.selectedPreviewItemID)
+
+        session.reset(audiobooksEnabled: true)
+        XCTAssertTrue(session.viewModel.audiobooksEnabled)
     }
 
     func testResultSectionsGroupByKindInFixedOrderKeepingRelevance() throws {

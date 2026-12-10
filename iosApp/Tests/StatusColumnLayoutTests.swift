@@ -424,11 +424,13 @@ final class StatusColumnLayoutTests: XCTestCase {
         let cache = ResponseCache.shared
         let key = "test.invalidationToken.series.\(UUID().uuidString)"
         let initial = cache.invalidationToken(for: key)
-        XCTAssertEqual(initial, 0)
+        XCTAssertFalse(cache.wasInvalidated(key, after: initial))
 
         cache.remove(key)
         let afterExact = cache.invalidationToken(for: key)
         XCTAssertGreaterThan(afterExact, initial)
+        XCTAssertTrue(cache.wasInvalidated(key, after: initial))
+        XCTAssertFalse(cache.wasInvalidated(key, after: afterExact))
 
         cache.removeAll(withPrefix: "test.invalidationToken.")
         let afterPrefix = cache.invalidationToken(for: key)

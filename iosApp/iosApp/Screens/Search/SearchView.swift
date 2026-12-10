@@ -269,18 +269,33 @@ struct SearchResultSection: Identifiable {
 @MainActor
 @Observable
 final class SearchSessionState {
-    private(set) var viewModel = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
+    private(set) var viewModel: SearchViewModel
     private(set) var requestsViewModel = RequestSearchSectionViewModel()
     var selectedPreviewItemID: String?
+
+    init(audiobooksEnabled: Bool = AppNavPreferences.shared.showAudiobooks) {
+        let model = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
+        model.audiobooksEnabled = audiobooksEnabled
+        self.viewModel = model
+    }
 
     /// Resets search state in place when the server or profile changes so any
     /// mounted sidebar `SearchView` and any newly pushed compact `SearchView`
     /// continue sharing one session identity.
-    func reset() {
+    func reset(audiobooksEnabled: Bool? = nil) {
         viewModel.query = ""
         viewModel.onQueryChanged()
         requestsViewModel.onQueryChanged("")
-        viewModel = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
+        let resolvedAudiobooks: Bool
+        if let audiobooksEnabled {
+            resolvedAudiobooks = audiobooksEnabled
+        } else {
+            AppNavPreferences.shared.refresh()
+            resolvedAudiobooks = AppNavPreferences.shared.showAudiobooks
+        }
+        let replacement = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
+        replacement.audiobooksEnabled = resolvedAudiobooks
+        viewModel = replacement
         requestsViewModel = RequestSearchSectionViewModel()
         selectedPreviewItemID = nil
     }
