@@ -68,7 +68,9 @@ struct PhoneEpisodeCarousel: View {
                     favoriteStates: favoriteStates,
                     watchlistStates: watchlistStates,
                     onSetFavorite: onSetFavorite,
-                    onSetWatchlist: onSetWatchlist
+                    onSetWatchlist: onSetWatchlist,
+                    gapEntries: gapEntries,
+                    gaps: gaps
                 )
             } else {
                 PhoneEpisodeRail(

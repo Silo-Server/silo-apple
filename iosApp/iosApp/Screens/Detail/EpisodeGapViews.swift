@@ -28,6 +28,9 @@ struct EpisodeGapStill<Accessory: View>: View {
     var pillDetail: String? = nil
     /// Off while a focus ring takes the outline's place.
     var showsOutline = true
+    /// Off on a list row's small still, whose caption carries the pill's
+    /// text instead.
+    var showsPill = true
     /// When set, the art and pill read as one element with this label. The
     /// accessory (a Request chip) stays its own element, so its action can
     /// be reached.
@@ -84,18 +87,20 @@ struct EpisodeGapStill<Accessory: View>: View {
                 EpisodeGapHatch(spacing: 9 * scale, lineWidth: 1 * scale)
             }
 
-            VStack(spacing: 6 * scale) {
-                pill
-                if let pillDetail {
-                    Text(pillDetail)
-                        .font(.system(size: 11 * scale, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.8))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.horizontal, 8 * scale)
+            if showsPill {
+                VStack(spacing: 6 * scale) {
+                    pill
+                    if let pillDetail {
+                        Text(pillDetail)
+                            .font(.system(size: 11 * scale, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.8))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .padding(.horizontal, 8 * scale)
+                    }
                 }
+                .frame(width: width, height: height)
             }
-            .frame(width: width, height: height)
         }
         .frame(width: width, height: height)
     }
@@ -181,6 +186,7 @@ struct EpisodeGapStackStill<Accessory: View>: View {
     let cornerRadius: CGFloat
     var scale: CGFloat = 1
     let edgeHeight: CGFloat
+    var showsPill = true
     @ViewBuilder var accessory: () -> Accessory
 
     var body: some View {
@@ -191,6 +197,7 @@ struct EpisodeGapStackStill<Accessory: View>: View {
                 scale: scale,
                 pillText: stack.countText(locale: locale),
                 pillDetail: isNarrow ? nil : stack.airedText(locale: locale),
+                showsPill: showsPill,
                 accessory: accessory
             )
             EpisodeGapStackEdges(width: width, edgeHeight: edgeHeight, lineWidth: 1 * scale, cornerRadius: cornerRadius)

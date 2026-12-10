@@ -1,9 +1,9 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// An upcoming or missing episode in the phone episode rail. Same footprint
-/// as `PhoneEpisodeCard`; nothing to play, so the still is not a button. A
-/// missing card offers to request its season.
+/// An upcoming or missing episode among the phone's episodes. Same
+/// footprint as `PhoneEpisodeCard`; nothing to play, so the still is not a
+/// button. A missing card offers to request its season.
 struct PhoneEpisodeGapCard: View {
     @Environment(\.locale) private var locale
     let gap: EpisodeGap
@@ -12,9 +12,43 @@ struct PhoneEpisodeGapCard: View {
     let cardWidth: CGFloat
     let stillHeight: CGFloat
     let stillCornerRadius: CGFloat
+    /// A list row (`PhoneEpisodeStack.Style.list`): the still on the
+    /// leading side, too small for the pill and the chip, which go beside
+    /// it.
+    var isRow = false
 
     var body: some View {
         let title = EpisodeCardCaption.railTitle(for: gap.episode, episodeLabels: episodeLabels, locale: locale)
+        if isRow {
+            HStack(alignment: .top, spacing: 12) {
+                EpisodeGapStill(
+                    gap: gap, width: cardWidth, height: stillHeight, cornerRadius: stillCornerRadius,
+                    showsPill: false,
+                    accessibilityLabel: gap.accessibilityLabel(title: title, locale: locale)
+                ) {
+                    EmptyView()
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    PhoneEpisodeGapCaption(
+                        title: title,
+                        isItalic: gap.kind == .upcoming,
+                        kind: gap.kind,
+                        detail: gap.pillText(locale: locale),
+                        reservesDescription: false
+                    )
+                    .accessibilityHidden(true)
+                    PhoneEpisodeGapRequestControl(gap: gap, store: store)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .contain)
+        } else {
+            card(title: title)
+        }
+    }
+
+    private func card(title: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             EpisodeGapStill(
                 gap: gap, width: cardWidth, height: stillHeight, cornerRadius: stillCornerRadius,
@@ -97,11 +131,65 @@ struct PhoneEpisodeGapStackCard: View {
     let cardWidth: CGFloat
     let stillHeight: CGFloat
     let stillCornerRadius: CGFloat
+    /// A list row, as for `PhoneEpisodeGapCard`.
+    var isRow = false
 
     var body: some View {
+        if isRow {
+            row
+        } else {
+            card
+        }
+    }
+
+    /// The still on the leading side; beside it the range, the count the
+    /// still's pill would show, Show all, and the chip.
+    private var row: some View {
+        let showAll = AppLanguage.string(.detailMissingShowAll, locale: locale)
+        return HStack(alignment: .top, spacing: 12) {
+            EpisodeGapStackStill(
+                stack: stack, width: cardWidth, height: stillHeight, cornerRadius: stillCornerRadius,
+                edgeHeight: Self.edgeHeight, showsPill: false
+            ) {
+                EmptyView()
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: unfold)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Button(action: unfold) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        PhoneEpisodeGapCaption(
+                            title: stack.rangeCode(locale: locale),
+                            isItalic: false,
+                            kind: .missing,
+                            detail: stack.countText(locale: locale),
+                            reservesDescription: false
+                        )
+                        Text(showAll)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(EpisodeGapStyle.amber)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(stack.countText(locale: locale))
+                .accessibilityValue(stack.rangeCode(locale: locale))
+                .accessibilityHint(showAll)
+                .accessibilityAddTraits(.isButton)
+
+                PhoneEpisodeGapRequestControl(gap: stack.first, store: store)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var card: some View {
         let showAll = AppLanguage.string(.detailMissingShowAll, locale: locale)
         // The edges under the card take their height out of the caption gap.
-        VStack(alignment: .leading, spacing: 8 - 2 * Self.edgeHeight) {
+        return VStack(alignment: .leading, spacing: 8 - 2 * Self.edgeHeight) {
             EpisodeGapStackStill(
                 stack: stack, width: cardWidth, height: stillHeight, cornerRadius: stillCornerRadius,
                 edgeHeight: Self.edgeHeight
@@ -147,6 +235,8 @@ struct PhoneEpisodeGapStackCard: View {
 struct PhoneEpisodeGapFoldCard: View {
     @Environment(\.locale) private var locale
     let stack: EpisodeGapStack
+    /// The rail's narrow card, or a grid cell's or list row's still.
+    var cardWidth: CGFloat = PhoneEpisodeGapFoldCard.width
     let stillHeight: CGFloat
     let stillCornerRadius: CGFloat
     let onFold: () -> Void
@@ -156,11 +246,11 @@ struct PhoneEpisodeGapFoldCard: View {
     var body: some View {
         Button(action: onFold) {
             EpisodeGapFoldStill(
-                stack: stack, width: Self.width, height: stillHeight, cornerRadius: stillCornerRadius
+                stack: stack, width: cardWidth, height: stillHeight, cornerRadius: stillCornerRadius
             )
         }
         .buttonStyle(.plain)
-        .frame(width: Self.width, alignment: .topLeading)
+        .frame(width: cardWidth, alignment: .topLeading)
         .accessibilityLabel(Text(.detailMissingFold))
         .accessibilityValue(stack.countText(locale: locale))
     }
@@ -168,12 +258,13 @@ struct PhoneEpisodeGapFoldCard: View {
 
 /// A gap card's caption: the code and title, then the tag and a note. The
 /// real cards' three-line description is reserved so the rail keeps its
-/// height while only gap cards are built.
+/// height while only gap cards are built; a list row has no rail to keep.
 private struct PhoneEpisodeGapCaption: View {
     let title: String
     let isItalic: Bool
     let kind: EpisodeGapKind
     let detail: String?
+    var reservesDescription = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -193,12 +284,14 @@ private struct PhoneEpisodeGapCaption: View {
                 }
             }
 
-            Text(verbatim: " ")
-                .font(.caption)
-                .lineSpacing(2)
-                .lineLimit(3, reservesSpace: true)
-                .hidden()
-                .accessibilityHidden(true)
+            if reservesDescription {
+                Text(verbatim: " ")
+                    .font(.caption)
+                    .lineSpacing(2)
+                    .lineLimit(3, reservesSpace: true)
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
         }
     }
 }
