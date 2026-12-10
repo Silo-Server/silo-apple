@@ -7,8 +7,7 @@ enum EpisodeGapStyle {
     /// Amber 500, the missing cards' accent.
     static let amber = Color(hex: "#F59E0B")
 
-    /// Narrow cards put the pill near the top, so the Request chip at the
-    /// bottom never covers it.
+    /// Narrow cards leave out a folded run's aired range under the pill.
     static func isNarrow(width: CGFloat) -> Bool {
         width < 320
     }
@@ -27,8 +26,6 @@ struct EpisodeGapStill<Accessory: View>: View {
     var pillText: String? = nil
     /// A smaller line under the pill (a stack's aired range).
     var pillDetail: String? = nil
-    /// Puts the pill near the top, clear of a bottom chip on a narrow card.
-    var pillAtTop = false
     /// Off while a focus ring takes the outline's place.
     var showsOutline = true
     /// When set, the art and pill read as one element with this label. The
@@ -80,7 +77,7 @@ struct EpisodeGapStill<Accessory: View>: View {
                 Image(systemName: "calendar")
                     .font(.system(size: 30 * scale, weight: .regular))
                     .foregroundStyle(Color.white.opacity(0.18))
-                    .offset(y: pillAtTop ? 12 * scale : -40 * scale)
+                    .offset(y: -40 * scale)
             }
 
             if gap.kind == .upcoming {
@@ -98,8 +95,7 @@ struct EpisodeGapStill<Accessory: View>: View {
                         .padding(.horizontal, 8 * scale)
                 }
             }
-            .padding(.top, pillAtTop ? 12 * scale : 0)
-            .frame(width: width, height: height, alignment: pillAtTop ? .top : .center)
+            .frame(width: width, height: height)
         }
         .frame(width: width, height: height)
     }
@@ -195,7 +191,6 @@ struct EpisodeGapStackStill<Accessory: View>: View {
                 scale: scale,
                 pillText: stack.countText(locale: locale),
                 pillDetail: isNarrow ? nil : stack.airedText(locale: locale),
-                pillAtTop: isNarrow,
                 accessory: accessory
             )
             EpisodeGapStackEdges(width: width, edgeHeight: edgeHeight, lineWidth: 1 * scale)

@@ -18,7 +18,6 @@ struct PhoneEpisodeGapCard: View {
         VStack(alignment: .leading, spacing: 8) {
             EpisodeGapStill(
                 gap: gap, width: cardWidth, height: stillHeight, cornerRadius: stillCornerRadius,
-                pillAtTop: gap.kind == .missing && EpisodeGapStyle.isNarrow(width: cardWidth),
                 accessibilityLabel: gap.accessibilityLabel(title: title, locale: locale)
             ) {
                 PhoneEpisodeGapRequestControl(gap: gap, store: store).padding(8)
