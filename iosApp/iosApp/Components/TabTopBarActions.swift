@@ -1,4 +1,5 @@
 import SwiftUI
+import Nuke
 
 #if os(iOS)
 /// Pure adaptive toolbar decisions shared across root iOS tabs.
@@ -341,6 +342,9 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             .sheet(isPresented: $isShowingControlPicker) {
                 SiloControlTargetPickerView(request: nil, controller: siloControl)
             }
+            // No-op once cached; covers a page shown before the session-level
+            // load finished.
+            .task { await profileStore.refresh() }
     }
 
     @ViewBuilder
@@ -623,8 +627,19 @@ struct ProfileAvatarMenu: View {
         .accessibilityValue(usesToolbarLabel ? (profile?.name ?? "") : "")
     }
 
+    /// A `Label` so vertical-bar overflow menus still get a title, with the
+    /// profile picture as its icon.
+    @ViewBuilder
     private var toolbarLabel: some View {
+        #if os(iOS)
+        Label {
+            Text(.menuProfileMenuLabel)
+        } icon: {
+            ToolbarProfileAvatarIcon(profile: profile, size: avatarSize, backgroundColor: avatarFill)
+        }
+        #else
         Label(.menuProfileMenuLabel, systemImage: "person.crop.circle")
+        #endif
     }
 
     private var avatarLabel: some View {
@@ -651,3 +666,106 @@ struct ProfileAvatarMenu: View {
         .contentShape(Rectangle())
     }
 }
+
+#if os(iOS)
+/// The profile picture as a toolbar `Label` icon. A toolbar draws its icon
+/// as a template image, which turns a photo into a solid tinted shape, so
+/// this draws the avatar into a bitmap and hands it over with its original
+/// colors.
+private struct ToolbarProfileAvatarIcon: View {
+    let profile: UserProfile?
+    let size: CGFloat
+    let backgroundColor: Color
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var icon: UIImage?
+
+    private struct RenderKey: Hashable {
+        let imageURL: String?
+        let avatar: String?
+        let name: String
+        let colorScheme: ColorScheme
+        let scale: CGFloat
+    }
+
+    private var renderKey: RenderKey {
+        RenderKey(
+            imageURL: ProfileAvatarView.resolvedImageURL(
+                avatar: profile?.avatarEmoji,
+                imageUrl: profile?.avatarImageUrl
+            ),
+            avatar: profile?.avatarEmoji,
+            name: profile?.name ?? "",
+            colorScheme: colorScheme,
+            scale: displayScale
+        )
+    }
+
+    var body: some View {
+        Group {
+            if let icon {
+                Image(uiImage: icon)
+                    .renderingMode(.original)
+            } else {
+                Image(systemName: "person.crop.circle")
+            }
+        }
+        .task(id: renderKey) { await render(renderKey) }
+    }
+
+    private func render(_ key: RenderKey) async {
+        let request = key.imageURL
+            .flatMap(URL.init(string:))
+            .flatMap {
+                PosterImageCache.displayRequest(
+                    url: $0,
+                    pointSize: CGSize(width: size, height: size),
+                    scale: key.scale
+                )
+            }
+        // A cached picture draws at once, so a profile refresh doesn't flash
+        // the initial.
+        if let request, let cached = ImagePipeline.shared.cache[request]?.image {
+            icon = drawn(photo: cached, key: key)
+            return
+        }
+        // The initial or emoji first, so the button never sits empty while
+        // the picture loads.
+        icon = drawn(photo: nil, key: key)
+        guard let request,
+              let photo = try? await ImagePipeline.shared.image(for: request),
+              !Task.isCancelled else {
+            return
+        }
+        icon = drawn(photo: photo, key: key)
+    }
+
+    private func drawn(photo: UIImage?, key: RenderKey) -> UIImage? {
+        let content = ZStack {
+            if let photo {
+                Image(uiImage: photo)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                // The initial, or the emoji when the avatar is one. An image
+                // avatar is left out so the view doesn't try to load it.
+                ProfileAvatarView(
+                    avatar: key.imageURL == nil ? key.avatar : nil,
+                    name: key.name,
+                    size: size,
+                    backgroundColor: backgroundColor
+                )
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .environment(\.colorScheme, key.colorScheme)
+
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = key.scale
+        // On the UIImage itself: the toolbar turns the menu into a UIKit bar
+        // item, which drops SwiftUI's `renderingMode(.original)`.
+        return renderer.uiImage?.withRenderingMode(.alwaysOriginal)
+    }
+}
+#endif
