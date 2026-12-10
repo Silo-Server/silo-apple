@@ -26,9 +26,9 @@ struct RecommendationsView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
     #if os(iOS)
-    /// iPhone (including all iPhone Duo poses) shows recommendations,
-    /// watchlist and favorites as pages switched from the native dynamic
-    /// toolbar menu. iPad and Mac keep the shortcut row.
+    /// iPhone shows recommendations, watchlist and favorites as pages switched
+    /// from the bottom `PageDock` on regular iPhones or the native dynamic
+    /// toolbar menu on iPhone Duo. iPad and Mac keep the shortcut row.
     private var usesDockLayout: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
     }

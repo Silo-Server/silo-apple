@@ -18,6 +18,22 @@ enum SiloRootToolbarLayout {
     static func remoteVisibilityPriority(isRemoteEngaged: Bool) -> SiloToolbarVisibilityPriority {
         isRemoteEngaged ? .standard : .low
     }
+
+    /// Regular iPhones keep the bottom `PageDock` for switching Libraries and
+    /// For You pages (leaving Search, Remote, and Profile in the top bar),
+    /// while iPhone Duo places those section menus in the native dynamic
+    /// toolbar across every pose (vertical edge rail when folded or open
+    /// landscape, and top toolbar pill when open portrait).
+    static func usesDuoToolbarMenus(
+        isPhoneIdiom: Bool,
+        verticalToolbarEdge: HorizontalEdge?,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) -> Bool {
+        guard isPhoneIdiom else { return false }
+        return verticalToolbarEdge != nil
+            || (horizontalSizeClass == .regular && verticalSizeClass == .regular)
+    }
 }
 
 extension View {
@@ -40,20 +56,21 @@ extension View {
         })
     }
 
-    /// Attaches Silo's global toolbar actions with a page-specific leading
-    /// control grouped into the primary action pill (ahead of Search and
-    /// Remote), keeping vertical edge bars compact and evenly spaced.
+    /// Attaches Silo's global toolbar actions with an optional page-specific
+    /// leading control grouped into the primary action pill (ahead of Search
+    /// and Remote), keeping vertical edge bars compact and evenly spaced.
     func siloRootToolbar<LeadingAction: View>(
         showsSearch: Bool = true,
         isEnabled: Bool = true,
         minimizesNavigationBar: Bool = true,
+        showsLeadingAction: Bool = true,
         @ViewBuilder leadingAction: () -> LeadingAction
     ) -> some View {
         modifier(SiloRootToolbarModifier(
             showsSearch: showsSearch,
             isEnabled: isEnabled,
             minimizesNavigationBar: minimizesNavigationBar,
-            hasLeadingAction: true,
+            hasLeadingAction: showsLeadingAction,
             leadingAction: leadingAction
         ))
     }
@@ -192,25 +209,18 @@ private struct SiloRootLeadingTitleLabel: View {
     }
 }
 
-/// Sizes a leading toolbar title to its natural width capped at `maxWidth` and
-/// the width proposed by the toolbar, preventing UIKit's inline navigation bar
-/// from squeezing plain text items when unconstrained while ensuring long names
-/// truncate before colliding with trailing controls on narrow phones.
+/// Sizes a leading toolbar title to its natural width capped at `maxWidth`,
+/// ignoring narrow `.zero` or default bar-button width probes from UIKit's
+/// inline `UINavigationBar` so leading titles do not collapse to an ellipsis
+/// while still truncating unusually long names before trailing toolbar items.
 struct CappedIdealWidthLayout: Layout {
     let maxWidth: CGFloat
 
     static func resolvedWidth(
         naturalWidth: CGFloat,
-        proposedWidth: CGFloat?,
         maxWidth: CGFloat
     ) -> CGFloat {
-        let availableWidth: CGFloat
-        if let proposedWidth, proposedWidth.isFinite {
-            availableWidth = min(maxWidth, max(0, proposedWidth))
-        } else {
-            availableWidth = maxWidth
-        }
-        return min(naturalWidth, availableWidth)
+        min(max(0, naturalWidth), max(0, maxWidth))
     }
 
     func sizeThatFits(
@@ -222,7 +232,6 @@ struct CappedIdealWidthLayout: Layout {
         let natural = subview.sizeThatFits(.unspecified)
         let cappedWidth = Self.resolvedWidth(
             naturalWidth: natural.width,
-            proposedWidth: proposal.width,
             maxWidth: maxWidth
         )
         let fitted = subview.sizeThatFits(ProposedViewSize(width: cappedWidth, height: natural.height))

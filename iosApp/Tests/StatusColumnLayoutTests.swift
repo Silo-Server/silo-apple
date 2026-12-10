@@ -133,6 +133,63 @@ final class StatusColumnLayoutTests: XCTestCase {
         // an actively engaged TV session promotes to standard priority.
         XCTAssertEqual(SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: false), .low)
         XCTAssertEqual(SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: true), .standard)
+
+        // Regular iPhones (portrait and landscape, including Pro Max landscape)
+        // keep the bottom PageDock instead of moving section menus into the top bar.
+        XCTAssertFalse(SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: true,
+            verticalToolbarEdge: nil,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        XCTAssertFalse(SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: true,
+            verticalToolbarEdge: nil,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .compact
+        ))
+        XCTAssertFalse(SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: true,
+            verticalToolbarEdge: nil,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .compact
+        ))
+
+        // Every iPhone Duo pose uses the native dynamic toolbar menus:
+        // Folded Duo (trailing/leading vertical edge), Open Duo Portrait
+        // (regular x regular), and Open Duo Landscape (regular x regular + vertical edge).
+        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: true,
+            verticalToolbarEdge: .trailing,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: true,
+            verticalToolbarEdge: .leading,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: true,
+            verticalToolbarEdge: nil,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        ))
+        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: true,
+            verticalToolbarEdge: .trailing,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        ))
+
+        // iPad keeps its own top-tab/shortcut layout, not phone toolbar menus.
+        XCTAssertFalse(SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: false,
+            verticalToolbarEdge: nil,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        ))
     }
 
     func testMarqueeDisplayCenteringOnOpenDuoLandscapeAndCompactPoses() {
@@ -341,25 +398,24 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(book.sidebarWidth, 210)
     }
 
-    func testCappedIdealWidthLayoutRespectsProposedToolbarWidth() {
-        // Unconstrained / ideal probe uses natural width capped at maxWidth.
+    func testCappedIdealWidthLayoutCapsNaturalWidthWithoutCollapsing() {
+        // Long titles cap at maxWidth while shorter titles preserve their full
+        // natural width without collapsing under narrow UIKit navigation-bar probes.
         XCTAssertEqual(
-            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, proposedWidth: nil, maxWidth: 184),
+            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, maxWidth: 184),
             184
         )
         XCTAssertEqual(
-            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 110, proposedWidth: .infinity, maxWidth: 184),
+            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 110, maxWidth: 184),
             110
         )
-        // Narrow phone toolbar proposal below maxWidth caps the title so
-        // trailing buttons are never displaced or truncated.
         XCTAssertEqual(
-            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, proposedWidth: 132, maxWidth: 184),
-            132
+            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, maxWidth: 320),
+            260
         )
         XCTAssertEqual(
-            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 110, proposedWidth: 132, maxWidth: 184),
-            110
+            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 420, maxWidth: 320),
+            320
         )
     }
 

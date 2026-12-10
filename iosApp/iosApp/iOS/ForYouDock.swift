@@ -144,10 +144,10 @@ struct ForYouDockTypeButton: View {
 }
 
 /// The iPhone For You tab: recommendations, the watchlist and favorites as
-/// three pages under the native navigation bar, switched alongside the media
-/// type filter from the native dynamic toolbar menu, matching Libraries and
-/// Calendar. Every page shown so far stays alive, so each keeps its scroll
-/// position.
+/// three pages under the native navigation bar. Regular iPhones switch pages
+/// and media type from the bottom `PageDock`, while iPhone Duo uses the native
+/// dynamic toolbar menu matching Libraries and Calendar. Every page shown so
+/// far stays alive, so each keeps its scroll position.
 struct ForYouDockedView: View {
     let viewModel: RecommendationsViewModel
 
@@ -164,24 +164,72 @@ struct ForYouDockedView: View {
     @State private var reloadRequests: [ForYouPage: Int] = [:]
     /// How many titles each saved list is showing, for the header.
     @State private var listCounts: [ForYouPage: Int] = [:]
+    @State private var isDockVisible = false
 
     @Environment(AppRouter.self) private var router
+    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
+    @Environment(SiloControlClient.self) private var siloControl
+    @Environment(AudioPlaybackStore.self) private var audioStore
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
 
     private var selectedPage: ForYouPage { dock.selectedTab }
+
+    private var usesToolbarSectionMenu: Bool {
+        SiloRootToolbarLayout.usesDuoToolbarMenus(
+            isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone,
+            verticalToolbarEdge: verticalToolbarEdge,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        )
+    }
+
+    private var hostsBottomDock: Bool {
+        isDockVisible && !usesToolbarSectionMenu
+    }
+
+    /// The tab bar hosts the dock in its bottom accessory slot on iOS 26.1+
+    /// on regular iPhones while nothing is playing; otherwise the dock floats
+    /// inside the page above the tab bar.
+    private var dockIsInSlot: Bool {
+        guard hostsBottomDock, PageDockHost.slotIsAvailable,
+              let dockHost, dockHost.dock === dock else { return false }
+        return !NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
+    }
 
     var body: some View {
         pages
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPage)
             .siloRootLeadingTitle(selectedPage.headerTitle, subtitle: caption)
             .siloToolbarColorSchemeDark()
-            .siloRootToolbar {
+            .siloRootToolbar(showsLeadingAction: usesToolbarSectionMenu) {
                 forYouSectionsToolbarMenu
             }
+            // Exactly one bottom dock shows on regular iPhones: in the tab
+            // bar's accessory slot, or floating here. iPhone Duo uses the
+            // dynamic toolbar menu instead.
+            .floatingPageDock(dock, isShown: hostsBottomDock && !dockIsInSlot)
             .onAppear {
                 dock.onScrollToTop = { page in
                     scrollToTopRequests[page, default: 0] += 1
+                }
+                isDockVisible = true
+                if !usesToolbarSectionMenu {
+                    dockHost?.present(dock)
+                }
+            }
+            .onDisappear {
+                isDockVisible = false
+                dockHost?.withdraw(dock)
+            }
+            .onChange(of: hostsBottomDock) { _, shouldHost in
+                if shouldHost {
+                    dockHost?.present(dock)
+                } else {
+                    dockHost?.withdraw(dock)
                 }
             }
             .onChange(of: selectedPage) {
