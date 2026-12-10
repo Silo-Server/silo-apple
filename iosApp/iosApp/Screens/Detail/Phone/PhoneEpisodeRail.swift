@@ -180,17 +180,21 @@ extension PhoneEpisodeRail {
         // A second tap while the rail moves back to the run is ignored.
         guard !isFoldingToStack else { return }
         isFoldingToStack = true
-        withAnimation(animation, completionCriteria: .logicallyComplete) {
+        withAnimation(animation) {
             visibleEpisodeId = stack.id
-        } completion: {
+        }
+        // A `scrollPosition` change never reports an animation completion,
+        // so wait out the 0.28 s return scroll instead of waiting for one.
+        Task { @MainActor in
+            if animation != nil {
+                try? await Task.sleep(for: .milliseconds(300))
+            }
             // Folds only: after a season change meanwhile the run is already
             // folded and stays so.
             withAnimation(animation) { store.foldRun(stack.id) }
-            Task { @MainActor in
-                // Past the collapse, so its settling selects nothing.
-                try? await Task.sleep(for: .milliseconds(450))
-                isFoldingToStack = false
-            }
+            // Past the collapse, so its settling selects nothing.
+            try? await Task.sleep(for: .milliseconds(450))
+            isFoldingToStack = false
         }
     }
 
