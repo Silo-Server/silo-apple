@@ -333,9 +333,9 @@ private struct TVEpisodeGapRequestChip: View {
         case .notifyMe:
             chip(systemImage: "bell", text: followText(false), highlighted: highlighted)
         case .notifying:
-            chip(systemImage: "bell.and.waves.left.and.right.fill", text: followText(true), highlighted: true)
+            chip(systemImage: "bell.and.waves.left.and.right.fill", text: followText(true), highlighted: highlighted)
         case .notifyPending(let following):
-            chip(systemImage: "hourglass", text: followText(following), highlighted: following)
+            chip(systemImage: "hourglass", text: followText(following), highlighted: highlighted)
         }
     }
 

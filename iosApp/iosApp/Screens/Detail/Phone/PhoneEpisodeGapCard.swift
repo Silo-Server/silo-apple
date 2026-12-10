@@ -59,8 +59,7 @@ struct PhoneEpisodeGapRequestControl: View {
                 EpisodeGapChipLabel(
                     systemImage: following ? "bell.and.waves.left.and.right.fill" : "bell",
                     text: following ? .detailMissingNotifying : .detailMissingNotifyMe,
-                    showsProgress: state == .notifyPending(following: following),
-                    isFilled: following
+                    showsProgress: state == .notifyPending(following: following)
                 )
             }
             .buttonStyle(.plain)
@@ -204,21 +203,20 @@ private struct PhoneEpisodeGapCaption: View {
     }
 }
 
-/// The Request / Requesting / Requested / Notify me chip's look. Filled
-/// (Notifying) reads as a toggle in its on state.
+/// The Request / Requesting / Requested / Notify me chip's look. Notifying
+/// differs from Notify me by its ringing bell only.
 private struct EpisodeGapChipLabel: View {
     let systemImage: String?
     let text: LocalizedStringResource
     var scale: CGFloat = 1
     var showsProgress = false
-    var isFilled = false
 
     var body: some View {
         HStack(spacing: 4 * scale) {
             if showsProgress {
                 ProgressView()
                     .controlSize(.mini)
-                    .tint(isFilled ? .black : .white)
+                    .tint(.white)
             } else if let systemImage {
                 Image(systemName: systemImage)
                     .font(.system(size: 10 * scale, weight: .bold))
@@ -226,11 +224,11 @@ private struct EpisodeGapChipLabel: View {
             Text(text)
         }
         .font(.system(size: 12 * scale, weight: .semibold))
-        .foregroundStyle(isFilled ? Color.black : Color.white)
+        .foregroundStyle(Color.white)
         .lineLimit(1)
         .padding(.horizontal, 10 * scale)
         .padding(.vertical, 6 * scale)
-        .background(Capsule().fill(isFilled ? Color.siloPrimary : Color.black.opacity(0.72)))
+        .background(Capsule().fill(Color.black.opacity(0.72)))
         .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
         .contentShape(Capsule())
         .fixedSize()
