@@ -221,11 +221,24 @@ final class EpisodeGapGroupingTests: XCTestCase {
         private(set) var followOwners: [CapturedOrdinaryRequestAuth] = []
         /// What a follow or unfollow does once recorded.
         var followAction: (_ on: Bool) async throws -> Void = { _ in }
+        /// What a follow (PUT) answers; an unfollow (DELETE) answers nothing.
+        var followAnswer = RequestState(
+            status: .pending, state: nil, requestable: false, reason: "already_requested", requestId: "request-1",
+            following: true, requestedByViewer: false
+        )
+        /// The title's request state as the request screens last saw it.
+        var titleState: RequestState? = RequestState(
+            status: .pending, state: nil, requestable: false, reason: "already_requested", requestId: "request-1",
+            following: true, requestedByViewer: false
+        )
 
-        func setFollowing(_ tmdbId: Int, _ on: Bool, for owner: CapturedOrdinaryRequestAuth) async throws {
+        func setFollowing(
+            _ tmdbId: Int, _ on: Bool, for owner: CapturedOrdinaryRequestAuth
+        ) async throws -> RequestState? {
             follows.append((tmdbId, on))
             followOwners.append(owner)
             try await followAction(on)
+            return on ? followAnswer : nil
         }
 
         func post(_ input: CreateRequestInput, for owner: CapturedOrdinaryRequestAuth) async throws -> MediaRequest {
@@ -309,7 +322,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 requestState: { id, _ in try await server.read(id) },
                 createRequest: { try await server.post($0, for: $1) },
                 isCurrentOwner: { $0.sameCredentialIdentity(as: server.currentOwner) },
-                setFollowing: { try await server.setFollowing($0, $1, for: $2) }
+                setFollowing: { try await server.setFollowing($0, $1, for: $2) },
+                titleState: { _, _ in server.titleState }
             ),
             requests: requests
         )
@@ -1033,6 +1047,65 @@ final class EpisodeGapGroupingTests: XCTestCase {
         server.owner = Self.owner("profile-b")
         await store.toggleFollow(try gap("s1e2", in: store))
         XCTAssertEqual(server.followOwners.map(\.profileId), ["profile-a"])
+    }
+
+    /// The request screens (My Requests, the request page) hear a follow
+    /// or unfollow made from a missing card, with the title's new state.
+    func testAFollowToggleTellsTheRequestScreens() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        server.followAction = { on in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+
+        await store.toggleFollow(gap)
+        XCTAssertEqual(bus.lastTitleState?.mediaType, .series)
+        XCTAssertEqual(bus.lastTitleState?.tmdbId, 42)
+        XCTAssertEqual(bus.lastTitleState?.request, server.followAnswer)
+
+        // The unfollow answers nothing: the title's known state, unfollowed.
+        await store.toggleFollow(gap)
+        XCTAssertEqual(bus.lastTitleState?.request.following, false)
+        XCTAssertEqual(bus.lastTitleState?.request.requestId, "request-1")
+    }
+
+    /// A follow toggled on another screen shows on the page's cards at
+    /// once, and the seasons are read again. Other titles, and the page's
+    /// own toggle heard back, read nothing.
+    func testAFollowToggledElsewhereShowsOnTheCards() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        let following = server.followAnswer
+
+        // The reads fail: the update stands until a read says otherwise.
+        server.readsFail = true
+        await store.applyTitleState(RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: following))
+        XCTAssertEqual(store.requestState(for: first), .notifying)
+        XCTAssertEqual(store.requestState(for: second), .notifying)
+        XCTAssertEqual(server.reads.count, 4)
+
+        server.readsFail = false
+        await store.applyTitleState(RequestTitleStateUpdate(mediaType: .movie, tmdbId: 42, request: following))
+        await store.applyTitleState(RequestTitleStateUpdate(mediaType: .series, tmdbId: 7, request: following))
+        XCTAssertEqual(server.reads.count, 4)
+
+        await store.toggleFollow(first)
+        let reads = server.reads.count
+        await store.applyTitleState(try XCTUnwrap(bus.lastTitleState))
+        XCTAssertEqual(server.reads.count, reads)
     }
 
     /// A follow whose answer was lost may have landed: the seasons are read
