@@ -362,5 +362,23 @@ final class StatusColumnLayoutTests: XCTestCase {
             110
         )
     }
+
+    @MainActor
+    func testResponseCacheInvalidationTokenAdvancesOnExactAndPrefixInvalidations() {
+        let cache = ResponseCache.shared
+        let key = "test.invalidationToken.series.\(UUID().uuidString)"
+        let initial = cache.invalidationToken(for: key)
+        XCTAssertEqual(initial, 0)
+
+        cache.remove(key)
+        let afterExact = cache.invalidationToken(for: key)
+        XCTAssertGreaterThan(afterExact, initial)
+
+        cache.removeAll(withPrefix: "test.invalidationToken.")
+        let afterPrefix = cache.invalidationToken(for: key)
+        XCTAssertGreaterThan(afterPrefix, afterExact)
+        XCTAssertTrue(cache.wasInvalidated(key, after: afterExact))
+        XCTAssertFalse(cache.wasInvalidated(key, after: afterPrefix))
+    }
 }
 #endif

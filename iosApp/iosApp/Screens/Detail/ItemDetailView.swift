@@ -905,8 +905,13 @@ private struct ItemDetailPhoneContent: View {
                 activeFold: ActiveFoldDivision.from(proxy)
             )
         } action: { metrics in
-            isSplitPage = metrics.isSplitSidebar
-            splitSidebarWidth = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
+            if isSplitPage != metrics.isSplitSidebar {
+                isSplitPage = metrics.isSplitSidebar
+            }
+            let resolvedWidth: CGFloat? = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
+            if splitSidebarWidth != resolvedWidth {
+                splitSidebarWidth = resolvedWidth
+            }
         }
         .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
             StatusColumnLayout(safeArea: proxy.safeAreaInsets)

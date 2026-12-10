@@ -159,19 +159,27 @@ final class SiloControlArtworkResolver {
     ) async -> SeriesDetailFetchResult {
         guard let seriesId = detail.seriesId, !seriesId.isEmpty else { return .unavailable }
         let key = CacheKey.itemDetail(seriesId)
-        if let cached: ItemDetail = ResponseCache.shared.get(key) {
-            return .loaded(cached)
+        for _ in 0..<2 {
+            if let cached: ItemDetail = ResponseCache.shared.get(key) {
+                return .loaded(cached)
+            }
+            let writeToken = ResponseCache.shared.writeToken
+            let invalidationToken = ResponseCache.shared.invalidationToken(for: key)
+            guard let fetched = try? await MetadataRequestPool.shared.itemDetail(
+                contentId: seriesId,
+                freshnessDiscriminator: "remote-series:\(invalidationToken)"
+            ), isCurrent() else {
+                return .unavailable
+            }
+            if ResponseCache.shared.wasInvalidated(key, after: writeToken) {
+                // Retry once with the post-invalidation token so the active
+                // episode gets fresh series artwork instead of stalling stale.
+                continue
+            }
+            ResponseCache.shared.set(fetched, for: key, fetchedAt: writeToken)
+            return .loaded(fetched)
         }
-        let writeToken = ResponseCache.shared.writeToken
-        guard let fetched = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId),
-              isCurrent() else {
-            return .unavailable
-        }
-        guard !ResponseCache.shared.wasInvalidated(key, after: writeToken) else {
-            return .invalidated
-        }
-        ResponseCache.shared.set(fetched, for: key, fetchedAt: writeToken)
-        return .loaded(fetched)
+        return .invalidated
     }
 }
 

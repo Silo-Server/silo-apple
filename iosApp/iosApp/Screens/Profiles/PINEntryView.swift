@@ -66,9 +66,17 @@ struct PINEntryView: View {
     }
 
     #if !os(tvOS)
+    private var showsInlineBackButton: Bool {
+        #if os(iOS)
+        !usesNativeToolbarBack
+        #else
+        true
+        #endif
+    }
+
     private func phoneBody(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            if !usesNativeToolbarBack {
+            if showsInlineBackButton {
                 HStack {
                     MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.commonBack), action: cancel)
                         .disabled(isVerifying)
