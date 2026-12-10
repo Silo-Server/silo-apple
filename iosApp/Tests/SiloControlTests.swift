@@ -816,6 +816,34 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertEqual(upgradedStillEpisode.foreground?.isEpisodeStill, false)
         XCTAssertEqual(upgradedStillEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
 
+        // Unknown provenance (isEpisodeStill == nil) on a pending episode
+        // backdrop also upgrades once a non-still series backdrop resolves.
+        let unknownProvenanceEpisode = SiloControlArtworkSlot(
+            url: "https://img.example/episode-unknown.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: nil
+        )
+        let pendingUnknownEpisode = SiloControlPendingLaunch(
+            contentId: "ep-unknown",
+            posterSlot: unknownProvenanceEpisode,
+            backdropSlot: unknownProvenanceEpisode,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedUnknownEpisode = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingUnknownEpisode,
+            resolvedPoster: unknownProvenanceEpisode,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedUnknownEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedUnknownEpisode.background?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedUnknownEpisode.foreground?.isEpisodeStill, false)
+
         // When a pending movie only has a 16:9 backdrop and the resolver supplies
         // the 2:3 movie poster, the poster wins and uses the resolver's 2:3 ratio.
         let movieBackdrop = SiloControlArtworkSlot(

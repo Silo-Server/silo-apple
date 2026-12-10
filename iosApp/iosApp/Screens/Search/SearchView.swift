@@ -269,9 +269,21 @@ struct SearchResultSection: Identifiable {
 @MainActor
 @Observable
 final class SearchSessionState {
-    let viewModel = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
-    let requestsViewModel = RequestSearchSectionViewModel()
+    private(set) var viewModel = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
+    private(set) var requestsViewModel = RequestSearchSectionViewModel()
     var selectedPreviewItemID: String?
+
+    /// Resets search state in place when the server or profile changes so any
+    /// mounted sidebar `SearchView` and any newly pushed compact `SearchView`
+    /// continue sharing one session identity.
+    func reset() {
+        viewModel.query = ""
+        viewModel.onQueryChanged()
+        requestsViewModel.onQueryChanged("")
+        viewModel = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
+        requestsViewModel = RequestSearchSectionViewModel()
+        selectedPreviewItemID = nil
+    }
 }
 #endif
 

@@ -65,6 +65,16 @@ final class SearchSettingsDuoLayoutTests: XCTestCase {
         XCTAssertEqual(session.viewModel.query, "Dune")
         XCTAssertEqual(session.viewModel.selectedMediaType, .movie)
         XCTAssertEqual(session.selectedPreviewItemID, "movie-42")
+
+        // Resetting on server/profile change clears state inside the same
+        // SearchSessionState instance so mounted and pushed Search views share
+        // one session identity.
+        let beforeReset = session
+        session.reset()
+        XCTAssertTrue(session === beforeReset)
+        XCTAssertEqual(session.viewModel.query, "")
+        XCTAssertEqual(session.viewModel.selectedMediaType, .all)
+        XCTAssertNil(session.selectedPreviewItemID)
     }
 
     func testResultSectionsGroupByKindInFixedOrderKeepingRelevance() throws {

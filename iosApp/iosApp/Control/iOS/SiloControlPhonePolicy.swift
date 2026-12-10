@@ -177,7 +177,8 @@ struct SiloControlRemoteArtworkSelection: Equatable, Sendable {
 
         let backdrop: (slot: SiloControlArtworkSlot, source: Source)? =
             if let pendingBackdrop = pending?.backdropSlot {
-                if pendingBackdrop.isEpisodeStill == true,
+                if pendingBackdrop.isEpisode,
+                   pendingBackdrop.isEpisodeStill != false,
                    let artworkBackdrop,
                    artworkBackdrop.isEpisodeStill == false {
                     (artworkBackdrop, .artwork)

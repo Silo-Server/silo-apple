@@ -1989,6 +1989,10 @@ struct MainTabView: View {
     private var searchSession: SearchSessionState {
         searchSessionSlot.value { SearchSessionState() }
     }
+    /// Tracks the last server/profile authority bound to `searchSession` so
+    /// first appearance preserves restored sidebar Search state while actual
+    /// server or profile switches reset the shared session in place.
+    @State private var searchSessionAuthority: MainTabLibraryAuthority?
     /// The Siri request Search fills its field from; Search clears it.
     @State private var siriSearchRequest: AppRouter.SearchRequest?
     /// Tracks whether the iOS window has a side status/vertical-bar safe area,
@@ -1998,9 +2002,12 @@ struct MainTabView: View {
     /// Duo and iPad) supply larger horizontal rail cards across Home, Libraries,
     /// and For You.
     @State private var shellWindowSize: CGSize = .zero
-    /// Propagates a direct-library selection to an already-mounted Libraries tab
-    /// when an iPad narrows into compact width.
-    @State private var requestedLibrariesTabLibraryId: Int?
+    /// Latest section and media-type scope for each direct iPad sidebar library
+    /// root, transferred into the compact Libraries tab when narrowing.
+    @State private var sidebarLibraryPresentationById: [Int: LibrariesTabPresentationState] = [:]
+    /// Propagates a direct-library selection (plus section and media scope) to
+    /// the Libraries tab when an iPad narrows into compact width.
+    @State private var requestedLibrariesTabPresentation: LibrariesTabPresentationState?
     @State private var requestedLibrariesTabNonce = 0
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
@@ -2051,7 +2058,12 @@ struct MainTabView: View {
         #endif
         .task(id: currentLibraryAuthority) {
             #if os(iOS)
-            searchSessionSlot = LazyModel()
+            if let previous = searchSessionAuthority, previous != currentLibraryAuthority {
+                searchSession.reset()
+                sidebarLibraryPresentationById.removeAll()
+                requestedLibrariesTabPresentation = nil
+            }
+            searchSessionAuthority = currentLibraryAuthority
             #endif
             await loadVisibleLibraries(for: currentLibraryAuthority)
         }
@@ -2300,10 +2312,12 @@ struct MainTabView: View {
         let current = router.activeDestinationID
         switch Self.compactFallbackDestination(from: current) {
         case .librariesTab(let libraryId):
+            let presentation = sidebarLibraryPresentationById[libraryId]
+                ?? LibrariesTabPresentationState(libraryId: libraryId, tab: .recommended, videoScope: .movie)
             if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
-                UserDefaults.standard.set(libraryId, forKey: key)
+                UserDefaults.standard.set(presentation.libraryId, forKey: key)
             }
-            requestedLibrariesTabLibraryId = libraryId
+            requestedLibrariesTabPresentation = presentation
             requestedLibrariesTabNonce &+= 1
             router.transferStack(from: current, to: .app(.libraries))
             router.activeDestinationID = .app(.libraries)
@@ -2572,11 +2586,24 @@ struct MainTabView: View {
         case .app(let tab):
             tabContent(for: tab)
         case .library(let libraryId):
+            #if os(iOS)
+            LibrariesTabView(
+                fixedLibraryId: libraryId,
+                libraryAuthority: currentLibraryAuthority,
+                onLibrariesLoaded: acceptLoadedLibraries,
+                onPresentationStateChange: { presentation in
+                    if sidebarLibraryPresentationById[libraryId] != presentation {
+                        sidebarLibraryPresentationById[libraryId] = presentation
+                    }
+                }
+            )
+            #else
             LibrariesTabView(
                 fixedLibraryId: libraryId,
                 libraryAuthority: currentLibraryAuthority,
                 onLibrariesLoaded: acceptLoadedLibraries
             )
+            #endif
         }
     }
 
@@ -2599,8 +2626,8 @@ struct MainTabView: View {
             LibrariesTabView(
                 libraryAuthority: currentLibraryAuthority,
                 onLibrariesLoaded: acceptLoadedLibraries,
-                requestedLibraryId: requestedLibrariesTabLibraryId,
-                requestedLibraryNonce: requestedLibrariesTabNonce
+                requestedPresentation: requestedLibrariesTabPresentation,
+                requestedPresentationNonce: requestedLibrariesTabNonce
             )
             #else
             LibrariesTabView(

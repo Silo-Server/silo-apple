@@ -124,6 +124,15 @@ struct LibraryVideoScopePicker: View {
     }
 }
 
+/// Snapshot of the library, section tab, and mixed-library media scope active
+/// in a `LibrariesTabView`, used to transfer state intact when an iPad sidebar
+/// library adapts into the compact Libraries tab.
+struct LibrariesTabPresentationState: Equatable {
+    let libraryId: Int
+    let tab: LibraryPageTab
+    let videoScope: LibraryVideoScope
+}
+
 /// Root of the Libraries tab.
 ///
 /// Mirrors the Plex/Android flow: the tab lands directly on the active
@@ -134,8 +143,9 @@ struct LibrariesTabView: View {
     let fixedLibraryId: Int?
     let libraryAuthority: MainTabLibraryAuthority?
     let onLibrariesLoaded: ((MainTabLibraryAuthority?, [Library]) -> Void)?
-    let requestedLibraryId: Int?
-    let requestedLibraryNonce: Int
+    let requestedPresentation: LibrariesTabPresentationState?
+    let requestedPresentationNonce: Int
+    let onPresentationStateChange: ((LibrariesTabPresentationState) -> Void)?
 
     @State private var libraries: [Library] = []
     @State private var selectedLibraryId: Int?
@@ -194,17 +204,30 @@ struct LibrariesTabView: View {
         fixedLibraryId: Int? = nil,
         libraryAuthority: MainTabLibraryAuthority? = nil,
         onLibrariesLoaded: ((MainTabLibraryAuthority?, [Library]) -> Void)? = nil,
-        requestedLibraryId: Int? = nil,
-        requestedLibraryNonce: Int = 0
+        requestedPresentation: LibrariesTabPresentationState? = nil,
+        requestedPresentationNonce: Int = 0,
+        onPresentationStateChange: ((LibrariesTabPresentationState) -> Void)? = nil
     ) {
         self.fixedLibraryId = fixedLibraryId
         self.libraryAuthority = libraryAuthority
         self.onLibrariesLoaded = onLibrariesLoaded
-        self.requestedLibraryId = requestedLibraryId
-        self.requestedLibraryNonce = requestedLibraryNonce
+        self.requestedPresentation = requestedPresentation
+        self.requestedPresentationNonce = requestedPresentationNonce
+        self.onPresentationStateChange = onPresentationStateChange
         let storageKey = librarySelectionStorageKey(fixedLibraryId: fixedLibraryId)
         selectionStorageKey = storageKey
-        _storedLibraryId = State(initialValue: storedLibrarySelectionId(for: storageKey))
+        _storedLibraryId = State(initialValue: requestedPresentation?.libraryId ?? storedLibrarySelectionId(for: storageKey))
+        _selectedTab = State(initialValue: requestedPresentation?.tab ?? .recommended)
+        _selectedVideoScope = State(initialValue: requestedPresentation?.videoScope ?? .movie)
+    }
+
+    private var currentPresentationState: LibrariesTabPresentationState? {
+        guard let libraryId = selectedLibraryId else { return nil }
+        return LibrariesTabPresentationState(
+            libraryId: libraryId,
+            tab: selectedTab,
+            videoScope: selectedVideoScope
+        )
     }
 
     var body: some View {
@@ -240,14 +263,20 @@ struct LibrariesTabView: View {
         .onChange(of: navPrefs.showAudiobooks) {
             applyLibrarySelection()
         }
-        .onChange(of: requestedLibraryNonce) { _, _ in
-            guard fixedLibraryId == nil, let requestedLibraryId else { return }
-            storedLibraryId = requestedLibraryId
-            if visibleLibraries.contains(where: { $0.id == requestedLibraryId }) {
-                selectLibrary(requestedLibraryId)
+        .onChange(of: requestedPresentationNonce) { _, _ in
+            guard fixedLibraryId == nil, let presentation = requestedPresentation else { return }
+            selectedTab = presentation.tab
+            selectedVideoScope = presentation.videoScope
+            storedLibraryId = presentation.libraryId
+            if visibleLibraries.contains(where: { $0.id == presentation.libraryId }) {
+                selectLibrary(presentation.libraryId)
             } else {
                 applyLibrarySelection()
             }
+        }
+        .onChange(of: currentPresentationState, initial: true) { _, state in
+            guard let state else { return }
+            onPresentationStateChange?(state)
         }
         .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) {
             notification in
