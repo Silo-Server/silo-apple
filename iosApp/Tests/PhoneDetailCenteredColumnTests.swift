@@ -83,13 +83,5 @@ final class PhoneDetailCenteredColumnTests: XCTestCase {
         let cover = PhoneDetailArtworkStyle.cover(aspectRatio: 1, placeholderSymbol: "book")
         XCTAssertEqual(PhoneDetailHeroLayout.foldedDuoArtworkHeight(fullHeight: full, style: cover), full)
     }
-
-    func testSeriesShortDuoArtworkHeightMatchesOpenPortrait() {
-        XCTAssertEqual(PhoneDetailHeroLayout.duoShortArtworkHeight, 226)
-        XCTAssertEqual(
-            PhoneDetailHeroLayout.compactLogoHeight(forArtworkHeight: PhoneDetailHeroLayout.duoShortArtworkHeight),
-            104
-        )
-    }
 }
 #endif

@@ -438,12 +438,6 @@ enum PhoneDetailHeroLayout {
         return min(max(width * 0.6, 360), 460)
     }
 
-    /// Artwork height for `PhoneDetailHero.keepsDuoArtworkShort`: short enough
-    /// on both the folded and open portrait iPhone Duo that the artwork frames
-    /// cleanly while the title, actions, overview, and seasons start on the
-    /// first screen.
-    static let duoShortArtworkHeight: CGFloat = 226
-
     /// Compact artwork height on the folded iPhone Duo. Its cover screen is
     /// wider than it is tall for a phone, so the width-derived height would
     /// push the overview off the first screen. A book cover keeps the full
@@ -562,12 +556,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// matters more than its art, such as a box set's movies, passes less
     /// than 1 so that content starts in the first screen.
     var compactArtworkHeightFactor: CGFloat = 1
-    /// A page whose list matters more than its art on the iPhone Duo, such
-    /// as a series and its episodes, passes true so that list starts on the
-    /// first screen. Both the folded and open portrait Duo use the same
-    /// shorter artwork band while keeping the overview and credits in the
-    /// hero. Every other window ignores it.
-    var keepsDuoArtworkShort = false
     /// Sizes the regular-width (iPad and Mac) hero to its text and actions
     /// rather than the fixed backdrop height, with the backdrop filling
     /// whatever height that is. For the same pages as
@@ -657,15 +645,10 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     // MARK: - Compact iPhone layout
 
     private var compactHeader: some View {
-        let isShortFoldedDuo = usesShortFoldedDuoArtwork
-        let artworkHeight = isShortFoldedDuo
-            ? PhoneDetailHeroLayout.duoShortArtworkHeight
-            : compactArtworkHeight
-        let logoHeight = PhoneDetailHeroLayout.compactLogoHeight(forArtworkHeight: artworkHeight)
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             compactArtwork(
-                height: artworkHeight,
-                logoHeight: logoHeight
+                height: compactArtworkHeight,
+                logoHeight: compactLogoHeight
             )
 
             VStack(spacing: 16) {
@@ -769,16 +752,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         PhoneDetailHeroLayout.compactLogoHeight(forArtworkHeight: compactArtworkHeight)
     }
 
-    /// The folded iPhone Duo's shorter backdrop height (see `keepsDuoArtworkShort`),
-    /// matching open portrait so the hero frames artwork and overview consistently.
-    private var usesShortFoldedDuoArtwork: Bool {
-        #if os(iOS)
-        keepsDuoArtworkShort && statusColumn != nil
-        #else
-        false
-        #endif
-    }
-
     // MARK: - Centred column (open iPhone Duo, portrait)
 
     /// Book covers keep the editorial cover header, which already fills
@@ -792,9 +765,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// with the title on its lower edge, then the facts, actions, overview
     /// and selectors in one centred column.
     private var centeredHeader: some View {
-        let artworkHeight = keepsDuoArtworkShort
-            ? PhoneDetailHeroLayout.duoShortArtworkHeight
-            : PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: layoutWidth) * compactArtworkHeightFactor
+        let artworkHeight = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: layoutWidth)
+            * compactArtworkHeightFactor
         let columnWidth = PhoneDetailHeroLayout.centeredColumnWidth(forPageWidth: layoutWidth)
         return VStack(spacing: 0) {
             compactArtwork(

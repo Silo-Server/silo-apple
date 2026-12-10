@@ -241,7 +241,6 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             overlayData: OverlayData.from(detail),
             enablesArtworkParallax: true,
             pane: pane,
-            keepsDuoArtworkShort: true,
             fallbackArtworkUrl: seedArtwork?.hero,
             fallbackPosterUrl: seedArtwork?.poster,
             // A card seed's rating is unknown until the detail loads.
@@ -257,31 +256,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
 
     /// Under the overview in one column. A split page places the two parts
     /// separately: selectors in the sidebar, the translation under the overview.
-    /// On the iPhone Duo (both folded and open portrait) playback selectors
-    /// follow the episodes instead, while the overview and translation stay in
-    /// the hero.
     private var heroExtras: some View {
-        PhoneDetailDuoPoseReader { pose in
-            VStack(spacing: 14) {
-                belowOverview()
-                if pose == .other {
-                    playbackSelectors
-                }
-            }
-        }
-    }
-
-    /// What the iPhone Duo's portrait detail hero leaves for after the
-    /// episodes: playback selectors on both the folded screen and the open
-    /// portrait page. Nothing in every other window.
-    private var afterEpisodesOnDuo: some View {
-        PhoneDetailDuoPoseReader { pose in
-            if pose != .other {
-                playbackSelectors
-                    .frame(maxWidth: PhoneDetailHeroLayout.centeredColumnWidth)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, SiloTheme.safePadding)
-            }
+        VStack(spacing: 14) {
+            belowOverview()
+            playbackSelectors
         }
     }
 
@@ -714,7 +692,6 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     private var belowFold: some View {
         VStack(alignment: .leading, spacing: 36) {
             episodesSection
-            afterEpisodesOnDuo
             if let cast = detail.cast, !cast.isEmpty {
                 castSection(cast: cast)
             }
