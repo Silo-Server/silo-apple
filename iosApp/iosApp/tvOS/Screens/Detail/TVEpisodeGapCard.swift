@@ -174,7 +174,10 @@ private struct TVEpisodeGapStackLabel: View {
                 }
                 .tvFocusRing(isFocused: isFocused, cornerRadius: TVEpisodeGapMetrics.cornerRadius)
 
-                EpisodeGapStackEdges(width: cardWidth, edgeHeight: TVEpisodeGapMetrics.edgeHeight, lineWidth: 2)
+                EpisodeGapStackEdges(
+                    width: cardWidth, edgeHeight: TVEpisodeGapMetrics.edgeHeight, lineWidth: 2,
+                    cornerRadius: TVEpisodeGapMetrics.cornerRadius
+                )
             }
             .frame(width: cardWidth)
             .tvCardLift(isFocused: isFocused)

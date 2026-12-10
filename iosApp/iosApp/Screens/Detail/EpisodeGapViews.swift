@@ -193,7 +193,7 @@ struct EpisodeGapStackStill<Accessory: View>: View {
                 pillDetail: isNarrow ? nil : stack.airedText(locale: locale),
                 accessory: accessory
             )
-            EpisodeGapStackEdges(width: width, edgeHeight: edgeHeight, lineWidth: 1 * scale)
+            EpisodeGapStackEdges(width: width, edgeHeight: edgeHeight, lineWidth: 1 * scale, cornerRadius: cornerRadius)
         }
         .frame(width: width)
     }
@@ -205,6 +205,8 @@ struct EpisodeGapStackEdges: View {
     let width: CGFloat
     let edgeHeight: CGFloat
     let lineWidth: CGFloat
+    /// The front card's corner radius, so the edges curve like the card.
+    let cornerRadius: CGFloat
 
     var body: some View {
         VStack(spacing: 0) {
@@ -216,37 +218,16 @@ struct EpisodeGapStackEdges: View {
         .accessibilityHidden(true)
     }
 
+    /// The bottom of a whole card tucked behind the one above: its top,
+    /// and so its top line, sits above the strip and is clipped away.
     private func edge(fraction: CGFloat, fillOpacity: Double, borderOpacity: Double) -> some View {
-        UnevenRoundedRectangle(bottomLeadingRadius: edgeHeight, bottomTrailingRadius: edgeHeight)
+        let card = RoundedRectangle(cornerRadius: cornerRadius)
+        return card
             .fill(Color.siloSurfaceElevated.opacity(fillOpacity))
-            .overlay(
-                OpenTopBorder(radius: edgeHeight)
-                    .stroke(EpisodeGapStyle.amber.opacity(borderOpacity), lineWidth: lineWidth)
-            )
-            .frame(width: width * fraction, height: edgeHeight)
-    }
-
-    /// The sides and bottom, without the top line.
-    private struct OpenTopBorder: Shape {
-        let radius: CGFloat
-
-        func path(in rect: CGRect) -> Path {
-            let r = min(radius, rect.height, rect.width / 2)
-            var path = Path()
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY - r))
-            path.addArc(
-                center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r,
-                startAngle: .degrees(180), endAngle: .degrees(90), clockwise: true
-            )
-            path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.maxY))
-            path.addArc(
-                center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r,
-                startAngle: .degrees(90), endAngle: .degrees(0), clockwise: true
-            )
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-            return path
-        }
+            .overlay(card.strokeBorder(EpisodeGapStyle.amber.opacity(borderOpacity), lineWidth: lineWidth))
+            .frame(width: width * fraction, height: edgeHeight + 2 * cornerRadius)
+            .frame(height: edgeHeight, alignment: .bottom)
+            .clipped()
     }
 }
 
