@@ -215,6 +215,16 @@ final class EpisodeGapGroupingTests: XCTestCase {
             while reads.filter({ $0 == seasonId }).count < count { await Task.yield() }
         }
 
+        /// Each follow (true, PUT) or unfollow (false, DELETE) and its title.
+        private(set) var follows: [(tmdbId: Int, on: Bool)] = []
+        /// What a follow or unfollow does once recorded.
+        var followAction: (_ on: Bool) async throws -> Void = { _ in }
+
+        func setFollowing(_ tmdbId: Int, _ on: Bool) async throws {
+            follows.append((tmdbId, on))
+            try await followAction(on)
+        }
+
         func post(_ input: CreateRequestInput, for owner: CapturedOrdinaryRequestAuth) async throws -> MediaRequest {
             posts.append(input)
             postOwners.append(owner)
@@ -295,7 +305,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 unavailableEpisodes: { id, _ in missing[id] ?? [] },
                 requestState: { id, _ in try await server.read(id) },
                 createRequest: { try await server.post($0, for: $1) },
-                isCurrentOwner: { $0.sameCredentialIdentity(as: server.currentOwner) }
+                isCurrentOwner: { $0.sameCredentialIdentity(as: server.currentOwner) },
+                setFollowing: { try await server.setFollowing($0, $1) }
             ),
             requests: requests
         )
@@ -880,5 +891,131 @@ final class EpisodeGapGroupingTests: XCTestCase {
             seriesTmdbId: 42, libraryId: 7
         ))
         XCTAssertEqual(libraries, ["list": 7, "state": 7])
+    }
+
+    // MARK: Notify me
+
+    private static func requestedBy(viewer: Bool, following: Bool = false, _ number: Int) -> String {
+        #"{"state":"requested","season_number":\#(number),"requested_by_viewer":\#(viewer),"following":\#(following),"tmdb_id":42}"#
+    }
+
+    /// A season someone else requested offers Notify me, or Notifying once
+    /// the viewer follows it; the viewer's own request, and an older server
+    /// that does not say who requested, read Requested.
+    func testARequestedSeasonOffersNotifyMeOnlyOnSomeoneElsesRequest() async throws {
+        let cases: [(String, EpisodeGapRequestState)] = [
+            (Self.requestedBy(viewer: false, 1), .notifyMe),
+            (Self.requestedBy(viewer: false, following: true, 1), .notifying),
+            (Self.requestedBy(viewer: true, 1), .requested),
+            (Self.requested(1), .requested),
+            (#"{"state":"requested","season_number":1,"requested_by_viewer":false,"following":false}"#, .requested),
+        ]
+        for (answer, expected) in cases {
+            let store = requestsStore(RequestServer(answers: ["season-1": answer]))
+            await load(store, "season-1")
+            XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), expected, answer)
+        }
+    }
+
+    /// Notify me follows the title (PUT) and Notifying stops following it
+    /// (DELETE). A follow covers the title's request, so every loaded
+    /// season is read again and shows what the server says now.
+    func testTogglingFollowSendsPutThenDeleteAndReadsEveryLoadedSeasonAgain() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        server.followAction = { on in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+            server.answers["season-2"] = Self.requestedBy(viewer: false, following: on, 2)
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+
+        await store.toggleFollow(first)
+        XCTAssertEqual(server.follows.map(\.tmdbId), [42])
+        XCTAssertEqual(server.follows.map(\.on), [true])
+        XCTAssertEqual(server.reads.sorted(), ["season-1", "season-1", "season-2", "season-2"])
+        XCTAssertEqual(store.requestState(for: first), .notifying)
+        XCTAssertEqual(store.requestState(for: second), .notifying)
+
+        await store.toggleFollow(second)
+        XCTAssertEqual(server.follows.map(\.on), [true, false])
+        XCTAssertEqual(server.reads.count, 6)
+        XCTAssertEqual(store.requestState(for: first), .notifyMe)
+        XCTAssertEqual(store.requestState(for: second), .notifyMe)
+        XCTAssertNil(store.requestError)
+    }
+
+    /// While a follow is sending the chip waits, still reading as it did,
+    /// and a second tap sends nothing.
+    func testTappingNotifyMeTwiceQuicklySendsOneFollowAndWaitsMeanwhile() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        var duringCall: EpisodeGapRequestState?
+        server.followAction = { _ in
+            duringCall = store.requestState(for: gap)
+            await Task.yield()
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        }
+        async let first: Void = store.toggleFollow(gap)
+        async let second: Void = store.toggleFollow(gap)
+        _ = await (first, second)
+        XCTAssertEqual(server.follows.count, 1)
+        XCTAssertEqual(duringCall, .notifyPending(following: false))
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+    }
+
+    /// A follow or unfollow that fails keeps the chip as it was and says
+    /// why, as a failed request does; nothing is read again.
+    func testAFailedFollowKeepsThePreviousStateAndSaysWhy() async throws {
+        for (answer, before) in [
+            (Self.requestedBy(viewer: false, 1), EpisodeGapRequestState.notifyMe),
+            (Self.requestedBy(viewer: false, following: true, 1), .notifying),
+        ] {
+            let server = RequestServer(answers: ["season-1": answer])
+            server.followAction = { _ in throw HTTPError.http(statusCode: 503, body: nil) }
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            let gap = try gap("s1e2", in: store)
+            await store.toggleFollow(gap)
+            XCTAssertEqual(server.follows.count, 1)
+            XCTAssertNotNil(store.requestError)
+            XCTAssertEqual(store.requestState(for: gap), before)
+            XCTAssertEqual(server.reads, ["season-1"])
+        }
+    }
+
+    /// A follow the server took shows as taken on every season of the
+    /// title even when the reads after it fail.
+    func testAFollowTheServerTookShowsWhenTheReadsAfterItFail() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        server.followAction = { _ in server.readsFail = true }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        await store.toggleFollow(try gap("s1e2", in: store))
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
+        XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifying)
+        XCTAssertNil(store.requestError)
+    }
+
+    /// On someone else's request the header's main button reads Notify me or
+    /// Notifying and toggles; while the toggle sends it waits.
+    func testTheHeaderOffersNotifyOnSomeoneElsesRequest() {
+        XCTAssertEqual(EpisodeGapHeroButton(kind: .missing, requestState: .notifyMe), .notifyMe)
+        XCTAssertEqual(EpisodeGapHeroButton(kind: .missing, requestState: .notifying), .notifying)
+        XCTAssertEqual(
+            EpisodeGapHeroButton(kind: .missing, requestState: .notifyPending(following: true)),
+            .notifyPending(following: true)
+        )
+        XCTAssertEqual(
+            [EpisodeGapHeroButton.notifyMe, .notifying, .notifyPending(following: false)].map(\.isEnabled),
+            [true, true, false]
+        )
     }
 }

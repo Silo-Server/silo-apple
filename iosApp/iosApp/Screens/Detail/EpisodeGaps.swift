@@ -95,6 +95,14 @@ enum EpisodeGapRequestState: Equatable {
     case requestable
     case pending
     case requested
+    /// Someone else requested the season: the viewer can follow the title's
+    /// request to hear when it lands.
+    case notifyMe
+    /// The viewer follows someone else's request; tapping stops following.
+    case notifying
+    /// A follow or unfollow is sending, or the reads after it are under way.
+    /// `following` is the state it started from, which the chip keeps showing.
+    case notifyPending(following: Bool)
 
     /// "Requesting…" or "Requested", the chip's text on every platform once
     /// the season is no longer offered.
@@ -102,7 +110,18 @@ enum EpisodeGapRequestState: Equatable {
         switch self {
         case .pending: .detailMissingRequesting
         case .requested: .detailMissingRequested
-        case .none, .requestable: nil
+        case .none, .requestable, .notifyMe, .notifying, .notifyPending: nil
+        }
+    }
+
+    /// Whether a Notify me chip shows as following: nil for every other
+    /// chip. A pending toggle keeps showing the state it started from.
+    var showsFollowing: Bool? {
+        switch self {
+        case .notifyMe: false
+        case .notifying: true
+        case .notifyPending(let following): following
+        case .none, .requestable, .pending, .requested: nil
         }
     }
 }
@@ -129,6 +148,16 @@ struct EpisodeGapSeasonRequest: Decodable, Equatable {
     let seasonNumber: Int
     /// Present only when `state` is requestable.
     let request: CreateRequestInput?
+    /// Set when `state` is requested. Older servers leave them out.
+    var requestedByViewer: Bool? = nil
+    var following: Bool? = nil
+    var tmdbId: Int? = nil
+
+    /// The title to follow when someone else requested the season. An
+    /// answer that does not say who requested it reads as the viewer's own.
+    var followableTmdbId: Int? {
+        state == .requested && requestedByViewer == false ? tmdbId : nil
+    }
 }
 
 /// The Apple TV header's main button while a gap card has focus. A missing
@@ -139,6 +168,9 @@ enum EpisodeGapHeroButton: Equatable {
     case request
     case requesting
     case requested
+    case notifyMe
+    case notifying
+    case notifyPending(following: Bool)
 
     init?(kind: EpisodeGapKind, requestState: EpisodeGapRequestState) {
         if kind == .upcoming {
@@ -150,10 +182,13 @@ enum EpisodeGapHeroButton: Equatable {
         case .requestable: self = .request
         case .pending: self = .requesting
         case .requested: self = .requested
+        case .notifyMe: self = .notifyMe
+        case .notifying: self = .notifying
+        case .notifyPending(let following): self = .notifyPending(following: following)
         }
     }
 
-    var isEnabled: Bool { self == .request }
+    var isEnabled: Bool { self == .request || self == .notifyMe || self == .notifying }
 }
 
 /// The pure rules behind gap cards, shared with the web client's
@@ -341,6 +376,9 @@ struct EpisodeGapsService {
     /// Sends the request for the owner of the read that offered it.
     var createRequest: (CreateRequestInput, CapturedOrdinaryRequestAuth) async throws -> MediaRequest
     var isCurrentOwner: (CapturedOrdinaryRequestAuth) async -> Bool
+    /// Follows (`PUT`) or stops following (`DELETE`) the series' request:
+    /// `/api/v2/requests/follows/series/{tmdb_id}`.
+    var setFollowing: (_ tmdbId: Int, _ following: Bool) async throws -> Void = { _, _ in }
 
     static let live = EpisodeGapsService(
         isAvailable: {
@@ -353,7 +391,14 @@ struct EpisodeGapsService {
         unavailableEpisodes: { try await SiloAPI.shared.unavailableEpisodes(seasonId: $0, libraryId: $1) },
         requestState: { try await SiloAPI.shared.seasonRequestState(seasonId: $0, libraryId: $1) },
         createRequest: { try await SiloAPI.shared.createRequest($0, owner: $1) },
-        isCurrentOwner: { await SiloAPI.shared.isCurrentOwner($0) }
+        isCurrentOwner: { await SiloAPI.shared.isCurrentOwner($0) },
+        setFollowing: { tmdbId, following in
+            if following {
+                _ = try await SiloAPI.shared.followRequestMedia(mediaType: .series, tmdbId: tmdbId)
+            } else {
+                try await SiloAPI.shared.unfollowRequestMedia(mediaType: .series, tmdbId: tmdbId)
+            }
+        }
     )
 
     /// The server has no capability route: an older server answers 404.
@@ -446,6 +491,9 @@ final class EpisodeGapsStore {
     /// The request this page last sent, as it published it. Its echo from
     /// the requests event bus needs no read: the page reads after sending.
     private var publishedRequest: MediaRequest?
+    /// A follow or unfollow of the title is sending, or the reads after it
+    /// are under way: every Notify me / Notifying chip waits.
+    private var isFollowSending = false
     /// Ids of the runs the viewer unfolded, in any loaded season: on Apple
     /// TV's continuous rail, a neighbouring season's run stays on screen.
     private var unfoldedRuns: Set<String> = []
@@ -646,7 +694,11 @@ final class EpisodeGapsStore {
         case .requested:
             // A request changed elsewhere may have withdrawn it; this page's
             // own request, sending or unconfirmed, cannot.
-            return staleSeasons.contains(gap.seasonId) && !isSending && !isUnconfirmed ? .pending : .requested
+            if staleSeasons.contains(gap.seasonId) && !isSending && !isUnconfirmed { return .pending }
+            guard answer.followableTmdbId != nil else { return .requested }
+            let following = answer.following == true
+            if isFollowSending { return .notifyPending(following: following) }
+            return following ? .notifying : .notifyMe
         case .requestable where answer.request != nil && !refusedSeasons.contains(gap.seasonId):
             return isSending || isUnconfirmed || staleSeasons.contains(gap.seasonId) ? .pending : .requestable
         case .requestable, .none:
@@ -700,6 +752,35 @@ final class EpisodeGapsStore {
         if seasonRequests[gap.seasonId]?.answer.state == .requested {
             requestError = nil
         }
+    }
+
+    /// Follows the title's request from a Notify me chip, or stops
+    /// following it from a Notifying one, then reads every loaded season
+    /// again: a follow covers the title's request, not one season.
+    func toggleFollow(_ gap: EpisodeGap) async {
+        let state = requestState(for: gap)
+        guard state == .notifyMe || state == .notifying,
+              let tmdbId = seasonRequests[gap.seasonId]?.answer.followableTmdbId else { return }
+        let follow = state == .notifyMe
+        isFollowSending = true
+        defer { isFollowSending = false }
+        requestError = nil
+        do {
+            try await service.setFollowing(tmdbId, follow)
+        } catch {
+            requestError = RequestErrorCopy.message(for: error)
+            return
+        }
+        // Every season the same request covers changed with it, whether or
+        // not the reads below answer. Reads begun before the change may
+        // answer from the state before, so they are not applied.
+        for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
+            var answer = read.answer
+            answer.following = follow
+            seasonRequests[id] = EpisodeGapSeasonRead(answer: answer, owner: read.owner)
+        }
+        readGeneration += 1
+        await readRequestStates()
     }
 
     /// Reads every loaded season's request state again, for a request

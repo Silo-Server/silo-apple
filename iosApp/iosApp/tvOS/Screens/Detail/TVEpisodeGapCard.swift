@@ -4,7 +4,8 @@ import SwiftUI
 /// An upcoming or missing episode in the Series page's anchored episode
 /// rail. Same geometry as the anchored `TVEpisodeCard` (still plus a title
 /// line and a metadata line), so the rail's offsets hold. Selecting a missing
-/// card requests its season when it can; an upcoming card does nothing.
+/// card requests its season when it can, or follows (or stops following)
+/// someone else's request for it; an upcoming card does nothing.
 struct TVEpisodeGapCard: View {
     @Environment(\.locale) private var locale
     let gap: EpisodeGap
@@ -20,8 +21,11 @@ struct TVEpisodeGapCard: View {
         let requestState = store.requestState(for: gap)
         let title = EpisodeCardCaption.railTitle(for: gap.episode, episodeLabels: episodeLabels, locale: locale)
         Button {
-            guard requestState == .requestable else { return }
-            Task { await store.request(gap) }
+            switch requestState {
+            case .requestable: Task { await store.request(gap) }
+            case .notifyMe, .notifying: Task { await store.toggleFollow(gap) }
+            case .none, .pending, .requested, .notifyPending: break
+            }
         } label: {
             TVEpisodeGapCardLabel(
                 gap: gap,
@@ -34,11 +38,18 @@ struct TVEpisodeGapCard: View {
         .buttonStyle(TVEpisodeGapButtonStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(gap.accessibilityLabel(title: title, locale: locale))
-        .accessibilityHint(
-            requestState == .requestable
-                ? AppLanguage.string(.detailMissingRequestHint(gap.episode.seasonNumber), locale: locale)
-                : ""
-        )
+        .accessibilityHint(hint(for: requestState))
+        .accessibilityAddTraits(TVEpisodeGapRequestChip.traits(for: requestState))
+    }
+
+    private func hint(for state: EpisodeGapRequestState) -> String {
+        let season = gap.episode.seasonNumber
+        switch state {
+        case .requestable: return AppLanguage.string(.detailMissingRequestHint(season), locale: locale)
+        case .notifyMe: return AppLanguage.string(.detailMissingNotifyHint(season), locale: locale)
+        case .notifying: return AppLanguage.string(.detailMissingStopNotifyHint(season), locale: locale)
+        case .none, .pending, .requested, .notifyPending: return ""
+        }
     }
 }
 
@@ -62,6 +73,7 @@ private struct TVEpisodeGapCardLabel: View {
                     state: requestState,
                     requestableText: isFocused
                         ? .detailMissingRequestSeason(gap.episode.seasonNumber) : .detailMissingRequest,
+                    followText: { $0 ? .detailMissingNotifying : .detailMissingNotifyMe },
                     highlighted: isFocused
                 )
                 .padding(12)
@@ -85,7 +97,8 @@ private struct TVEpisodeGapCardLabel: View {
 
 /// A run of more than three missing episodes. Folded, it is a stack: Select
 /// unfolds the run in place, and the long-press menu (or the hero's main
-/// button) requests the season. Unfolded, the same slot is a Fold card, and
+/// button) requests the season, or follows (stops following) someone
+/// else's request for it. Unfolded, the same slot is a Fold card, and
 /// a second Fold card follows the run; Select on either folds it back. One
 /// view for both keeps the button, and so the focus, in place.
 struct TVEpisodeGapRunCard: View {
@@ -121,12 +134,27 @@ struct TVEpisodeGapRunCard: View {
         }
         .buttonStyle(TVEpisodeGapButtonStyle())
         .contextMenu {
-            if !isUnfolded, requestState == .requestable {
-                Button(
-                    AppLanguage.string(.detailMissingRequestSeason(stack.seasonNumber), locale: locale),
-                    systemImage: "plus"
-                ) {
-                    Task { await store.request(stack.first) }
+            if !isUnfolded {
+                switch requestState {
+                case .requestable:
+                    Button(
+                        AppLanguage.string(.detailMissingRequestSeason(stack.seasonNumber), locale: locale),
+                        systemImage: "plus"
+                    ) {
+                        Task { await store.request(stack.first) }
+                    }
+                case .notifyMe, .notifying:
+                    // A toggle: the menu shows Notifying with a check while on.
+                    Toggle(
+                        AppLanguage.string(.detailMissingNotifying, locale: locale),
+                        systemImage: "bell",
+                        isOn: Binding(
+                            get: { requestState == .notifying },
+                            set: { _ in Task { await store.toggleFollow(stack.first) } }
+                        )
+                    )
+                case .none, .pending, .requested, .notifyPending:
+                    EmptyView()
                 }
             }
         }
@@ -168,6 +196,14 @@ private struct TVEpisodeGapStackLabel: View {
                         state: requestState,
                         requestableText: isFocused
                             ? .detailMissingHoldToRequest(stack.seasonNumber) : .detailMissingRequest,
+                        followText: { following in
+                            switch (isFocused, following) {
+                            case (true, false): .detailMissingHoldToNotify
+                            case (true, true): .detailMissingHoldToStopNotifying
+                            case (false, false): .detailMissingNotifyMe
+                            case (false, true): .detailMissingNotifying
+                            }
+                        },
                         highlighted: false
                     )
                     .padding(12)
@@ -268,10 +304,13 @@ private struct TVEpisodeGapCaption: View {
     }
 }
 
-/// The Request / Requesting / Requested chip on a missing card's still.
+/// The Request / Requesting / Requested / Notify me chip on a missing
+/// card's still. Notifying is filled, a toggle in its on state.
 private struct TVEpisodeGapRequestChip: View {
     let state: EpisodeGapRequestState
     let requestableText: LocalizedStringResource
+    /// The Notify me chip's text, by whether it shows as following.
+    let followText: (Bool) -> LocalizedStringResource
     let highlighted: Bool
 
     @ViewBuilder
@@ -285,6 +324,21 @@ private struct TVEpisodeGapRequestChip: View {
             if let label = state.statusLabel {
                 chip(systemImage: state == .pending ? "hourglass" : "checkmark", text: label, highlighted: false)
             }
+        case .notifyMe:
+            chip(systemImage: "bell", text: followText(false), highlighted: highlighted)
+        case .notifying:
+            chip(systemImage: "bell.and.waves.left.and.right.fill", text: followText(true), highlighted: true)
+        case .notifyPending(let following):
+            chip(systemImage: "hourglass", text: followText(following), highlighted: following)
+        }
+    }
+
+    /// A Notify me card reads as a toggle, on while it shows Notifying.
+    static func traits(for state: EpisodeGapRequestState) -> AccessibilityTraits {
+        switch state.showsFollowing {
+        case true?: [.isToggle, .isSelected]
+        case false?: .isToggle
+        case nil: []
         }
     }
 

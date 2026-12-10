@@ -487,7 +487,11 @@ struct TVSeriesDetailView: View {
                 userNavigated = true
                 if heroGap != nil {
                     guard let gapAction, gapAction.isEnabled else { return }
-                    Task { await episodeGaps.request(gapAction.gap) }
+                    if gapAction.togglesFollow {
+                        Task { await episodeGaps.toggleFollow(gapAction.gap) }
+                    } else {
+                        Task { await episodeGaps.request(gapAction.gap) }
+                    }
                     return
                 }
                 guard let episode = playbackEpisode else { return }
@@ -616,26 +620,38 @@ struct TVSeriesDetailView: View {
     }
 
     /// The main button while a gap card is focused: Request Season N (or its
-    /// state) for missing episodes, the air date for an upcoming one.
-    private var gapPrimaryAction: (title: String, icon: String, isEnabled: Bool, gap: EpisodeGap)? {
+    /// state) for missing episodes, Notify me / Notifying on someone else's
+    /// request, the air date for an upcoming one.
+    private var gapPrimaryAction: (
+        title: String, icon: String, isEnabled: Bool, togglesFollow: Bool, gap: EpisodeGap
+    )? {
         guard let gap = heroGap?.leadingGap,
               let button = EpisodeGapHeroButton(kind: gap.kind, requestState: episodeGaps.requestState(for: gap))
         else { return nil }
+        let notifyMe = AppLanguage.string(.detailMissingNotifyMe, locale: locale)
+        let notifying = AppLanguage.string(.detailMissingNotifying, locale: locale)
+        let ringing = "bell.and.waves.left.and.right.fill"
         switch button {
         case .airs:
             return (
                 AppLanguage.string(.detailUpcomingAirsButton(gap.dateText(locale: locale)), locale: locale),
-                "calendar", false, gap
+                "calendar", false, false, gap
             )
         case .request:
             return (
                 AppLanguage.string(.detailMissingRequestSeason(gap.episode.seasonNumber), locale: locale),
-                "plus", true, gap
+                "plus", true, false, gap
             )
         case .requesting:
-            return (AppLanguage.string(.detailMissingRequesting, locale: locale), "hourglass", false, gap)
+            return (AppLanguage.string(.detailMissingRequesting, locale: locale), "hourglass", false, false, gap)
         case .requested:
-            return (AppLanguage.string(.detailMissingRequested, locale: locale), "checkmark", false, gap)
+            return (AppLanguage.string(.detailMissingRequested, locale: locale), "checkmark", false, false, gap)
+        case .notifyMe:
+            return (notifyMe, "bell", true, true, gap)
+        case .notifying:
+            return (notifying, ringing, true, true, gap)
+        case .notifyPending(let following):
+            return (following ? notifying : notifyMe, "hourglass", false, true, gap)
         }
     }
 

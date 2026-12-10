@@ -37,7 +37,8 @@ struct PhoneEpisodeGapCard: View {
     }
 }
 
-/// The Request / Requesting / Requested chip on a missing card's still.
+/// The Request / Requesting / Requested / Notify me chip on a missing card's
+/// still.
 struct PhoneEpisodeGapRequestControl: View {
     @Environment(\.locale) private var locale
     let gap: EpisodeGap
@@ -49,6 +50,25 @@ struct PhoneEpisodeGapRequestControl: View {
         switch state {
         case .none:
             EmptyView()
+        case .notifyMe, .notifying, .notifyPending:
+            let following = state.showsFollowing == true
+            let season = gap.episode.seasonNumber
+            Button {
+                Task { await store.toggleFollow(gap) }
+            } label: {
+                EpisodeGapChipLabel(
+                    systemImage: following ? "bell.and.waves.left.and.right.fill" : "bell",
+                    text: following ? .detailMissingNotifying : .detailMissingNotifyMe,
+                    showsProgress: state == .notifyPending(following: following),
+                    isFilled: following
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(state == .notifyPending(following: following))
+            .accessibilityHint(AppLanguage.string(
+                following ? .detailMissingStopNotifyHint(season) : .detailMissingNotifyHint(season), locale: locale
+            ))
+            .accessibilityAddTraits(following ? [.isToggle, .isSelected] : .isToggle)
         case .requestable:
             Button {
                 Task { await store.request(gap) }
@@ -69,7 +89,7 @@ struct PhoneEpisodeGapRequestControl: View {
 }
 
 /// A folded run of more than three missing episodes. Tapping the card
-/// unfolds the run in place; the chip still requests the season.
+/// unfolds the run in place; the chip still requests the season (or notifies).
 struct PhoneEpisodeGapStackCard: View {
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -184,19 +204,21 @@ private struct PhoneEpisodeGapCaption: View {
     }
 }
 
-/// The Request / Requesting / Requested chip's look.
+/// The Request / Requesting / Requested / Notify me chip's look. Filled
+/// (Notifying) reads as a toggle in its on state.
 private struct EpisodeGapChipLabel: View {
     let systemImage: String?
     let text: LocalizedStringResource
     var scale: CGFloat = 1
     var showsProgress = false
+    var isFilled = false
 
     var body: some View {
         HStack(spacing: 4 * scale) {
             if showsProgress {
                 ProgressView()
                     .controlSize(.mini)
-                    .tint(.white)
+                    .tint(isFilled ? .black : .white)
             } else if let systemImage {
                 Image(systemName: systemImage)
                     .font(.system(size: 10 * scale, weight: .bold))
@@ -204,11 +226,11 @@ private struct EpisodeGapChipLabel: View {
             Text(text)
         }
         .font(.system(size: 12 * scale, weight: .semibold))
-        .foregroundStyle(Color.white)
+        .foregroundStyle(isFilled ? Color.black : Color.white)
         .lineLimit(1)
         .padding(.horizontal, 10 * scale)
         .padding(.vertical, 6 * scale)
-        .background(Capsule().fill(Color.black.opacity(0.72)))
+        .background(Capsule().fill(isFilled ? Color.siloPrimary : Color.black.opacity(0.72)))
         .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
         .contentShape(Capsule())
         .fixedSize()
