@@ -308,6 +308,12 @@ final class BandwidthProbeScheduler {
     /// How long after a playback start automatic tests hold off: media is
     /// still loading for a while after the start itself.
     nonisolated static let playbackQuietPeriod: TimeInterval = 60
+    /// Retry delay when refreshing the server's updated `retest_after` deadline
+    /// fails after a constrained or sub-target automatic probe.
+    nonisolated static let postProbeRefreshRetryDelay: TimeInterval = 60
+    /// Caps consecutive retries of a failed post-probe connection refresh so a
+    /// persistent read failure does not poll indefinitely.
+    nonisolated static let maxPostProbeRefreshRetries = 3
 
     /// What a test came to.
     enum Outcome: Equatable {
@@ -398,6 +404,10 @@ final class BandwidthProbeScheduler {
     @ObservationIgnored private var retestTimer: PlayerPromptTimer?
     @ObservationIgnored private var retestAfter: Date?
     @ObservationIgnored private var constrained = false
+    /// Number of retries already scheduled for a failed post-probe connection
+    /// refresh; reset once a connection read is adopted or state is forgotten.
+    @ObservationIgnored private var postProbeRefreshRetryCount = 0
+    @ObservationIgnored private var adoptRevision: UInt64 = 0
     /// Connection-scoped invalidation cutoff for a settled probe outgrown by
     /// clean playback recovery: prevents a subsequent connection read (such as
     /// playback-exit `check()` racing async `PlanSummaryJournal` delivery) from
@@ -470,7 +480,8 @@ final class BandwidthProbeScheduler {
     /// The video `player` stopped for good.
     func playbackEnded(by player: AnyObject) {
         videoPlayers.remove(player)
-        if constrained, videoPlayers.allObjects.isEmpty, !isMediaActive() {
+        if (constrained || postProbeRefreshRetryCount > 0),
+           videoPlayers.allObjects.isEmpty, !isMediaActive() {
             check()
         }
     }
@@ -658,6 +669,7 @@ final class BandwidthProbeScheduler {
         lastTarget = nil
         retestAfter = nil
         constrained = false
+        postProbeRefreshRetryCount = 0
         recoveredProbeInvalidatedThrough = nil
         retestTimer?.cancel()
         retestTimer = nil
@@ -735,6 +747,21 @@ final class BandwidthProbeScheduler {
         armRetestTimer(after: max(remaining, 0.001))
     }
 
+    /// Schedules a bounded retry via `retestTimer` when refreshing connection
+    /// state after a constrained or sub-target automatic probe fails, so the
+    /// server's updated `retest_after` deadline is still fetched and armed.
+    private func schedulePostProbeRefreshRetry(for session: BandwidthProbeSession, revision: UInt64) {
+        guard self.session == session,
+              connectionRevision == revision,
+              isActive,
+              network.isConnected,
+              !network.isMetered,
+              lastTarget?.automatic == true,
+              postProbeRefreshRetryCount < Self.maxPostProbeRefreshRetries else { return }
+        postProbeRefreshRetryCount += 1
+        armRetestTimer(after: Self.postProbeRefreshRetryDelay)
+    }
+
     /// Keeps the newer probe, the server's or this device's own, and the
     /// server's playback sample.
     private func adopt(_ stored: BandwidthStoredReadings, key: ReadingsKey) {
@@ -757,6 +784,8 @@ final class BandwidthProbeScheduler {
                 probeReading = probe
             }
         }
+        adoptRevision &+= 1
+        postProbeRefreshRetryCount = 0
         playbackSample = stored.playbackSample
         retestAfter = stored.retestAfter
         constrained = stored.learnedLimitPresent || stored.retestAfter != nil
@@ -836,7 +865,14 @@ final class BandwidthProbeScheduler {
             isLooking = false
             lookAgainIfAsked()
         }
-        guard await checkRead?.value == true, self.session == session else { return }
+        let activeCheckRead = checkRead
+        let readRevision = connectionRevision
+        guard await activeCheckRead?.value == true, self.session == session else {
+            if postProbeRefreshRetryCount > 0, checkRead == activeCheckRead {
+                schedulePostProbeRefreshRetry(for: session, revision: readRevision)
+            }
+            return
+        }
         guard testIsDue(for: session) else {
             scheduleQuietPeriodWakeupIfDue(for: session)
             return
@@ -847,11 +883,20 @@ final class BandwidthProbeScheduler {
             scheduleQuietPeriodWakeupIfDue(for: session)
             return
         }
+        let probedRevision = connectionRevision
         let outcome = await probeOnce(testSpeed: false)
-        if case .measured(let measurement) = outcome, self.session == session {
+        if case .measured(let measurement) = outcome,
+           self.session == session,
+           connectionRevision == probedRevision {
             let subTarget = lastTarget?.targetKbps.map { measurement.kbps < $0 } ?? false
             if constrained || retestAfter != nil || subTarget {
-                await read(for: session)
+                let adoptBefore = adoptRevision
+                let refreshed = await read(for: session)
+                if !refreshed,
+                   checkRead == activeCheckRead,
+                   adoptRevision == adoptBefore {
+                    schedulePostProbeRefreshRetry(for: session, revision: probedRevision)
+                }
             }
         }
     }
