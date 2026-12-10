@@ -143,13 +143,19 @@ struct TVEpisodeGapRunCard: View {
                     ) {
                         Task { await store.request(stack.first) }
                     }
-                case .notifyMe, .notifying:
-                    // A toggle: the menu shows Notifying with a check while on.
+                case .notifyMe:
+                    // A menu shows no off state, so an unchecked "Notifying"
+                    // would read as on: offer the action instead.
+                    Button(AppLanguage.string(.detailMissingNotifyMe, locale: locale), systemImage: "bell") {
+                        Task { await store.toggleFollow(stack.first) }
+                    }
+                case .notifying:
+                    // Checked while on; choosing it stops following.
                     Toggle(
                         AppLanguage.string(.detailMissingNotifying, locale: locale),
-                        systemImage: "bell",
+                        systemImage: "bell.and.waves.left.and.right.fill",
                         isOn: Binding(
-                            get: { requestState == .notifying },
+                            get: { true },
                             set: { _ in Task { await store.toggleFollow(stack.first) } }
                         )
                     )
