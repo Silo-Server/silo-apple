@@ -269,7 +269,8 @@ final class BufferingQualityControllerTests: XCTestCase {
             deliveredKbps: 63_000,
             mode: .always,
             action: .none,
-            bandwidthEstimateKbps: nil
+            bandwidthEstimateKbps: nil,
+            cleanPlayedMs: 10_000
         )])
     }
 
@@ -293,8 +294,31 @@ final class BufferingQualityControllerTests: XCTestCase {
         h.lowerAutomatically()
         XCTAssertEqual(h.summaries.first, Controller.PlanSummary(
             planId: "p1", playedMs: 125_000, stallCount: 1, stallTotalMs: 9_000, stallLongestMs: 9_000,
-            deliveredKbps: 63_000, mode: .always, action: .lowered, bandwidthEstimateKbps: nil
+            deliveredKbps: 63_000, mode: .always, action: .lowered, bandwidthEstimateKbps: nil,
+            cleanPlayedMs: 0
         ))
+    }
+
+    func testCleanPlayedMsSkipsPausesAndResetsOnCountedStalls() {
+        let h = Harness(mode: .never)
+        var resets = 0
+        h.controller.onCountedStall = { resets += 1 }
+        h.startPlaying(Self.plan("p1"))
+        h.at(30_000) { $0.paused() }
+        h.at(50_000) { $0.playing() }
+        // Brief wait under 1 s does not reset cleanPlayedMs.
+        h.at(60_000) { $0.waiting() }
+        h.at(60_500) { $0.playing() }
+        XCTAssertEqual(resets, 0)
+        // Counted stall (>= 1 s) resets cleanPlayedMs and notifies recovery meters.
+        h.at(70_500) { $0.waiting() }
+        h.at(72_000) { $0.playing() }
+        XCTAssertEqual(resets, 1)
+        h.at(197_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.stallCount, 1)
+        XCTAssertEqual(h.summaries.first?.playedMs, 175_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 125_000)
     }
 
     /// The stall that triggers a lowering ends when the player swaps in the

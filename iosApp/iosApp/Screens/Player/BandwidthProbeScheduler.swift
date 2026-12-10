@@ -96,6 +96,8 @@ struct BandwidthMeasurement: Equatable, Sendable {
 struct BandwidthStoredReadings: Equatable, Sendable {
     var probe: BandwidthReading?
     var playbackSample: BandwidthReading?
+    var learnedLimitPresent: Bool = false
+    var retestAfter: Date? = nil
 
     static let none = BandwidthStoredReadings()
 }
@@ -186,7 +188,9 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
             },
             playbackSample: connection.playbackSample.map {
                 BandwidthReading(kbps: $0.kbps, lowerBound: true, measuredAt: $0.measuredAt, source: .playbackSample)
-            }
+            },
+            learnedLimitPresent: connection.learnedLimit != nil,
+            retestAfter: connection.retestAfter
         )
     }
 
@@ -391,6 +395,9 @@ final class BandwidthProbeScheduler {
     /// then, on any network.
     @ObservationIgnored private var rateLimits: [String: Date] = [:]
     @ObservationIgnored private var timer: PlayerPromptTimer?
+    @ObservationIgnored private var retestTimer: PlayerPromptTimer?
+    @ObservationIgnored private var retestAfter: Date?
+    @ObservationIgnored private var constrained = false
     @ObservationIgnored private var inFlight: Run?
     @ObservationIgnored private var isLooking = false
     /// A look came while an earlier look or test was finishing.
@@ -458,6 +465,30 @@ final class BandwidthProbeScheduler {
     /// The video `player` stopped for good.
     func playbackEnded(by player: AnyObject) {
         videoPlayers.remove(player)
+        if constrained, videoPlayers.allObjects.isEmpty, !isMediaActive() {
+            check()
+        }
+    }
+
+    /// Marks the active connection constrained (e.g. a plan carrying `bandwidth_limit`).
+    func noteConstrainedPlayback() {
+        constrained = true
+    }
+
+    /// Drops a stale local settled probe outgrown by clean post-stall playback
+    /// headroom so an immediate next-item start does not resend the old slow probe.
+    func notePlaybackRecovery(headroomKbps: Int, cleanPlayedMs: Int) {
+        guard cleanPlayedMs >= 120_000,
+              headroomKbps >= BufferingQualityController.minEstimateKbps,
+              headroomKbps <= 1_000_000,
+              let probe = probeReading,
+              !probe.lowerBound else { return }
+        let cutoff = clock.now.addingTimeInterval(-TimeInterval(cleanPlayedMs) / 1000)
+        guard probe.measuredAt <= cutoff else { return }
+        if let target = lastTarget?.targetKbps, probe.kbps >= target { return }
+        let threshold = (probe.kbps * 5 + 3) / 4
+        guard headroomKbps >= threshold else { return }
+        probeReading = nil
     }
 
     // MARK: - Settings
@@ -521,6 +552,8 @@ final class BandwidthProbeScheduler {
         } else {
             timer?.cancel()
             timer = nil
+            retestTimer?.cancel()
+            retestTimer = nil
         }
     }
 
@@ -576,6 +609,8 @@ final class BandwidthProbeScheduler {
         } else {
             timer?.cancel()
             timer = nil
+            retestTimer?.cancel()
+            retestTimer = nil
             cancelInFlight(.interrupted)
         }
     }
@@ -585,6 +620,10 @@ final class BandwidthProbeScheduler {
         probeReading = nil
         playbackSample = nil
         lastTarget = nil
+        retestAfter = nil
+        constrained = false
+        retestTimer?.cancel()
+        retestTimer = nil
         checkRead?.cancel()
         checkRead = nil
     }
@@ -602,10 +641,30 @@ final class BandwidthProbeScheduler {
 
     /// A current settled reading proves the link; a current lower bound only
     /// while it reaches the target. With no target there is nothing to prove.
+    /// When the server supplies `retest_after`, it governs both ways: do not
+    /// probe early before the deadline, and treat the link as due once reached.
     private var linkIsProven: Bool {
-        currentReadings.contains { reading in
+        if let retestAfter {
+            return clock.now < retestAfter
+        }
+        return currentReadings.contains { reading in
             guard reading.lowerBound, let target = lastTarget?.targetKbps else { return true }
             return reading.kbps >= target
+        }
+    }
+
+    private func scheduleRetestWakeup() {
+        retestTimer?.cancel()
+        retestTimer = nil
+        guard isActive, lastTarget?.automatic == true, let deadline = retestAfter else { return }
+        let delay = deadline.timeIntervalSince(clock.now)
+        guard delay > 0 else { return }
+        retestTimer = clock.schedule(after: delay) { [weak self] in
+            guard let self else { return }
+            self.retestTimer = nil
+            if self.videoPlayers.allObjects.isEmpty && !self.isMediaActive() {
+                self.check()
+            }
         }
     }
 
@@ -618,6 +677,9 @@ final class BandwidthProbeScheduler {
             probeReading = probe
         }
         playbackSample = stored.playbackSample
+        retestAfter = stored.retestAfter
+        constrained = stored.learnedLimitPresent || stored.retestAfter != nil
+        scheduleRetestWakeup()
     }
 
     private func cancelInFlight(_ reason: Outcome) {

@@ -659,6 +659,10 @@ class PlayerViewModel {
         let id: String
         let prepared: PreparedPlaybackV3
         let sessionId: String
+        /// Whether this plan played over AetherEngine's remote HLS relay, captured
+        /// at adoption so outgoing summaries read the outgoing plan's meter even
+        /// after a replan has already replaced `activeSpec`.
+        let usesRelayHLS: Bool
         /// Its summary's `event_id`, the same for every copy the device
         /// keeps and sends, so the server takes it once.
         let summaryEventId = UUID().uuidString.lowercased()
@@ -2023,6 +2027,10 @@ class PlayerViewModel {
         }
         bufferingQuality.onOutput = { [weak self] output in
             self?.handleBufferingQualityOutput(output)
+        }
+        bufferingQuality.onCountedStall = { [weak self] in
+            self?.upstreamMeter.resetRecovery()
+            self?.relayMeter.resetRecovery()
         }
         bufferingQuality.measuredThroughputKbps = { [weak self] in self?.bufferingPlanArrivalKbps }
         bufferingQuality.arrivalLowerBoundKbps = { [weak self] in
@@ -12595,7 +12603,15 @@ extension PlayerViewModel {
         guard !isAudioOnlyAetherLoad else { return }
         bufferingPlanRevision &+= 1
         let id = "\(bufferingPlanRevision):\(v3.plan.planId)"
-        let entry = BufferingPlanEntry(id: id, prepared: v3, sessionId: sessionId)
+        let entry = BufferingPlanEntry(
+            id: id,
+            prepared: v3,
+            sessionId: sessionId,
+            usesRelayHLS: aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == true
+        )
+        if v3.plan.bandwidthLimit != nil {
+            BandwidthProbeScheduler.shared.noteConstrainedPlayback()
+        }
         bufferingAdoptedStreamLoadGeneration = streamLoadGeneration
         bufferingReloadEpoch = nil
         bufferingQuality.mode = settings.bufferingQualityMode
@@ -12771,9 +12787,25 @@ extension PlayerViewModel {
         guard let entry = bufferingPlan, entry.id == summary.planId else { return }
         bufferingPlan = nil
         var summary = summary
-        summary.throughputKbps = upstreamMeter.throughputKbps
+        let cleanPlayedMs = summary.cleanPlayedMs ?? 0
+        summary.throughputKbps = entry.usesRelayHLS ? relayMeter.throughputKbps : upstreamMeter.throughputKbps
+        if entry.prepared.advertisesConnectionRecovery {
+            summary.cleanPlayedMs = cleanPlayedMs
+            summary.headroomKbps = entry.usesRelayHLS
+                ? relayMeter.headroomKbps(cleanPlayedMs: cleanPlayedMs)
+                : upstreamMeter.headroomKbps(cleanPlayedMs: cleanPlayedMs)
+            if let headroom = summary.headroomKbps {
+                BandwidthProbeScheduler.shared.notePlaybackRecovery(
+                    headroomKbps: headroom,
+                    cleanPlayedMs: cleanPlayedMs
+                )
+            }
+        } else {
+            summary.cleanPlayedMs = nil
+            summary.headroomKbps = nil
+        }
         Self.logger.info(
-            "[CMP-BUFFERING] plan summary id=\(summary.planId, privacy: .public) played_ms=\(summary.playedMs, privacy: .public) stalls=\(summary.stallCount, privacy: .public) stall_ms=\(summary.stallTotalMs, privacy: .public) action=\(summary.action.rawValue, privacy: .public) throughput=\(summary.throughputKbps.map(String.init) ?? "none", privacy: .public) sent=\(entry.prepared.advertisesPlanSummary, privacy: .public)"
+            "[CMP-BUFFERING] plan summary id=\(summary.planId, privacy: .public) played_ms=\(summary.playedMs, privacy: .public) clean_played_ms=\(summary.cleanPlayedMs.map(String.init) ?? "none", privacy: .public) stalls=\(summary.stallCount, privacy: .public) stall_ms=\(summary.stallTotalMs, privacy: .public) action=\(summary.action.rawValue, privacy: .public) throughput=\(summary.throughputKbps.map(String.init) ?? "none", privacy: .public) headroom=\(summary.headroomKbps.map(String.init) ?? "none", privacy: .public) sent=\(entry.prepared.advertisesPlanSummary, privacy: .public)"
         )
         recordBufferingPlanSummary(summary, of: entry, sending: true)
     }
@@ -12782,8 +12814,10 @@ extension PlayerViewModel {
     /// ends before the plan does: a suspended app that is killed hears
     /// nothing. Updated each time the app leaves the foreground.
     private func keepRunningBufferingPlanSummary() {
-        guard let summary = bufferingQuality.runningSummary,
+        guard var summary = bufferingQuality.runningSummary,
               let entry = bufferingPlan, entry.id == summary.planId else { return }
+        summary.cleanPlayedMs = nil
+        summary.headroomKbps = nil
         recordBufferingPlanSummary(summary, of: entry, sending: false)
     }
 

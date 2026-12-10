@@ -235,6 +235,10 @@ final class BufferingQualityController {
         /// The rate the plan's media requests received data, which the
         /// player measures and adds to a summary it sends at once.
         var throughputKbps: Int? = nil
+        /// Conservative post-stall link headroom measured by the player.
+        var headroomKbps: Int? = nil
+        /// Continuous playing time since plan adoption or last counted stall.
+        var cleanPlayedMs: Int? = nil
     }
 
     enum Output: Equatable {
@@ -262,6 +266,8 @@ final class BufferingQualityController {
         }
     }
     @ObservationIgnored var onOutput: ((Output) -> Void)?
+    /// Invoked when a counted stall (>= `stallMinMs`) finishes so recovery meters discard pre-stall data.
+    @ObservationIgnored var onCountedStall: (() -> Void)?
     /// What the playing plan's media has measurably arrived at so far, in
     /// kbps, or nil when the player has no figure for it. Read when a
     /// lowering needs evidence that the link is too slow for the plan, and
@@ -933,16 +939,20 @@ final class BufferingQualityController {
         guard var state = current, let stall = state.stall else { return }
         state.stall = nil
         state.recordStall(measuredMs: stall.measured(at: now))
+        var countedStall = false
         if let from = stall.timedFrom, !transportTrouble, now - from >= Self.stallMinMs {
             if resumed {
                 state.endedStalls.append(EndedStall(at: now, long: now - from >= Self.longStallMs))
                 state.stallCount += 1
+                state.cleanPlayedMs = 0
+                countedStall = true
             } else if byReload {
                 state.stallEndedByReload = true
             }
         }
         current = state
         cancelStallTimers()
+        if countedStall { onCountedStall?() }
     }
 
     /// Prompt timeout, rearm, or a quality change: history clears with startup
@@ -987,7 +997,9 @@ final class BufferingQualityController {
 
     private func leavePlaying(at now: Int) {
         guard let since = playingSince else { return }
-        current?.playedMs += now - since
+        let elapsed = max(0, now - since)
+        current?.playedMs += elapsed
+        current?.cleanPlayedMs += elapsed
         playingSince = nil
     }
 
@@ -1008,17 +1020,22 @@ final class BufferingQualityController {
     private func summary(closing state: PlanState, at now: Int) -> PlanSummary {
         var state = state
         if let since = playingSince {
-            state.playedMs += now - since
+            let elapsed = max(0, now - since)
+            state.playedMs += elapsed
+            state.cleanPlayedMs += elapsed
         }
+        var activeCountedStall = false
         if let stall = state.stall {
             // A stall still running when its plan ends ends with it, and it
             // counts if it reached STALL_MIN_MS outside trouble.
             state.recordStall(measuredMs: stall.measured(at: now))
             if !transportTrouble, let from = stall.timedFrom, now - from >= Self.stallMinMs {
                 state.stallCount += 1
+                activeCountedStall = true
             }
         } else if state.stallEndedByReload {
             state.stallCount += 1
+            activeCountedStall = true
         }
         return PlanSummary(
             planId: state.plan.id,
@@ -1029,7 +1046,8 @@ final class BufferingQualityController {
             deliveredKbps: state.plan.deliveredKbps,
             mode: mode,
             action: state.action,
-            bandwidthEstimateKbps: state.plan.requestedBandwidthEstimateKbps
+            bandwidthEstimateKbps: state.plan.requestedBandwidthEstimateKbps,
+            cleanPlayedMs: activeCountedStall ? 0 : state.cleanPlayedMs
         )
     }
 
@@ -1150,6 +1168,7 @@ final class BufferingQualityController {
         var reloading = false
 
         var playedMs = 0
+        var cleanPlayedMs = 0
         var stallCount = 0
         /// A source reload ended a stall that had reached `STALL_MIN_MS`, and
         /// the plan has not run since.

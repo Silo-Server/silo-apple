@@ -309,6 +309,39 @@ final class BufferingSignalMapperTests: XCTestCase {
         XCTAssertNil(meter.throughputKbps, "the network changed under the plan")
     }
 
+    func testRelayAndUpstreamHeadroomResetOnStallsAndApplyBurstDiscount() {
+        typealias Totals = RelayPlanThroughput.Totals
+        var relay = RelayPlanThroughput()
+        relay.planAdopted(networkKey: "wifi")
+        // Pre-stall fast segments: 8 x 375 kB in 240 ms.
+        relay.note(
+            Totals(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 3_000_000, segmentReceivingMs: 240, segmentCount: 8),
+            networkKey: "wifi"
+        )
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 119_999))
+        // 3_000_000 * 8 / 240 = 100_000 kbps raw -> 40_000 kbps at 0.4x discount.
+        XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: 120_000), 40_000)
+
+        // Counted stall clears recovery totals while leaving full-plan throughput intact.
+        relay.resetRecovery()
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 120_000))
+        // 8 new post-stall segments at 20 Mbps raw -> 8_000 kbps discounted.
+        relay.note(
+            Totals(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 6_000_000, segmentReceivingMs: 1_440, segmentCount: 16),
+            networkKey: "wifi"
+        )
+        XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: 120_000), 8_000)
+
+        var upstream = UpstreamReadMeter()
+        upstream.planAdopted(networkKey: "wifi")
+        upstream.note(totalBytes: 0, atMs: 0, networkKey: "wifi")
+        upstream.note(totalBytes: 10_000_000, atMs: 1_000, networkKey: "wifi") // 80 Mbps pre-stall
+        upstream.resetRecovery()
+        upstream.note(totalBytes: 11_000_000, atMs: 2_000, networkKey: "wifi") // 8 Mbps post-stall
+        XCTAssertEqual(upstream.throughputKbps, 44_000)
+        XCTAssertEqual(upstream.headroomKbps(cleanPlayedMs: 120_000), 8_000)
+    }
+
     /// Opening a plan's source: the same 45 s, held by an outage, cancelling
     /// the step in flight and any step begun once it has run out.
     @MainActor

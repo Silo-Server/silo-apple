@@ -829,6 +829,62 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         scheduler.setActiveServer(nil)
         XCTAssertNil(scheduler.freshEstimateKbps(), "they belonged to that server")
     }
+
+    func testRetestAfterDefersEarlyProbingAndWakesUpWhenDue() async {
+        server.targetKbps = 50_000
+        let deadline = clock.now.addingTimeInterval(15 * 60)
+        server.stored = BandwidthStoredReadings(
+            probe: BandwidthReading(
+                kbps: 10_000,
+                lowerBound: false,
+                measuredAt: clock.now.addingTimeInterval(-15 * 60),
+                source: .probe(transport: "wifi")
+            ),
+            playbackSample: nil,
+            learnedLimitPresent: false,
+            retestAfter: deadline
+        )
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        await advance(seconds: 60)
+        XCTAssertEqual(server.modes, [], "must not probe before retest_after")
+
+        // Advance past retest_after + start delay: wakeup fires and probes.
+        await advance(seconds: 15 * 60 + 6)
+        XCTAssertEqual(server.modes, [.quick(targetKbps: 50_000)])
+    }
+
+    func testConstrainedPlaybackExitRechecksAndRecoveryDropsStaleLocalProbe() async {
+        server.targetKbps = 50_000
+        server.stored = BandwidthStoredReadings(
+            probe: BandwidthReading(
+                kbps: 10_000,
+                lowerBound: false,
+                measuredAt: clock.now.addingTimeInterval(-10 * 60),
+                source: .probe(transport: "wifi")
+            ),
+            playbackSample: nil,
+            learnedLimitPresent: true,
+            retestAfter: clock.now.addingTimeInterval(20 * 60)
+        )
+        scheduler.networkChanged(Self.wifi)
+        scheduler.setActiveServer("server")
+        await advance(seconds: 1)
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 10_000)
+
+        // Clean post-stall recovery drops the stale 10 Mbps settled probe locally.
+        scheduler.notePlaybackRecovery(headroomKbps: 40_000, cleanPlayedMs: 180_000)
+        XCTAssertNil(scheduler.freshEstimateKbps())
+
+        // Playback exits while constrained: triggers a fresh check.
+        let player = NSObject()
+        scheduler.playbackStarting(by: player)
+        await advance(seconds: 120)
+        let readsBefore = server.storedCount
+        scheduler.playbackEnded(by: player)
+        await advance(seconds: 1)
+        XCTAssertGreaterThan(server.storedCount, readsBefore)
+    }
 }
 
 /// A probe server whose answers the test sets. Main-actor isolated, so a

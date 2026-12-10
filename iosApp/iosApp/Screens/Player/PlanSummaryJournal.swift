@@ -35,10 +35,14 @@ final class PlanSummaryJournal {
         var event: PlaybackV3RouteEvent
 
         var withoutThroughput: Entry {
-            guard event.diagnostics["throughput_kbps"] != nil else { return self }
+            guard event.diagnostics["throughput_kbps"] != nil
+                || event.diagnostics["headroom_kbps"] != nil
+                || event.diagnostics["clean_played_ms"] != nil else { return self }
             var entry = self
             var diagnostics = event.diagnostics
             diagnostics["throughput_kbps"] = nil
+            diagnostics["headroom_kbps"] = nil
+            diagnostics["clean_played_ms"] = nil
             entry.event = PlaybackV3RouteEvent(
                 protocolVersion: event.protocolVersion,
                 playbackAttemptId: event.playbackAttemptId,

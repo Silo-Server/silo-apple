@@ -35,6 +35,8 @@ struct UpstreamReadMeter {
     static let outageNoDataMs = 4_000
     /// A plan's rate needs at least this much receiving time.
     static let minReceivingMs = 1_000
+    /// Continuous stall-free playing time required before emitting headroom.
+    static let minHeadroomCleanPlayedMs = 120_000
     /// A tick this long after the one before, as after the app was suspended
     /// or the main thread held up, says nothing about how long its bytes
     /// took: it stays out of the rate.
@@ -51,6 +53,9 @@ struct UpstreamReadMeter {
     // The playing plan's books.
     private var receivedBytes: Int64 = 0
     private var receivingMs = 0
+    /// Post-stall clean books, cleared on counted stalls.
+    private var cleanReceivedBytes: Int64 = 0
+    private var cleanReceivingMs = 0
     /// The same books with the ticks another reader may have shared.
     private var arrivedBytes: Int64 = 0
     private var arrivingMs = 0
@@ -104,6 +109,8 @@ struct UpstreamReadMeter {
             if !shared, !previous.shared {
                 receivedBytes += delta
                 receivingMs += charged
+                cleanReceivedBytes += delta
+                cleanReceivingMs += charged
             } else if let deviceBytes, let before = previous.deviceBytes {
                 sharedDeviceBytes += deviceBytes - before
                 sharedReaderBytes += delta
@@ -117,6 +124,8 @@ struct UpstreamReadMeter {
     mutating func planAdopted(networkKey key: String) {
         receivedBytes = 0
         receivingMs = 0
+        cleanReceivedBytes = 0
+        cleanReceivingMs = 0
         arrivedBytes = 0
         arrivingMs = 0
         sharedDeviceBytes = 0
@@ -124,6 +133,12 @@ struct UpstreamReadMeter {
         sharedMs = 0
         networkKey = key
         networkChanged = false
+    }
+
+    /// Discards pre-stall recovery bytes after a counted stall.
+    mutating func resetRecovery() {
+        cleanReceivedBytes = 0
+        cleanReceivingMs = 0
     }
 
     /// The reader has received nothing for `OUTAGE_NO_DATA_MS`. False where
@@ -139,6 +154,12 @@ struct UpstreamReadMeter {
     /// `MIN_ESTIMATE_KBPS`; capped at 1,000,000.
     var throughputKbps: Int? {
         rate(bytes: receivedBytes, overMs: receivingMs)
+    }
+
+    /// Conservative post-stall link headroom once `cleanPlayedMs` reaches 2 minutes.
+    func headroomKbps(cleanPlayedMs: Int) -> Int? {
+        guard cleanPlayedMs >= Self.minHeadroomCleanPlayedMs else { return nil }
+        return rate(bytes: cleanReceivedBytes, overMs: cleanReceivingMs)
     }
 
     /// What the link delivered while the plan's media arrived: the counted
@@ -243,12 +264,23 @@ struct RelayPlanThroughput {
         var load: UInt64
         var bytes: Int64
         var receivingMs: Int64
+        var segmentBytes: Int64 = 0
+        var segmentReceivingMs: Int64 = 0
+        var segmentCount: Int64 = 0
     }
+
+    static let minHeadroomSegments: Int64 = 8
+    static let minHeadroomDurationMs: Int64 = 10
 
     /// The relay's totals at the last tick that counted toward a plan.
     private var last: Totals?
     private var bytes: Int64 = 0
     private var receivingMs: Int64 = 0
+    private var cleanBytes: Int64 = 0
+    private var cleanReceivingMs: Int64 = 0
+    private var cleanSegmentBytes: Int64 = 0
+    private var cleanSegmentReceivingMs: Int64 = 0
+    private var cleanSegmentCount: Int64 = 0
     private var networkKey: String?
     private var networkChanged = false
 
@@ -266,19 +298,46 @@ struct RelayPlanThroughput {
         }
         guard counts else { return }
         let base = last.flatMap {
-            $0.load == totals.load && $0.bytes <= totals.bytes && $0.receivingMs <= totals.receivingMs ? $0 : nil
+            $0.load == totals.load
+                && $0.bytes <= totals.bytes
+                && $0.receivingMs <= totals.receivingMs
+                && $0.segmentBytes <= totals.segmentBytes
+                && $0.segmentReceivingMs <= totals.segmentReceivingMs
+                && $0.segmentCount <= totals.segmentCount
+                ? $0 : nil
         }
         last = totals
-        bytes += totals.bytes - (base?.bytes ?? 0)
-        receivingMs += totals.receivingMs - (base?.receivingMs ?? 0)
+        let deltaBytes = totals.bytes - (base?.bytes ?? 0)
+        let deltaMs = totals.receivingMs - (base?.receivingMs ?? 0)
+        bytes += deltaBytes
+        receivingMs += deltaMs
+        cleanBytes += deltaBytes
+        cleanReceivingMs += deltaMs
+        cleanSegmentBytes += totals.segmentBytes - (base?.segmentBytes ?? 0)
+        cleanSegmentReceivingMs += totals.segmentReceivingMs - (base?.segmentReceivingMs ?? 0)
+        cleanSegmentCount += totals.segmentCount - (base?.segmentCount ?? 0)
     }
 
     /// A plan was adopted: its books start empty on `networkKey`.
     mutating func planAdopted(networkKey key: String) {
         bytes = 0
         receivingMs = 0
+        cleanBytes = 0
+        cleanReceivingMs = 0
+        cleanSegmentBytes = 0
+        cleanSegmentReceivingMs = 0
+        cleanSegmentCount = 0
         networkKey = key
         networkChanged = false
+    }
+
+    /// Discards pre-stall recovery totals after a counted stall.
+    mutating func resetRecovery() {
+        cleanBytes = 0
+        cleanReceivingMs = 0
+        cleanSegmentBytes = 0
+        cleanSegmentReceivingMs = 0
+        cleanSegmentCount = 0
     }
 
     /// The plan's segments' rate while they arrived, once the relay timed
@@ -288,5 +347,29 @@ struct RelayPlanThroughput {
     var throughputKbps: Int? {
         guard !networkChanged, receivingMs >= Int64(UpstreamReadMeter.minReceivingMs) else { return nil }
         return UpstreamReadMeter.reportable(kbps: bytes * 8 / receivingMs)
+    }
+
+    /// Conservative post-stall headroom once `cleanPlayedMs` reaches 2 minutes:
+    /// the higher of post-stall sustained (>= 1 s) throughput and the 0.4x-discounted
+    /// rate of >= 8 completed >= 256 KiB media segments.
+    func headroomKbps(cleanPlayedMs: Int) -> Int? {
+        guard !networkChanged, cleanPlayedMs >= UpstreamReadMeter.minHeadroomCleanPlayedMs else { return nil }
+        let sustained: Int? = cleanReceivingMs >= Int64(UpstreamReadMeter.minReceivingMs)
+            ? UpstreamReadMeter.reportable(kbps: cleanBytes * 8 / cleanReceivingMs)
+            : nil
+        let shortFloor: Int?
+        if cleanSegmentCount >= Self.minHeadroomSegments {
+            let ms = max(cleanSegmentReceivingMs, Self.minHeadroomDurationMs)
+            let raw = (cleanSegmentBytes * 8) / ms
+            shortFloor = UpstreamReadMeter.reportable(kbps: raw * 4 / 10)
+        } else {
+            shortFloor = nil
+        }
+        switch (sustained, shortFloor) {
+        case let (s?, f?): return max(s, f)
+        case let (s?, nil): return s
+        case let (nil, f?): return f
+        case (nil, nil): return nil
+        }
     }
 }
