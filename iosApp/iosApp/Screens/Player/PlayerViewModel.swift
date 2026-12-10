@@ -663,6 +663,9 @@ class PlayerViewModel {
         /// at adoption so outgoing summaries read the outgoing plan's meter even
         /// after a replan has already replaced `activeSpec`.
         let usesRelayHLS: Bool
+        /// Active session and connection/route when this plan was adopted, so its
+        /// recovery headroom cannot invalidate a probe loaded for another route.
+        let recoveryScope: BandwidthProbeScheduler.RecoveryScope?
         /// Its summary's `event_id`, the same for every copy the device
         /// keeps and sends, so the server takes it once.
         let summaryEventId = UUID().uuidString.lowercased()
@@ -12607,7 +12610,10 @@ extension PlayerViewModel {
             id: id,
             prepared: v3,
             sessionId: sessionId,
-            usesRelayHLS: aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == true
+            usesRelayHLS: aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == true,
+            recoveryScope: BandwidthProbeScheduler.shared.recoveryScope(
+                overLocalRoute: isWatchPartyPlayback ? false : nil
+            )
         )
         if v3.plan.bandwidthLimit != nil {
             BandwidthProbeScheduler.shared.noteConstrainedPlayback()
@@ -12794,10 +12800,11 @@ extension PlayerViewModel {
             summary.headroomKbps = entry.usesRelayHLS
                 ? relayMeter.headroomKbps(cleanPlayedMs: cleanPlayedMs)
                 : upstreamMeter.headroomKbps(cleanPlayedMs: cleanPlayedMs)
-            if let headroom = summary.headroomKbps {
+            if let headroom = summary.headroomKbps, let scope = entry.recoveryScope {
                 BandwidthProbeScheduler.shared.notePlaybackRecovery(
                     headroomKbps: headroom,
-                    cleanPlayedMs: cleanPlayedMs
+                    cleanPlayedMs: cleanPlayedMs,
+                    scope: scope
                 )
             }
         } else {

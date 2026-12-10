@@ -17,7 +17,7 @@ The authoritative dependency lock is
 
 | Component | Exact revision | Shipped form | License |
 | --- | --- | --- | --- |
-| AetherEngine 7.56.0 and upstream `main` through `a6fbf0a1` + Silo subtitle, HLS authorization and playback recovery patches, every optional component off | `95182699b7f73ad09a965596e949f73b6deff567` | Swift package target linked into each host app | LGPL-3.0-only with AetherEngine's Apple Store / DRM exception |
+| AetherEngine 7.56.0 and upstream `main` through `a6fbf0a1` + Silo subtitle, HLS authorization and playback recovery patches, every optional component off | `5ec9c50e0f88690d1ec2bf4cf2e1db131b1a8fe6` | Swift package target linked into each host app | LGPL-3.0-only with AetherEngine's Apple Store / DRM exception |
 | FFmpegBuild 3.12.1 | `9c87af0231fd1403654c14a0e867fe8aa43c5bea` | Nine separately embedded dynamic frameworks | See the component table below |
 | LibDovi 2.1.0 | `0d7cce1d6836a30d13a3a2326e50a153af53f014` | Static `Dovi.xcframework` linked through AetherEngine | MIT packaging; embedded libdovi is MIT |
 | Nuke and NukeUI 13.2.0 | `30f7a7e72e0607d304fbf69c799474bd5fb6d1ce` | Swift package targets linked into each host app | MIT |
@@ -52,7 +52,7 @@ published under the LGPL at the exact source revision below. The bundled
 acknowledgements include AetherEngine's complete license and exception plus
 the GNU GPL version 3 text incorporated by LGPLv3.
 
-- Exact source: <https://github.com/Silo-Server/AetherEngine/tree/95182699b7f73ad09a965596e949f73b6deff567>
+- Exact source: <https://github.com/Silo-Server/AetherEngine/tree/5ec9c50e0f88690d1ec2bf4cf2e1db131b1a8fe6>
   (engine pull requests: <https://github.com/Silo-Server/AetherEngine/pull/2>,
   <https://github.com/Silo-Server/AetherEngine/pull/6>,
   <https://github.com/Silo-Server/AetherEngine/pull/15>,
@@ -69,7 +69,8 @@ the GNU GPL version 3 text incorporated by LGPLv3.
   <https://github.com/Silo-Server/AetherEngine/pull/27>,
   <https://github.com/Silo-Server/AetherEngine/pull/30>,
   <https://github.com/Silo-Server/AetherEngine/pull/31>,
-  <https://github.com/Silo-Server/AetherEngine/pull/32>)
+  <https://github.com/Silo-Server/AetherEngine/pull/32>,
+  <https://github.com/Silo-Server/AetherEngine/pull/33>)
 - Upstream base: <https://github.com/superuser404notfound/AetherEngine/tree/a6fbf0a1c469df98df66d886482b9f062cdab7f8>
 - Rebuild input: `Package.swift` and the source tree at that revision
 - Bundled texts: `AetherEngine-LGPL-3.0-App-Store-Exception.txt`,

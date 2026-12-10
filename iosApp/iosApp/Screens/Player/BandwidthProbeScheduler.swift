@@ -398,6 +398,11 @@ final class BandwidthProbeScheduler {
     @ObservationIgnored private var retestTimer: PlayerPromptTimer?
     @ObservationIgnored private var retestAfter: Date?
     @ObservationIgnored private var constrained = false
+    /// Connection-scoped invalidation cutoff for a settled probe outgrown by
+    /// clean playback recovery: prevents a subsequent connection read (such as
+    /// playback-exit `check()` racing async `PlanSummaryJournal` delivery) from
+    /// restoring the stale server probe until a strictly newer probe replaces it.
+    @ObservationIgnored private var recoveredProbeInvalidatedThrough: (key: ReadingsKey, cutoff: Date)?
     @ObservationIgnored private var inFlight: Run?
     @ObservationIgnored private var isLooking = false
     /// A look came while an earlier look or test was finishing.
@@ -470,6 +475,26 @@ final class BandwidthProbeScheduler {
         }
     }
 
+    /// Snapshot of the active session and connection when a plan was adopted, so
+    /// outgoing playback headroom only invalidates readings for that same
+    /// session, network, and route.
+    struct RecoveryScope: Equatable, Sendable {
+        fileprivate let session: BandwidthProbeSession
+        fileprivate let connection: String
+        fileprivate let connectionRevision: UInt64
+    }
+
+    /// Captures the active session and connection (pass `overLocalRoute: false`
+    /// when a plan plays over the saved remote address, such as Watch Party).
+    func recoveryScope(overLocalRoute: Bool? = nil) -> RecoveryScope? {
+        guard let session else { return nil }
+        return RecoveryScope(
+            session: session,
+            connection: connection(local: overLocalRoute ?? routeIsLocal),
+            connectionRevision: connectionRevision
+        )
+    }
+
     /// Marks the active connection constrained (e.g. a plan carrying `bandwidth_limit`).
     func noteConstrainedPlayback() {
         constrained = true
@@ -477,10 +502,20 @@ final class BandwidthProbeScheduler {
 
     /// Drops a stale local settled probe outgrown by clean post-stall playback
     /// headroom so an immediate next-item start does not resend the old slow probe.
-    func notePlaybackRecovery(headroomKbps: Int, cleanPlayedMs: Int) {
+    func notePlaybackRecovery(
+        headroomKbps: Int,
+        cleanPlayedMs: Int,
+        scope: RecoveryScope? = nil
+    ) {
+        if let scope {
+            guard scope.session == session,
+                  scope.connectionRevision == connectionRevision,
+                  scope.connection == currentConnection else { return }
+        }
         guard cleanPlayedMs >= 120_000,
               headroomKbps >= BufferingQualityController.minEstimateKbps,
               headroomKbps <= 1_000_000,
+              let key = readingsKey,
               let probe = probeReading,
               !probe.lowerBound else { return }
         let cutoff = clock.now.addingTimeInterval(-TimeInterval(cleanPlayedMs) / 1000)
@@ -489,6 +524,7 @@ final class BandwidthProbeScheduler {
         let threshold = (probe.kbps * 5 + 3) / 4
         guard headroomKbps >= threshold else { return }
         probeReading = nil
+        recoveredProbeInvalidatedThrough = (key: key, cutoff: cutoff)
     }
 
     // MARK: - Settings
@@ -622,6 +658,7 @@ final class BandwidthProbeScheduler {
         lastTarget = nil
         retestAfter = nil
         constrained = false
+        recoveredProbeInvalidatedThrough = nil
         retestTimer?.cancel()
         retestTimer = nil
         checkRead?.cancel()
@@ -653,11 +690,9 @@ final class BandwidthProbeScheduler {
         }
     }
 
-    private func scheduleRetestWakeup() {
+    private func armRetestTimer(after delay: TimeInterval) {
         retestTimer?.cancel()
         retestTimer = nil
-        guard isActive, lastTarget?.automatic == true, let deadline = retestAfter else { return }
-        let delay = deadline.timeIntervalSince(clock.now)
         guard delay > 0 else { return }
         retestTimer = clock.schedule(after: delay) { [weak self] in
             guard let self else { return }
@@ -668,13 +703,59 @@ final class BandwidthProbeScheduler {
         }
     }
 
+    private func scheduleRetestWakeup() {
+        retestTimer?.cancel()
+        retestTimer = nil
+        guard isActive, lastTarget?.automatic == true, let deadline = retestAfter else { return }
+        let now = clock.now
+        guard deadline > now else { return }
+        var wakeAt = deadline
+        if videoPlayers.allObjects.isEmpty, !isMediaActive(), let lastPlaybackStart {
+            let quietEnds = lastPlaybackStart.addingTimeInterval(Self.playbackQuietPeriod)
+            if quietEnds > wakeAt {
+                wakeAt = quietEnds
+            }
+        }
+        armRetestTimer(after: wakeAt.timeIntervalSince(now))
+    }
+
+    /// When a recovery probe is otherwise due and blocked solely by
+    /// `playbackQuietPeriod` while no media is active, schedules `retestTimer`
+    /// for the remaining quiet period so recovery runs once the quiet window ends.
+    private func scheduleQuietPeriodWakeupIfDue(for session: BandwidthProbeSession) {
+        guard isActive,
+              let target = lastTarget, target.automatic,
+              !linkIsProven,
+              network.isConnected, !network.isMetered,
+              videoPlayers.allObjects.isEmpty, !isMediaActive() else { return }
+        if let until = rateLimits[session.serverId], clock.now < until { return }
+        guard let lastPlaybackStart else { return }
+        let remaining = lastPlaybackStart.addingTimeInterval(Self.playbackQuietPeriod).timeIntervalSince(clock.now)
+        guard remaining > 0 else { return }
+        armRetestTimer(after: max(remaining, 0.001))
+    }
+
     /// Keeps the newer probe, the server's or this device's own, and the
     /// server's playback sample.
     private func adopt(_ stored: BandwidthStoredReadings, key: ReadingsKey) {
         if readingsKey != key { probeReading = nil }
+        if recoveredProbeInvalidatedThrough?.key != key {
+            recoveredProbeInvalidatedThrough = nil
+        }
         readingsKey = key
-        if let probe = stored.probe, probe.measuredAt >= (probeReading?.measuredAt ?? .distantPast) {
-            probeReading = probe
+        if let probe = stored.probe {
+            if let invalidated = recoveredProbeInvalidatedThrough, invalidated.key == key {
+                if probe.measuredAt > invalidated.cutoff {
+                    recoveredProbeInvalidatedThrough = nil
+                    if probe.measuredAt >= (probeReading?.measuredAt ?? .distantPast) {
+                        probeReading = probe
+                    }
+                } else if probe.lowerBound, probe.measuredAt >= (probeReading?.measuredAt ?? .distantPast) {
+                    probeReading = probe
+                }
+            } else if probe.measuredAt >= (probeReading?.measuredAt ?? .distantPast) {
+                probeReading = probe
+            }
         }
         playbackSample = stored.playbackSample
         retestAfter = stored.retestAfter
@@ -756,10 +837,23 @@ final class BandwidthProbeScheduler {
             lookAgainIfAsked()
         }
         guard await checkRead?.value == true, self.session == session else { return }
-        guard testIsDue(for: session) else { return }
+        guard testIsDue(for: session) else {
+            scheduleQuietPeriodWakeupIfDue(for: session)
+            return
+        }
         // The stored readings may have changed since the check.
-        guard await read(for: session), self.session == session, testIsDue(for: session) else { return }
-        _ = await probeOnce(testSpeed: false)
+        guard await read(for: session), self.session == session else { return }
+        guard testIsDue(for: session) else {
+            scheduleQuietPeriodWakeupIfDue(for: session)
+            return
+        }
+        let outcome = await probeOnce(testSpeed: false)
+        if case .measured(let measurement) = outcome, self.session == session {
+            let subTarget = lastTarget?.targetKbps.map { measurement.kbps < $0 } ?? false
+            if constrained || retestAfter != nil || subTarget {
+                await read(for: session)
+            }
+        }
     }
 
     private func testIsDue(for session: BandwidthProbeSession) -> Bool {
@@ -897,6 +991,10 @@ final class BandwidthProbeScheduler {
             if readingsKey != key || (run.isTestSpeed && report == .stored) { playbackSample = nil }
             readingsKey = key
             probeReading = measurement.reading
+            if let invalidated = recoveredProbeInvalidatedThrough,
+               invalidated.key != key || measurement.measuredAt > invalidated.cutoff {
+                recoveredProbeInvalidatedThrough = nil
+            }
         }
         return report == .stored ? .measured(measurement) : .notSaved(measurement)
     }
