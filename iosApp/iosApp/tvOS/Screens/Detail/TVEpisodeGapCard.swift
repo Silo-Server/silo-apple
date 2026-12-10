@@ -311,7 +311,7 @@ private struct TVEpisodeGapCaption: View {
 }
 
 /// The Request / Requesting / Requested / Notify me chip on a missing
-/// card's still. Notifying is filled, a toggle in its on state.
+/// card's still. Notifying differs from Notify me by its ringing bell only.
 private struct TVEpisodeGapRequestChip: View {
     let state: EpisodeGapRequestState
     let requestableText: LocalizedStringResource
@@ -335,7 +335,13 @@ private struct TVEpisodeGapRequestChip: View {
         case .notifying:
             chip(systemImage: "bell.and.waves.left.and.right.fill", text: followText(true), highlighted: highlighted)
         case .notifyPending(let following):
-            chip(systemImage: "hourglass", text: followText(following), highlighted: highlighted)
+            // Plain text: a focused card's "Hold to…" would invite a long
+            // press whose menu has nothing to offer until the toggle settles.
+            chip(
+                systemImage: "hourglass",
+                text: following ? .detailMissingNotifying : .detailMissingNotifyMe,
+                highlighted: highlighted
+            )
         }
     }
 
