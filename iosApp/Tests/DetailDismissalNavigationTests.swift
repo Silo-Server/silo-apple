@@ -829,5 +829,26 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertFalse(DetailSwipeBackPolicy.shouldComplete(translation: 120, velocity: 100, width: 466))
         XCTAssertFalse(DetailSwipeBackPolicy.shouldComplete(translation: 20, velocity: 1200, width: 466))
     }
+
+    func testNonZoomCoverAllowsBothSidewaysSwipeAndDownwardPullDismissal() {
+        XCTAssertEqual(
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 400, y: 40), direction: 1, allowsVerticalPull: true),
+            .horizontal
+        )
+        XCTAssertEqual(
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 20, y: 400), direction: 1, allowsVerticalPull: true),
+            .vertical
+        )
+        XCTAssertNil(
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 20, y: 400), direction: 1, allowsVerticalPull: false)
+        )
+        XCTAssertNil(
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 0, y: -400), direction: 1, allowsVerticalPull: true)
+        )
+        XCTAssertTrue(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 165, velocity: 0, height: 951))
+        XCTAssertTrue(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 40, velocity: 900, height: 951))
+        XCTAssertFalse(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 90, velocity: 100, height: 951))
+        XCTAssertFalse(DetailSwipeBackPolicy.shouldCompleteVertical(translation: 20, velocity: 1200, height: 951))
+    }
     #endif
 }

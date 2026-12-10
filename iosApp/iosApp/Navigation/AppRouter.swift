@@ -231,8 +231,43 @@ final class AppRouter {
     /// account that is open now.
     private(set) var profileFlowRevision = 0
 
-    /// Navigation path for push/pop within the current flow.
-    var path = NavigationPath()
+    /// Navigation path for pre-authentication flows, and the single stack on
+    /// macOS and tvOS.
+    private var rootPath = NavigationPath()
+
+    #if os(iOS)
+    /// The top-level destination currently selected in `MainTabView`. Kept in
+    /// sync with `TabView(selection:)` so `path` and `navigate(to:)` target the
+    /// active tab's `NavigationStack`.
+    var activeDestinationID: MainTabDestinationID = .app(.home)
+    /// Per-destination navigation stacks owned by each tab's `NavigationStack`.
+    private var tabPaths: [MainTabDestinationID: NavigationPath] = [:]
+    /// Per-destination route mirrors corresponding to `tabPaths`.
+    @ObservationIgnored private var tabPushedRoutes: [MainTabDestinationID: [PushedRoute]] = [:]
+    #endif
+
+    /// Navigation path for push/pop within the active flow (the selected tab's
+    /// stack while authenticated on iOS, or `rootPath` during sign-in and on
+    /// macOS/tvOS).
+    var path: NavigationPath {
+        get {
+            #if os(iOS)
+            if authState == .authenticated {
+                return tabPaths[activeDestinationID, default: NavigationPath()]
+            }
+            #endif
+            return rootPath
+        }
+        set {
+            #if os(iOS)
+            if authState == .authenticated {
+                tabPaths[activeDestinationID] = newValue
+                return
+            }
+            #endif
+            rootPath = newValue
+        }
+    }
 
     /// A route pushed through the router. `fromRelatedRail` marks a title
     /// opened from another title's "More like this" rail (see
@@ -242,21 +277,104 @@ final class AppRouter {
         let fromRelatedRail: Bool
     }
 
-    /// Routes pushed through the router, mirrored because `NavigationPath` is
-    /// opaque. Entries past `path.count` are stale (the system Back button
-    /// pops the path directly), so read `visiblePushedRoutes` instead.
+    /// Routes pushed through the router on `rootPath`, mirrored because
+    /// `NavigationPath` is opaque. Entries past `path.count` are stale (the
+    /// system Back button pops the path directly), so read `visiblePushedRoutes`
+    /// instead.
     @ObservationIgnored private var pushedRoutes: [PushedRoute] = []
 
-    /// The routes currently on the stack, oldest first. The Mac sidebar reads
-    /// this to highlight the row that matches the page in view, and closing
-    /// the Requests screens reads it to find them.
-    var visiblePushedRoutes: [Route] {
-        pushedRoutes.prefix(path.count).map(\.route)
+    private var activePushedRoutes: [PushedRoute] {
+        get {
+            #if os(iOS)
+            if authState == .authenticated {
+                return tabPushedRoutes[activeDestinationID] ?? []
+            }
+            #endif
+            return pushedRoutes
+        }
+        set {
+            #if os(iOS)
+            if authState == .authenticated {
+                tabPushedRoutes[activeDestinationID] = newValue
+                return
+            }
+            #endif
+            pushedRoutes = newValue
+        }
     }
+
+    /// The routes currently on the active stack, oldest first. The Mac sidebar
+    /// reads this to highlight the row that matches the page in view, and
+    /// closing the Requests screens reads it to find them.
+    var visiblePushedRoutes: [Route] {
+        activePushedRoutes.prefix(path.count).map(\.route)
+    }
+
+    #if os(iOS)
+    /// Binding to a specific tab destination's `NavigationStack` path.
+    func pathBinding(for destinationID: MainTabDestinationID) -> Binding<NavigationPath> {
+        Binding(
+            get: { self.tabPaths[destinationID, default: NavigationPath()] },
+            set: { self.tabPaths[destinationID] = $0 }
+        )
+    }
+
+    /// The visible pushed routes for a specific tab destination, oldest first.
+    func visiblePushedRoutes(for destinationID: MainTabDestinationID) -> [Route] {
+        let currentPath = tabPaths[destinationID] ?? NavigationPath()
+        let routes = tabPushedRoutes[destinationID] ?? []
+        return routes.prefix(currentPath.count).map(\.route)
+    }
+
+    /// Whether any authenticated tab currently has `route` on its stack.
+    func anyTabContains(_ route: Route) -> Bool {
+        tabPaths.keys.contains { visiblePushedRoutes(for: $0).contains(route) }
+    }
+
+    /// Pops a specific tab's navigation stack back to its root.
+    func popToRoot(for destinationID: MainTabDestinationID) {
+        tabPaths[destinationID] = NavigationPath()
+        tabPushedRoutes[destinationID] = []
+    }
+
+    /// Moves all visible routes from `source`'s stack onto `destination`'s
+    /// stack, optionally inserting `bottomRoute` underneath them. When
+    /// `preservingDestination` is true, keeps `destination`'s existing visible
+    /// stack underneath the transferred chain so Back returns through the
+    /// user's prior screen on that tab. Used when an iPad sidebar-only
+    /// destination (Search, Requests, or a direct library) adapts into compact
+    /// tabs so pushed sub-screens stay intact with working Back navigation.
+    func transferStack(
+        from source: MainTabDestinationID,
+        to destination: MainTabDestinationID,
+        prepending bottomRoute: Route? = nil,
+        preservingDestination: Bool = false
+    ) {
+        guard source != destination else { return }
+        let sourcePath = tabPaths[source] ?? NavigationPath()
+        let sourceRoutes = Array((tabPushedRoutes[source] ?? []).prefix(sourcePath.count))
+        tabPaths[source] = NavigationPath()
+        tabPushedRoutes[source] = []
+
+        var combined: [PushedRoute]
+        if preservingDestination {
+            let destinationPath = tabPaths[destination] ?? NavigationPath()
+            combined = Array((tabPushedRoutes[destination] ?? []).prefix(destinationPath.count))
+        } else {
+            combined = []
+        }
+        if let bottomRoute, combined.last?.route != bottomRoute {
+            combined.append(PushedRoute(route: bottomRoute, fromRelatedRail: false))
+        }
+        combined.append(contentsOf: sourceRoutes)
+        tabPushedRoutes[destination] = combined
+        tabPaths[destination] = NavigationPath(combined.map(\.route))
+    }
+    #endif
 
     private func recordPush(_ route: Route, replacingTop: Bool = false, fromRelatedRail: Bool = false) {
         let kept = max(0, path.count - (replacingTop ? 1 : 0))
-        pushedRoutes = Array(pushedRoutes.prefix(kept)) + [PushedRoute(route: route, fromRelatedRail: fromRelatedRail)]
+        activePushedRoutes = Array(activePushedRoutes.prefix(kept)) + [PushedRoute(route: route, fromRelatedRail: fromRelatedRail)]
     }
 
     // MARK: - Item Detail Presentation
@@ -1104,16 +1222,17 @@ final class AppRouter {
     /// `NavigationPath` only grows and shrinks at the top, so changing its
     /// bottom rebuilds it from the mirror, which must cover every page.
     private func rebuildStack(dropping count: Int, prepending: [PushedRoute]) {
-        guard pushedRoutes.count >= path.count, path.count >= count else { return }
-        let kept = Array(pushedRoutes.prefix(path.count).dropFirst(count))
-        pushedRoutes = prepending + kept
-        path = NavigationPath(pushedRoutes.map(\.route))
+        guard activePushedRoutes.count >= path.count, path.count >= count else { return }
+        let kept = Array(activePushedRoutes.prefix(path.count).dropFirst(count))
+        activePushedRoutes = prepending + kept
+        path = NavigationPath(activePushedRoutes.map(\.route))
     }
 
     /// Pop to root of the current navigation stack.
     func popToRoot() {
         recordScreenBreadcrumb(target: "root", action: "popToRoot")
         path = NavigationPath()
+        activePushedRoutes = []
     }
 
     /// The server answered that requests are unavailable: close the Requests
@@ -1137,11 +1256,25 @@ final class AppRouter {
             }
             return
         }
-        #endif
+        var closedAny = false
+        for destinationID in Array(tabPaths.keys) {
+            let routes = visiblePushedRoutes(for: destinationID)
+            let count = RequestsRouteVisibility.requestsRoutesOnTop(routes)
+            guard count > 0 else { continue }
+            closedAny = true
+            var updated = tabPaths[destinationID] ?? NavigationPath()
+            updated.removeLast(count)
+            tabPaths[destinationID] = updated
+        }
+        if closedAny {
+            recordScreenBreadcrumb(target: "requestsUnavailable", action: "close")
+        }
+        #else
         let count = RequestsRouteVisibility.requestsRoutesOnTop(visiblePushedRoutes)
         guard count > 0 else { return }
         recordScreenBreadcrumb(target: "requestsUnavailable", action: "close")
         path.removeLast(count)
+        #endif
     }
 
     /// Why the sign-in screen is showing, when it isn't the user's own
@@ -1327,12 +1460,16 @@ final class AppRouter {
         setAuthState(.authenticated, reason: "resetToHome")
         guard let returnPoint, returnPoint.restores(for: authenticatedOwner) else { return }
         recordScreenBreadcrumb(target: "previous", action: "restoreAfterSessionExpired")
-        path = returnPoint.path
-        pushedRoutes = returnPoint.pushedRoutes
         #if os(iOS)
+        tabPaths = returnPoint.tabPaths
+        tabPushedRoutes = returnPoint.tabPushedRoutes
+        activeDestinationID = returnPoint.activeDestinationID
         itemDetailPath = returnPoint.itemDetailPath
         itemDetailPushedRoutes = returnPoint.itemDetailPushedRoutes
         openItemDetail(returnPoint.itemDetail)
+        #else
+        path = returnPoint.path
+        activePushedRoutes = returnPoint.pushedRoutes
         #endif
     }
 
@@ -1457,7 +1594,7 @@ final class AppRouter {
         // in again. Change Account offers it and the other saved accounts
         // (spec §4.4). The stacks swap in one update, as for a sign-out.
         withoutStackCrossfade {
-            path = NavigationPath()
+            clearAllPaths()
             guard ServerRegistry.shared.hasActiveServer else {
                 recordScreenBreadcrumb(target: "serverSetup", action: "sessionExpired")
                 setAuthState(.needsServerSetup, reason: "sessionExpiredNoServer")
@@ -1483,13 +1620,30 @@ final class AppRouter {
     private func currentReturnPoint() -> SessionReturnPoint? {
         guard authState == .authenticated, let authenticatedOwner else { return nil }
         #if os(iOS)
-        guard !path.isEmpty || presentedItemDetail != nil else { return nil }
-        return SessionReturnPoint(owner: authenticatedOwner, path: path, pushedRoutes: Array(pushedRoutes.prefix(path.count)),
-                                  itemDetail: presentedItemDetail, itemDetailPath: itemDetailPath,
-                                  itemDetailPushedRoutes: Array(itemDetailPushedRoutes.prefix(itemDetailPath.count)))
+        let savedTabPaths = tabPaths.filter { !$0.value.isEmpty }
+        guard !savedTabPaths.isEmpty || presentedItemDetail != nil || activeDestinationID != .app(.home) else {
+            return nil
+        }
+        var savedTabPushedRoutes: [MainTabDestinationID: [PushedRoute]] = [:]
+        for (destination, tabPath) in savedTabPaths {
+            if let routes = tabPushedRoutes[destination] {
+                savedTabPushedRoutes[destination] = Array(routes.prefix(tabPath.count))
+            }
+        }
+        return SessionReturnPoint(
+            owner: authenticatedOwner,
+            path: path,
+            pushedRoutes: Array(activePushedRoutes.prefix(path.count)),
+            activeDestinationID: activeDestinationID,
+            tabPaths: savedTabPaths,
+            tabPushedRoutes: savedTabPushedRoutes,
+            itemDetail: presentedItemDetail,
+            itemDetailPath: itemDetailPath,
+            itemDetailPushedRoutes: Array(itemDetailPushedRoutes.prefix(itemDetailPath.count))
+        )
         #else
         guard !path.isEmpty else { return nil }
-        return SessionReturnPoint(owner: authenticatedOwner, path: path, pushedRoutes: Array(pushedRoutes.prefix(path.count)))
+        return SessionReturnPoint(owner: authenticatedOwner, path: path, pushedRoutes: Array(activePushedRoutes.prefix(path.count)))
         #endif
     }
 
@@ -1556,12 +1710,27 @@ final class AppRouter {
     /// that is being removed leaves the next screen refusing programmatic
     /// focus: Add server from Change Account opened server setup with nothing
     /// focused. Within the same state the pop animates as usual.
+    private func clearAllPaths() {
+        rootPath = NavigationPath()
+        pushedRoutes = []
+        #if os(iOS)
+        tabPaths.removeAll()
+        tabPushedRoutes.removeAll()
+        activeDestinationID = .app(.home)
+        #endif
+    }
+
     private func clearStack(before state: AuthState) {
-        guard !path.isEmpty else { return }
+        #if os(iOS)
+        let hasAnyStack = !rootPath.isEmpty || tabPaths.values.contains { !$0.isEmpty }
+        guard hasAnyStack || activeDestinationID != .app(.home) else { return }
+        #else
+        guard !rootPath.isEmpty else { return }
+        #endif
         if state == authState {
-            path = NavigationPath()
+            clearAllPaths()
         } else {
-            withoutStackCrossfade { path = NavigationPath() }
+            withoutStackCrossfade { clearAllPaths() }
         }
     }
 
@@ -1635,6 +1804,9 @@ struct SessionReturnPoint {
     let path: NavigationPath
     let pushedRoutes: [AppRouter.PushedRoute]
     #if os(iOS)
+    let activeDestinationID: MainTabDestinationID
+    let tabPaths: [MainTabDestinationID: NavigationPath]
+    let tabPushedRoutes: [MainTabDestinationID: [AppRouter.PushedRoute]]
     let itemDetail: AppRouter.ItemDetailPresentation?
     let itemDetailPath: NavigationPath
     let itemDetailPushedRoutes: [AppRouter.PushedRoute]

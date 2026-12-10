@@ -124,7 +124,7 @@ struct LibraryDockLibraryButton: View {
 /// The libraries as menu items: one inline picker per group, so the system
 /// draws its own checkmark on the library on screen. Group headings show
 /// only when more than one group has libraries.
-private struct LibraryDockLibraryMenu: View {
+struct LibraryDockLibraryMenu: View {
     let model: LibraryDockModel
 
     var body: some View {
@@ -241,6 +241,7 @@ struct LibraryPageScrollClaim: UIViewRepresentable {
     let link: LibraryPageScrollClaimLink
 
     @Environment(PageDockHost.self) private var dockHost: PageDockHost?
+    @Environment(\.mainTabDestinationID) private var tabDestinationID
 
     func makeUIView(context: Context) -> LibraryPageScrollClaimView {
         LibraryPageScrollClaimView()
@@ -249,9 +250,15 @@ struct LibraryPageScrollClaim: UIViewRepresentable {
     func updateUIView(_ view: LibraryPageScrollClaimView, context: Context) {
         link.claimView = view
         view.dockHost = dockHost
+        view.destination = tabDestinationID
         let becameActive = isActive && !view.isActive
+        let becameInactive = !isActive && view.isActive
         view.isActive = isActive
-        if becameActive { view.claimSoon() }
+        if becameInactive {
+            view.stopObserving()
+        } else if becameActive {
+            view.claimSoon()
+        }
     }
 }
 
@@ -314,6 +321,8 @@ final class LibraryPageScrollClaimView: UIView {
     var isActive = false
     /// Told whether the page is too short for the tab bar to minimise.
     weak var dockHost: PageDockHost?
+    /// The owning tab destination, so short-page reports stay scoped to this tab.
+    var destination: MainTabDestinationID?
     private weak var claimedScrollView: UIScrollView?
     private var lengthObservations: [NSKeyValueObservation] = []
 
@@ -327,7 +336,16 @@ final class LibraryPageScrollClaimView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if isActive { claimSoon() }
+        if window == nil {
+            stopObserving()
+        } else if isActive {
+            claimSoon()
+        }
+    }
+
+    func stopObserving() {
+        claimedScrollView = nil
+        lengthObservations = []
     }
 
     /// After SwiftUI's update, once the page's views are in place.
@@ -340,19 +358,24 @@ final class LibraryPageScrollClaimView: UIView {
         guard let scrollView = pageScrollView() else {
             // Nothing to scroll (an empty or loading page), so nothing to
             // minimise for; otherwise the previous page's answer would stay.
-            claimedScrollView = nil
-            lengthObservations = []
-            dockHost?.setPageIsTooShortToMinimize(true)
+            stopObserving()
+            dockHost?.setPageIsTooShortToMinimize(true, for: destination)
             return
         }
         observeLength(of: scrollView)
         var responder: UIResponder? = scrollView
         while let next = responder {
-            if let controller = next as? UIViewController, controller.parent is UITabBarController {
-                if controller.contentScrollView(for: .bottom) !== scrollView {
-                    controller.setContentScrollView(scrollView, for: .bottom)
+            if let controller = next as? UIViewController {
+                if controller.parent is UINavigationController,
+                   controller.contentScrollView(for: .top) !== scrollView {
+                    controller.setContentScrollView(scrollView, for: .top)
                 }
-                return
+                if controller.parent is UITabBarController {
+                    if controller.contentScrollView(for: .bottom) !== scrollView {
+                        controller.setContentScrollView(scrollView, for: .bottom)
+                    }
+                    return
+                }
             }
             responder = next.next
         }
@@ -379,11 +402,12 @@ final class LibraryPageScrollClaimView: UIView {
     /// line doesn't flip the tab bar's behaviour as it scrolls.
     private func reportLength() {
         guard isActive, window != nil, let scrollView = claimedScrollView, let dockHost else { return }
+        let target = destination ?? dockHost.activeDestination
         let insets = scrollView.adjustedContentInset
         let range = scrollView.contentSize.height + insets.top + insets.bottom - scrollView.bounds.height
         let height = scrollView.bounds.height
-        let isShort = dockHost.pageIsTooShortToMinimize ? range < height + 80 : range < height
-        dockHost.setPageIsTooShortToMinimize(isShort)
+        let isShort = dockHost.isPageTooShortToMinimize(for: target) ? range < height + 80 : range < height
+        dockHost.setPageIsTooShortToMinimize(isShort, for: target)
     }
 
     /// The first vertical scroll view drawn after this marker and before

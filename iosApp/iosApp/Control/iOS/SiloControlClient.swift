@@ -844,10 +844,14 @@ final class SiloControlClient {
         var needsAsyncMetadata = false
         if let contentId, !contentId.isEmpty {
             if let cached: ItemDetail = ResponseCache.shared.get(CacheKey.itemDetail(contentId)) {
-                let seriesPoster = cached.seriesId.flatMap {
-                    (ResponseCache.shared.get(CacheKey.itemDetail($0)) as ItemDetail?)?.posterUrl
+                let cachedSeries: ItemDetail? = cached.seriesId.flatMap {
+                    ResponseCache.shared.get(CacheKey.itemDetail($0))
                 }
-                pending.apply(.from(cached, seriesPosterURL: seriesPoster))
+                pending.apply(.from(
+                    cached,
+                    seriesPosterURL: cachedSeries?.posterUrl,
+                    seriesBackdropURL: cachedSeries?.backdropUrl
+                ))
             } else {
                 needsAsyncMetadata = true
             }
@@ -872,10 +876,14 @@ final class SiloControlClient {
                       AuthService.shared.accountID == capturedAccountId,
                       TokenStore.shared.ownerSnapshot == capturedOwner,
                       !ResponseCache.shared.wasInvalidated(detailKey, after: capturedCacheToken) else { return }
-                let seriesPoster = detail.seriesId.flatMap {
-                    (ResponseCache.shared.get(CacheKey.itemDetail($0)) as ItemDetail?)?.posterUrl
+                let cachedSeries: ItemDetail? = detail.seriesId.flatMap {
+                    ResponseCache.shared.get(CacheKey.itemDetail($0))
                 }
-                self.pendingLaunch?.apply(.from(detail, seriesPosterURL: seriesPoster))
+                self.pendingLaunch?.apply(.from(
+                    detail,
+                    seriesPosterURL: cachedSeries?.posterUrl,
+                    seriesBackdropURL: cachedSeries?.backdropUrl
+                ))
             }
         }
         return pending.id

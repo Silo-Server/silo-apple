@@ -127,10 +127,6 @@ struct OpenSourceAcknowledgementsView: View {
         .navigationTitle(Text(.settingsAboutOpenSourceLicenses))
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
-        #if os(iOS)
-        // Settings pushes this page itself, so no shell route reserves its room.
-        .reservesOpenDuoNowPlayingCardRoom()
-        #endif
     }
 }
 

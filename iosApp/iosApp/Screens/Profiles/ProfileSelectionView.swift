@@ -96,7 +96,28 @@ struct ProfileSelectionView: View {
         .onChange(of: tintedProfileID) { _, id in
             MarqueeScene.shared.personalTint = id.map { ProfileTilePalette.tint(for: $0) }
         }
+        #if os(iOS)
+        .toolbar {
+            if isPINEntryPresented {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(action: closePINEntry) {
+                        Label(.commonBack, systemImage: "chevron.backward")
+                    }
+                    .disabled(isVerifyingPIN)
+                    .accessibilityLabel(Text(.commonBack))
+                }
+            } else {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloWordmarkView(width: 92)
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+            }
+        }
+        .marqueeTransparentNavigation(showsNavigationBar: true)
+        #else
         .marqueeTransparentNavigation()
+        #endif
         .overlay {
             profileOverlay
         }
@@ -353,6 +374,9 @@ struct ProfileSelectionView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+        #if os(iOS)
+        .marqueeDisplayCentered(maxContentWidth: 440, horizontalPadding: 24)
+        #else
         .safeAreaInset(edge: .top, spacing: 0) {
             MarqueeTopBar {
                 SiloWordmarkView(width: 92)
@@ -360,6 +384,7 @@ struct ProfileSelectionView: View {
             .padding(.horizontal, 24)
             .padding(.top, 6)
         }
+        #endif
         #endif
     }
 
@@ -656,6 +681,13 @@ struct ProfileSelectionView: View {
             errorMessage: pinError,
             errorCount: wrongPINCount,
             isVerifying: isVerifyingPIN,
+            usesNativeToolbarBack: {
+                #if os(iOS)
+                true
+                #else
+                false
+                #endif
+            }(),
             onCancel: closePINEntry
         ) { pin in
             handlePINEntry(context: context, pin: pin)

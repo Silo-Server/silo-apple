@@ -32,7 +32,7 @@ struct ChangeAccountView: View {
         // The app's tint, whichever screen opened this one.
         .tint(.siloOnSurface)
         .disabled(model.isBusy)
-        .navigationTitle(Text(.accountsChangeAccountNavigationTitle))
+        .settingsPage(title: .accountsChangeAccountNavigationTitle)
         .siloNavigationTitleDisplayMode(.inline)
         .task { model.reload() }
         .onChange(of: directory.accounts) { _, _ in

@@ -8,6 +8,9 @@ import SwiftUI
 /// so finishing here silences the web and Android too.
 struct OnboardingTourView: View {
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
+    #endif
     var router: AppRouter
     var resumeStepId: String? = nil
     /// Set when presented as a cover (the tour gate); falls back to a router
@@ -18,6 +21,25 @@ struct OnboardingTourView: View {
     var body: some View {
         content
             .navigationBarBackButtonHidden()
+            #if os(iOS)
+            .toolbar {
+                if !viewModel.isLoading, !viewModel.steps.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            Task { await viewModel.skip() }
+                        } label: {
+                            if verticalToolbarEdge != nil {
+                                Label(.firstRunTourSkip, systemImage: "xmark")
+                            } else {
+                                Text(.firstRunTourSkip)
+                            }
+                        }
+                        .disabled(viewModel.isSaving)
+                    }
+                }
+            }
+            .marqueeTransparentNavigation(showsNavigationBar: true)
+            #endif
             .task { await viewModel.load(resumeStepId: resumeStepId) }
             .onChange(of: viewModel.finished) { _, finished in
                 guard finished else { return }
@@ -69,9 +91,11 @@ struct OnboardingTourView: View {
                     }
                 }
                 Spacer()
+                #if !os(iOS)
                 Button(.firstRunTourSkip) { Task { await viewModel.skip() } }
                     .buttonStyle(AuroraGhostButtonStyle())
                     .disabled(viewModel.isSaving)
+                #endif
             }
 
             TabView(selection: .constant(viewModel.currentIndex)) {

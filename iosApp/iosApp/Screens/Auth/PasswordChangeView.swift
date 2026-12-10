@@ -34,6 +34,7 @@ struct PasswordChangeView: View {
             MarqueeScene.shared.personalTint = nil
             await model.load(router: router)
         }
+        .marqueeTransparentNavigation()
     }
 
     // MARK: - Form

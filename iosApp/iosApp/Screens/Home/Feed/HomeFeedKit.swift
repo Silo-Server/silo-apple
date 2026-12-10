@@ -22,7 +22,7 @@ enum HomeFeedMetrics {
     #if os(macOS)
     static let stillWidth: CGFloat = 340
     #else
-    static let stillWidth: CGFloat = 240
+    static let stillWidth: CGFloat = 256
     #endif
     /// Runway under the last row so captions clear the floating tab bar.
     static let bottomRunway: CGFloat = 96
@@ -59,31 +59,63 @@ enum HomeFeedMetrics {
     }
 }
 
-/// Card widths Home's rows use in place of `HomeFeedMetrics`' phone widths,
-/// before the Poster Size setting. Nil in the environment everywhere but
-/// the open iPhone Duo.
+/// Card widths horizontal rails use in place of `HomeFeedMetrics`'s compact
+/// phone widths, before the Poster Size setting. Nil on compact-width phones
+/// and closed Duo; populated on expanded regular×regular screens (Open Duo in
+/// portrait/landscape and iPad).
 struct HomeFeedCardWidths: Equatable {
     var still: CGFloat
     var poster: CGFloat
 
     /// Narrowest a resume still gets, so its progress rail stays readable.
     static let minimumStillWidth: CGFloat = 160
-    /// Poster width in landscape, where the screen is as short as it is
-    /// wide in portrait: a resume row and a full poster row fit above the
-    /// fold, and about five posters show beside the sidebar.
-    static let landscapePosterWidth: CGFloat = 118
+    /// Minimum container width that uses the wider landscape/tablet cards
+    /// (Open Duo landscape `951pt`, iPad portrait/landscape). Narrower regular
+    /// screens (Open Duo portrait `669pt`, narrow iPad splits) use the
+    /// portrait expanded tier.
+    static let wideExpandedMinimumWidth: CGFloat = 740
+    /// Poster width on Open Duo portrait (`669pt`): four full bold posters fit
+    /// cleanly across the inner display.
+    static let expandedPortraitPosterWidth: CGFloat = 152
+    /// Still width on Open Duo portrait (`669pt`): two large stills plus a
+    /// clear scroll peek of the third, staying larger than closed Duo.
+    static let expandedPortraitStillWidth: CGFloat = 276
+    /// Poster width on wide expanded screens (Open Duo landscape `951pt`,
+    /// iPad): five full posters sit clear of the Duo vertical rail with a
+    /// sixth peeking behind it.
+    static let expandedLandscapePosterWidth: CGFloat = 158
+    /// Still width on wide expanded screens (Open Duo landscape, iPad): three
+    /// full cinematic stills across the landscape Duo display.
+    static let expandedLandscapeStillWidth: CGFloat = 288
 
-    /// The open iPhone Duo's inner screen is nearly square. At the phone's
-    /// width a resume still showed one card and a peek on a page that holds
-    /// three, so stills shrink until three fit across the row (`rowWidth`,
-    /// including any part the row bleeds under). Posters keep the phone width
-    /// in portrait (about four and a half across) and narrow in landscape.
+    /// Resolves adaptive card widths for expanded regular×regular iOS windows
+    /// (Open iPhone Duo and iPad); returns nil for compact phone widths so
+    /// standard phones and closed Duo keep `HomeFeedMetrics`'s phone sizes.
+    static func expanded(
+        containerSize: CGSize,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) -> HomeFeedCardWidths? {
+        guard horizontalSizeClass == .regular,
+              verticalSizeClass == .regular,
+              containerSize.width > 0 else { return nil }
+        return openDuo(
+            rowWidth: containerSize.width,
+            isLandscape: containerSize.width >= wideExpandedMinimumWidth
+        )
+    }
+
     static func openDuo(rowWidth: CGFloat, isLandscape: Bool) -> HomeFeedCardWidths {
-        let gaps = 2 * HomeFeedMetrics.gutter + 2 * HomeFeedMetrics.cardSpacing
-        let fitted = ((rowWidth - gaps) / 3).rounded(.down)
+        let wide = isLandscape && rowWidth >= wideExpandedMinimumWidth
+        let targetStill = wide ? expandedLandscapeStillWidth : expandedPortraitStillWidth
+        let targetPoster = wide ? expandedLandscapePosterWidth : expandedPortraitPosterWidth
+        let maxStill = max(
+            minimumStillWidth,
+            (rowWidth - 2 * HomeFeedMetrics.gutter - HomeFeedMetrics.cardSpacing).rounded(.down)
+        )
         return HomeFeedCardWidths(
-            still: min(HomeFeedMetrics.stillWidth, max(minimumStillWidth, fitted)),
-            poster: isLandscape ? landscapePosterWidth : HomeFeedMetrics.posterWidth
+            still: min(targetStill, maxStill),
+            poster: targetPoster
         )
     }
 }

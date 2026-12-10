@@ -1,14 +1,375 @@
 import SwiftUI
 
-/// The shared right-hand action cluster used at the top of tab-root screens:
-/// Search, the iOS TV remote control, and a profile-avatar menu with
-/// Settings / Switch Profile or Add Profile / Change Account / Sign Out.
-/// Every root page renders the same three controls so the header reads
-/// identically across Home, Libraries, For You, and Calendar.
-///
-/// Each tab renders its own leading content (e.g. library selector on the
-/// Libraries tab, the wordmark on Home) and places this view on the
-/// trailing side of a single `HStack` row.
+#if os(iOS)
+/// Pure adaptive toolbar decisions shared across root iOS tabs.
+enum SiloRootToolbarLayout {
+    /// Horizontal navigation bars (regular iPhone, Open Duo portrait, iPad)
+    /// separate the Profile menu into its own trailing circle via a fixed
+    /// spacer. Vertical edge bars (Closed Duo, Open Duo landscape) merge
+    /// Profile into the primary glass pill so every icon stays equidistant and
+    /// vertical space above the tab bar isn't lost to an uneven spacer gap.
+    static func separatesProfileWithSpacer(verticalToolbarEdge: HorizontalEdge?) -> Bool {
+        verticalToolbarEdge == nil
+    }
+
+    /// When a Live Activity constrains a vertical edge bar, an idle Remote
+    /// button yields to native overflow first while an engaged TV session
+    /// stays at standard priority alongside Search.
+    static func remoteVisibilityPriority(isRemoteEngaged: Bool) -> SiloToolbarVisibilityPriority {
+        isRemoteEngaged ? .standard : .low
+    }
+
+    /// Regular iPhones keep the bottom `PageDock` for switching Libraries and
+    /// For You pages (leaving Search, Remote, and Profile in the top bar),
+    /// while iPhone Duo places those section menus in the native dynamic
+    /// toolbar across every pose (vertical edge rail when folded or open
+    /// landscape, and top toolbar pill when open portrait).
+    static func usesDuoToolbarMenus(
+        isPhoneIdiom: Bool,
+        verticalToolbarEdge: HorizontalEdge?,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) -> Bool {
+        guard isPhoneIdiom else { return false }
+        return verticalToolbarEdge != nil
+            || (horizontalSizeClass == .regular && verticalSizeClass == .regular)
+    }
+}
+
+extension View {
+    /// Attaches Silo's standard global toolbar actions (Search, Remote, and
+    /// native Profile menu) to an iOS root navigation bar. Standard `Label`
+    /// titles and SF Symbols allow iOS 27.1+ to group, compress, and overflow
+    /// these items natively across horizontal and vertical edge bars.
+    func siloRootToolbar(
+        showsSearch: Bool = true,
+        isEnabled: Bool = true,
+        minimizesNavigationBar: Bool = true
+    ) -> some View {
+        modifier(SiloRootToolbarModifier(
+            showsSearch: showsSearch,
+            isEnabled: isEnabled,
+            minimizesNavigationBar: minimizesNavigationBar,
+            hasLeadingAction: false
+        ) {
+            EmptyView()
+        })
+    }
+
+    /// Attaches Silo's global toolbar actions with an optional page-specific
+    /// leading control grouped into the primary action pill (ahead of Search
+    /// and Remote), keeping vertical edge bars compact and evenly spaced.
+    func siloRootToolbar<LeadingAction: View>(
+        showsSearch: Bool = true,
+        isEnabled: Bool = true,
+        minimizesNavigationBar: Bool = true,
+        showsLeadingAction: Bool = true,
+        @ViewBuilder leadingAction: () -> LeadingAction
+    ) -> some View {
+        modifier(SiloRootToolbarModifier(
+            showsSearch: showsSearch,
+            isEnabled: isEnabled,
+            minimizesNavigationBar: minimizesNavigationBar,
+            hasLeadingAction: showsLeadingAction,
+            leadingAction: leadingAction
+        ))
+    }
+
+    /// Places a single-row leading root page title (and optional compact
+    /// subtitle) in `.topBarLeading` alongside the trailing toolbar actions,
+    /// matching `HomeView`'s inline bar height so the first card row starts at
+    /// the same vertical position across Home, Libraries, and For You in every
+    /// horizontal and vertical bar pose.
+    func siloRootLeadingTitle(
+        _ title: String,
+        subtitle: LocalizedStringResource? = nil
+    ) -> some View {
+        siloRootLeadingTitle(text: Text(title), subtitle: subtitle)
+    }
+
+    func siloRootLeadingTitle(
+        _ title: LocalizedStringResource,
+        subtitle: LocalizedStringResource? = nil
+    ) -> some View {
+        siloRootLeadingTitle(text: Text(title), subtitle: subtitle)
+    }
+
+    private func siloRootLeadingTitle(
+        text: Text,
+        subtitle: LocalizedStringResource?
+    ) -> some View {
+        self
+            .navigationTitle(text)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloRootLeadingTitleLabel(
+                        title: text,
+                        subtitle: subtitle,
+                        showsChevron: false
+                    )
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+                ToolbarItem(placement: .principal) {
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                }
+                .siloHorizontalOnlyAxis()
+            }
+    }
+
+    /// Single-row leading root title wrapped in a native switcher `Menu` when
+    /// `isMenuEnabled` is true (used on Libraries to switch libraries from the
+    /// header without adding a second large-title navigation bar row).
+    func siloRootLeadingTitleMenu<MenuContent: View>(
+        _ title: String,
+        subtitle: LocalizedStringResource? = nil,
+        isMenuEnabled: Bool,
+        @ViewBuilder menuContent: () -> MenuContent
+    ) -> some View {
+        self
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if isMenuEnabled {
+                        Menu {
+                            menuContent()
+                        } label: {
+                            SiloRootLeadingTitleLabel(
+                                title: Text(title),
+                                subtitle: subtitle,
+                                showsChevron: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .menuOrder(.fixed)
+                    } else {
+                        SiloRootLeadingTitleLabel(
+                            title: Text(title),
+                            subtitle: subtitle,
+                            showsChevron: false
+                        )
+                    }
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+                ToolbarItem(placement: .principal) {
+                    Color.clear.frame(width: 1, height: 1)
+                        .accessibilityHidden(true)
+                }
+                .siloHorizontalOnlyAxis()
+            }
+    }
+}
+
+private struct SiloRootLeadingTitleLabel: View {
+    let title: Text
+    let subtitle: LocalizedStringResource?
+    let showsChevron: Bool
+
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var maxTitleWidth: CGFloat {
+        if verticalToolbarEdge != nil || horizontalSizeClass == .regular {
+            return 320
+        }
+        return 184
+    }
+
+    var body: some View {
+        CappedIdealWidthLayout(maxWidth: maxTitleWidth) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 5) {
+                    title
+                        .font(.title2)
+                        .fontWeight(.bold)
+                        .foregroundStyle(Color.siloOnSurface)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if showsChevron {
+                        Image(systemName: "chevron.down")
+                            .font(.caption)
+                            .fontWeight(.bold)
+                            .foregroundStyle(Color.siloSecondaryText)
+                    }
+                }
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.siloCaption)
+                        .foregroundStyle(Color.siloSecondaryText)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Sizes a leading toolbar title to its natural width capped at `maxWidth`,
+/// ignoring narrow `.zero` or default bar-button width probes from UIKit's
+/// inline `UINavigationBar` so leading titles do not collapse to an ellipsis
+/// while still truncating unusually long names before trailing toolbar items.
+struct CappedIdealWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    static func resolvedWidth(
+        naturalWidth: CGFloat,
+        maxWidth: CGFloat
+    ) -> CGFloat {
+        min(max(0, naturalWidth), max(0, maxWidth))
+    }
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let natural = subview.sizeThatFits(.unspecified)
+        let cappedWidth = Self.resolvedWidth(
+            naturalWidth: natural.width,
+            maxWidth: maxWidth
+        )
+        let fitted = subview.sizeThatFits(ProposedViewSize(width: cappedWidth, height: natural.height))
+        return CGSize(width: cappedWidth, height: fitted.height)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard let subview = subviews.first else { return }
+        subview.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
+private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
+    let showsSearch: Bool
+    let isEnabled: Bool
+    let minimizesNavigationBar: Bool
+    let hasLeadingAction: Bool
+    let leadingAction: LeadingAction
+
+    @Environment(AppRouter.self) private var router
+    @Environment(SiloControlClient.self) private var siloControl
+    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
+    @Environment(\.mainTabDestinationID) private var tabDestinationID
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
+    @State private var isShowingControlPicker = false
+    private let profileStore = CurrentProfileStore.shared
+
+    init(
+        showsSearch: Bool,
+        isEnabled: Bool,
+        minimizesNavigationBar: Bool,
+        hasLeadingAction: Bool,
+        @ViewBuilder leadingAction: () -> LeadingAction
+    ) {
+        self.showsSearch = showsSearch
+        self.isEnabled = isEnabled
+        self.minimizesNavigationBar = minimizesNavigationBar
+        self.hasLeadingAction = hasLeadingAction
+        self.leadingAction = leadingAction()
+    }
+
+    func body(content: Content) -> some View {
+        let separatesProfile = SiloRootToolbarLayout.separatesProfileWithSpacer(
+            verticalToolbarEdge: verticalToolbarEdge
+        )
+        let remotePriority = SiloRootToolbarLayout.remoteVisibilityPriority(
+            isRemoteEngaged: siloControl.remotePlaybackEngaged
+        )
+        content
+            .toolbar {
+                if isEnabled {
+                    if hasLeadingAction {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            leadingAction
+                        }
+                        .siloVisibilityPriority(.high)
+                    }
+
+                    if showsSearch {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                router.navigate(to: .search)
+                            } label: {
+                                Label(.topBarSearch, systemImage: "magnifyingglass")
+                            }
+                        }
+                        .siloVisibilityPriority(.standard)
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        remoteToolbarControl
+                    }
+                    .siloVisibilityPriority(remotePriority)
+
+                    if separatesProfile, #available(iOS 26.0, *) {
+                        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    }
+
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ProfileAvatarMenu(
+                            profile: profileStore.profile,
+                            usesToolbarLabel: true,
+                            onOpenSettings: { router.navigate(to: .settings) },
+                            onOpenRequests: { router.navigate(to: .requestsHub) },
+                            onSwitchProfile: { router.switchProfile() },
+                            onSignOut: { router.signOutAndReset() }
+                        )
+                    }
+                    .siloVisibilityPriority(.high)
+                }
+            }
+            .siloVerticalBarPrefersTabBar()
+            .siloNavigationBarMinimizeOnScroll(
+                isEnabled: isEnabled
+                    && minimizesNavigationBar
+                    && (dockHost?.tabBarMinimizesOnScroll(for: tabDestinationID) ?? true)
+            )
+            .sheet(isPresented: $isShowingControlPicker) {
+                SiloControlTargetPickerView(request: nil, controller: siloControl)
+            }
+    }
+
+    @ViewBuilder
+    private var remoteToolbarControl: some View {
+        if siloControl.remotePlaybackEngaged {
+            Menu {
+                SiloControlEngagedMenuItems(
+                    controller: siloControl,
+                    onShowRemote: { siloControl.showRemoteControl() },
+                    onChooseTarget: { isShowingControlPicker = true }
+                )
+            } label: {
+                Label(.castPickerRemoteControl, systemImage: "appletvremote.gen4.fill")
+            }
+            .siloControlEngagedAccessibility(siloControl)
+        } else {
+            Button {
+                isShowingControlPicker = true
+            } label: {
+                Label(.castPickerRemoteControl, systemImage: "appletvremote.gen4")
+            }
+        }
+    }
+}
+#endif
+
+/// The shared right-hand action cluster used by non-iOS headers (macOS / tvOS
+/// fallback). iOS root pages attach `siloRootToolbar()` to their native
+/// `NavigationStack` toolbar instead.
 struct TabTopBarActions: View {
     let onSearch: () -> Void
     let onOpenSettings: () -> Void
@@ -17,19 +378,13 @@ struct TabTopBarActions: View {
     let onOpenRequests: () -> Void
     let onSwitchProfile: () -> Void
     let onSignOut: () -> Void
-    /// Vertical in the iPhone Duo's status column (`StatusColumnBar`).
     var axis: Axis = .horizontal
-    /// The page's chrome scroll state. With one, the cluster sits in a glass
-    /// pill once content scrolls under it (`pageChromePill`).
     var chromeScrollState: PageChromeScrollState? = nil
 
-    /// Shared session cache so switching pages never refetches or flashes
-    /// the avatar fallback.
     private let profileStore = CurrentProfileStore.shared
     #if os(iOS)
     @Environment(SiloControlClient.self) private var siloControl
     @State private var isShowingControlPicker = false
-    @Environment(\.hidesHeaderTopBarActions) private var hidesHeaderTopBarActions
     #endif
 
     var body: some View {
@@ -37,33 +392,12 @@ struct TabTopBarActions: View {
         // The Mac sidebar carries Search and the profile menu.
         EmptyView()
         #else
-        if showsActions {
-            actions
-        } else {
-            // Holds the header row at its usual height so the page below
-            // doesn't move up.
-            Color.clear
-                .frame(width: 0, height: SiloTheme.topBarIconHitSize)
-                .accessibilityHidden(true)
-        }
+        actions
         #endif
     }
 
     #if !os(macOS)
-    /// The header copy steps aside while an expanded sidebar (such as Open
-    /// iPhone Duo landscape) already presents Search, Remote, and Profile.
-    /// On the folded iPhone Duo cover screen, actions stay in the top header
-    /// so the trailing status column holds only the destinations pill.
-    private var showsActions: Bool {
-        #if os(iOS)
-        axis == .vertical || !hidesHeaderTopBarActions
-        #else
-        true
-        #endif
-    }
-
     private var actions: some View {
-        // Icons spaced evenly. Order is fixed: Search, Remote (iOS), Profile.
         let layout = axis == .horizontal
             ? AnyLayout(HStackLayout(spacing: SiloTheme.topBarIconSpacing))
             : AnyLayout(VStackLayout(spacing: 6))
@@ -92,16 +426,11 @@ struct TabTopBarActions: View {
             SiloControlTargetPickerView(request: nil, controller: siloControl)
         }
         #endif
-        // No-op once cached; covers a page shown before the session-level
-        // load finished.
         .task { await profileStore.refresh() }
     }
     #endif
 }
 
-/// Plain icon button used for utility actions (Search) in the top bar.
-/// The 44×44 frame keeps a comfortable tap target while the glyph itself
-/// stays small and chrome-free.
 private struct TopBarIconButton: View {
     let systemImage: String
     let accessibilityLabel: LocalizedStringResource
@@ -120,37 +449,25 @@ private struct TopBarIconButton: View {
     }
 }
 
-/// Profile avatar opening the account menu (Requests, Watch Party, Settings,
-/// the profile row, Change Account, Sign Out). The profile row is Switch
-/// Profile, which opens the open account's picker, or Add Profile while the
-/// account has one profile and room for another, or absent when it has
-/// neither (`ProfileMenuRow`). Change Account, in Switch Server's place,
-/// lists every saved account by server (spec §4.3).
-///
-/// On iPhone and iPad the menu is a panel (``ProfileMenuPanel``) headed by the
-/// profile picture, the profile name in bold and the server underneath,
-/// because a system menu cannot show them. The Mac keeps the system menu.
+/// Profile menu opening the account actions (Requests, Watch Party, Settings,
+/// Switch/Add Profile, Change Account, Sign Out). Uses native SwiftUI `Menu`
+/// on every platform so iOS/iPadOS/Duo vertical toolbars and native overflow
+/// menus handle grouping, compression, and presentation consistently.
 struct ProfileAvatarMenu: View {
     @Environment(AppRouter.self) private var router
     let profile: UserProfile?
     /// Shows the profile name beside the avatar as a full-width row, for the
-    /// Mac sidebar. The top-bar cluster keeps the avatar alone.
+    /// Mac sidebar.
     var showsName = false
+    /// Uses a standard `Label` suitable for native iOS `ToolbarItem`s and
+    /// vertical-bar overflow menus.
+    var usesToolbarLabel = false
     let onOpenSettings: () -> Void
     let onOpenRequests: () -> Void
-    /// Optional override for opening Watch Party (e.g. dismissing an overlay
-    /// sidebar drawer before navigating). Defaults to `router.navigate(to: .watchParty)`.
     var onOpenWatchParty: (() -> Void)? = nil
     let onSwitchProfile: () -> Void
     let onSignOut: () -> Void
     private let directory = AccountDirectory.shared
-
-    #if os(iOS)
-    @State private var isPanelPresented = false
-    /// Runs once the panel has closed: a sheet or confirmation cannot be
-    /// presented while the popover is still dismissing.
-    @State private var pendingAction: (() -> Void)?
-    #endif
 
     /// Capability-gated: the Requests row exists only when the server has
     /// the feature enabled (older servers 404 the probe and read as off).
@@ -166,7 +483,6 @@ struct ProfileAvatarMenu: View {
         #endif
     }
 
-    #if !os(iOS)
     @ViewBuilder
     private var featureActions: some View {
         if requestsEnabled {
@@ -176,9 +492,14 @@ struct ProfileAvatarMenu: View {
                 Label(.menuRequests, systemImage: "sparkles")
             }
         }
-        #if os(tvOS)
+        #if os(iOS) || os(tvOS)
         if showsWatchParty {
-            Button(WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen, systemImage: "person.3") {
+            Button(
+                WatchPartySession.shared.isEngaged
+                    ? LocalizedStringResource.watchPartyMenuReturn
+                    : .watchPartyMenuOpen,
+                systemImage: "person.3"
+            ) {
                 if let onOpenWatchParty {
                     onOpenWatchParty()
                 } else {
@@ -209,7 +530,6 @@ struct ProfileAvatarMenu: View {
             Label(.menuChangeAccount, systemImage: "person.crop.circle.badge.checkmark")
         }
     }
-    #endif
 
     /// Switch Profile, Add Profile, or no row, by the open account's profile
     /// count and limit.
@@ -232,8 +552,6 @@ struct ProfileAvatarMenu: View {
         #endif
     }
 
-    /// The default avatar fill is as dark as the Mac sidebar, so the row
-    /// there uses the lighter tile grey to keep the circle visible.
     private var avatarFill: Color {
         showsName ? .siloIconTile : .siloSurfaceVariant
     }
@@ -251,12 +569,12 @@ struct ProfileAvatarMenu: View {
         return parts.joined(separator: " · ")
     }
 
-    #if !os(iOS)
     /// Who is signed in and where, for the menu's header: "profile · server",
     /// plus the username when the server has more than one saved account.
     private var menuTitle: String? {
-        guard let profile else { return nil }
-        return [profile.name, serverLine].compactMap { $0 }.joined(separator: " · ")
+        let profileName = profile?.name ?? AppLanguage.string(.topBarProfileFallback)
+        let parts = [profileName, serverLine].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     @ViewBuilder
@@ -267,45 +585,8 @@ struct ProfileAvatarMenu: View {
             Section(content: content)
         }
     }
-    #endif
 
     var body: some View {
-        #if os(iOS)
-        Button {
-            isPanelPresented = true
-        } label: {
-            avatarLabel
-        }
-        .buttonStyle(.plain)
-        .popover(isPresented: $isPanelPresented, arrowEdge: showsName ? .bottom : .top) {
-            ProfileMenuPanel(
-                profile: profile,
-                serverName: serverLine,
-                sections: panelSections,
-                choose: { row in
-                    isPanelPresented = false
-                    // A push can start while the popover closes. Waiting for
-                    // the close to finish first made Settings open late.
-                    if row.pushesScreen {
-                        row.action()
-                    } else {
-                        pendingAction = row.action
-                    }
-                }
-            )
-            .presentationCompactAdaptation(.popover)
-            // Profiles added or removed elsewhere change the profile row.
-            .task { _ = try? await StartupContentPrefetcher.fetchProfiles() }
-            // The panel disappears once the popover has finished closing;
-            // isPanelPresented turns false when it starts to.
-            .onDisappear {
-                guard let action = pendingAction else { return }
-                pendingAction = nil
-                action()
-            }
-        }
-        .accessibilityLabel(.menuProfileMenuLabel)
-        #else
         // Same order as Android's phone menu: Requests and Watch Party, then
         // the account actions, then Sign Out on its own. The header titles
         // whichever group comes first.
@@ -324,18 +605,26 @@ struct ProfileAvatarMenu: View {
                 }
             }
         } label: {
-            avatarLabel
+            if usesToolbarLabel {
+                toolbarLabel
+            } else {
+                avatarLabel
+            }
         }
         #if os(macOS)
         // The borderless style flattens a Mac menu label to bare text; the
         // plain button style keeps the avatar-and-name row.
         .menuStyle(.button)
         .buttonStyle(.plain)
-        #else
+        #elseif !os(iOS)
         .menuStyle(.borderlessButton)
         #endif
         .accessibilityLabel(.menuProfileMenuLabel)
-        #endif
+        .accessibilityValue(usesToolbarLabel ? (profile?.name ?? "") : "")
+    }
+
+    private var toolbarLabel: some View {
+        Label(.menuProfileMenuLabel, systemImage: "person.crop.circle")
     }
 
     private var avatarLabel: some View {
@@ -361,149 +650,4 @@ struct ProfileAvatarMenu: View {
         }
         .contentShape(Rectangle())
     }
-
-    #if os(iOS)
-    /// The panel's rows, in the same order and groups as the system menu.
-    private var panelSections: [[ProfileMenuPanel.Row]] {
-        var features: [ProfileMenuPanel.Row] = []
-        if requestsEnabled {
-            features.append(.init(
-                title: .menuRequests,
-                systemImage: "sparkles",
-                pushesScreen: true,
-                action: onOpenRequests
-            ))
-        }
-        if showsWatchParty {
-            features.append(.init(
-                title: WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen,
-                systemImage: "person.3",
-                pushesScreen: true
-            ) {
-                if let onOpenWatchParty {
-                    onOpenWatchParty()
-                } else {
-                    router.navigate(to: .watchParty)
-                }
-            })
-        }
-        var account: [ProfileMenuPanel.Row] = [
-            .init(title: .menuSettings, systemImage: "gearshape", pushesScreen: true, action: onOpenSettings),
-        ]
-        if let profileRow {
-            account.append(.init(title: profileRow.title, systemImage: profileRow.systemImage) { choose(profileRow) })
-        }
-        account.append(.init(
-            title: .menuChangeAccount,
-            systemImage: "person.crop.circle.badge.checkmark",
-            action: { router.showChangeAccount() }
-        ))
-        return [
-            features,
-            account,
-            [
-                .init(
-                    title: .menuSignOut,
-                    systemImage: "rectangle.portrait.and.arrow.forward",
-                    isDestructive: true,
-                    action: onSignOut
-                ),
-            ],
-        ].filter { !$0.isEmpty }
-    }
-    #endif
 }
-
-#if os(iOS)
-/// The account menu on iPhone and iPad: the profile picture beside a bold
-/// profile name with the server underneath, as on Apple TV, then the actions.
-struct ProfileMenuPanel: View {
-    @Environment(\.locale) private var locale
-    struct Row: Identifiable {
-        let title: LocalizedStringResource
-        let systemImage: String
-        var isDestructive = false
-        /// The action pushes a screen, so it runs as the panel starts to
-        /// close. Other actions present something and wait for the close.
-        var pushesScreen = false
-        let action: () -> Void
-
-        var id: String { systemImage }
-    }
-
-    let profile: UserProfile?
-    let serverName: String?
-    let sections: [[Row]]
-    let choose: (Row) -> Void
-
-    var body: some View {
-        // Scrolls only when the panel is taller than the room below the
-        // button, as at the largest accessibility text sizes.
-        ViewThatFits(in: .vertical) {
-            content
-            ScrollView {
-                content
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .frame(width: 290)
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-
-            ForEach(Array(sections.enumerated()), id: \.offset) { _, rows in
-                Divider()
-                ForEach(rows) { row in
-                    Button {
-                        choose(row)
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: row.systemImage)
-                                .frame(width: 24)
-                            Text(row.title)
-                            Spacer(minLength: 0)
-                        }
-                        .font(.body)
-                        .foregroundStyle(row.isDestructive ? Color.siloErrorInk : Color.siloOnSurface)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(.vertical, 6)
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            ProfileAvatarView(
-                avatar: profile?.avatarEmoji,
-                imageUrl: profile?.avatarImageUrl,
-                name: profile?.name ?? "",
-                size: 44,
-                backgroundColor: .siloIconTile
-            )
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(profile?.name ?? AppLanguage.string(.topBarProfileFallback))
-                    .font(.headline)
-                    .foregroundStyle(Color.siloOnSurface)
-                    .lineLimit(1)
-                if let serverName {
-                    Text(serverName)
-                        .font(.subheadline)
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-    }
-}
-#endif

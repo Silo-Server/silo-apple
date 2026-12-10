@@ -26,14 +26,11 @@ struct RecommendationsView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
     #if os(iOS)
-    @Environment(\.statusColumn) private var statusColumn
-    @Environment(\.isSidebarLayout) private var isSidebarLayout
-
-    /// iPhone in tab layout (including the folded iPhone Duo cover screen)
-    /// shows recommendations, watchlist and favorites as pages switched from
-    /// the dock. Open iPhone Duo sidebar, iPad, and Mac keep the shortcut row.
+    /// iPhone shows recommendations, watchlist and favorites as pages switched
+    /// from the bottom `PageDock` on regular iPhones or the native dynamic
+    /// toolbar menu on iPhone Duo. iPad and Mac keep the shortcut row.
     private var usesDockLayout: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && !isSidebarLayout
+        UIDevice.current.userInterfaceIdiom == .phone
     }
     #endif
 
@@ -77,9 +74,6 @@ struct RecommendationsView: View {
         #else
         shortcutOrDockLayout
             .siloPageBackground()
-        #if os(iOS)
-        .toolbar(.hidden, for: .navigationBar)
-        #endif
         #endif
     }
 
@@ -101,6 +95,12 @@ struct RecommendationsView: View {
     /// safe-area inset with the shared glass strip behind it (same
     /// structure as `LibrariesTabView`).
     private var shortcutLayout: some View {
+        #if os(iOS)
+        pageContent
+            .siloRootLeadingTitle(.forYouRecommendations)
+            .siloToolbarColorSchemeDark()
+            .siloRootToolbar()
+        #else
         pageContent
             .environment(chromeScrollState)
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -109,8 +109,10 @@ struct RecommendationsView: View {
                         PageChromeGlass(scrollState: chromeScrollState)
                     }
             }
+        #endif
     }
 
+    #if os(macOS)
     private var topChrome: some View {
         HStack(spacing: 12) {
             SidebarToggleButton(chromeScrollState: chromeScrollState)
@@ -138,11 +140,11 @@ struct RecommendationsView: View {
             )
         }
         .clearsWindowControls()
-        .systemStatusBandHeaderRow()
         .padding(.horizontal, SiloTheme.padding)
         .padding(.top, SiloTheme.smallPadding)
         .padding(.bottom, SiloTheme.smallPadding)
     }
+    #endif
     #endif
 
     #if os(tvOS)
@@ -320,6 +322,9 @@ struct RecommendationsView: View {
                     )
                 }
             }
+            #if os(iOS)
+            .padding(.top, SiloTheme.smallPadding)
+            #endif
             .padding(.bottom, SiloTheme.largePadding)
         }
         .reportsPageChromeScroll()
