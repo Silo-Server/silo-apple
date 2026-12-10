@@ -453,8 +453,12 @@ struct CreateProfileView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(.commonCancel) { dismiss() }
-                        .foregroundColor(.siloPrimary)
+                    Button {
+                        dismiss()
+                    } label: {
+                        Label(.commonCancel, systemImage: "xmark")
+                    }
+                    .foregroundColor(.siloPrimary)
                 }
             }
             .navigationTitle(.newProfileTitle)

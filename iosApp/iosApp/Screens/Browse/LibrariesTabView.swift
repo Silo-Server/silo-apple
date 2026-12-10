@@ -134,6 +134,8 @@ struct LibrariesTabView: View {
     let fixedLibraryId: Int?
     let libraryAuthority: MainTabLibraryAuthority?
     let onLibrariesLoaded: ((MainTabLibraryAuthority?, [Library]) -> Void)?
+    let requestedLibraryId: Int?
+    let requestedLibraryNonce: Int
 
     @State private var libraries: [Library] = []
     @State private var selectedLibraryId: Int?
@@ -191,11 +193,15 @@ struct LibrariesTabView: View {
     init(
         fixedLibraryId: Int? = nil,
         libraryAuthority: MainTabLibraryAuthority? = nil,
-        onLibrariesLoaded: ((MainTabLibraryAuthority?, [Library]) -> Void)? = nil
+        onLibrariesLoaded: ((MainTabLibraryAuthority?, [Library]) -> Void)? = nil,
+        requestedLibraryId: Int? = nil,
+        requestedLibraryNonce: Int = 0
     ) {
         self.fixedLibraryId = fixedLibraryId
         self.libraryAuthority = libraryAuthority
         self.onLibrariesLoaded = onLibrariesLoaded
+        self.requestedLibraryId = requestedLibraryId
+        self.requestedLibraryNonce = requestedLibraryNonce
         let storageKey = librarySelectionStorageKey(fixedLibraryId: fixedLibraryId)
         selectionStorageKey = storageKey
         _storedLibraryId = State(initialValue: storedLibrarySelectionId(for: storageKey))
@@ -233,6 +239,15 @@ struct LibrariesTabView: View {
         }
         .onChange(of: navPrefs.showAudiobooks) {
             applyLibrarySelection()
+        }
+        .onChange(of: requestedLibraryNonce) { _, _ in
+            guard fixedLibraryId == nil, let requestedLibraryId else { return }
+            storedLibraryId = requestedLibraryId
+            if visibleLibraries.contains(where: { $0.id == requestedLibraryId }) {
+                selectLibrary(requestedLibraryId)
+            } else {
+                applyLibrarySelection()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) {
             notification in

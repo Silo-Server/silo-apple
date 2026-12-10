@@ -67,18 +67,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
         }
         #if os(iOS)
         .onGeometryChange(for: ActiveFoldDivision?.self) { proxy in
-            #if canImport(SwiftUICore, _version: 8.0.85)
-            if #available(iOS 27.1, *) {
-                return proxy.reservedRegions(kind: .division).lazy.compactMap { region in
-                    ActiveFoldDivision(
-                        containerSize: proxy.size,
-                        foldFrame: region.frame,
-                        isActive: region.isActive
-                    )
-                }.first
-            }
-            #endif
-            return nil
+            ActiveFoldDivision.from(proxy)
         } action: { fold in
             if fold != activeFold {
                 activeFold = fold
@@ -240,6 +229,56 @@ struct ActiveFoldDivision: Equatable {
     func bookFoldGap(sidebarWidth: CGFloat, margin: CGFloat) -> CGFloat {
         let sidebarOuterMaxX = sidebarWidth + margin * 2
         return max(0, (frame.maxX + Self.clearance - sidebarOuterMaxX).rounded(.up))
+    }
+
+    static func from(_ proxy: GeometryProxy) -> ActiveFoldDivision? {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            return proxy.reservedRegions(kind: .division).lazy.compactMap { region in
+                ActiveFoldDivision(
+                    containerSize: proxy.size,
+                    foldFrame: region.frame,
+                    isActive: region.isActive
+                )
+            }.first
+        }
+        #endif
+        return nil
+    }
+}
+
+/// Shared fold-aware split chrome decision used by both `PhoneDetailPageLayout`
+/// and `ItemDetailView` so tabletop folds disable split sidebar chrome and book
+/// folds propagate the exact narrowed sidebar width to `PhoneDetailTopChrome`.
+struct PhoneDetailSplitChromeMetrics: Equatable {
+    let isSplitSidebar: Bool
+    let sidebarWidth: CGFloat
+
+    static func resolve(
+        pageSize: CGSize,
+        verticalSizeClass: UserInterfaceSizeClass?,
+        activeFold: ActiveFoldDivision?
+    ) -> PhoneDetailSplitChromeMetrics {
+        if activeFold?.orientation == .horizontal {
+            return PhoneDetailSplitChromeMetrics(isSplitSidebar: false, sidebarWidth: 0)
+        }
+        guard PhoneDetailHeroLayout.usesSplitLayout(
+            pageSize: pageSize,
+            verticalSizeClass: verticalSizeClass
+        ) else {
+            return PhoneDetailSplitChromeMetrics(isSplitSidebar: false, sidebarWidth: 0)
+        }
+        let defaultWidth = PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: pageSize.width)
+        let resolvedWidth: CGFloat
+        if let activeFold, activeFold.orientation == .vertical {
+            resolvedWidth = activeFold.bookSidebarWidth(
+                defaultWidth: defaultWidth,
+                margin: PhoneDetailHeroLayout.splitSidebarMargin
+            )
+        } else {
+            resolvedWidth = defaultWidth
+        }
+        return PhoneDetailSplitChromeMetrics(isSplitSidebar: true, sidebarWidth: resolvedWidth)
     }
 }
 #endif

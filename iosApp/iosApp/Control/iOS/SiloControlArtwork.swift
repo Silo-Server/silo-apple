@@ -104,57 +104,74 @@ final class SiloControlArtworkResolver {
             && detail.seriesPosterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
             && cachedSeries?.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
         let needsSeriesBackdrop = isEpisode && seed.backdropSlot?.isEpisodeStill != false
-        if cachedSeries == nil, needsSeriesPoster || needsSeriesBackdrop,
-           let series = await fetchSeriesDetail(for: detail, isCurrent: isStillCurrent) {
-            // Marked resolved only once the series lookup finishes, so an
-            // interrupted lookup runs again when the task restarts.
-            guard isStillCurrent() else { return }
-            let watchState = EpisodeWatchState(
-                detail.userData,
-                playedOverride: detail.userData?.played ?? detail.userState?.played
-            )
-            if needsSeriesPoster,
-               let seriesPoster = series.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !seriesPoster.isEmpty {
-                tilePosterSlot = SiloControlArtworkSlot(
-                    url: seriesPoster,
-                    isEpisode: true,
-                    watchState: watchState,
-                    isEpisodeStill: false
+        if cachedSeries == nil, needsSeriesPoster || needsSeriesBackdrop {
+            switch await fetchSeriesDetail(for: detail, isCurrent: isStillCurrent) {
+            case .loaded(let series):
+                // Marked resolved only once the series lookup finishes, so an
+                // interrupted lookup runs again when the task restarts.
+                guard isStillCurrent() else { return }
+                let watchState = EpisodeWatchState(
+                    detail.userData,
+                    playedOverride: detail.userData?.played ?? detail.userState?.played
                 )
-            }
-            if needsSeriesBackdrop,
-               let seriesBackdrop = series.backdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !seriesBackdrop.isEmpty {
-                backdropSlot = SiloControlArtworkSlot(
-                    url: seriesBackdrop,
-                    isEpisode: true,
-                    watchState: watchState,
-                    isEpisodeStill: false
-                )
-                posterAspectRatio = 16.0 / 9.0
+                if needsSeriesPoster,
+                   let seriesPoster = series.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !seriesPoster.isEmpty {
+                    tilePosterSlot = SiloControlArtworkSlot(
+                        url: seriesPoster,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: false
+                    )
+                }
+                if needsSeriesBackdrop,
+                   let seriesBackdrop = series.backdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !seriesBackdrop.isEmpty {
+                    backdropSlot = SiloControlArtworkSlot(
+                        url: seriesBackdrop,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: false
+                    )
+                    posterAspectRatio = 16.0 / 9.0
+                }
+            case .invalidated:
+                // Leave `resolvedContentId` unset so a subsequent resolve re-reads
+                // fresh series artwork rather than locking onto pre-invalidation data.
+                return
+            case .unavailable:
+                break
             }
         }
         guard isStillCurrent() else { return }
         resolvedContentId = contentId
     }
 
+    private enum SeriesDetailFetchResult {
+        case loaded(ItemDetail)
+        case invalidated
+        case unavailable
+    }
+
     private func fetchSeriesDetail(
         for detail: ItemDetail,
         isCurrent: () -> Bool
-    ) async -> ItemDetail? {
-        guard let seriesId = detail.seriesId, !seriesId.isEmpty else { return nil }
+    ) async -> SeriesDetailFetchResult {
+        guard let seriesId = detail.seriesId, !seriesId.isEmpty else { return .unavailable }
         let key = CacheKey.itemDetail(seriesId)
         if let cached: ItemDetail = ResponseCache.shared.get(key) {
-            return cached
+            return .loaded(cached)
         }
         let writeToken = ResponseCache.shared.writeToken
         guard let fetched = try? await MetadataRequestPool.shared.itemDetail(contentId: seriesId),
               isCurrent() else {
-            return nil
+            return .unavailable
+        }
+        guard !ResponseCache.shared.wasInvalidated(key, after: writeToken) else {
+            return .invalidated
         }
         ResponseCache.shared.set(fetched, for: key, fetchedAt: writeToken)
-        return fetched
+        return .loaded(fetched)
     }
 }
 

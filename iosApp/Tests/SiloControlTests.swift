@@ -786,6 +786,36 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         XCTAssertEqual(upgradedEpisode.foreground?.url, seriesBackdrop.url)
         XCTAssertEqual(upgradedEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
 
+        // When a pending episode only carries an episode still and the resolver
+        // finishes fetching the series backdrop for the same content, prefer the
+        // series backdrop immediately instead of letting the still mask it.
+        let episodeStill = SiloControlArtworkSlot(
+            url: "https://img.example/episode-still.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: true
+        )
+        let pendingEpisodeWithStill = SiloControlPendingLaunch(
+            contentId: "ep-still",
+            posterSlot: episodeStill,
+            backdropSlot: episodeStill,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedStillEpisode = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingEpisodeWithStill,
+            resolvedPoster: episodeStill,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedStillEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedStillEpisode.background?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedStillEpisode.foreground?.isEpisodeStill, false)
+        XCTAssertEqual(upgradedStillEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+
         // When a pending movie only has a 16:9 backdrop and the resolver supplies
         // the 2:3 movie poster, the poster wins and uses the resolver's 2:3 ratio.
         let movieBackdrop = SiloControlArtworkSlot(

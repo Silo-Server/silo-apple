@@ -18,38 +18,16 @@ struct LoginView: View {
     @FocusState private var focusedField: Field?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
+    #endif
 
     private enum Field: Hashable { case username, password }
 
     var body: some View {
         // Leaving mid-sign-in would let the finished sign-in pull the app
         // back from server setup, so going back waits until it settles.
-        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
-            MarqueeTopBar {
-                MarqueeIconButton(systemImage: "chevron.backward",
-                                  accessibilityLabel: backLabel) {
-                    leave()
-                }
-                .disabled(viewModel.isBusy)
-            } trailing: {
-                serverMenu
-            }
-        } content: {
-            MarqueeHeadline(
-                title: AppLanguage.string(.signInTitle),
-                // An expired session says why sign-in is back on screen.
-                lead: router.loginNotice?.message(serverName: server.serverName)
-                    ?? addingLead
-                    ?? server.branding?.loginSubtitle ?? AppLanguage.string(.signInLead(server.serverName))
-            )
-            options
-                .padding(.top, 24)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.error)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.networkSignInError)
-                .animation(.easeInOut(duration: 0.2), value: viewModel.discovery)
-                .sensoryFeedback(.error, trigger: viewModel.error) { _, error in error != nil }
-                .sensoryFeedback(.error, trigger: viewModel.networkSignInError) { _, error in error != nil }
-        }
+        stage
         .task {
             MarqueeScene.shared.focus = .account
             MarqueeScene.shared.personalTint = nil
@@ -79,7 +57,66 @@ struct LoginView: View {
         .navigationDestination(isPresented: $showsForgotPassword) {
             ForgotPasswordView(login: viewModel.username)
         }
+    }
+
+    @ViewBuilder
+    private var stage: some View {
+        #if os(iOS)
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+            signInContent
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: leave) {
+                    Label(backLabel, systemImage: "chevron.backward")
+                }
+                .disabled(viewModel.isBusy)
+                .accessibilityLabel(backLabel)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                if verticalToolbarEdge != nil {
+                    verticalServerMenu
+                } else {
+                    serverMenu
+                }
+            }
+            .siloHiddenToolbarBackgroundIfHorizontal(verticalToolbarEdge == nil)
+        }
+        .marqueeTransparentNavigation(showsNavigationBar: true)
+        #else
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: viewModel.isBusy ? nil : { leave() }) {
+            MarqueeTopBar {
+                MarqueeIconButton(systemImage: "chevron.backward",
+                                  accessibilityLabel: backLabel) {
+                    leave()
+                }
+                .disabled(viewModel.isBusy)
+            } trailing: {
+                serverMenu
+            }
+        } content: {
+            signInContent
+        }
         .marqueeTransparentNavigation()
+        #endif
+    }
+
+    @ViewBuilder
+    private var signInContent: some View {
+        MarqueeHeadline(
+            title: AppLanguage.string(.signInTitle),
+            // An expired session says why sign-in is back on screen.
+            lead: router.loginNotice?.message(serverName: server.serverName)
+                ?? addingLead
+                ?? server.branding?.loginSubtitle ?? AppLanguage.string(.signInLead(server.serverName))
+        )
+        options
+            .padding(.top, 24)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.error)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.networkSignInError)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.discovery)
+            .sensoryFeedback(.error, trigger: viewModel.error) { _, error in error != nil }
+            .sensoryFeedback(.error, trigger: viewModel.networkSignInError) { _, error in error != nil }
     }
 
     static var noSignInText: String { AppLanguage.string(.signInErrorNoUsableMethod) }
@@ -119,6 +156,27 @@ struct LoginView: View {
         .disabled(viewModel.isBusy)
         .accessibilityLabel(.shellMarqueeServerChip(server.serverName))
     }
+
+    #if os(iOS)
+    /// Compact vertical-bar representation of `serverMenu` on Folded Duo and
+    /// Open Duo landscape, sitting natively beneath the Back button in the
+    /// trailing sidebar instead of floating next to the status indicators.
+    private var verticalServerMenu: some View {
+        Menu {
+            Section(server.hostLabel) {
+                Button {
+                    router.leaveSignInForServerSetup()
+                } label: {
+                    Label(.signInUseDifferentServer, systemImage: "server.rack")
+                }
+            }
+        } label: {
+            Label(server.serverName, systemImage: "server.rack")
+        }
+        .disabled(viewModel.isBusy)
+        .accessibilityLabel(.shellMarqueeServerChip(server.serverName))
+    }
+    #endif
 
     // MARK: - Options
 

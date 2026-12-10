@@ -192,12 +192,26 @@ private struct SiloRootLeadingTitleLabel: View {
     }
 }
 
-/// Sizes a leading toolbar title to its natural width capped at `maxWidth`,
-/// preventing UIKit's inline navigation bar from squeezing plain text items
-/// down to a narrow button width while still truncating unusually long names
-/// before they reach the trailing toolbar actions.
-private struct CappedIdealWidthLayout: Layout {
+/// Sizes a leading toolbar title to its natural width capped at `maxWidth` and
+/// the width proposed by the toolbar, preventing UIKit's inline navigation bar
+/// from squeezing plain text items when unconstrained while ensuring long names
+/// truncate before colliding with trailing controls on narrow phones.
+struct CappedIdealWidthLayout: Layout {
     let maxWidth: CGFloat
+
+    static func resolvedWidth(
+        naturalWidth: CGFloat,
+        proposedWidth: CGFloat?,
+        maxWidth: CGFloat
+    ) -> CGFloat {
+        let availableWidth: CGFloat
+        if let proposedWidth, proposedWidth.isFinite {
+            availableWidth = min(maxWidth, max(0, proposedWidth))
+        } else {
+            availableWidth = maxWidth
+        }
+        return min(naturalWidth, availableWidth)
+    }
 
     func sizeThatFits(
         proposal: ProposedViewSize,
@@ -206,7 +220,11 @@ private struct CappedIdealWidthLayout: Layout {
     ) -> CGSize {
         guard let subview = subviews.first else { return .zero }
         let natural = subview.sizeThatFits(.unspecified)
-        let cappedWidth = min(natural.width, maxWidth)
+        let cappedWidth = Self.resolvedWidth(
+            naturalWidth: natural.width,
+            proposedWidth: proposal.width,
+            maxWidth: maxWidth
+        )
         let fitted = subview.sizeThatFits(ProposedViewSize(width: cappedWidth, height: natural.height))
         return CGSize(width: cappedWidth, height: fitted.height)
     }
@@ -593,6 +611,7 @@ struct ProfileAvatarMenu: View {
         .menuStyle(.borderlessButton)
         #endif
         .accessibilityLabel(.menuProfileMenuLabel)
+        .accessibilityValue(usesToolbarLabel ? (profile?.name ?? "") : "")
     }
 
     private var toolbarLabel: some View {

@@ -122,6 +122,18 @@ extension ToolbarContent {
             self
         }
     }
+
+    /// Conditionally hides the Liquid Glass toolbar background (used when a
+    /// toolbar item shows its own custom capsule on horizontal bars but adopts
+    /// native vertical-bar glass on Duo sidebars).
+    @ToolbarContentBuilder
+    func siloHiddenToolbarBackgroundIfHorizontal(_ isHorizontal: Bool) -> some ToolbarContent {
+        if isHorizontal, #available(iOS 26.0, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
+    }
 }
 
 extension View {

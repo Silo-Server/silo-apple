@@ -112,8 +112,10 @@ final class PageDockHost {
     ) {
         let target = destination ?? activeDestination
         if isShort {
+            guard !shortDestinations.contains(target) else { return }
             shortDestinations.insert(target)
         } else {
+            guard shortDestinations.contains(target) else { return }
             shortDestinations.remove(target)
         }
     }

@@ -13,6 +13,9 @@ struct PINEntryView: View {
     /// Bumped on each rejection so the dots shake and the entry clears.
     var errorCount: Int = 0
     var isVerifying: Bool = false
+    /// True when the hosting `NavigationStack` provides the Back/Close button
+    /// in its native toolbar (placing it in iPhone Duo's vertical sidebar).
+    var usesNativeToolbarBack: Bool = false
 
     @State private var pin: String = ""
     @FocusState private var focusedPadKey: String?
@@ -25,6 +28,7 @@ struct PINEntryView: View {
         errorMessage: String? = nil,
         errorCount: Int = 0,
         isVerifying: Bool = false,
+        usesNativeToolbarBack: Bool = false,
         onCancel: (() -> Void)? = nil,
         onComplete: @escaping (String) -> Void
     ) {
@@ -32,6 +36,7 @@ struct PINEntryView: View {
         self.errorMessage = errorMessage
         self.errorCount = errorCount
         self.isVerifying = isVerifying
+        self.usesNativeToolbarBack = usesNativeToolbarBack
         self.onCancel = onCancel
         self.onComplete = onComplete
     }
@@ -52,6 +57,7 @@ struct PINEntryView: View {
                 ScrollView { phoneBody(compact: true) }
             }
                 #if os(iOS)
+                .marqueeDisplayCentered(maxContentWidth: 440, horizontalPadding: 24)
                 .marqueeSwipeBack(isVerifying ? nil : cancel)
                 #endif
             #endif
@@ -62,13 +68,15 @@ struct PINEntryView: View {
     #if !os(tvOS)
     private func phoneBody(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.commonBack), action: cancel)
-                    .disabled(isVerifying)
-                Spacer()
+            if !usesNativeToolbarBack {
+                HStack {
+                    MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.commonBack), action: cancel)
+                        .disabled(isVerifying)
+                    Spacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 6)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 6)
 
             Spacer(minLength: compact ? 8 : 12)
 

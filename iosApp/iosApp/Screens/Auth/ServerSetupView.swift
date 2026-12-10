@@ -27,6 +27,66 @@ struct ServerSetupView: View {
     var body: some View {
         // With a saved account to go back to ("Add a server" from the
         // picker), setup can be left again.
+        stage
+        .animation(.easeInOut(duration: 0.2), value: viewModel.error)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.discoveryError)
+        .animation(SiloTheme.springAnimation, value: viewModel.showsAdvancedOptions)
+        .animation(.easeOut(duration: 0.25), value: focusedField)
+        .animation(.easeInOut(duration: 0.2), value: discovery.servers)
+        .sensoryFeedback(.error, trigger: viewModel.error) { _, error in error != nil }
+        .sensoryFeedback(.error, trigger: viewModel.discoveryError) { _, error in error != nil }
+        .serverInsecurePromptAlert(viewModel, router: router)
+        .onAppear {
+            MarqueeScene.shared.showGeneric()
+            discovery.start()
+            // A TV sign-in link for a server this app lacks lands here with
+            // that server's address filled in.
+            if let prefill = router.consumeServerSetupPrefill() { viewModel.host = prefill }
+        }
+        .onDisappear {
+            discovery.stop()
+            viewModel.cancelConnect()
+        }
+        .keepsSubmittedServerInputs(viewModel)
+    }
+
+    @ViewBuilder
+    private var stage: some View {
+        #if os(iOS)
+        MarqueeStage(scrim: .bottom, frostStart: 0.30,
+                     onBack: router.canReturnToPicker && !viewModel.isLoading ? { router.returnToPicker() } : nil) {
+            setupContent
+        }
+        .toolbar {
+            if router.canReturnToPicker {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        router.returnToPicker()
+                    } label: {
+                        Label(.commonBack, systemImage: "chevron.backward")
+                    }
+                    .disabled(viewModel.isLoading)
+                    .accessibilityLabel(Text(.commonBack))
+                }
+            } else {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloWordmarkView(width: 92)
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+            }
+            if viewModel.isLoading {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        viewModel.cancelConnect()
+                    } label: {
+                        Label(.commonCancel, systemImage: "xmark")
+                    }
+                }
+            }
+        }
+        .marqueeTransparentNavigation(showsNavigationBar: true)
+        #else
         MarqueeStage(scrim: .bottom, frostStart: 0.30,
                      onBack: router.canReturnToPicker && !viewModel.isLoading ? { router.returnToPicker() } : nil) {
             MarqueeTopBar {
@@ -48,95 +108,81 @@ struct ServerSetupView: View {
                 }
             }
         } content: {
-            MarqueeHeadline(title: AppLanguage.string(.setupConnectHeadline), lead: AppLanguage.string(.setupBody))
+            setupContent
+        }
+        .marqueeTransparentNavigation()
+        #endif
+    }
 
-            MarqueeTextField(
-                systemImage: "globe",
-                placeholder: AppLanguage.string(.setupPlaceholder),
-                text: $viewModel.host,
-                focus: $focusedField,
-                equals: .host,
-                content: .url,
-                showsClearButton: true,
-                isError: viewModel.error != nil,
-                // Not disabled while connecting: a disabled field drops the
-                // keyboard, which shifts the whole column mid-transition.
-                submitLabel: .go,
-                onSubmit: connect
-            )
-            .padding(.top, 20)
+    @ViewBuilder
+    private var setupContent: some View {
+        MarqueeHeadline(title: AppLanguage.string(.setupConnectHeadline), lead: AppLanguage.string(.setupBody))
 
-            if let error = viewModel.error {
+        MarqueeTextField(
+            systemImage: "globe",
+            placeholder: AppLanguage.string(.setupPlaceholder),
+            text: $viewModel.host,
+            focus: $focusedField,
+            equals: .host,
+            content: .url,
+            showsClearButton: true,
+            isError: viewModel.error != nil,
+            // Not disabled while connecting: a disabled field drops the
+            // keyboard, which shifts the whole column mid-transition.
+            submitLabel: .go,
+            onSubmit: connect
+        )
+        .padding(.top, 20)
+
+        if let error = viewModel.error {
+            MarqueeErrorText(error.message)
+                .padding(.top, 10)
+                .padding(.leading, 4)
+        }
+
+        advancedOptions
+            .padding(.top, 12)
+
+        // Found servers and recents are for picking before typing; while
+        // the address field has the keyboard, the field and Continue need
+        // the room.
+        if focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
+            DiscoveredServerList(
+                servers: discovery.servers,
+                isConnecting: viewModel.isLoading,
+                connectingID: viewModel.connectingServerID
+            ) { server in
+                // A keyboard submit that failed earlier must not hide the
+                // lists while this connect runs.
+                submittedWithKeyboard = false
+                viewModel.begin { await viewModel.connect(to: server, router: router) }
+            }
+            .padding(.top, 22)
+            if let error = viewModel.discoveryError {
                 MarqueeErrorText(error.message)
                     .padding(.top, 10)
                     .padding(.leading, 4)
             }
+        }
 
-            advancedOptions
-                .padding(.top, 12)
-
-            // Found servers and recents are for picking before typing; while
-            // the address field has the keyboard, the field and Continue need
-            // the room.
-            if focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
-                DiscoveredServerList(
-                    servers: discovery.servers,
-                    isConnecting: viewModel.isLoading,
-                    connectingID: viewModel.connectingServerID
-                ) { server in
-                    // A keyboard submit that failed earlier must not hide the
-                    // lists while this connect runs.
-                    submittedWithKeyboard = false
-                    viewModel.begin { await viewModel.connect(to: server, router: router) }
-                }
+        if !recentServers.isEmpty, focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
+            Text(.setupRecent)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.siloOnSurface.opacity(0.62))
                 .padding(.top, 22)
-                if let error = viewModel.discoveryError {
-                    MarqueeErrorText(error.message)
-                        .padding(.top, 10)
-                        .padding(.leading, 4)
-                }
-            }
+                .padding(.leading, 2)
+                .padding(.bottom, 10)
+            recentList
+                .disabled(viewModel.isLoading)
+        }
 
-            if !recentServers.isEmpty, focusedField == nil, !(viewModel.isLoading && submittedWithKeyboard) {
-                Text(.setupRecent)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.siloOnSurface.opacity(0.62))
-                    .padding(.top, 22)
-                    .padding(.leading, 2)
-                    .padding(.bottom, 10)
-                recentList
-                    .disabled(viewModel.isLoading)
-            }
-
-            Button(action: connect) {
-                Text(viewModel.isLoading ? LocalizedStringResource.setupConnecting : .setupContinue)
-            }
-            .buttonStyle(.marquee(.primary, isLoading: viewModel.isLoading))
-            .disabled(viewModel.isLoading)
-            .keyboardShortcut(.defaultAction)
-            .padding(.top, 22)
+        Button(action: connect) {
+            Text(viewModel.isLoading ? LocalizedStringResource.setupConnecting : .setupContinue)
         }
-        .animation(.easeInOut(duration: 0.2), value: viewModel.error)
-        .animation(.easeInOut(duration: 0.2), value: viewModel.discoveryError)
-        .animation(SiloTheme.springAnimation, value: viewModel.showsAdvancedOptions)
-        .animation(.easeOut(duration: 0.25), value: focusedField)
-        .animation(.easeInOut(duration: 0.2), value: discovery.servers)
-        .sensoryFeedback(.error, trigger: viewModel.error) { _, error in error != nil }
-        .sensoryFeedback(.error, trigger: viewModel.discoveryError) { _, error in error != nil }
-        .serverInsecurePromptAlert(viewModel, router: router)
-        .onAppear {
-            MarqueeScene.shared.showGeneric()
-            discovery.start()
-            // A TV sign-in link for a server this app lacks lands here with
-            // that server's address filled in.
-            if let prefill = router.consumeServerSetupPrefill() { viewModel.host = prefill }
-        }
-        .onDisappear {
-            discovery.stop()
-            viewModel.cancelConnect()
-        }
-        .marqueeTransparentNavigation()
-        .keepsSubmittedServerInputs(viewModel)
+        .buttonStyle(.marquee(.primary, isLoading: viewModel.isLoading))
+        .disabled(viewModel.isLoading)
+        .keyboardShortcut(.defaultAction)
+        .padding(.top, 22)
     }
 
     /// The keyboard stays up while connecting: dismissing it would shift the

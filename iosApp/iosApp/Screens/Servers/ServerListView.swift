@@ -44,7 +44,7 @@ struct ServerListView: View {
         // and downloads that go with the server.
         contentList
             .disabled(isResolvingServer)
-            .navigationTitle(Text(.serversTitle))
+            .settingsPage(title: .serversTitle)
             .siloNavigationTitleDisplayMode(.inline)
         #endif
     }

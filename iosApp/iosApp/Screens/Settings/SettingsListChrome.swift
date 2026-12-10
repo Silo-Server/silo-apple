@@ -142,6 +142,27 @@ enum SettingsColumnLayout {
     static func sideMargin(pageWidth: CGFloat, isLandscape: Bool) -> CGFloat {
         max(minimumMargin, ((pageWidth - columnWidth(isLandscape: isLandscape)) / 2).rounded(.down))
     }
+
+    /// Leading and trailing `.scrollContent` margins that center the column on
+    /// the physical display even when an asymmetric side safe-area inset
+    /// (iPhone Duo's vertical bar) is present. `List` measures `.contentMargins`
+    /// from its full display edges (replacing the safe-area inset on that
+    /// edge), so symmetric margins computed from `fullWidth` center the column
+    /// on the display while clamping each side to stay at least `minimumMargin`
+    /// clear of its safe-area inset.
+    static func balancedMargins(
+        pageWidth: CGFloat,
+        leadingInset: CGFloat,
+        trailingInset: CGFloat,
+        isLandscape: Bool
+    ) -> (leading: CGFloat, trailing: CGFloat) {
+        let fullWidth = pageWidth + leadingInset + trailingInset
+        let symmetric = sideMargin(pageWidth: fullWidth, isLandscape: isLandscape)
+        return (
+            leading: max((leadingInset + minimumMargin).rounded(.up), symmetric),
+            trailing: max((trailingInset + minimumMargin).rounded(.up), symmetric)
+        )
+    }
 }
 
 /// Applies adaptive centered form margins on wide regular displays while
@@ -149,27 +170,40 @@ enum SettingsColumnLayout {
 private struct SettingsAdaptiveColumnChrome: ViewModifier {
     let title: LocalizedStringResource
 
+    private struct LayoutMetrics: Equatable {
+        var size: CGSize = .zero
+        var leadingInset: CGFloat = 0
+        var trailingInset: CGFloat = 0
+    }
+
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @State private var containerSize: CGSize = .zero
+    @State private var metrics = LayoutMetrics()
 
-    private var margin: CGFloat? {
+    private var margins: (leading: CGFloat, trailing: CGFloat)? {
         guard horizontalSizeClass == .regular,
               verticalSizeClass == .regular,
-              containerSize.width > 0 else { return nil }
-        return SettingsColumnLayout.sideMargin(
-            pageWidth: containerSize.width,
-            isLandscape: containerSize.width > containerSize.height
+              metrics.size.width > 0 else { return nil }
+        return SettingsColumnLayout.balancedMargins(
+            pageWidth: metrics.size.width,
+            leadingInset: metrics.leadingInset,
+            trailingInset: metrics.trailingInset,
+            isLandscape: metrics.size.width > metrics.size.height
         )
     }
 
     func body(content: Content) -> some View {
         content
-            .contentMargins(.horizontal, margin, for: .scrollContent)
-            .onGeometryChange(for: CGSize.self) { proxy in
-                guard horizontalSizeClass == .regular, verticalSizeClass == .regular else { return .zero }
-                return CGSize(width: proxy.size.width.rounded(), height: proxy.size.height.rounded())
-            } action: { containerSize = $0 }
+            .contentMargins(.leading, margins?.leading, for: .scrollContent)
+            .contentMargins(.trailing, margins?.trailing, for: .scrollContent)
+            .onGeometryChange(for: LayoutMetrics.self) { proxy in
+                guard horizontalSizeClass == .regular, verticalSizeClass == .regular else { return LayoutMetrics() }
+                return LayoutMetrics(
+                    size: CGSize(width: proxy.size.width.rounded(), height: proxy.size.height.rounded()),
+                    leadingInset: proxy.safeAreaInsets.leading.rounded(),
+                    trailingInset: proxy.safeAreaInsets.trailing.rounded()
+                )
+            } action: { metrics = $0 }
             .navigationTitle(Text(title))
     }
 }

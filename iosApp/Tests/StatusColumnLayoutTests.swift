@@ -134,5 +134,233 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: false), .low)
         XCTAssertEqual(SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: true), .standard)
     }
+
+    func testMarqueeDisplayCenteringOnOpenDuoLandscapeAndCompactPoses() {
+        // Open iPhone Duo landscape (951pt wide, 96pt trailing vertical bar,
+        // 855pt safe width): shift by +48pt so the 440pt column sits at the
+        // physical center (475.5pt) rather than shifted left.
+        let openLandscapeShift = MarqueeDisplayCentering.horizontalShift(
+            safeWidth: 855,
+            leadingInset: 0,
+            trailingInset: 96,
+            maxContentWidth: 440,
+            horizontalPadding: 24,
+            horizontalSizeClass: .regular
+        )
+        XCTAssertEqual(openLandscapeShift, 48, accuracy: 0.5)
+
+        // Mirrored / leading vertical bar shifts the opposite direction.
+        let leadingBarShift = MarqueeDisplayCentering.horizontalShift(
+            safeWidth: 855,
+            leadingInset: 96,
+            trailingInset: 0,
+            maxContentWidth: 440,
+            horizontalPadding: 24,
+            horizontalSizeClass: .regular
+        )
+        XCTAssertEqual(leadingBarShift, -48, accuracy: 0.5)
+
+        // Narrow regular window clamps the shift so content never enters the bar.
+        let clampedShift = MarqueeDisplayCentering.horizontalShift(
+            safeWidth: 520,
+            leadingInset: 0,
+            trailingInset: 96,
+            maxContentWidth: 440,
+            horizontalPadding: 24,
+            horizontalSizeClass: .regular
+        )
+        XCTAssertEqual(clampedShift, 16, accuracy: 0.5)
+
+        // Folded Duo (compact width) and symmetric screens keep zero shift.
+        XCTAssertEqual(
+            MarqueeDisplayCentering.horizontalShift(
+                safeWidth: 394,
+                leadingInset: 0,
+                trailingInset: 72,
+                maxContentWidth: 440,
+                horizontalPadding: 24,
+                horizontalSizeClass: .compact
+            ),
+            0
+        )
+        XCTAssertEqual(
+            MarqueeDisplayCentering.horizontalShift(
+                safeWidth: 669,
+                leadingInset: 0,
+                trailingInset: 0,
+                maxContentWidth: 440,
+                horizontalPadding: 24,
+                horizontalSizeClass: .regular
+            ),
+            0
+        )
+
+        // Vertical centering applies only on regular widths while no keyboard is up.
+        XCTAssertTrue(MarqueeDisplayCentering.centersVertically(horizontalSizeClass: .regular, keyboardInset: 0))
+        XCTAssertFalse(MarqueeDisplayCentering.centersVertically(horizontalSizeClass: .regular, keyboardInset: 310))
+        XCTAssertFalse(MarqueeDisplayCentering.centersVertically(horizontalSizeClass: .compact, keyboardInset: 0))
+
+        // Floating top chrome clears corner radii when the status bar moves to the side.
+        XCTAssertEqual(MarqueeDisplayCentering.floatingTopPadding(topSafeArea: 0), 18)
+        XCTAssertEqual(MarqueeDisplayCentering.floatingTopPadding(topSafeArea: 59), 6)
+
+        // Idle scroll anchor starts at the top so tall forms keep their headline
+        // visible; keyboard-up switches to the bottom to keep the primary action visible.
+        XCTAssertEqual(MarqueeDisplayCentering.scrollAnchor(keyboardInset: 0), .top)
+        XCTAssertEqual(MarqueeDisplayCentering.scrollAnchor(keyboardInset: 310), .bottom)
+    }
+
+    func testMarqueeKeyboardTrackingIgnoresMismatchedRotationUpdatesAndResyncs() {
+        var tracker = MarqueeKeyboardTracking()
+
+        // Idle Open Duo portrait (669×855): zero keyboard overlap.
+        XCTAssertEqual(
+            tracker.update(fullSize: CGSize(width: 669, height: 855), roomSize: CGSize(width: 669, height: 855)),
+            .none
+        )
+
+        // Rotating Portrait -> Landscape with no keyboard updates roomSize first;
+        // mismatched widths must NOT spike keyboardInset.
+        XCTAssertEqual(tracker.update(roomSize: CGSize(width: 867, height: 669)), .none)
+        XCTAssertEqual(tracker.inset, 0)
+        XCTAssertEqual(tracker.update(fullSize: CGSize(width: 867, height: 669)), .cancelCollapse)
+        XCTAssertEqual(tracker.inset, 0)
+
+        // Keyboard opens in Landscape (339pt overlap).
+        XCTAssertEqual(
+            tracker.update(roomSize: CGSize(width: 867, height: 330)),
+            .setInset(339, animated: true)
+        )
+        // Secure field slightly shrinks keyboard (295pt overlap) -> keep room without jitter.
+        XCTAssertEqual(tracker.update(roomSize: CGSize(width: 867, height: 374)), .cancelCollapse)
+        XCTAssertEqual(tracker.inset, 339)
+
+        // Rotating Landscape -> Portrait while keyboard is up updates fullSize first;
+        // mismatched widths must NOT spike to 855 - 374 = 481, and once roomSize
+        // catches up the inset resyncs to the true portrait keyboard height (361pt).
+        XCTAssertEqual(tracker.update(fullSize: CGSize(width: 669, height: 855)), .none)
+        XCTAssertEqual(tracker.inset, 339)
+        XCTAssertEqual(
+            tracker.update(roomSize: CGSize(width: 669, height: 494)),
+            .setInset(361, animated: false)
+        )
+        XCTAssertEqual(tracker.inset, 361)
+
+        // Rotating Portrait -> Landscape while keyboard is up shrinks inset back to 339pt.
+        XCTAssertEqual(tracker.update(roomSize: CGSize(width: 867, height: 330)), .none)
+        XCTAssertEqual(
+            tracker.update(fullSize: CGSize(width: 867, height: 669)),
+            .setInset(339, animated: false)
+        )
+        XCTAssertEqual(tracker.inset, 339)
+
+        // Dismissing keyboard schedules collapse.
+        XCTAssertEqual(tracker.update(roomSize: CGSize(width: 867, height: 669)), .scheduleCollapse)
+        tracker.commitCollapse()
+        XCTAssertEqual(tracker.inset, 0)
+    }
+
+    func testSettingsBalancedMarginsCenterOnOpenDuoDisplay() {
+        // Open Duo landscape (951pt display = 867pt safe + 84pt trailing bar):
+        // SwiftUI List measures `.contentMargins` from the full display edges,
+        // so symmetric 225pt margins put the 500pt column at [225, 726]
+        // (physical center 475.5pt) and 141pt clear of the trailing bar.
+        let margins = SettingsColumnLayout.balancedMargins(
+            pageWidth: 867,
+            leadingInset: 0,
+            trailingInset: 84,
+            isLandscape: true
+        )
+        XCTAssertEqual(margins.leading, 225)
+        XCTAssertEqual(margins.trailing, 225)
+
+        // Narrow regular window with an 84pt trailing bar clamps the trailing
+        // margin so the list stays at least 20pt clear of the vertical bar.
+        let clamped = SettingsColumnLayout.balancedMargins(
+            pageWidth: 500,
+            leadingInset: 0,
+            trailingInset: 84,
+            isLandscape: true
+        )
+        XCTAssertEqual(clamped.leading, 42)
+        XCTAssertEqual(clamped.trailing, 104)
+
+        let symmetric = SettingsColumnLayout.balancedMargins(
+            pageWidth: 669,
+            leadingInset: 0,
+            trailingInset: 0,
+            isLandscape: false
+        )
+        XCTAssertEqual(symmetric.leading, 54)
+        XCTAssertEqual(symmetric.trailing, 54)
+    }
+
+    func testPhoneDetailSplitChromeMetricsMatchTabletopAndBookFolds() {
+        // Flat wide page uses standard split sidebar chrome.
+        let flat = PhoneDetailSplitChromeMetrics.resolve(
+            pageSize: CGSize(width: 951, height: 669),
+            verticalSizeClass: .regular,
+            activeFold: nil
+        )
+        XCTAssertTrue(flat.isSplitSidebar)
+        XCTAssertEqual(
+            flat.sidebarWidth,
+            PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: 951)
+        )
+
+        // Active horizontal fold (tabletop) disables split sidebar chrome even
+        // when the overall container size would otherwise split.
+        let tabletopFold = ActiveFoldDivision(
+            containerSize: CGSize(width: 951, height: 669),
+            foldFrame: CGRect(x: 0, y: 315, width: 951, height: 40),
+            isActive: true
+        )
+        XCTAssertNotNil(tabletopFold)
+        let tabletop = PhoneDetailSplitChromeMetrics.resolve(
+            pageSize: CGSize(width: 951, height: 669),
+            verticalSizeClass: .regular,
+            activeFold: tabletopFold
+        )
+        XCTAssertFalse(tabletop.isSplitSidebar)
+        XCTAssertEqual(tabletop.sidebarWidth, 0)
+
+        // Active vertical fold (book) shrinks the sidebar width and passes the
+        // exact same narrowed width to the top button row so Remote stays inside.
+        let bookFold = ActiveFoldDivision(
+            containerSize: CGSize(width: 800, height: 600),
+            foldFrame: CGRect(x: 250, y: 0, width: 40, height: 600),
+            isActive: true
+        )
+        XCTAssertNotNil(bookFold)
+        let book = PhoneDetailSplitChromeMetrics.resolve(
+            pageSize: CGSize(width: 800, height: 600),
+            verticalSizeClass: .regular,
+            activeFold: bookFold
+        )
+        XCTAssertTrue(book.isSplitSidebar)
+        XCTAssertEqual(book.sidebarWidth, 210)
+    }
+
+    func testCappedIdealWidthLayoutRespectsProposedToolbarWidth() {
+        // Unconstrained / ideal probe uses natural width capped at maxWidth.
+        XCTAssertEqual(
+            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, proposedWidth: nil, maxWidth: 184),
+            184
+        )
+        XCTAssertEqual(
+            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 110, proposedWidth: .infinity, maxWidth: 184),
+            110
+        )
+        // Narrow phone toolbar proposal below maxWidth caps the title so
+        // trailing buttons are never displaced or truncated.
+        XCTAssertEqual(
+            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 260, proposedWidth: 132, maxWidth: 184),
+            132
+        )
+        XCTAssertEqual(
+            CappedIdealWidthLayout.resolvedWidth(naturalWidth: 110, proposedWidth: 132, maxWidth: 184),
+            110
+        )
+    }
 }
 #endif

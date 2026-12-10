@@ -56,6 +56,9 @@ struct AuroraScreen<Content: View>: View {
                 .scrollDismissesKeyboard(.interactively)
                 .scrollBounceBehavior(.basedOnSize)
             }
+            #if os(iOS)
+            .marqueeDisplayCentered(maxContentWidth: maxContentWidth, horizontalPadding: 24)
+            #endif
         }
         .preferredColorScheme(.dark)
     }

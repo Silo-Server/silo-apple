@@ -1461,14 +1461,15 @@ final class AppRouter {
         guard let returnPoint, returnPoint.restores(for: authenticatedOwner) else { return }
         recordScreenBreadcrumb(target: "previous", action: "restoreAfterSessionExpired")
         #if os(iOS)
+        tabPaths = returnPoint.tabPaths
+        tabPushedRoutes = returnPoint.tabPushedRoutes
         activeDestinationID = returnPoint.activeDestinationID
-        #endif
-        path = returnPoint.path
-        activePushedRoutes = returnPoint.pushedRoutes
-        #if os(iOS)
         itemDetailPath = returnPoint.itemDetailPath
         itemDetailPushedRoutes = returnPoint.itemDetailPushedRoutes
         openItemDetail(returnPoint.itemDetail)
+        #else
+        path = returnPoint.path
+        activePushedRoutes = returnPoint.pushedRoutes
         #endif
     }
 
@@ -1619,12 +1620,23 @@ final class AppRouter {
     private func currentReturnPoint() -> SessionReturnPoint? {
         guard authState == .authenticated, let authenticatedOwner else { return nil }
         #if os(iOS)
-        guard !path.isEmpty || presentedItemDetail != nil || activeDestinationID != .app(.home) else { return nil }
+        let savedTabPaths = tabPaths.filter { !$0.value.isEmpty }
+        guard !savedTabPaths.isEmpty || presentedItemDetail != nil || activeDestinationID != .app(.home) else {
+            return nil
+        }
+        var savedTabPushedRoutes: [MainTabDestinationID: [PushedRoute]] = [:]
+        for (destination, tabPath) in savedTabPaths {
+            if let routes = tabPushedRoutes[destination] {
+                savedTabPushedRoutes[destination] = Array(routes.prefix(tabPath.count))
+            }
+        }
         return SessionReturnPoint(
             owner: authenticatedOwner,
             path: path,
             pushedRoutes: Array(activePushedRoutes.prefix(path.count)),
             activeDestinationID: activeDestinationID,
+            tabPaths: savedTabPaths,
+            tabPushedRoutes: savedTabPushedRoutes,
             itemDetail: presentedItemDetail,
             itemDetailPath: itemDetailPath,
             itemDetailPushedRoutes: Array(itemDetailPushedRoutes.prefix(itemDetailPath.count))
@@ -1793,6 +1805,8 @@ struct SessionReturnPoint {
     let pushedRoutes: [AppRouter.PushedRoute]
     #if os(iOS)
     let activeDestinationID: MainTabDestinationID
+    let tabPaths: [MainTabDestinationID: NavigationPath]
+    let tabPushedRoutes: [MainTabDestinationID: [AppRouter.PushedRoute]]
     let itemDetail: AppRouter.ItemDetailPresentation?
     let itemDetailPath: NavigationPath
     let itemDetailPushedRoutes: [AppRouter.PushedRoute]

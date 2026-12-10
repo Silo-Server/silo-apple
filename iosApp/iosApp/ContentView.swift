@@ -461,6 +461,9 @@ struct ContentView: View {
             await handOffSignedInSession()
             Task { await AuthService.shared.refreshActiveServerName() }
             if router.authState == .authenticated {
+                // Keep household profiles current across server switches so the
+                // native toolbar profile menu stays reconciled without per-tab fetches.
+                StartupContentPrefetcher.prefetchProfiles()
                 // Nothing below reads title art, and surfaces show its cached
                 // answer meanwhile, so it need not hold up overlay hydration.
                 Task { await TitleArtPreferences.shared.refresh() }
@@ -823,6 +826,10 @@ struct ContentView: View {
         case .needsServerSetup:
             #if os(tvOS)
             TVServerSetupView(router: router)
+            #elseif os(iOS)
+            NavigationStack {
+                ServerSetupView(router: router)
+            }
             #else
             ServerSetupView(router: router)
             #endif
@@ -854,6 +861,10 @@ struct ContentView: View {
             // (`ProfileSelectionViewModel.handsOffToPasswordChange`); its picker
             // shows the error instead.
             profileSelection
+            #elseif os(iOS)
+            NavigationStack {
+                PasswordChangeView(router: router)
+            }
             #else
             PasswordChangeView(router: router)
             #endif
@@ -1987,6 +1998,10 @@ struct MainTabView: View {
     /// Duo and iPad) supply larger horizontal rail cards across Home, Libraries,
     /// and For You.
     @State private var shellWindowSize: CGSize = .zero
+    /// Propagates a direct-library selection to an already-mounted Libraries tab
+    /// when an iPad narrows into compact width.
+    @State private var requestedLibrariesTabLibraryId: Int?
+    @State private var requestedLibrariesTabNonce = 0
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
     #endif
@@ -2288,6 +2303,8 @@ struct MainTabView: View {
             if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
                 UserDefaults.standard.set(libraryId, forKey: key)
             }
+            requestedLibrariesTabLibraryId = libraryId
+            requestedLibrariesTabNonce &+= 1
             router.transferStack(from: current, to: .app(.libraries))
             router.activeDestinationID = .app(.libraries)
         case .home(let route):
@@ -2578,10 +2595,19 @@ struct MainTabView: View {
             HomeView()
 
         case .libraries:
+            #if os(iOS)
+            LibrariesTabView(
+                libraryAuthority: currentLibraryAuthority,
+                onLibrariesLoaded: acceptLoadedLibraries,
+                requestedLibraryId: requestedLibrariesTabLibraryId,
+                requestedLibraryNonce: requestedLibrariesTabNonce
+            )
+            #else
             LibrariesTabView(
                 libraryAuthority: currentLibraryAuthority,
                 onLibrariesLoaded: acceptLoadedLibraries
             )
+            #endif
 
         case .search:
             #if os(iOS)

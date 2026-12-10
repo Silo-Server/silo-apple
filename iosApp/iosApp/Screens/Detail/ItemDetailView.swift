@@ -143,6 +143,9 @@ struct PhoneDetailTopChrome: View {
     /// Close and Remote paired inside the top of the leading glass sidebar
     /// instead of stranding Remote across the backdrop on the far trailing edge.
     var pairsTrailingInSplitSidebar: Bool = false
+    /// Resolved split sidebar width (accounting for active book-posture vertical
+    /// folds). When nil, falls back to `PhoneDetailHeroLayout.splitSidebarWidth`.
+    var splitSidebarWidth: CGFloat? = nil
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -216,7 +219,7 @@ struct PhoneDetailTopChrome: View {
                         trailingButton
                     }
                     .padding(.horizontal, PhoneDetailHeroLayout.splitSidebarButtonInset)
-                    .frame(width: PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: layoutWidth))
+                    .frame(width: splitSidebarWidth ?? PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: layoutWidth))
                     .padding(.leading, PhoneDetailHeroLayout.splitSidebarMargin)
                     .padding(.top, cornerInset ?? PhoneDetailHeroLayout.splitCloseButtonInset)
 
@@ -639,6 +642,10 @@ private struct ItemDetailPhoneContent: View {
     @State private var ratingController = PhoneRatingController()
     /// Whether a movie or series page lays out as a split; see `supportsScrollGlassChrome`.
     @State private var isSplitPage = false
+    #if os(iOS)
+    /// Resolved sidebar width for split chrome (accounts for active book folds).
+    @State private var splitSidebarWidth: CGFloat?
+    #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.locale) private var locale
     #if os(iOS)
@@ -891,10 +898,15 @@ private struct ItemDetailPhoneContent: View {
         .overlay(alignment: .top) {
             detailTopControls
         }
-        .onGeometryChange(for: Bool.self) { proxy in
-            PhoneDetailHeroLayout.usesSplitLayout(pageSize: proxy.size, verticalSizeClass: verticalSizeClass)
-        } action: { isSplit in
-            isSplitPage = isSplit
+        .onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
+            PhoneDetailSplitChromeMetrics.resolve(
+                pageSize: proxy.size,
+                verticalSizeClass: verticalSizeClass,
+                activeFold: ActiveFoldDivision.from(proxy)
+            )
+        } action: { metrics in
+            isSplitPage = metrics.isSplitSidebar
+            splitSidebarWidth = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
         }
         .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
             StatusColumnLayout(safeArea: proxy.safeAreaInsets)
@@ -960,7 +972,8 @@ private struct ItemDetailPhoneContent: View {
             onTrailingTap: handleRemoteControlTap,
             trailingEngagedMenu: engagedRemoteMenu,
             cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
-            pairsTrailingInSplitSidebar: isSplitPage
+            pairsTrailingInSplitSidebar: isSplitPage,
+            splitSidebarWidth: splitSidebarWidth
         )
     }
 
