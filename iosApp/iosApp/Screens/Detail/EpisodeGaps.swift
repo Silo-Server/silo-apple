@@ -693,8 +693,9 @@ final class EpisodeGapsStore {
         switch answer.state {
         case .requested:
             // A request changed elsewhere may have withdrawn it; this page's
-            // own request, sending or unconfirmed, cannot.
-            if staleSeasons.contains(gap.seasonId) && !isSending && !isUnconfirmed { return .pending }
+            // own request, sending or unconfirmed, cannot. Nobody here is
+            // requesting, so it shows nothing until its read answers again.
+            if staleSeasons.contains(gap.seasonId) && !isSending && !isUnconfirmed { return .none }
             guard answer.followableTmdbId != nil else { return .requested }
             let following = answer.following == true
             if isFollowSending { return .notifyPending(following: following) }

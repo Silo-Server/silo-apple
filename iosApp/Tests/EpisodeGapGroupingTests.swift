@@ -1004,6 +1004,21 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertNil(store.requestError)
     }
 
+    /// A request changed elsewhere outdates every season's answer. A season
+    /// already Requested, or offering Notify me, shows no chip until its
+    /// read answers again, never Requesting…: nobody on this page is
+    /// requesting.
+    func testARequestedSeasonOutdatedElsewhereShowsNoChipRatherThanRequesting() async throws {
+        for answer in [Self.requested(1), Self.requestedBy(viewer: false, 1)] {
+            let server = RequestServer(answers: ["season-1": answer])
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            server.readsFail = true
+            await store.reloadRequestStates()
+            XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .none, answer)
+        }
+    }
+
     /// On someone else's request the header's main button reads Notify me or
     /// Notifying and toggles; while the toggle sends it waits.
     func testTheHeaderOffersNotifyOnSomeoneElsesRequest() {
