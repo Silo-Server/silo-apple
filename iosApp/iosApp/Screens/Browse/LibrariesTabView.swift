@@ -390,13 +390,10 @@ struct LibrariesTabView: View {
             // Forces every page to reset when switching libraries, so stale
             // content never flashes on screen.
             .id(id)
-            .siloRootLeadingTitleMenu(
+            .siloRootLeadingTitle(
                 activeLibrary.name,
-                subtitle: dockCaption(for: activeLibrary),
-                isMenuEnabled: canSwitchLibraries
-            ) {
-                LibraryDockLibraryMenu(model: dock)
-            }
+                subtitle: dockCaption(for: activeLibrary)
+            )
             .siloToolbarColorSchemeDark()
             .siloRootToolbar {
                 librarySectionsToolbarMenu

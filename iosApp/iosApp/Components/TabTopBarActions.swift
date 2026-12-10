@@ -64,16 +64,30 @@ extension View {
     /// the same vertical position across Home, Libraries, and For You in every
     /// horizontal and vertical bar pose.
     func siloRootLeadingTitle(
+        _ title: String,
+        subtitle: LocalizedStringResource? = nil
+    ) -> some View {
+        siloRootLeadingTitle(text: Text(title), subtitle: subtitle)
+    }
+
+    func siloRootLeadingTitle(
         _ title: LocalizedStringResource,
         subtitle: LocalizedStringResource? = nil
     ) -> some View {
+        siloRootLeadingTitle(text: Text(title), subtitle: subtitle)
+    }
+
+    private func siloRootLeadingTitle(
+        text: Text,
+        subtitle: LocalizedStringResource?
+    ) -> some View {
         self
-            .navigationTitle(Text(title))
+            .navigationTitle(text)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     SiloRootLeadingTitleLabel(
-                        title: Text(title),
+                        title: text,
                         subtitle: subtitle,
                         showsChevron: false
                     )
