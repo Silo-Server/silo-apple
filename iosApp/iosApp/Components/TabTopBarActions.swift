@@ -679,6 +679,15 @@ private struct ToolbarProfileAvatarIcon: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
     @State private var icon: UIImage?
+    /// The last load failed on a transient error after its retries, so the
+    /// app becoming active should load again.
+    @State private var awaitsActivation = false
+    @State private var activationAttempt = 0
+
+    private struct LoadID: Hashable {
+        let key: RenderKey
+        let activationAttempt: Int
+    }
 
     private struct RenderKey: Hashable {
         let imageURL: String?
@@ -710,10 +719,18 @@ private struct ToolbarProfileAvatarIcon: View {
                 Image(systemName: "person.crop.circle")
             }
         }
-        .task(id: renderKey) { await render(renderKey) }
+        .task(id: LoadID(key: renderKey, activationAttempt: activationAttempt)) {
+            await render(renderKey)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            guard awaitsActivation else { return }
+            awaitsActivation = false
+            activationAttempt += 1
+        }
     }
 
     private func render(_ key: RenderKey) async {
+        awaitsActivation = false
         let request = key.imageURL
             .flatMap(URL.init(string:))
             .flatMap {
@@ -732,12 +749,25 @@ private struct ToolbarProfileAvatarIcon: View {
         // The initial or emoji first, so the button never sits empty while
         // the picture loads.
         icon = drawn(photo: nil, key: key)
-        guard let request,
-              let photo = try? await ImagePipeline.shared.image(for: request),
-              !Task.isCancelled else {
-            return
+        guard let request else { return }
+        // Transient failures retry on `AsyncImageView`'s schedule while the
+        // fallback stays up; permanent ones (401, 404, 429) stop here.
+        var backoff = ArtworkRetryBackoff()
+        while true {
+            do {
+                let photo = try await ImagePipeline.shared.image(for: request)
+                guard !Task.isCancelled else { return }
+                icon = drawn(photo: photo, key: key)
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                guard let delay = backoff.delay(afterFailure: error) else {
+                    awaitsActivation = ArtworkRetryPolicy.isRetryable(error)
+                    return
+                }
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
         }
-        icon = drawn(photo: photo, key: key)
     }
 
     private func drawn(photo: UIImage?, key: RenderKey) -> UIImage? {
