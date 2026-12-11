@@ -993,7 +993,9 @@ struct TVSeriesDetailView: View {
     @ViewBuilder
     private func episodeBody(_ gapMerge: EpisodeGapMerge) -> some View {
         let carouselEpisodes = episodeWindow.episodes
-        if let hierarchyError, carouselEpisodes.isEmpty {
+        // A fileless season's rail is its gap cards, read apart from the
+        // library: a failed library refresh leaves their states in place.
+        if let hierarchyError, carouselEpisodes.isEmpty, selectedFilelessSeason == nil {
             VStack(alignment: .leading, spacing: 18) {
                 Text(hierarchyError)
                     .font(.system(size: 22))

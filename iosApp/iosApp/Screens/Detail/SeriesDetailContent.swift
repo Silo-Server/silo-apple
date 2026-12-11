@@ -856,7 +856,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             }
                         }
                         .padding(.horizontal, SiloTheme.safePadding)
-                    } else if hierarchyError == nil || !episodes.isEmpty {
+                    } else if hierarchyError == nil || !episodes.isEmpty || selectsUnavailableSeason {
+                        // A fileless season's rail is its gap cards, read
+                        // apart from the library: a failed library refresh
+                        // leaves them (and their loading state) in place.
                         let gapMerge = episodeGaps.merged(
                             episodes,
                             spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
