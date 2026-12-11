@@ -241,8 +241,7 @@ struct MainTabView: View {
     @State private var requestedLibrariesTabNonce = 0
     /// Propagates compact section and media-type scope back into a direct iPad
     /// sidebar library root when widening from compact to regular width.
-    @State private var requestedSidebarLibraryPresentationById: [Int: LibrariesTabPresentationState] = [:]
-    @State private var requestedSidebarLibraryNonce = 0
+    @State private var requestedSidebarPresentations: [Int: (state: LibrariesTabPresentationState, nonce: Int)] = [:]
     /// Tracks a sidebar-only Search or Requests tab folded into `.app(.home)`
     /// while compact so widening back restores both Home's prefix and the
     /// sidebar tab's stack.
@@ -254,6 +253,7 @@ struct MainTabView: View {
         let destination: MainTabDestinationID
         let separatorRoute: Route
         let homePrefixCount: Int
+        let reusedHomeRoute: Bool
     }
     #endif
 
@@ -315,7 +315,7 @@ struct MainTabView: View {
                 sidebarLibraryPresentationById.removeAll()
                 compactLibrariesPresentation = nil
                 requestedLibrariesTabPresentation = nil
-                requestedSidebarLibraryPresentationById.removeAll()
+                requestedSidebarPresentations.removeAll()
                 compactFoldedSidebarTab = nil
             }
             searchSessionAuthority = currentLibraryAuthority
@@ -563,6 +563,7 @@ struct MainTabView: View {
             if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
                 UserDefaults.standard.set(presentation.libraryId, forKey: key)
             }
+            compactLibrariesPresentation = presentation
             requestedLibrariesTabPresentation = presentation
             requestedLibrariesTabNonce &+= 1
             router.transferStack(from: current, to: .app(.libraries))
@@ -575,7 +576,8 @@ struct MainTabView: View {
             compactFoldedSidebarTab = CompactFoldedSidebarTab(
                 destination: current,
                 separatorRoute: route,
-                homePrefixCount: separatorIndex
+                homePrefixCount: separatorIndex,
+                reusedHomeRoute: existingHomeRoutes.last == route
             )
             router.transferStack(
                 from: current,
@@ -589,23 +591,12 @@ struct MainTabView: View {
         }
     }
 
-    /// Finds the sidebar Search or Requests tab to restore when widening an
-    /// iPad window from compact to regular width, whether Search/Requests was
-    /// folded onto Home during narrowing or pushed via the compact toolbar.
+    /// Locate Search or Requests opened through the compact toolbar.
     static func regularSidebarRestoreCandidate(
         activeDestination: MainTabDestinationID,
         visibleRoutesOnActiveTab: [Route],
-        foldedTab: (destination: MainTabDestinationID, separatorRoute: Route, prefixCount: Int)?,
         visibleDestinations: [MainTabDestination]
     ) -> (destination: MainTabDestinationID, separatorRoute: Route, prefixCount: Int)? {
-        if activeDestination == .app(.home),
-           let foldedTab,
-           visibleDestinations.contains(where: { $0.id == foldedTab.destination }),
-           visibleRoutesOnActiveTab.indices.contains(foldedTab.prefixCount),
-           visibleRoutesOnActiveTab[foldedTab.prefixCount] == foldedTab.separatorRoute {
-            return foldedTab
-        }
-
         // Handle Search or Requests opened directly via the compact toolbar on
         // any core tab: pick the topmost `.search` or `.requestsHub` route whose
         // dedicated sidebar tab is visible at regular width.
@@ -633,14 +624,22 @@ struct MainTabView: View {
         guard usesSidebarCapableIdiom else { return }
 
         let active = router.activeDestinationID
-        let foldedTuple = compactFoldedSidebarTab.map {
-            (destination: $0.destination, separatorRoute: $0.separatorRoute, prefixCount: $0.homePrefixCount)
+        if let folded = compactFoldedSidebarTab {
+            compactFoldedSidebarTab = nil
+            // Home still owns the folded stack even if another tab became active.
+            if visibleDestinations.contains(where: { $0.id == folded.destination }),
+               router.restoreTransferredStack(
+                   from: .app(.home), to: folded.destination,
+                   separatorRoute: folded.separatorRoute, prefixCount: folded.homePrefixCount,
+                   keepSeparator: folded.reusedHomeRoute
+               ), active == .app(.home) {
+                router.activeDestinationID = folded.destination
+                return
+            }
         }
-        compactFoldedSidebarTab = nil
         if let candidate = Self.regularSidebarRestoreCandidate(
             activeDestination: active,
             visibleRoutesOnActiveTab: router.visiblePushedRoutes(for: active),
-            foldedTab: foldedTuple,
             visibleDestinations: visibleDestinations
         ),
            router.restoreTransferredStack(
@@ -669,8 +668,8 @@ struct MainTabView: View {
         if case .library(let targetId) = target,
            let livePresentation,
            livePresentation.libraryId == targetId {
-            requestedSidebarLibraryPresentationById[targetId] = livePresentation
-            requestedSidebarLibraryNonce &+= 1
+            let nonce = (requestedSidebarPresentations[targetId]?.nonce ?? 0) &+ 1
+            requestedSidebarPresentations[targetId] = (livePresentation, nonce)
             sidebarLibraryPresentationById[targetId] = livePresentation
         }
         router.transferStack(from: .app(.libraries), to: target)
@@ -929,8 +928,8 @@ struct MainTabView: View {
                 fixedLibraryId: libraryId,
                 libraryAuthority: currentLibraryAuthority,
                 onLibrariesLoaded: acceptLoadedLibraries,
-                requestedPresentation: requestedSidebarLibraryPresentationById[libraryId],
-                requestedPresentationNonce: requestedSidebarLibraryNonce,
+                requestedPresentation: requestedSidebarPresentations[libraryId]?.state,
+                requestedPresentationNonce: requestedSidebarPresentations[libraryId]?.nonce ?? 0,
                 onPresentationStateChange: { presentation in
                     if sidebarLibraryPresentationById[libraryId] != presentation {
                         sidebarLibraryPresentationById[libraryId] = presentation

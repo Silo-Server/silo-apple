@@ -6,6 +6,7 @@ import SwiftUI
 /// added or removed. Replaces the server list as the management surface;
 /// switching happens in Change Account.
 struct AccountsSettingsView: View {
+    var originScene: AccountAlertScene = .main
     @Environment(AppRouter.self) private var router
     @State private var registry = ServerRegistry.shared
     @State private var directory = AccountDirectory.shared
@@ -40,7 +41,8 @@ struct AccountsSettingsView: View {
         Section {
             ForEach(directory.accounts(onServer: server.id)) { account in
                 NavigationLink {
-                    AccountDetailView(serverId: server.id, localAccountId: account.localAccountId, downloads: downloads)
+                    AccountDetailView(serverId: server.id, localAccountId: account.localAccountId,
+                                      downloads: downloads, originScene: originScene)
                 } label: {
                     AccountRow(account: account, isInUse: isInUse(account), downloads: downloads[account.localAccountId])
                 }
@@ -70,7 +72,7 @@ struct AccountsSettingsView: View {
             }
 
             Button(role: .destructive) {
-                Task { await router.confirmRemoveServer(server.id) }
+                Task { await router.confirmRemoveServer(server.id, originScene: originScene) }
             } label: {
                 Label(.accountsRemoveServer, systemImage: "trash")
             }
@@ -82,7 +84,7 @@ struct AccountsSettingsView: View {
 
     /// Asks first, through the app's shared sign-out confirmation.
     private func signOut(_ account: SavedAccountSummary) {
-        Task { await router.confirmSignOut(account: account.localAccountId, onServer: account.serverId) }
+        Task { await router.confirmSignOut(account: account.localAccountId, onServer: account.serverId, originScene: originScene) }
     }
 
     private func isInUse(_ account: SavedAccountSummary) -> Bool {
@@ -171,6 +173,7 @@ private struct AccountDetailView: View {
     let serverId: String
     let localAccountId: String
     let downloads: AccountDownloadSummaries
+    let originScene: AccountAlertScene
     @State private var directory = AccountDirectory.shared
 
     private var account: SavedAccountSummary? { directory.account(localAccountId) }
@@ -218,7 +221,7 @@ private struct AccountDetailView: View {
                         }
                     }
                     Button(.commonSignOut, role: .destructive) {
-                        Task { await router.confirmSignOut(account: localAccountId, onServer: serverId) }
+                        Task { await router.confirmSignOut(account: localAccountId, onServer: serverId, originScene: originScene) }
                     }
                 } footer: {
                     Text(.settingsAccountsPageSignOutFooter)

@@ -146,21 +146,35 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         let compactToolbarCandidate = MainTabView.regularSidebarRestoreCandidate(
             activeDestination: .app(.calendar),
             visibleRoutesOnActiveTab: [.search, .personDetail(personId: "9")],
-            foldedTab: nil,
             visibleDestinations: regularDestinations
         )
         XCTAssertEqual(compactToolbarCandidate?.destination, .app(.search))
         XCTAssertEqual(compactToolbarCandidate?.separatorRoute, .search)
         XCTAssertEqual(compactToolbarCandidate?.prefixCount, 0)
 
-        let duplicateSeparatorCandidate = MainTabView.regularSidebarRestoreCandidate(
-            activeDestination: .app(.home),
-            visibleRoutesOnActiveTab: [.settings, .requestsHub, .myRequests],
-            foldedTab: (destination: .app(.requests), separatorRoute: .requestsHub, prefixCount: 1),
-            visibleDestinations: regularDestinations
-        )
-        XCTAssertEqual(duplicateSeparatorCandidate?.destination, .app(.requests))
-        XCTAssertEqual(duplicateSeparatorCandidate?.prefixCount, 1)
+        // A pre-existing Search on Home remains there when the user
+        // switches to Calendar before widening the window.
+        let background = AppRouter()
+        background.authState = .authenticated
+        background.navigate(to: .search)
+        background.activeDestinationID = .app(.search)
+        background.navigate(to: .personDetail(personId: "42"))
+        background.transferStack(from: .app(.search), to: .app(.home),
+                                 prepending: .search, preservingDestination: true)
+        background.activeDestinationID = .app(.calendar)
+        XCTAssertTrue(background.restoreTransferredStack(
+            from: .app(.home), to: .app(.search), separatorRoute: .search,
+            prefixCount: 0, keepSeparator: true
+        ))
+        XCTAssertEqual(background.activeDestinationID, .app(.calendar))
+        XCTAssertEqual(background.visiblePushedRoutes(for: .app(.home)), [.search])
+        XCTAssertEqual(background.visiblePushedRoutes(for: .app(.search)), [.personDetail(personId: "42")])
+        background.navigate(to: .search)
+        XCTAssertFalse(background.restoreTransferredStack(
+            from: .app(.calendar), to: .app(.search), separatorRoute: .search, prefixCount: 0
+        ))
+        XCTAssertEqual(background.visiblePushedRoutes, [.search])
+        XCTAssertEqual(background.visiblePushedRoutes(for: .app(.search)), [.personDetail(personId: "42")])
 
         // Empty Home still pops cleanly from sub-route -> Search -> Home.
         let freshRouter = AppRouter()
@@ -267,31 +281,6 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         // Extra releases clamp at zero.
         host.releaseTabBarExpanded()
         XCTAssertTrue(host.tabBarMinimizesOnScroll)
-    }
-
-    /// `pushBeneathStack` and `removeStackBottom` keep stacked routes in order.
-    @MainActor
-    func testStackBottomMutationPreservesOrder() {
-        let router = AppRouter()
-        router.authState = .authenticated
-        router.navigate(to: .myRequests)
-        router.pushBeneathStack(.requestsHub)
-        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub, .myRequests])
-        XCTAssertEqual(router.path.count, 2)
-        router.goBack()
-        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub])
-
-        router.navigate(to: .settings)
-        router.removeStackBottom()
-        XCTAssertEqual(router.visiblePushedRoutes, [.settings])
-        XCTAssertEqual(router.path.count, 1)
-
-        let empty = AppRouter()
-        empty.authState = .authenticated
-        empty.pushBeneathStack(.search)
-        XCTAssertEqual(empty.visiblePushedRoutes, [.search])
-        empty.removeStackBottom()
-        XCTAssertTrue(empty.path.isEmpty)
     }
 
     /// On iOS 27.1+, detail presentation uses the default full-screen cover

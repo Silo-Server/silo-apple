@@ -12,6 +12,11 @@ struct AccountSignInRequest: Equatable {
     var returnsToChangeAccount = false
 }
 
+enum AccountAlertScene: Equatable {
+    case main
+    case settings(UUID)
+}
+
 /// A destructive account action waiting for confirmation: signing out of
 /// an account, removing a server, or replacing an account that signed in
 /// again as someone else. The copy names the account and server and the
@@ -32,6 +37,7 @@ struct AccountRemovalRequest: Identifiable, Equatable {
     let message: String?
     let confirmTitle: String
     let cancelTitle: String
+    var originScene: AccountAlertScene = .main
 
     var id: String {
         switch action {
@@ -499,17 +505,11 @@ extension AppRouter {
             ?? AppLanguage.string(.accountFallbackThisServer)
         let oldName = old.username ?? AppLanguage.string(.accountFallbackOldAccount)
         let newName = signedIn.username ?? AppLanguage.string(.accountFallbackThisAccount)
-        #if os(macOS)
-        let originScene = currentMacAlertScene
-        #endif
         Task {
             let summary = await AccountSessions.downloadSummary(account: renewing, onServer: request.serverId)
             let downloads = summary.flatMap {
                 AccountRemovalRequest.downloadsSentence(count: $0.count, bytes: $0.bytes, also: true)
             }
-            #if os(macOS)
-            pendingRemovalScene = originScene
-            #endif
             pendingRemoval = AccountRemovalRequest(
                 serverId: request.serverId,
                 action: .replace(localAccountId: renewing),
@@ -526,10 +526,7 @@ extension AppRouter {
 
     /// Sign Out in the profile menu: the account requests use now, or the
     /// selected account waiting to sign in again.
-    func confirmSignOutOfCurrentAccount() {
-        #if os(macOS)
-        let originScene = currentMacAlertScene
-        #endif
+    func signOutAndReset(originScene: AccountAlertScene = .main) {
         Task {
             guard let serverId = ServerRegistry.shared.activeServerId,
                   let localAccountId = await TokenStore.shared.requestAccountId(onServer: serverId) else {
@@ -537,11 +534,7 @@ extension AppRouter {
                 routeWithoutSignedInAccount()
                 return
             }
-            #if os(macOS)
             await confirmSignOut(account: localAccountId, onServer: serverId, originScene: originScene)
-            #else
-            await confirmSignOut(account: localAccountId, onServer: serverId)
-            #endif
         }
     }
 
@@ -549,28 +542,10 @@ extension AppRouter {
     /// downloads that go with it (spec §4.4). Signing out of the server's
     /// only account removes the server too: a server with no account isn't
     /// kept.
-    func confirmSignOut(account localAccountId: String, onServer serverId: String) async {
-        #if os(macOS)
-        await confirmSignOut(account: localAccountId, onServer: serverId, originScene: currentMacAlertScene)
-        #else
-        await performConfirmSignOut(account: localAccountId, onServer: serverId)
-        #endif
-    }
-
-    #if os(macOS)
-    private func confirmSignOut(
+    func confirmSignOut(
         account localAccountId: String,
         onServer serverId: String,
-        originScene: MacAlertScene
-    ) async {
-        await performConfirmSignOut(account: localAccountId, onServer: serverId, originScene: originScene)
-    }
-    #endif
-
-    private func performConfirmSignOut(
-        account localAccountId: String,
-        onServer serverId: String,
-        originScene: Any? = nil
+        originScene: AccountAlertScene = .main
     ) async {
         let directory = AccountDirectory.shared
         directory.reload()
@@ -579,11 +554,6 @@ extension AppRouter {
             ?? AppLanguage.string(.accountFallbackThisServer)
         let summary = await AccountSessions.downloadSummary(account: localAccountId, onServer: serverId)
         let isOnlyAccount = Self.isLastAccount(localAccountId, onServer: serverId, in: directory)
-        #if os(macOS)
-        if let scene = originScene as? MacAlertScene {
-            pendingRemovalScene = scene
-        }
-        #endif
         pendingRemoval = AccountRemovalRequest(
             serverId: serverId,
             action: .signOut(localAccountId: localAccountId),
@@ -597,7 +567,8 @@ extension AppRouter {
                 }
             ),
             confirmTitle: AppLanguage.string(.shellSignOutConfirm),
-            cancelTitle: AppLanguage.string(.commonCancel)
+            cancelTitle: AppLanguage.string(.commonCancel),
+            originScene: originScene
         )
     }
 
@@ -618,10 +589,7 @@ extension AppRouter {
     }
 
     /// Asks before removing a server, which signs out of every account on it.
-    func confirmRemoveServer(_ serverId: String) async {
-        #if os(macOS)
-        let originScene = currentMacAlertScene
-        #endif
+    func confirmRemoveServer(_ serverId: String, originScene: AccountAlertScene = .main) async {
         let accounts = AccountDirectory.shared.accounts(onServer: serverId)
         let serverName = ServerRegistry.shared.entry(with: serverId)?.displayName
             ?? AppLanguage.string(.accountFallbackThisServer)
@@ -640,9 +608,6 @@ extension AppRouter {
         ))
         default: AppLanguage.string(.accountRemoveServerSignsOutMany(accounts.count))
         }
-        #if os(macOS)
-        pendingRemovalScene = originScene
-        #endif
         pendingRemoval = AccountRemovalRequest(
             serverId: serverId,
             action: .removeServer,
@@ -650,29 +615,19 @@ extension AppRouter {
             message: [signsOut, AccountRemovalRequest.downloadsSentence(count: count, bytes: bytes)]
                 .compactMap { $0 }.joined(separator: " "),
             confirmTitle: AppLanguage.string(.serversRemoveConfirm),
-            cancelTitle: AppLanguage.string(.commonCancel)
+            cancelTitle: AppLanguage.string(.commonCancel),
+            originScene: originScene
         )
     }
 
     /// Runs a confirmed request.
     func perform(_ request: AccountRemovalRequest) {
-        #if os(macOS)
-        let originScene = pendingRemovalScene
-        #endif
         pendingRemoval = nil
         switch request.action {
         case .signOut(let id), .replace(let id):
-            #if os(macOS)
-            signOut(account: id, onServer: request.serverId, originScene: originScene)
-            #else
-            signOut(account: id, onServer: request.serverId)
-            #endif
+            signOut(account: id, onServer: request.serverId, originScene: request.originScene)
         case .removeServer:
-            #if os(macOS)
-            removeServer(request.serverId, originScene: originScene)
-            #else
-            removeServer(request.serverId)
-            #endif
+            removeServer(request.serverId, originScene: request.originScene)
         }
     }
 
@@ -691,7 +646,7 @@ extension AppRouter {
     /// The server's last account takes the server with it, decided now
     /// rather than when the confirmation was asked, so an account added
     /// meanwhile stays.
-    private func signOut(account localAccountId: String, onServer serverId: String, originScene: Any? = nil) {
+    private func signOut(account localAccountId: String, onServer serverId: String, originScene: AccountAlertScene) {
         guard !isSigningOut else { return }
         let directory = AccountDirectory.shared
         directory.reload()
@@ -728,15 +683,6 @@ extension AppRouter {
         }
     }
 
-    private func setAccountActionError(_ message: String, originScene: Any?) {
-        #if os(macOS)
-        if let scene = originScene as? MacAlertScene {
-            accountActionErrorScene = scene
-        }
-        #endif
-        accountActionError = message
-    }
-
     /// A phone's remote playback borrows this TV's identity; it ends before
     /// any account can sign out. False when it couldn't end.
     private func endRemotePlaybackBeforeSignOut() async -> Bool {
@@ -753,7 +699,7 @@ extension AppRouter {
 
     /// Removes a server and every account on it. `signingOut` is the last
     /// account when a sign-out removes the server.
-    private func removeServer(_ serverId: String, signingOut localAccountId: String? = nil, originScene: Any? = nil) {
+    private func removeServer(_ serverId: String, signingOut localAccountId: String? = nil, originScene: AccountAlertScene) {
         guard !isSigningOut else { return }
         isSigningOut = true
         accountActionError = nil

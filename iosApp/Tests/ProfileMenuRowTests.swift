@@ -2,6 +2,28 @@ import XCTest
 @testable import Silo
 
 final class ProfileMenuRowTests: XCTestCase {
+    @MainActor
+    func testAccountAlertsFollowTheirWindowUntilItCloses() async {
+        let router = AppRouter()
+        let settings = AccountAlertScene.settings(UUID())
+        router.settingsScene = settings
+        await router.confirmRemoveServer("unsaved", originScene: settings)
+        XCTAssertEqual(router.pendingRemovalScene, settings)
+        router.accountActionError = "main"
+        XCTAssertEqual(router.accountActionErrorScene, .main)
+
+        router.settingsScene = nil
+        XCTAssertEqual(router.pendingRemovalScene, .main)
+        router.pendingRemoval = nil
+        router.settingsScene = .settings(UUID())
+        await router.confirmRemoveServer("unsaved", originScene: settings)
+        router.setAccountActionError("late", originScene: settings)
+        XCTAssertEqual(router.pendingRemovalScene, .main)
+        XCTAssertEqual(router.accountActionErrorScene, .main)
+        XCTAssertNotNil(router.pendingRemoval)
+        XCTAssertEqual(router.accountActionError, "late")
+    }
+
     /// The avatar menu's profile row by the open account's profile count and
     /// profile limit.
     func testRowFollowsProfileCountAndLimit() {

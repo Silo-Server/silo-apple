@@ -154,7 +154,15 @@ final class AppRouter {
     /// One sign-out, removal, or switch runs at a time; repeated taps
     /// can't queue another behind it.
     @ObservationIgnored var isSigningOut = false
-    var accountActionError: String?
+    private var accountError: (message: String, origin: AccountAlertScene)?
+    var accountActionError: String? {
+        get { accountError?.message }
+        set { accountError = newValue.map { ($0, .main) } }
+    }
+
+    func setAccountActionError(_ message: String, originScene: AccountAlertScene) {
+        accountError = (message, originScene)
+    }
 
     // MARK: - Accounts
 
@@ -164,26 +172,22 @@ final class AppRouter {
     /// A sign-out, server removal, or replacement waiting for the person to
     /// confirm it (`AccountRemovalConfirmationModifier`).
     var pendingRemoval: AccountRemovalRequest?
-    #if os(macOS)
-    /// Identifies which macOS scene initiated an account alert or confirmation
-    /// so async work never hands prompts or errors to the wrong window.
-    enum MacAlertScene: Equatable {
-        case main
-        case settings
+
+    // Resolve the destination at presentation time. Settings can close or
+    // reopen in another window while we wait for download totals or sign-out.
+    var settingsScene: AccountAlertScene?
+    var pendingRemovalScene: AccountAlertScene {
+        destination(for: pendingRemoval?.originScene)
+    }
+    var accountActionErrorScene: AccountAlertScene {
+        destination(for: accountError?.origin)
     }
 
-    /// Live hint updated by `MacSettingsSceneView` as its window gains/loses
-    /// key status; snapshotted at the start of every async account action.
-    var macKeyWindowIsSettings = false
-    /// Scene that initiated `pendingRemoval`.
-    var pendingRemovalScene: MacAlertScene = .main
-    /// Scene that initiated the action producing `accountActionError`.
-    var accountActionErrorScene: MacAlertScene = .main
-
-    var currentMacAlertScene: MacAlertScene {
-        macKeyWindowIsSettings ? .settings : .main
+    private func destination(for origin: AccountAlertScene?) -> AccountAlertScene {
+        guard let origin, origin == settingsScene else { return .main }
+        return origin
     }
-    #endif
+
     /// Add Profile was chosen in the profile menu and its new-profile form
     /// is up (`AddProfileFromMenuModifier`).
     var addProfileRequest: AddProfileRequest?
@@ -355,9 +359,13 @@ final class AppRouter {
         from source: MainTabDestinationID,
         to destination: MainTabDestinationID,
         separatorRoute: Route,
-        prefixCount: Int
+        prefixCount: Int,
+        keepSeparator: Bool = false
     ) -> Bool {
-        guard source != destination, prefixCount >= 0 else { return false }
+        // A toolbar push must not erase a sidebar destination's own history.
+        // Leave the push on its original tab if both stacks are in use.
+        guard source != destination, prefixCount >= 0,
+              tabPaths[destination]?.isEmpty != false else { return false }
         let sourcePath = tabPaths[source] ?? NavigationPath()
         let visible = Array((tabPushedRoutes[source] ?? []).prefix(sourcePath.count))
         guard visible.indices.contains(prefixCount),
@@ -365,7 +373,7 @@ final class AppRouter {
             return false
         }
 
-        let restoredPrefix = Array(visible.prefix(prefixCount))
+        let restoredPrefix = Array(visible.prefix(keepSeparator ? prefixCount + 1 : prefixCount))
         let restoredTail = Array(visible.dropFirst(prefixCount + 1))
 
         tabPushedRoutes[source] = restoredPrefix
@@ -1084,28 +1092,6 @@ final class AppRouter {
         path.removeLast()
     }
 
-    /// Puts `route` at the bottom of the stack, under the pages already
-    /// pushed, so Back from them ends on it. The iPhone Duo uses this when it
-    /// turns a sidebar row the tab bar lacks into a page pushed over Home.
-    func pushBeneathStack(_ route: Route) {
-        rebuildStack(dropping: 0, prepending: [PushedRoute(route: route, fromRelatedRail: false)])
-    }
-
-    /// Drops the bottom page of the stack and keeps the pages pushed over
-    /// it; the reverse of `pushBeneathStack`.
-    func removeStackBottom() {
-        rebuildStack(dropping: 1, prepending: [])
-    }
-
-    /// `NavigationPath` only grows and shrinks at the top, so changing its
-    /// bottom rebuilds it from the mirror, which must cover every page.
-    private func rebuildStack(dropping count: Int, prepending: [PushedRoute]) {
-        guard activePushedRoutes.count >= path.count, path.count >= count else { return }
-        let kept = Array(activePushedRoutes.prefix(path.count).dropFirst(count))
-        activePushedRoutes = prepending + kept
-        path = NavigationPath(activePushedRoutes.map(\.route))
-    }
-
     /// Pop to root of the current navigation stack.
     func popToRoot() {
         recordScreenBreadcrumb(target: "root", action: "popToRoot")
@@ -1373,12 +1359,6 @@ final class AppRouter {
         dismissItemDetail()
         clearStack(before: state)
         setAuthState(state, reason: "serverResolution")
-    }
-
-    /// Sign Out in the profile menu, the picker and Settings: signs out of
-    /// the current account after confirming it (spec §4.4).
-    func signOutAndReset() {
-        confirmSignOutOfCurrentAccount()
     }
 
     /// "Sign In Again" after the session expired. Not an explicit sign-out:

@@ -110,6 +110,8 @@ struct GeneralSettingsView: View {
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(.settingsGeneralShowAdvisoryAgeFooter)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let writeError = advisoryAgePreference.writeError {
                     Text(verbatim: writeError)
                 }

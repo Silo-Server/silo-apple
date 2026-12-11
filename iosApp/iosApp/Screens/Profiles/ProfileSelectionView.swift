@@ -301,19 +301,20 @@ struct ProfileSelectionView: View {
         } else if showsLoading {
             LoadingView(message: AppLanguage.string(.profilesLoading))
         } else if let error = viewModel.error, viewModel.profiles.isEmpty {
-            #if os(tvOS)
-            // Apple TV shows refusals it can't fix here, such as a temporary
-            // password, so changing account and signing out stay offered.
+            // A saved server can stay offline across launches. Keep the
+            // account switcher reachable even when no profile tiles loaded.
             VStack(spacing: 0) {
                 errorView(error)
                 footerActions
                     .frame(maxWidth: .infinity)
+                    #if os(tvOS)
                     .focusSection()
                     .padding(.bottom, 60)
+                    #else
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, Self.bottomGap)
+                    #endif
             }
-            #else
-            errorView(error)
-            #endif
         } else {
             content
         }

@@ -12,11 +12,22 @@ import SwiftUI
 /// sign-out on a TV.
 struct AccountRemovalConfirmationModifier: ViewModifier {
     let router: AppRouter
-    /// Only one scene presents a shared confirmation at a time (on macOS,
-    /// either the Settings scene or the main window).
-    var isActive: Bool = true
+    var scene: AccountAlertScene = .main
+
+    private var isActive: Bool { router.pendingRemovalScene == scene }
 
     func body(content: Content) -> some View {
+        confirmation(content.alert(.accountAlertTitle, isPresented: Binding(
+            get: { router.accountActionErrorScene == scene && router.accountActionError != nil },
+            set: { if !$0, router.accountActionErrorScene == scene { router.accountActionError = nil } }
+        )) {
+            Button(.shellNoticeOk, role: .cancel) { }
+        } message: {
+            Text(router.accountActionError ?? "")
+        })
+    }
+
+    private func confirmation(_ content: some View) -> some View {
         #if os(tvOS)
         content
             // Focus stays in the dialog while it is up.
@@ -62,6 +73,6 @@ struct AccountRemovalConfirmationModifier: ViewModifier {
     #endif
 
     private func cancel() {
-        router.pendingRemoval = nil
+        if isActive { router.pendingRemoval = nil }
     }
 }

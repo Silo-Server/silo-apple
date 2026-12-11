@@ -16,7 +16,7 @@ struct MacSettingsSceneView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.controlActiveState) private var controlActiveState
+    @State private var scene = AccountAlertScene.settings(UUID())
     @State private var registry = ServerRegistry.shared
     @State private var viewModel = SettingsViewModel()
     @State private var accountSignIn = AccountSignInModel.live()
@@ -133,31 +133,10 @@ struct MacSettingsSceneView: View {
             }
         }
         .frame(width: 680, height: 540)
-        .alert(.accountAlertTitle, isPresented: Binding(
-            get: { router.accountActionErrorScene == .settings && router.accountActionError != nil },
-            set: { if !$0, router.accountActionErrorScene == .settings { router.accountActionError = nil } }
-        )) {
-            Button(.shellNoticeOk, role: .cancel) { router.accountActionError = nil }
-        } message: {
-            Text(router.accountActionError ?? "")
-        }
-        .modifier(AccountRemovalConfirmationModifier(
-            router: router,
-            isActive: router.pendingRemovalScene == .settings
-        ))
-        .onChange(of: controlActiveState, initial: true) { _, state in
-            router.macKeyWindowIsSettings = (state == .key)
-        }
+        .modifier(AccountRemovalConfirmationModifier(router: router, scene: scene))
+        .onAppear { router.settingsScene = scene }
         .onDisappear {
-            router.macKeyWindowIsSettings = false
-            // If Settings closes while a prompt or error is still pending,
-            // fall back to the main window so it is never trapped off-screen.
-            if router.pendingRemovalScene == .settings {
-                router.pendingRemovalScene = .main
-            }
-            if router.accountActionErrorScene == .settings {
-                router.accountActionErrorScene = .main
-            }
+            if router.settingsScene == scene { router.settingsScene = nil }
         }
         .onChange(of: isAuthenticated) { wasAuthenticated, nowAuthenticated in
             if !nowAuthenticated, selectedPane.requiresSession {
@@ -246,7 +225,7 @@ struct MacSettingsSceneView: View {
 
             Section {
                 NavigationLink {
-                    AccountsSettingsView()
+                    AccountsSettingsView(originScene: scene)
                 } label: {
                     LabeledContent(.accountsTitle) {
                         Text(verbatim: viewModel.serverDisplayName)
@@ -257,8 +236,7 @@ struct MacSettingsSceneView: View {
 
             Section {
                 Button(.settingsSignOut, role: .destructive) {
-                    router.macKeyWindowIsSettings = true
-                    router.signOutAndReset()
+                    router.signOutAndReset(originScene: scene)
                 }
             }
         }
