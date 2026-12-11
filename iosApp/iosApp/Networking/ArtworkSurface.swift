@@ -87,7 +87,8 @@ enum ArtworkSurface: Sendable {
             ArtworkSlotWidths(poster: SiloTheme.Skyline.densePosterCardWidth, backdrop: Self.tvHeroBackdropWidth)
         case .seasons:
             // tvOS season lists draw no artwork; the Watch Party room shows a
-            // season poster at the Browse card's size.
+            // season poster at the Browse card's size. Its lobby preview takes
+            // the series detail's seasons, so it gets `.seriesSeasons` posters.
             ArtworkSlotWidths(poster: 260)
         case .seriesSeasons:
             // The season row draws no artwork. Missing and upcoming cards, and
