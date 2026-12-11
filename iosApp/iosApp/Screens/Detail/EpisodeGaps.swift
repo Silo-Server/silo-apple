@@ -720,7 +720,8 @@ final class EpisodeGapsStore {
 
     /// What a missing card offers for its season, as the season's request
     /// state last read. While a request for the title is sending or
-    /// unconfirmed, every requestable season waits.
+    /// unconfirmed, every requestable season waits; otherwise a season whose
+    /// answer a request outdated shows nothing until its read answers.
     func requestState(for gap: EpisodeGap) -> EpisodeGapRequestState {
         guard gap.kind == .missing,
               requests.missingSeasonsRequestable,
@@ -736,7 +737,10 @@ final class EpisodeGapsStore {
             if isFollowSending { return .notifyPending(following: following) }
             return following ? .notifying : .notifyMe
         case .requestable where answer.request != nil && !refusedSeasons.contains(gap.seasonId):
-            return isSending || isUnconfirmed || staleSeasons.contains(gap.seasonId) ? .pending : .requestable
+            if isSending || isUnconfirmed { return .pending }
+            // Its offer may predate a request; nobody here is requesting,
+            // so it shows nothing until its read answers again.
+            return staleSeasons.contains(gap.seasonId) ? .none : .requestable
         case .requestable, .none:
             return .none
         }

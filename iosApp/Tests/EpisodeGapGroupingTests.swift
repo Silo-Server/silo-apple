@@ -500,11 +500,11 @@ final class EpisodeGapGroupingTests: XCTestCase {
     }
 
     /// A request changed elsewhere whose re-read fails leaves the season
-    /// with neither its old Requested (or Notify me) nor an offer, and not
+    /// with neither its old Requested, Notify me or Request, and not
     /// Requesting… either: nobody on this page is requesting. Coming back
     /// to the season reads it again.
     func testASeasonWhoseReadFailedAfterARequestChangedElsewhereIsReadAgainOnReturn() async throws {
-        for answer in [Self.requested(1), Self.requestedBy(viewer: false, 1)] {
+        for answer in [Self.requested(1), Self.requestedBy(viewer: false, 1), Self.requestable(1)] {
             let server = RequestServer(answers: ["season-1": answer])
             let store = requestsStore(server)
             await load(store, "season-1")
@@ -734,7 +734,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         let second = try gap("s2e2", in: store)
         await store.request(first)
         XCTAssertEqual(store.requestState(for: second), .requestable)
-        XCTAssertEqual(store.requestState(for: first), .pending)
+        XCTAssertEqual(store.requestState(for: first), .none)
         XCTAssertEqual(server.posts.count, 1)
 
         server.failingSeasons = []
