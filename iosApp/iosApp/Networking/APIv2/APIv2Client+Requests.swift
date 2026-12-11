@@ -105,6 +105,26 @@ extension APIv2Client {
         _ = try await requestsSend("DELETE", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 204)
     }
 
+    // MARK: getPersonMissingTitlesCapability
+
+    func personMissingTitlesCapability() async throws -> PersonMissingTitlesCapability {
+        try await requestsCall("GET", path: "/api/v2/capabilities/person-missing-titles", status: 200)
+    }
+
+    // MARK: listPersonMissingTitles
+
+    /// The person's movies and series the library does not have, with each
+    /// title's request state for the acting profile.
+    func personMissingTitles(personId: String, mediaType: RequestMediaType) async throws -> PersonMissingTitles {
+        let type: String
+        switch mediaType {
+        case .movie, .series, .all: type = mediaType.rawValue
+        case .unknown: throw APIv2RequestsError.unsupportedMediaType
+        }
+        let path = "/api/v2/catalog/people/\(try catalogPathSegment(personId))/missing-titles"
+        return try await requestsCall("GET", path: path, query: ["media_type": type], status: 200)
+    }
+
     /// Follows `page.next_cursor` under one owner captured at the start. A
     /// failed page, a missing or repeated cursor, or the page bound fails the
     /// whole load instead of returning a partial list.

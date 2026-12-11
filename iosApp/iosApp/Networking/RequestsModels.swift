@@ -207,6 +207,71 @@ struct RequestDiscoverLayout {
     let rowOrder: [RequestDiscoverRowRef]
 }
 
+// MARK: - A person's titles missing from the library
+
+/// `GET /api/v2/capabilities/person-missing-titles`. Older servers have no
+/// such capability; the person page then shows only its library titles.
+struct PersonMissingTitlesCapability: Decodable {
+    let state: String
+    let allowed: Bool?
+
+    var isAvailable: Bool { state == "available" && allowed != false }
+}
+
+/// `GET /api/v2/catalog/people/{id}/missing-titles`: the person's movies and
+/// series the library does not have, newest first and undated titles last.
+struct PersonMissingTitles: Decodable {
+    /// False when the person has no TMDB ID; `items` is then empty.
+    let tmdbLinked: Bool
+    var items: [PersonMissingTitle]
+
+    /// Requests are off on the server. The list still shows, nothing can be
+    /// requested, and the page says so once instead of on every card.
+    var requestsOff: Bool {
+        items.contains { $0.result.request.reason == RequestState.requestsDisabledReason }
+    }
+}
+
+/// One title of `PersonMissingTitles`: a discovery result plus the roles the
+/// person had on it (characters and crew jobs).
+struct PersonMissingTitle: Decodable, Identifiable, Hashable {
+    /// Mutable so a request sent from the card can patch its state in place.
+    var result: RequestMediaResult
+    let roles: [String]
+
+    var id: String { result.id }
+
+    private enum CodingKeys: String, CodingKey {
+        case roles
+    }
+
+    init(from decoder: Decoder) throws {
+        result = try RequestMediaResult(from: decoder)
+        roles = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String].self, forKey: .roles) ?? []
+    }
+
+    /// The roles on one line, such as "Rachel, Executive Producer".
+    var rolesLine: String? {
+        let named = roles.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return named.isEmpty ? nil : named.joined(separator: ", ")
+    }
+
+    /// The card's request badge. "Requests are off" is said once above the
+    /// list, so a title that is only unrequestable for that reason shows none.
+    var cardProgress: RequestProgress? {
+        let request = result.request
+        if request.reason == RequestState.requestsDisabledReason, request.status == nil, request.state == nil {
+            return nil
+        }
+        return RequestProgress(availability: result.availability, request: request)
+    }
+}
+
+extension RequestState {
+    /// `reason` when requests are turned off on the server.
+    static let requestsDisabledReason = "requests_disabled"
+}
+
 // MARK: - Detail
 
 /// Full TMDB detail for a requestable title, annotated like `RequestMediaResult`.

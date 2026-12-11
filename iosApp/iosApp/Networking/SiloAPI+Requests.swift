@@ -73,6 +73,18 @@ extension SiloAPI {
         }
     }
 
+    /// Whether the person page may offer its Not in library view. Any
+    /// failure, including an older server without the capability, hides it.
+    func personMissingTitlesAvailable() async -> Bool {
+        (try? await apiV2Client.personMissingTitlesCapability())?.isAvailable ?? false
+    }
+
+    /// Not wrapped in the requests re-probe: the list stays readable with
+    /// requests off.
+    func personMissingTitles(personId: String, mediaType: RequestMediaType) async throws -> PersonMissingTitles {
+        try await apiV2Client.personMissingTitles(personId: personId, mediaType: mediaType)
+    }
+
     /// A requests call refused because the capability is off or the account
     /// is blocked means the cached flag may be stale: re-probe so entry
     /// points hide and an open Requests screen closes (see

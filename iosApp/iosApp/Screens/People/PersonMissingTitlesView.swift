@@ -1,0 +1,275 @@
+import SwiftUI
+
+/// Which titles a person page's filmography lists: the library's, or the
+/// person's movies and series the library does not have.
+enum PersonFilmographyView: String, CaseIterable, Identifiable {
+    case library
+    case missing
+
+    var id: String { rawValue }
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .library: .personViewInLibrary
+        case .missing: .personViewMissing
+        }
+    }
+
+    /// The toggle needs a server that lists missing titles and a person
+    /// linked to TMDB, the source of that list.
+    nonisolated static func showsToggle(capabilityAvailable: Bool, tmdbId: String?) -> Bool {
+        guard capabilityAvailable, let tmdbId else { return false }
+        return !tmdbId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// The Not in library view's list and its one-tap requests.
+@Observable
+@MainActor
+final class PersonMissingTitlesModel {
+    private(set) var list: PersonMissingTitles?
+    private(set) var isLoading = false
+    private(set) var failed = false
+    /// Titles with a request on its way to the server.
+    private(set) var requesting: Set<String> = []
+    /// Why the last Request failed, shown above the grid.
+    private(set) var actionError: String?
+
+    private var loadedKey: String?
+    private var generation = 0
+
+    /// Loads the list for `mediaType` unless it is already showing.
+    func load(personId: String, mediaType: RequestMediaType, force: Bool = false) async {
+        let key = "\(personId)|\(mediaType.rawValue)"
+        guard force || key != loadedKey || failed else { return }
+        generation += 1
+        let current = generation
+        // A forced reload of the same list keeps the cards on screen.
+        if key != loadedKey || failed { list = nil }
+        loadedKey = key
+        failed = false
+        isLoading = true
+        do {
+            let loaded = try await SiloAPI.shared.personMissingTitles(personId: personId, mediaType: mediaType)
+            guard current == generation else { return }
+            list = loaded
+        } catch {
+            guard current == generation else { return }
+            if list == nil { failed = true }
+        }
+        isLoading = false
+    }
+
+    func isRequesting(_ title: PersonMissingTitle) -> Bool {
+        requesting.contains(title.id)
+    }
+
+    /// Sends the request in one tap, as the request page's button does.
+    func request(_ title: PersonMissingTitle, personId: String, mediaType: RequestMediaType) async {
+        let result = title.result
+        guard result.request.requestable, requesting.insert(title.id).inserted else { return }
+        actionError = nil
+        defer { requesting.remove(title.id) }
+        do {
+            let record = try await SiloAPI.shared.createRequest(CreateRequestInput(
+                mediaType: result.mediaType,
+                tmdbId: result.tmdbId,
+                tvdbId: nil,
+                imdbId: nil,
+                title: result.title,
+                year: result.year,
+                overview: result.overview,
+                posterPath: result.posterPath,
+                backdropPath: result.backdropPath
+            ))
+            RequestsEventBus.shared.publish(record)
+            applyRequestUpdate(record)
+        } catch where RequestMutationFailure.isUncertain(error) {
+            // Never resend: a fresh read shows whether the server created it.
+            actionError = RequestErrorCopy.unconfirmedSubmitMessage
+            if !RequestMutationFailure.isOwnerChanged(error) {
+                await load(personId: personId, mediaType: mediaType, force: true)
+            }
+        } catch {
+            actionError = RequestErrorCopy.message(for: error)
+        }
+    }
+
+    /// Bus consumer: a request made here or elsewhere flips its card.
+    func applyRequestUpdate(_ record: MediaRequest) {
+        patchRequest(RequestState(from: record), mediaType: record.mediaType, tmdbId: record.tmdbId)
+    }
+
+    func applyTitleState(_ update: RequestTitleStateUpdate) {
+        patchRequest(update.request, mediaType: update.mediaType, tmdbId: update.tmdbId)
+    }
+
+    private func patchRequest(_ state: RequestState, mediaType: RequestMediaType, tmdbId: Int) {
+        guard var list else { return }
+        for index in list.items.indices
+        where list.items[index].result.mediaType == mediaType && list.items[index].result.tmdbId == tmdbId {
+            list.items[index].result.request = state
+        }
+        self.list = list
+    }
+}
+
+/// The Not in library grid with its loading, error, unlinked and empty
+/// states, and the requests-off note.
+struct PersonMissingTitlesSection: View {
+    let model: PersonMissingTitlesModel
+    let onRetry: () -> Void
+    let onRequest: (PersonMissingTitle) -> Void
+
+    @Environment(AppRouter.self) private var router
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        content
+            .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
+                if let update { model.applyRequestUpdate(update) }
+            }
+            .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
+                if let update { model.applyTitleState(update) }
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let list = model.list {
+            if !list.tmdbLinked || list.items.isEmpty {
+                EmptyStateView(
+                    icon: list.tmdbLinked ? "checkmark.circle" : "link",
+                    title: AppLanguage.string(list.tmdbLinked ? .personMissingEmpty : .personMissingUnlinked, locale: locale)
+                )
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
+            } else {
+                VStack(alignment: .leading, spacing: noteSpacing) {
+                    if list.requestsOff {
+                        note(AppLanguage.string(.personMissingRequestsOff, locale: locale), isError: false)
+                    }
+                    if let error = model.actionError {
+                        note(error, isError: true)
+                    }
+                    grid(list.items)
+                }
+            }
+        } else if model.failed {
+            EmptyStateView(
+                icon: "exclamationmark.triangle",
+                title: AppLanguage.string(.personMissingError, locale: locale)
+            ) {
+                Button(action: onRetry) {
+                    Label(.commonRetry, systemImage: "arrow.clockwise")
+                }
+                #if !os(tvOS)
+                .buttonStyle(.bordered)
+                #endif
+            }
+            .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
+        } else {
+            loading
+        }
+    }
+
+    private func note(_ text: String, isError: Bool) -> some View {
+        Label {
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: isError ? "exclamationmark.circle" : "info.circle")
+        }
+        .font(.siloCaption)
+        .foregroundColor(isError ? .siloError : .siloSecondaryText)
+    }
+
+    private func card(_ title: PersonMissingTitle, width: CGFloat) -> RequestMediaCard {
+        RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
+            router.openRequestResult(title.result)
+        })
+        .cardWidth(width)
+        .detail(title.rolesLine)
+        .requestAction(
+            title.result.request.requestable ? { onRequest(title) } : nil,
+            isRequesting: model.isRequesting(title)
+        )
+    }
+
+    #if os(tvOS)
+    private var minimumStateHeight: CGFloat { 420 }
+    private var noteSpacing: CGFloat { 28 }
+
+    private var loading: some View {
+        Color.clear.frame(maxWidth: .infinity, minHeight: minimumStateHeight)
+    }
+
+    private func grid(_ items: [PersonMissingTitle]) -> some View {
+        TVPersonMissingGrid(items: items) { title, width in card(title, width: width) }
+    }
+    #else
+    private var minimumStateHeight: CGFloat { 260 }
+    private var noteSpacing: CGFloat { 12 }
+
+    private var loading: some View {
+        RequestPosterGrid(results: [], placeholderCount: 9)
+    }
+
+    private func grid(_ items: [PersonMissingTitle]) -> some View {
+        RequestPosterGrid(results: items) { title, width in card(title, width: width) }
+    }
+    #endif
+}
+
+#if os(tvOS)
+/// Rows of request cards, each row a full-width focus section, as
+/// `TVCatalogGrid` lays out library cards.
+private struct TVPersonMissingGrid: View {
+    let items: [PersonMissingTitle]
+    let card: (PersonMissingTitle, CGFloat) -> RequestMediaCard
+
+    @State private var uiCustomization = UICustomizationPreferences.shared
+
+    private let columnSpacing: CGFloat = 40
+    private let rowSpacing: CGFloat = 48
+
+    /// The library grid's columns and poster size, so both views line up.
+    private var columnCount: Int {
+        AdaptiveColumns.tvPosterCount(standardCount: 6, posterSize: uiCustomization.cardPresentation.posterSize)
+    }
+
+    private var cardWidth: CGFloat {
+        SiloTheme.posterCardWidth * uiCustomization.cardPresentation.posterSize.scale
+    }
+
+    var body: some View {
+        let starts = Array(stride(from: 0, to: items.count, by: columnCount))
+        VStack(alignment: .leading, spacing: rowSpacing) {
+            if let first = starts.first { row(from: first) }
+            if starts.count > 1 {
+                LazyVStack(alignment: .leading, spacing: rowSpacing) {
+                    ForEach(starts.dropFirst(), id: \.self) { start in row(from: start) }
+                }
+            }
+        }
+        .focusSection()
+    }
+
+    private func row(from start: Int) -> some View {
+        let rowItems = items[start..<min(start + columnCount, items.count)]
+        return HStack(alignment: .top, spacing: columnSpacing) {
+            ForEach(rowItems) { title in
+                card(title, cardWidth)
+                    .frame(maxWidth: .infinity)
+            }
+            ForEach(0..<(columnCount - rowItems.count), id: \.self) { _ in
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 1)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .focusSection()
+    }
+}
+#endif

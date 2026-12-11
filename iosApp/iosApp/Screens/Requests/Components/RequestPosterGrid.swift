@@ -4,22 +4,24 @@ import SwiftUI
 /// Request cards in library search's grid (`CatalogGrid`): the shared
 /// phone/pad column counts, 8pt gutters, and posters that fill their column.
 /// The hub's search results and a Discover row's See all page use it.
-struct RequestPosterGrid: View {
-    let results: [RequestMediaResult]
+/// The person page's Not in library view draws its own cards in it.
+struct RequestPosterGrid<Item: Identifiable, Card: View>: View {
+    let results: [Item]
     /// Quiet placeholders in the same cells instead of results, while loading.
     var placeholderCount: Int = 0
     /// Called when the last card appears, to load the next page.
     var onReachEnd: (() -> Void)? = nil
+    /// One card at the cell's width.
+    @ViewBuilder let card: (Item, CGFloat) -> Card
 
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(AppRouter.self) private var router
 
-    private static let gridSpacing: CGFloat = 8
-    private static let gridRowSpacing: CGFloat = 12
+    private static var gridSpacing: CGFloat { 8 }
+    private static var gridRowSpacing: CGFloat { 12 }
 
     #if os(iOS)
     private var metrics: BrowseGridMetrics {
@@ -80,8 +82,7 @@ struct RequestPosterGrid: View {
                 }
             } else {
                 ForEach(results) { result in
-                    RequestMediaCard(result: result, onTap: { router.openRequestResult(result) })
-                        .cardWidth(cardWidth)
+                    card(result, cardWidth)
                         .frame(maxWidth: .infinity)
                         .onAppear {
                             if result.id == results.last?.id { onReachEnd?() }
@@ -94,6 +95,26 @@ struct RequestPosterGrid: View {
             gridWidth = width
         }
         .accessibilityHidden(placeholderCount > 0)
+    }
+}
+
+extension RequestPosterGrid where Item == RequestMediaResult, Card == RequestResultGridCard {
+    /// Discovery results that open their request (or library item) on tap.
+    init(results: [RequestMediaResult], placeholderCount: Int = 0, onReachEnd: (() -> Void)? = nil) {
+        self.init(results: results, placeholderCount: placeholderCount, onReachEnd: onReachEnd) { result, width in
+            RequestResultGridCard(result: result, width: width)
+        }
+    }
+}
+
+struct RequestResultGridCard: View {
+    let result: RequestMediaResult
+    let width: CGFloat
+    @Environment(AppRouter.self) private var router
+
+    var body: some View {
+        RequestMediaCard(result: result, onTap: { router.openRequestResult(result) })
+            .cardWidth(width)
     }
 }
 #endif

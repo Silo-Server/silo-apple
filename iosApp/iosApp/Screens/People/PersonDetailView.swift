@@ -23,6 +23,14 @@ enum PersonMediaFilter: String, CaseIterable, Identifiable {
         case .series: "series"
         }
     }
+
+    var requestMediaType: RequestMediaType {
+        switch self {
+        case .all: .all
+        case .movies: .movie
+        case .series: .series
+        }
+    }
 }
 
 @Observable
@@ -39,6 +47,10 @@ final class PersonDetailViewModel {
     var availableFilters = PersonMediaFilter.allCases
     var totalItems: Int?
     var isRefreshingMetadata = false
+    /// The server lists a person's titles missing from the library.
+    var missingTitlesAvailable = false
+    var filmographyView: PersonFilmographyView = .library
+    let missingTitles = PersonMissingTitlesModel()
 
     private static let metadataRefreshWindowSeconds: TimeInterval = 120
     private static let metadataRefreshPollInterval: Duration = .seconds(3)
@@ -85,6 +97,43 @@ final class PersonDetailViewModel {
         person == nil && (isLoadingPerson || isLoadingItems)
     }
 
+    var showsViewToggle: Bool {
+        PersonFilmographyView.showsToggle(capabilityAvailable: missingTitlesAvailable, tmdbId: person?.tmdbId)
+    }
+
+    /// The view on screen: the library's titles unless the toggle shows.
+    var activeView: PersonFilmographyView {
+        showsViewToggle ? filmographyView : .library
+    }
+
+    /// The type filters on offer. The missing titles are not limited to the
+    /// types the library has.
+    var visibleFilters: [PersonMediaFilter] {
+        activeView == .missing ? PersonMediaFilter.allCases : availableFilters
+    }
+
+    func selectView(_ view: PersonFilmographyView) async {
+        guard view != filmographyView else { return }
+        filmographyView = view
+        if activeView == .library, !availableFilters.contains(selectedFilter) {
+            await applyFilter(.all)
+        }
+        await loadMissingTitlesIfShown()
+    }
+
+    func reloadMissingTitles() async {
+        await missingTitles.load(personId: personId, mediaType: selectedFilter.requestMediaType, force: true)
+    }
+
+    func requestMissingTitle(_ title: PersonMissingTitle) async {
+        await missingTitles.request(title, personId: personId, mediaType: selectedFilter.requestMediaType)
+    }
+
+    private func loadMissingTitlesIfShown(force: Bool = false) async {
+        guard activeView == .missing else { return }
+        await missingTitles.load(personId: personId, mediaType: selectedFilter.requestMediaType, force: force)
+    }
+
     func loadInitial() async {
         guard person == nil, items.isEmpty, !isLoadingPerson, !isLoadingItems else { return }
         await reload()
@@ -102,6 +151,7 @@ final class PersonDetailViewModel {
         // Credits need only `personId`, so they load alongside the person read.
         async let firstPage: Void = fetchPage(reset: true, generation: currentGeneration)
         async let availability: Void = refreshAvailableFilters(generation: currentGeneration)
+        async let missingCapability = SiloAPI.shared.personMissingTitlesAvailable()
         do {
             if person == nil {
                 person = try await SiloAPI.shared.person(id: personId)
@@ -114,6 +164,8 @@ final class PersonDetailViewModel {
         }
         await firstPage
         await availability
+        missingTitlesAvailable = await missingCapability
+        await loadMissingTitlesIfShown(force: true)
     }
 
     func applyFilter(_ filter: PersonMediaFilter) async {
@@ -123,7 +175,9 @@ final class PersonDetailViewModel {
         let currentGeneration = generation
         resetFilmography()
         error = nil
+        async let missing: Void = loadMissingTitlesIfShown()
         await fetchPage(reset: true, generation: currentGeneration)
+        await missing
     }
 
     func loadMoreIfNeeded() async {
@@ -395,7 +449,13 @@ private struct TVPersonDetailContent: View {
                 VStack(alignment: .leading, spacing: 28) {
                     filmographyHeader
 
-                    if viewModel.items.isEmpty && viewModel.isLoadingItems {
+                    if viewModel.activeView == .missing {
+                        PersonMissingTitlesSection(
+                            model: viewModel.missingTitles,
+                            onRetry: { Task { await viewModel.reloadMissingTitles() } },
+                            onRequest: { title in Task { await viewModel.requestMissingTitle(title) } }
+                        )
+                    } else if viewModel.items.isEmpty && viewModel.isLoadingItems {
                         Color.clear
                             .frame(maxWidth: .infinity, minHeight: 420)
                     } else if let error = viewModel.error, viewModel.items.isEmpty {
@@ -492,14 +552,20 @@ private struct TVPersonDetailContent: View {
                 Spacer()
             }
 
-            PersonFilterBar(filters: viewModel.availableFilters, selected: viewModel.selectedFilter) { filter in
+            PersonFilterBar(
+                views: viewModel.showsViewToggle ? PersonFilmographyView.allCases : [],
+                selectedView: viewModel.activeView,
+                onSelectView: { view in Task { await viewModel.selectView(view) } },
+                filters: viewModel.visibleFilters,
+                selected: viewModel.selectedFilter
+            ) { filter in
                 Task { await viewModel.applyFilter(filter) }
             }
         }
     }
 
     private var totalLabel: LocalizedStringResource? {
-        personFilmographyCountLabel(total: viewModel.totalItems, loaded: viewModel.items.count, hasMore: viewModel.hasMore)
+        personFilmographyCountLabel(viewModel)
     }
 }
 #else
@@ -520,7 +586,14 @@ private struct PhonePersonDetailContent: View {
                 VStack(alignment: .leading, spacing: 16) {
                     filmographyHeader
 
-                    if viewModel.items.isEmpty && viewModel.isLoadingItems {
+                    if viewModel.activeView == .missing {
+                        PersonMissingTitlesSection(
+                            model: viewModel.missingTitles,
+                            onRetry: { Task { await viewModel.reloadMissingTitles() } },
+                            onRequest: { title in Task { await viewModel.requestMissingTitle(title) } }
+                        )
+                        .padding(.horizontal, SiloTheme.padding)
+                    } else if viewModel.items.isEmpty && viewModel.isLoadingItems {
                         ProgressView()
                             .tint(.siloOnSurface)
                             .frame(maxWidth: .infinity, minHeight: 180)
@@ -601,11 +674,7 @@ private struct PhonePersonDetailContent: View {
                     .font(.siloHeadline)
                     .foregroundColor(.siloOnSurface)
 
-                if let label = personFilmographyCountLabel(
-                    total: viewModel.totalItems,
-                    loaded: viewModel.items.count,
-                    hasMore: viewModel.hasMore
-                ) {
+                if let label = personFilmographyCountLabel(viewModel) {
                     Text(label)
                         .font(.siloCaption)
                         .foregroundColor(.siloSecondaryText)
@@ -615,7 +684,24 @@ private struct PhonePersonDetailContent: View {
             }
             .padding(.horizontal, SiloTheme.padding)
 
-            PersonFilterBar(filters: viewModel.availableFilters, selected: viewModel.selectedFilter) { filter in
+            if viewModel.showsViewToggle {
+                Picker(selection: Binding(
+                    get: { viewModel.activeView },
+                    set: { view in Task { await viewModel.selectView(view) } }
+                )) {
+                    ForEach(PersonFilmographyView.allCases) { view in
+                        Text(view.title).tag(view)
+                    }
+                } label: {
+                    Text(.personFilmography)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 360)
+                .padding(.horizontal, SiloTheme.padding)
+            }
+
+            PersonFilterBar(filters: viewModel.visibleFilters, selected: viewModel.selectedFilter) { filter in
                 Task { await viewModel.applyFilter(filter) }
             }
             .padding(.horizontal, SiloTheme.padding)
@@ -752,6 +838,11 @@ private struct PersonMetadataRefreshIndicator: View {
 }
 
 private struct PersonFilterBar: View {
+    /// The In library / Not in library toggle, drawn ahead of the type
+    /// filters on Apple TV, where one row keeps the focus path short.
+    var views: [PersonFilmographyView] = []
+    var selectedView: PersonFilmographyView = .library
+    var onSelectView: (PersonFilmographyView) -> Void = { _ in }
     let filters: [PersonMediaFilter]
     let selected: PersonMediaFilter
     let onSelect: (PersonMediaFilter) -> Void
@@ -759,6 +850,20 @@ private struct PersonFilterBar: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                ForEach(views) { view in
+                    PersonFilterButton(
+                        title: view.title,
+                        isSelected: view == selectedView,
+                        action: { onSelectView(view) }
+                    )
+                }
+                if !views.isEmpty {
+                    Capsule()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 2, height: 28)
+                        .padding(.horizontal, 12)
+                        .accessibilityHidden(true)
+                }
                 ForEach(filters) { filter in
                     PersonFilterButton(
                         title: filter.title,
@@ -867,6 +972,19 @@ private extension Person {
         }
         return badges
     }
+}
+
+@MainActor
+private func personFilmographyCountLabel(_ viewModel: PersonDetailViewModel) -> LocalizedStringResource? {
+    if viewModel.activeView == .missing {
+        guard let count = viewModel.missingTitles.list?.items.count, count > 0 else { return nil }
+        return .libraryTitleCount(count: count, LocaleFormat.groupedCount(count))
+    }
+    return personFilmographyCountLabel(
+        total: viewModel.totalItems,
+        loaded: viewModel.items.count,
+        hasMore: viewModel.hasMore
+    )
 }
 
 private func personFilmographyCountLabel(total: Int?, loaded: Int, hasMore: Bool) -> LocalizedStringResource? {

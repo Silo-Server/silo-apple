@@ -28,14 +28,28 @@ struct RequestMediaCard: View {
     #endif
     /// Overrides `RequestsUI.cardWidth` (Skyline rows use dense posters).
     private var widthOverride: CGFloat?
+    /// A line under the caption, such as a person's roles on the title.
+    private var detail: String?
+    /// One-tap Request, offered while the title is requestable.
+    private var requestAction: (() -> Void)?
+    private var isRequesting = false
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.locale) private var locale
 
     init(result: RequestMediaResult, onTap: @escaping () -> Void) {
+        self.init(
+            result: result,
+            progress: RequestProgress(availability: result.availability, request: result.request),
+            onTap: onTap
+        )
+    }
+
+    /// A discovery result whose poster badge the caller decides.
+    init(result: RequestMediaResult, progress: RequestProgress?, onTap: @escaping () -> Void) {
         self.title = result.title
         self.year = result.year
         self.posterPath = result.posterPath
-        self.progress = RequestProgress(availability: result.availability, request: result.request)
+        self.progress = progress
         self.showsStatusInCaption = false
         self.onTap = onTap
     }
@@ -64,10 +78,27 @@ struct RequestMediaCard: View {
         return copy
     }
 
+    func detail(_ text: String?) -> RequestMediaCard {
+        var copy = self
+        copy.detail = text
+        return copy
+    }
+
+    /// Offers Request on the card: a button on the poster on iPhone, iPad and
+    /// Mac, and the long-press menu on Apple TV, where a second focus target
+    /// per card would double every move through the grid. `nil` offers none.
+    func requestAction(_ action: (() -> Void)?, isRequesting: Bool) -> RequestMediaCard {
+        var copy = self
+        copy.requestAction = action
+        copy.isRequesting = isRequesting
+        return copy
+    }
+
     private var accessibilityTitle: String {
         var label = title
         if let year, year > 0 { label += ", " + LocaleFormat.integer(year, locale: locale) }
         if let progress { label += ", \(progress.shortLabel)" }
+        if let detail { label += ", " + detail }
         return label
     }
 
@@ -91,6 +122,14 @@ struct RequestMediaCard: View {
             // lifts only the poster) — without an explicit label VoiceOver
             // would announce an image-only "Button".
             .accessibilityLabel(accessibilityTitle)
+            .contextMenu {
+                if let requestAction {
+                    Button(action: requestAction) {
+                        Label(.requestsActionRequest, systemImage: "plus")
+                    }
+                    .disabled(isRequesting)
+                }
+            }
 
             caption
         }
@@ -107,6 +146,13 @@ struct RequestMediaCard: View {
         .frame(width: width)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
+        .overlay(alignment: .top) {
+            if let requestAction {
+                RequestCardActionButton(isRequesting: isRequesting, action: requestAction)
+                    .padding(badgeInset)
+                    .frame(width: width, height: height, alignment: .bottom)
+            }
+        }
         #endif
     }
 
@@ -178,6 +224,17 @@ struct RequestMediaCard: View {
                 .foregroundStyle(Color.siloSecondaryText)
                 .lineLimit(1)
         }
+        if let detail {
+            Text(detail)
+                #if os(tvOS)
+                .font(.siloPosterMetadata)
+                #else
+                .font(.siloCardMetadata)
+                #endif
+                .foregroundStyle(Color.siloSecondaryText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
     }
 
     private var badgeInset: CGFloat {
@@ -188,6 +245,41 @@ struct RequestMediaCard: View {
         #endif
     }
 }
+
+#if !os(tvOS)
+/// The Request button on a card's poster: one tap sends the request.
+private struct RequestCardActionButton: View {
+    let isRequesting: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if isRequesting {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
+                } else {
+                    Image(systemName: "plus")
+                        .font(.siloSmall.weight(.bold))
+                }
+                Text(isRequesting ? .requestsActionRequesting : .requestsActionRequest)
+                    .font(.siloSmall.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.black.opacity(0.62)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(isRequesting)
+    }
+}
+#endif
 
 #if os(tvOS)
 private struct OptionalCardFocus: ViewModifier {
