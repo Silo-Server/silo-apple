@@ -568,12 +568,15 @@ actor DiagnosticsCoordinator {
             await reevaluateActiveProfileBreadcrumbEligibility(generation: eligibilityGeneration)
         }
 
+        let generation = consentStore.mutationGeneration
         let record = consentStore.record(
             for: binding,
             currentNoticeVersion: status.consentNoticeVersion
         )
         if record.mode == .always {
-            consentStore.requestConsentAgain(for: binding, noticeVersion: status.consentNoticeVersion)
+            consentStore.requestConsentAgain(
+                for: binding, noticeVersion: status.consentNoticeVersion, expectedGeneration: generation
+            )
         }
         return snapshot
     }
@@ -1116,6 +1119,7 @@ actor DiagnosticsCoordinator {
             for: report.binding.binding,
             currentNoticeVersion: context.noticeVersion
         )
+        let consentGeneration = consentStore.mutationGeneration
         let refreshedMode: ConsentMode
         if report.manifest.consent.mode == .manual {
             refreshedMode = .manual
@@ -1128,6 +1132,7 @@ actor DiagnosticsCoordinator {
             return await uploadHosted(
                 report: report,
                 context: context,
+                consentGeneration: consentGeneration,
                 consent: DiagnosticsManifest.Consent(
                     mode: refreshedMode,
                     noticeVersion: currentConsent.noticeVersion
@@ -1223,7 +1228,7 @@ actor DiagnosticsCoordinator {
             pendingStore.delete(report)
             return .uploaded(response)
         } catch let error as DiagnosticsUploadError {
-            return handleUploadError(error, report: report)
+            return handleUploadError(error, report: report, consentGeneration: consentGeneration)
         } catch {
             return .keptRetryable
         }
@@ -1232,6 +1237,7 @@ actor DiagnosticsCoordinator {
     private func uploadHosted(
         report: PendingReport,
         context: DiagnosticsCaptureContext,
+        consentGeneration: UInt64,
         consent: DiagnosticsManifest.Consent
     ) async -> DiagnosticsUploadDecision {
         do {
@@ -1362,7 +1368,7 @@ actor DiagnosticsCoordinator {
             pendingStore.markHostedProcessing(report, shortID: response.shortID)
             return .keptProcessing(shortID: response.shortID)
         } catch let error as HostedDiagnosticsAPIError {
-            return handleHostedUploadError(error, report: report)
+            return handleHostedUploadError(error, report: report, consentGeneration: consentGeneration)
         } catch {
             return .keptRetryable
         }
@@ -1370,7 +1376,8 @@ actor DiagnosticsCoordinator {
 
     func handleHostedUploadError(
         _ error: HostedDiagnosticsAPIError,
-        report: PendingReport
+        report: PendingReport,
+        consentGeneration: UInt64? = nil
     ) -> DiagnosticsUploadDecision {
         switch error {
         case .reportIdentityMismatch:
@@ -1383,7 +1390,8 @@ actor DiagnosticsCoordinator {
             return handleHostedHTTPFailure(
                 statusCode: statusCode,
                 code: code,
-                report: report
+                report: report,
+                consentGeneration: consentGeneration ?? consentStore.mutationGeneration
             )
         case .invalidBaseURL, .invalidResponse, .collectorIdentityMismatch,
              .credentialPersistenceFailed, .remoteReportIdentityMismatch, .underlying:
@@ -1430,7 +1438,8 @@ actor DiagnosticsCoordinator {
     private func handleHostedHTTPFailure(
         statusCode: Int,
         code: String?,
-        report: PendingReport
+        report: PendingReport,
+        consentGeneration: UInt64
     ) -> DiagnosticsUploadDecision {
         switch Self.hostedHTTPFailureDisposition(statusCode: statusCode, code: code) {
         case .retryable:
@@ -1445,7 +1454,8 @@ actor DiagnosticsCoordinator {
             pendingStore.markHostedConsentRefreshRequired(report)
             return consentStore.requestConsentAgain(
                 for: report.binding.binding,
-                noticeVersion: report.manifest.consent.noticeVersion
+                noticeVersion: report.manifest.consent.noticeVersion,
+                expectedGeneration: consentGeneration
             ) ? .keptStaleConsent : .keptRetryable
         case .invalidLocalBundle:
             let rejectionCode = code?.isEmpty == false ? code : "invalid_hosted_envelope"
@@ -2283,7 +2293,8 @@ actor DiagnosticsCoordinator {
 
     private func handleUploadError(
         _ error: DiagnosticsUploadError,
-        report: PendingReport
+        report: PendingReport,
+        consentGeneration: UInt64
     ) -> DiagnosticsUploadDecision {
         switch error {
         case .unsupportedSchema:
@@ -2292,7 +2303,8 @@ actor DiagnosticsCoordinator {
         case .staleConsent:
             return consentStore.requestConsentAgain(
                 for: report.binding.binding,
-                noticeVersion: report.manifest.consent.noticeVersion
+                noticeVersion: report.manifest.consent.noticeVersion,
+                expectedGeneration: consentGeneration
             ) ? .keptStaleConsent : .keptRetryable
         case .destinationMismatch:
             return .keptDestinationMismatch

@@ -148,7 +148,19 @@ final class DiagnosticsViewModel {
             reset()
             return
         }
-        let profile = await activeProfile()
+        let profile: UserProfile?
+        do {
+            if let id = startingIdentity.profileID {
+                profile = try await lookupProfile(id)
+            } else {
+                profile = nil
+            }
+        } catch {
+            // A network outage says nothing about the current profile. Keep
+            // the last verified session until a lookup establishes a change.
+            if Task.isCancelled || DiagnosticsCoordinator.isTransientCaptureFallbackFailure(error) { return }
+            profile = nil
+        }
         guard startingIdentity == (await currentIdentity()), lookupGeneration == generation else { return }
         prepare(profile: profile)
         guard prompt == nil else { return }
@@ -644,11 +656,6 @@ final class DiagnosticsViewModel {
         case .discardedInvalidLocalBundle:
             return .diagnosticsNoticeInvalidDeleted
         }
-    }
-
-    private func activeProfile() async -> UserProfile? {
-        guard let activeID = AuthService.shared.profileId else { return nil }
-        return try? await lookupProfile(activeID)
     }
 
     private func currentIdentity() async -> RuntimeIdentity? {

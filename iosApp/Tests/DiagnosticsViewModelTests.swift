@@ -65,13 +65,19 @@ final class DiagnosticsViewModelTests: XCTestCase {
         let binding = fixture.snapshot.binding
         let consent = fixture.consent
         consent.setMode(.always, for: binding, noticeVersion: 1)
-        XCTAssertTrue(consent.requestConsentAgain(for: binding, noticeVersion: 1))
+        XCTAssertTrue(consent.requestConsentAgain(for: binding, noticeVersion: 1, expectedGeneration: consent.mutationGeneration))
         XCTAssertEqual(consent.record(for: binding, currentNoticeVersion: 1).mode, .ask)
         consent.setMode(.never, for: binding, noticeVersion: 1)
-        XCTAssertFalse(consent.requestConsentAgain(for: binding, noticeVersion: 1))
+        XCTAssertFalse(consent.requestConsentAgain(for: binding, noticeVersion: 1, expectedGeneration: consent.mutationGeneration))
         XCTAssertFalse(consent.persistentCaptureEnabled(for: binding, currentNoticeVersion: 1))
+        consent.setMode(.always, for: binding, noticeVersion: 1)
+        let sent = consent.mutationGeneration
+        consent.setMode(.ask, for: binding, noticeVersion: 1)
+        consent.setMode(.always, for: binding, noticeVersion: 1)
+        XCTAssertFalse(consent.requestConsentAgain(for: binding, noticeVersion: 1, expectedGeneration: sent))
+        XCTAssertEqual(consent.record(for: binding, currentNoticeVersion: 1).mode, .always)
         consent.setMode(.always, for: binding, noticeVersion: 2)
-        XCTAssertFalse(consent.requestConsentAgain(for: binding, noticeVersion: 1))
+        XCTAssertFalse(consent.requestConsentAgain(for: binding, noticeVersion: 1, expectedGeneration: consent.mutationGeneration))
         XCTAssertEqual(consent.record(for: binding, currentNoticeVersion: 2).mode, .always)
     }
 

@@ -216,11 +216,11 @@ final class DiagnosticsConsentStore {
             updatedAt: DiagnosticsTimestamp.string(from: now)
         )
         saveRecords(records)
-        lock.unlock()
         // Publish before the purge callback runs: `onNeverSelected` clears the
         // ring and journal, and any log emitted during that teardown must
         // already see the revoked decision rather than a stale cached `true`.
         bumpMutationGeneration()
+        lock.unlock()
 
         if mode == .never, purgeImmediately {
             onNeverSelected(binding)
@@ -230,10 +230,13 @@ final class DiagnosticsConsentStore {
     /// A stale response may revoke Always for the notice it used. It cannot
     /// grant consent after an opt-out or replace a newer notice.
     @discardableResult
-    func requestConsentAgain(for binding: DiagnosticsBinding, noticeVersion: Int) -> Bool {
+    func requestConsentAgain(
+        for binding: DiagnosticsBinding, noticeVersion: Int, expectedGeneration: UInt64
+    ) -> Bool {
         lock.lock()
         defer { lock.unlock() }
         var records = loadRecords()
+        guard expectedGeneration == mutationGeneration else { return false }
         guard var record = records[binding.storageKey] else { return true } // Defaults to Ask.
         guard record.mode != .never, record.noticeVersion == noticeVersion else { return false }
         if record.mode == .always {

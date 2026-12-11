@@ -5,7 +5,7 @@ struct DiagnosticsSettingsView: View {
     @Bindable var model: DiagnosticsViewModel
     let profile: UserProfile?
 
-    @State private var selectedMode: DiagnosticsConsentChoice = .ask
+    @State private var pendingModeChange: Task<Void, Never>?
     @State private var showAlwaysConfirmation = false
     @State private var showNeverConfirmation = false
     @Environment(\.locale) private var locale
@@ -26,10 +26,6 @@ struct DiagnosticsSettingsView: View {
         .siloToolbarColorSchemeDark()
         .task {
             await model.load(profile: profile)
-            selectedMode = model.consentMode
-        }
-        .onChange(of: model.consentMode) { _, mode in
-            selectedMode = mode
         }
     }
 
@@ -86,7 +82,10 @@ struct DiagnosticsSettingsView: View {
             ))
                 .tint(.siloSwitchOn)
 
-            Picker(.diagnosticsRowCrashReports, selection: $selectedMode) {
+            Picker(.diagnosticsRowCrashReports, selection: Binding(
+                get: { model.consentMode },
+                set: requestModeChange
+            )) {
                 Text(.diagnosticsCrashReportsAsk).tag(DiagnosticsConsentChoice.ask)
                 if model.allowsAlwaysSend {
                     Text(.diagnosticsCrashReportsAlways).tag(DiagnosticsConsentChoice.always)
@@ -94,10 +93,6 @@ struct DiagnosticsSettingsView: View {
                 Text(.diagnosticsCrashReportsNever).tag(DiagnosticsConsentChoice.never)
             }
             .disabled(!model.canChangeConsent)
-            .onChange(of: selectedMode) { oldValue, newValue in
-                guard oldValue != newValue, newValue != model.consentMode else { return }
-                requestModeChange(newValue)
-            }
             .confirmationDialog(
                 Text(.diagnosticsAlwaysSendConfirmTitle),
                 isPresented: $showAlwaysConfirmation,
@@ -106,7 +101,7 @@ struct DiagnosticsSettingsView: View {
                 Button(.diagnosticsAlwaysSendConfirm) {
                     applyMode(.always)
                 }
-                Button(.commonCancel, role: .cancel, action: cancelModeChange)
+                Button(.commonCancel, role: .cancel) {}
             } message: {
                 Text(.diagnosticsAlwaysSendSettingsMessage)
             }
@@ -114,7 +109,7 @@ struct DiagnosticsSettingsView: View {
                 Button(.diagnosticsTurnOffConfirm, role: .destructive) {
                     applyMode(.never)
                 }
-                Button(.commonCancel, role: .cancel, action: cancelModeChange)
+                Button(.commonCancel, role: .cancel) {}
             } message: {
                 if model.selectedDestination == .hosted {
                     Text(.diagnosticsTurnOffHostedMessage)
@@ -225,6 +220,9 @@ struct DiagnosticsSettingsView: View {
     }
 
     private func requestModeChange(_ mode: DiagnosticsConsentChoice) {
+        // Supersede a pending lookup even when this selection still needs confirmation.
+        pendingModeChange?.cancel()
+        guard mode != model.consentMode else { return }
         switch mode {
         case .ask:
             applyMode(.ask)
@@ -236,14 +234,7 @@ struct DiagnosticsSettingsView: View {
     }
 
     private func applyMode(_ mode: DiagnosticsConsentChoice) {
-        Task {
-            await model.setConsentMode(mode)
-            selectedMode = model.consentMode
-        }
-    }
-
-    private func cancelModeChange() {
-        selectedMode = model.consentMode
+        pendingModeChange = Task { await model.setConsentMode(mode) }
     }
 }
 
