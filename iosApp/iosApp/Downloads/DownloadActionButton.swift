@@ -94,7 +94,12 @@ struct DownloadActionButton: View {
 
     /// Audiobook action-row button for a book stored as one file, `part`.
     /// `title` is the page's cleaned title and `author` the row subtitle.
-    init(audiobook detail: ItemDetail, part: FileVersion, title: String, author: String?) {
+    init(
+        audiobook detail: ItemDetail,
+        part: FileVersion,
+        title: String,
+        author: String?
+    ) {
         contentId = detail.contentId
         kind = .audiobook(
             fileId: part.fileId,
@@ -556,4 +561,304 @@ struct DownloadActionButton: View {
         Int((min(max(fraction, 0), 1) * 100).rounded())
     }
 }
+
+#if os(iOS)
+/// Shared state and action driver for Download buttons hosted inside an iOS
+/// `Menu` / `ControlGroup` (where `.sheet`, `.alert`, and `.confirmationDialog`
+/// cannot attach directly to the button). Attach `.downloadMenuHost(...)` to
+/// the detail page so all sheets and confirmations present reliably.
+@Observable
+@MainActor
+final class DownloadMenuController {
+    var confirmingCancel = false
+    var largeDownloadWarning: String?
+    var warnedFileId: Int?
+    var startFeedbackCount = 0
+    var failFeedbackCount = 0
+
+    struct Target {
+        enum Kind {
+            case movie(year: Int?)
+            case audiobook(fileId: Int, author: String?, resumePosition: Double?, duration: Double?)
+        }
+
+        let contentId: String
+        let kind: Kind
+        let displayTitle: String
+        let posterThumbhash: String?
+        let versions: [FileVersion]
+        let selectedVersionFileId: Int?
+        let selectedEditionId: String?
+        let lastVersionFileId: Int?
+        let lastFileInProgress: Bool
+        let lastEditionKey: String?
+        let variants: [PlaybackVariant]?
+
+        var offersOptions: Bool {
+            if case .audiobook = kind { return false }
+            return true
+        }
+
+        var displayedVersionFileId: Int? {
+            DownloadRequestOptions.fileId(
+                versions: versions,
+                selectedFileId: selectedVersionFileId,
+                lastFileId: lastVersionFileId,
+                lastFileInProgress: lastFileInProgress,
+                preferredQualityId: PlayerSettings.shared.connectionPreferredQuality,
+                editionId: selectedEditionId,
+                lastEditionKey: lastEditionKey,
+                variants: variants
+            )
+        }
+
+        static func movie(
+            detail: ItemDetail,
+            versions: [FileVersion],
+            selectedVersionFileId: Int?,
+            selectedEditionId: String?
+        ) -> Target {
+            Target(
+                contentId: detail.contentId,
+                kind: .movie(year: detail.year),
+                displayTitle: detail.title,
+                posterThumbhash: detail.posterThumbhash,
+                versions: versions,
+                selectedVersionFileId: selectedVersionFileId,
+                selectedEditionId: selectedEditionId,
+                lastVersionFileId: detail.userData?.lastFileId,
+                lastFileInProgress: detail.userData?.hasResumePoint ?? false,
+                lastEditionKey: detail.userData?.lastEditionKey,
+                variants: detail.playbackVariants
+            )
+        }
+
+        static func audiobook(
+            detail: ItemDetail,
+            part: FileVersion,
+            title: String,
+            author: String?
+        ) -> Target {
+            Target(
+                contentId: detail.contentId,
+                kind: .audiobook(
+                    fileId: part.fileId,
+                    author: author,
+                    resumePosition: detail.userData?.positionSeconds,
+                    duration: detail.audiobook?.totalDurationSeconds.map(Double.init)
+                ),
+                displayTitle: title,
+                posterThumbhash: detail.posterThumbhash,
+                versions: [part],
+                selectedVersionFileId: part.fileId,
+                selectedEditionId: nil,
+                lastVersionFileId: nil,
+                lastFileInProgress: false,
+                lastEditionKey: nil,
+                variants: nil
+            )
+        }
+    }
+
+    private var manager: DownloadManager { DownloadManager.shared }
+
+    func record(for contentId: String) -> DownloadRecord? {
+        manager.record(forContentId: contentId)
+    }
+
+    func isRegistrationPending(for contentId: String) -> Bool {
+        manager.isRegistering(contentId: contentId)
+    }
+
+    func primaryControlLabel(for contentId: String) -> (title: LocalizedStringResource, systemImage: String) {
+        let record = self.record(for: contentId)
+        if isRegistrationPending(for: contentId), record == nil {
+            return (.downloadsCaptionPreparing, "arrow.down.circle")
+        }
+        switch record?.localStatus {
+        case .none:
+            return (.audiobookDetailDownload, "arrow.down.to.line")
+        case .downloading:
+            return (.downloadsActionPause, "pause.circle.fill")
+        case .paused:
+            return (.downloadsActionResume, "play.circle.fill")
+        case .registering, .preparing, .queued, .fetchingAssets:
+            return (.downloadsCaptionPreparing, "arrow.down.circle")
+        case .completed:
+            return (.audiobookDetailDownloaded, "checkmark.circle.fill")
+        case .revoked:
+            return (.audiobookDetailDownloaded, "checkmark.circle")
+        case .failed:
+            return (.commonRetry, "arrow.clockwise")
+        }
+    }
+
+    func handlePrimaryTap(target: Target, openOptions: () -> Void) {
+        let record = self.record(for: target.contentId)
+        if isRegistrationPending(for: target.contentId), record == nil { return }
+        switch record?.localStatus {
+        case .none:
+            let fileId = target.displayedVersionFileId
+            let estimate = DownloadSizeEstimate.estimate(versions: target.versions, fileId: fileId)
+                ?? DownloadSizeEstimate.estimate(fileSizes: target.versions.compactMap(\.fileSize))
+            let available = DownloadFilePaths.availableCapacity()
+            if let warning = estimate?.warningMessage(availableBytes: available) {
+                warnedFileId = fileId
+                largeDownloadWarning = warning
+                return
+            }
+            startWithDefaults(target: target, fileId: fileId)
+        case .downloading:
+            if let id = record?.id { manager.pauseDownload(id: id) }
+        case .paused:
+            if let id = record?.id { manager.resumeDownload(id: id) }
+        case .registering, .preparing, .queued, .fetchingAssets, .completed, .revoked:
+            confirmingCancel = true
+        case .failed:
+            if target.offersOptions {
+                openOptions()
+            } else if let id = record?.id {
+                manager.retryDownload(id: id)
+            }
+        }
+    }
+
+    func startWithDefaults(target: Target, fileId: Int?) {
+        startDownload(
+            target: target,
+            options: DownloadRequestOptions(
+                fileId: fileId,
+                quality: DownloadSettings.shared.resolvedFormat(
+                    allowedFormats: manager.capability?.qualityPresets ?? []
+                )
+            )
+        )
+    }
+
+    func startDownload(target: Target, options: DownloadRequestOptions) {
+        Task {
+            do {
+                switch target.kind {
+                case let .audiobook(fileId, author, resumePosition, duration):
+                    try await manager.downloadAudiobook(
+                        contentId: target.contentId,
+                        fileId: fileId,
+                        displayTitle: target.displayTitle,
+                        author: author,
+                        posterThumbhash: target.posterThumbhash,
+                        resumePosition: resumePosition,
+                        bookDuration: duration
+                    )
+                case let .movie(year):
+                    try await manager.downloadMovie(
+                        contentId: target.contentId,
+                        displayTitle: target.displayTitle,
+                        year: year,
+                        posterThumbhash: target.posterThumbhash,
+                        fileId: options.fileId,
+                        quality: options.quality
+                    )
+                }
+                startFeedbackCount += 1
+            } catch DownloadError.registrationAlreadyInFlight {
+                // Original request owns preparing state.
+            } catch {
+                failFeedbackCount += 1
+            }
+        }
+    }
+
+    func delete(contentId: String) {
+        if let id = record(for: contentId)?.id {
+            manager.deleteDownload(id: id)
+        }
+    }
+
+    func cancelPrompt(for contentId: String) -> LocalizedStringResource {
+        if let bytes = record(for: contentId)?.bytesDownloaded, bytes > 0 {
+            return .downloadsCancelPromptDiscard(DownloadFormatting.bytes(bytes))
+        }
+        return .downloadsCancelPrompt
+    }
+}
+
+extension View {
+    /// Hosts `DownloadOptionsSheet`, cancel/delete confirmation, and the
+    /// large-file warning alert for a `DownloadMenuController` driven from a
+    /// toolbar `Menu` / `ControlGroup`.
+    func downloadMenuHost(
+        controller: DownloadMenuController,
+        target: DownloadMenuController.Target?,
+        showOptions: Binding<Bool>
+    ) -> some View {
+        modifier(DownloadMenuHostModifier(
+            controller: controller,
+            target: target,
+            showOptions: showOptions
+        ))
+    }
+}
+
+private struct DownloadMenuHostModifier: ViewModifier {
+    @Bindable var controller: DownloadMenuController
+    let target: DownloadMenuController.Target?
+    @Binding var showOptions: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(.success, trigger: controller.startFeedbackCount)
+            .sensoryFeedback(.error, trigger: controller.failFeedbackCount)
+            .sheet(isPresented: $showOptions) {
+                if let target, target.offersOptions {
+                    DownloadOptionsSheet(
+                        title: target.displayTitle,
+                        versions: target.versions,
+                        selectedVersionFileId: target.selectedVersionFileId,
+                        selectedEditionId: target.selectedEditionId,
+                        lastVersionFileId: target.lastVersionFileId,
+                        lastFileInProgress: target.lastFileInProgress,
+                        lastEditionKey: target.lastEditionKey,
+                        variants: target.variants,
+                        onStart: { controller.startDownload(target: target, options: $0) }
+                    )
+                }
+            }
+            .confirmationDialog(
+                Text(target.map { controller.cancelPrompt(for: $0.contentId) } ?? .downloadsCancelPrompt),
+                isPresented: $controller.confirmingCancel,
+                titleVisibility: .visible
+            ) {
+                if let target {
+                    Button(.downloadsActionDiscard, role: .destructive) {
+                        controller.delete(contentId: target.contentId)
+                    }
+                }
+                Button(.downloadsActionKeep, role: .cancel) {}
+            }
+            .alert(
+                Text(.downloadsLargeTitle),
+                isPresented: Binding(
+                    get: { controller.largeDownloadWarning != nil },
+                    set: { if !$0 { controller.largeDownloadWarning = nil } }
+                )
+            ) {
+                if let target {
+                    Button(.downloadsLargeDownloadAnyway) {
+                        controller.startWithDefaults(target: target, fileId: controller.warnedFileId)
+                    }
+                    if target.offersOptions {
+                        Button(.downloadsLargeChooseOptions) { showOptions = true }
+                    }
+                }
+                Button(.commonCancel, role: .cancel) {}
+            } message: {
+                if let warning = controller.largeDownloadWarning {
+                    Text(.downloadsLargeMessage(warning))
+                } else {
+                    Text(.downloadsLargeMessageDefault)
+                }
+            }
+    }
+}
+#endif
 #endif

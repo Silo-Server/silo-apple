@@ -37,6 +37,13 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
 
     @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
+    @Environment(\.detailDuoRemoteControl) private var duoRemoteControl
+    @State private var toolbarToggleCount = 0
+    @State private var downloadMenuController = DownloadMenuController()
+    @State private var isShowingDownloadRestrictedAlert = false
+    #endif
     @State private var showAllChapters = false
 
     private let kind = BookDetailKind.audiobook
@@ -62,6 +69,24 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         } belowFold: {
             belowFold
         }
+        #if os(iOS)
+        .toolbar {
+            if usesDuoLandscapeCanvas {
+                duoLandscapeToolbarActions
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: toolbarToggleCount)
+        .downloadMenuHost(
+            controller: downloadMenuController,
+            target: usesDuoLandscapeCanvas ? audiobookDownloadTarget : nil,
+            showOptions: .constant(false)
+        )
+        .alert(Text(.downloadsManagerUnavailableTitle), isPresented: $isShowingDownloadRestrictedAlert) {
+            Button(.shellNoticeOk, role: .cancel) {}
+        } message: {
+            Text(.requestsErrorPermission)
+        }
+        #endif
         // A downloaded book imported from the registry has no author on its
         // row until a detail names one.
         .task(id: "\(detail.contentId)|\(isProvisional)") {
@@ -99,10 +124,129 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             pane: pane,
             fallbackArtworkUrl: seedArtwork?.hero,
             fallbackPosterUrl: seedArtwork?.poster,
-            actions: { actionStack(presentation) },
+            actions: {
+                if pane == .duoCanvas {
+                    AudiobookPrimaryButton(
+                        contentId: detail.contentId,
+                        presentation: presentation,
+                        isProvisional: isProvisional,
+                        fullWidth: false,
+                        startPlayback: { restart, position in
+                            startPlayback(restart: restart, startPosition: position)
+                        }
+                    )
+                } else {
+                    actionStack(presentation)
+                }
+            },
             belowOverview: { belowOverview() }
         )
     }
+
+    #if os(iOS)
+    private var audiobookDownloadTarget: DownloadMenuController.Target? {
+        guard DownloadManager.shared.downloadsEnabled, let part = downloadablePart else { return nil }
+        return .audiobook(
+            detail: detail,
+            part: part,
+            title: presentation.title,
+            author: presentation.playerSubtitle
+        )
+    }
+
+    @ToolbarContentBuilder
+    private var duoLandscapeToolbarActions: some ToolbarContent {
+        DuoScrollPlayToolbarItem(
+            scrollState: scrollState,
+            title: AppLanguage.string(.commonPlay, locale: locale),
+            usesTVRemoteGlyph: false,
+            isEnabled: !isProvisional,
+            action: { startPlayback(restart: false) }
+        )
+
+        if let duoRemoteControl {
+            ToolbarItem(placement: .topBarTrailing) {
+                DetailDuoRemoteToolbarButton(control: duoRemoteControl)
+            }
+            .siloVisibilityPriority(
+                SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: duoRemoteControl.isEngaged)
+            )
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                ControlGroup {
+                    Button {
+                        toolbarToggleCount += 1
+                        onToggleFavorite()
+                    } label: {
+                        Label(.detailFavorite, systemImage: isFavorite ? "heart.fill" : "heart")
+                    }
+
+                    Button {
+                        toolbarToggleCount += 1
+                        onToggleWatchlist()
+                    } label: {
+                        Label(kind.queueLabel, systemImage: inWatchlist ? "bookmark.fill" : "bookmark")
+                    }
+
+                    Button {
+                        toolbarToggleCount += 1
+                        onToggleWatched()
+                    } label: {
+                        Label(kind.finishedLabel, systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle")
+                    }
+
+                    if let target = audiobookDownloadTarget {
+                        let label = downloadMenuController.primaryControlLabel(for: detail.contentId)
+                        Button {
+                            downloadMenuController.handlePrimaryTap(target: target) {}
+                        } label: {
+                            Label(label.title, systemImage: label.systemImage)
+                        }
+                    } else if downloadablePart != nil, DownloadManager.shared.downloadsRestricted {
+                        Button {
+                            isShowingDownloadRestrictedAlert = true
+                        } label: {
+                            Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
+                        }
+                    }
+                }
+
+                if audiobookDownloadTarget != nil,
+                   let status = downloadMenuController.record(for: detail.contentId)?.localStatus {
+                    switch status {
+                    case .downloading, .paused, .registering, .preparing, .queued, .fetchingAssets:
+                        Button(role: .destructive) {
+                            downloadMenuController.confirmingCancel = true
+                        } label: {
+                            Label(.audiobookDetailCancelDownload, systemImage: "xmark.circle")
+                        }
+                    case .completed, .revoked:
+                        Button(role: .destructive) {
+                            downloadMenuController.delete(contentId: detail.contentId)
+                        } label: {
+                            Label(.downloadsActionDelete, systemImage: "trash")
+                        }
+                    case .failed:
+                        Button(role: .destructive) {
+                            downloadMenuController.delete(contentId: detail.contentId)
+                        } label: {
+                            Label(.downloadsActionRemove, systemImage: "trash")
+                        }
+                    }
+                }
+
+                Divider()
+                moreMenuItems
+            } label: {
+                Label(.detailMore, systemImage: "ellipsis")
+            }
+            .disabled(isProvisional)
+        }
+        .siloVisibilityPriority(.high)
+    }
+    #endif
 
     /// Resume, then the same named action row movies use, with the watch
     /// wording swapped for book wording and Download for a book stored as
@@ -586,6 +730,7 @@ private struct AudiobookPrimaryButton: View {
     let presentation: BookDetailPresentation
     /// The page shows the card's seed, which has no listening progress.
     let isProvisional: Bool
+    var fullWidth: Bool = true
     let startPlayback: (_ restart: Bool, _ startPosition: Double?) -> Void
 
     @Environment(AudioPlaybackStore.self) private var audioStore
@@ -600,7 +745,7 @@ private struct AudiobookPrimaryButton: View {
                     icon: "waveform",
                     title: AppLanguage.string(.detailNowPlaying, locale: locale),
                     action: { audioStore.showFullPlayer() },
-                    fullWidth: true,
+                    fullWidth: fullWidth,
                     progress: fraction
                 )
             } else if AudiobookProgress.isFinished(
@@ -614,7 +759,7 @@ private struct AudiobookPrimaryButton: View {
                     icon: "arrow.counterclockwise",
                     title: AppLanguage.string(.detailPlayAgain, locale: locale),
                     action: { startPlayback(true, nil) },
-                    fullWidth: true
+                    fullWidth: fullWidth
                 )
             } else {
                 let left = PlayerTimeFormatter.formatRuntime(max(0, player.duration - player.currentTime))
@@ -625,7 +770,7 @@ private struct AudiobookPrimaryButton: View {
                         player.play()
                         audioStore.showFullPlayer()
                     },
-                    fullWidth: true,
+                    fullWidth: fullWidth,
                     progress: fraction
                 )
             }
@@ -635,7 +780,7 @@ private struct AudiobookPrimaryButton: View {
                 icon: "play.fill",
                 title: AppLanguage.string(.commonLoading, locale: locale),
                 action: {},
-                fullWidth: true
+                fullWidth: fullWidth
             )
             .disabled(true)
         } else {
@@ -643,7 +788,7 @@ private struct AudiobookPrimaryButton: View {
                 icon: presentation.primaryIcon,
                 title: presentation.primaryLabel,
                 action: { performPrimaryAction(presentation.primaryAction) },
-                fullWidth: true,
+                fullWidth: fullWidth,
                 progress: presentation.resumeFraction
             )
         }

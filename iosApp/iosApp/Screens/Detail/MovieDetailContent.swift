@@ -67,8 +67,14 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @ViewBuilder let belowOverview: () -> BelowOverview
 
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #if os(iOS)
     @Environment(AppRouter.self) private var router
+    @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
+    @Environment(\.detailDuoRemoteControl) private var duoRemoteControl
+    @State private var toolbarToggleCount = 0
+    @State private var downloadMenuController = DownloadMenuController()
+    @State private var isShowingDownloadRestrictedAlert = false
     #endif
     /// The position the resume prompt offers; non-nil while it is shown.
     @State private var pendingResumePosition: Double?
@@ -104,6 +110,27 @@ struct MovieDetailContent<BelowOverview: View>: View {
         } belowFold: {
             belowFold
         }
+        #if os(iOS)
+        .toolbar {
+            if usesDuoLandscapeCanvas {
+                duoLandscapeToolbarActions
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: toolbarToggleCount)
+        .downloadMenuHost(
+            controller: downloadMenuController,
+            target: usesDuoLandscapeCanvas && showsDownloadButton ? movieDownloadTarget : nil,
+            showOptions: Binding(
+                get: { usesDuoLandscapeCanvas && showDownloadOptions },
+                set: { showDownloadOptions = $0 }
+            )
+        )
+        .alert(Text(.downloadsManagerUnavailableTitle), isPresented: $isShowingDownloadRestrictedAlert) {
+            Button(.shellNoticeOk, role: .cancel) {}
+        } message: {
+            Text(.requestsErrorPermission)
+        }
+        #endif
         .siloResumePlaybackAlert(
             isPresented: Binding(
                 get: { pendingResumePosition != nil },
@@ -169,10 +196,198 @@ struct MovieDetailContent<BelowOverview: View>: View {
             fallbackPosterUrl: seedArtwork?.poster,
             // A card seed's rating is unknown until the detail loads.
             personalRating: isProvisional ? nil : ratingSlot,
-            actions: { actionStack },
-            belowOverview: { heroExtras }
+            actions: {
+                if pane == .duoCanvas {
+                    duoCanvasActionStack
+                } else {
+                    actionStack
+                }
+            },
+            belowOverview: {
+                if pane == .duoCanvas {
+                    belowOverview()
+                } else {
+                    heroExtras
+                }
+            }
         )
     }
+
+    @ViewBuilder
+    private var duoCanvasActionStack: some View {
+        #if os(iOS)
+        let playButton = PhoneVideoPlayButton(
+            title: isProvisional
+                ? AppLanguage.string(.commonLoading, locale: locale)
+                : DetailPlayLabel.item(detail.userData, shown: effectiveVersion, in: availableVersions),
+            action: handlePlayTap,
+            fullWidth: false
+        )
+        .disabled(isProvisional)
+
+        VStack(alignment: .leading, spacing: 12) {
+            if isProvisional || effectiveVersion != nil {
+                let selectorBar = PhonePlaybackSelectorPill(
+                    versions: availableVersions,
+                    variants: detail.playbackVariants,
+                    currentVersion: effectiveVersion,
+                    selectedVersionFileId: selectedVersionFileId,
+                    selectedAudioTrackIndex: selectedAudioTrackIndex,
+                    selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
+                    previewsAutoSubtitle: !subtitleOverrideCleared && detail.hasWatchDetailSubtitlePolicy == true,
+                    subtitleLanguage: detail.effectiveSubtitleLanguage,
+                    subtitleMode: detail.effectiveSubtitleMode,
+                    subtitleSignature: detail.effectiveSubtitleTrackSignature,
+                    showForcedSubtitles: detail.showsForcedSubtitles,
+                    isLoading: isProvisional,
+                    onSelectVersion: onSelectVersion,
+                    onSelectEdition: onSelectEdition,
+                    onSelectAudioTrack: onSelectAudioTrack,
+                    onSelectSubtitleTrack: onSelectSubtitleTrack
+                )
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 10) {
+                        playButton
+                        selectorBar
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 10) {
+                        playButton
+                        selectorBar
+                    }
+                }
+            } else {
+                playButton
+            }
+
+            if let trailerStatusMessage {
+                PhoneTrailerStatusPill(
+                    message: trailerStatusMessage,
+                    isFetching: isFindingTrailers,
+                    onAutoDismiss: onTrailerStatusShown
+                )
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: trailerStatusMessage)
+        #else
+        actionStack
+        #endif
+    }
+
+    #if os(iOS)
+    private var movieDownloadTarget: DownloadMenuController.Target {
+        .movie(
+            detail: detail,
+            versions: availableVersions,
+            selectedVersionFileId: selectedVersionFileId,
+            selectedEditionId: selectedEditionId
+        )
+    }
+
+    @ToolbarContentBuilder
+    private var duoLandscapeToolbarActions: some ToolbarContent {
+        DuoScrollPlayToolbarItem(
+            scrollState: scrollState,
+            title: DetailPlayLabel.item(detail.userData, shown: effectiveVersion, in: availableVersions),
+            isEnabled: !isProvisional,
+            action: handlePlayTap
+        )
+
+        if !isProvisional, let ratingSlot {
+            ToolbarItem(placement: .topBarTrailing) {
+                PhoneRatingToolbarButton(slot: ratingSlot)
+            }
+            .siloVisibilityPriority(.high)
+        }
+
+        if let duoRemoteControl {
+            ToolbarItem(placement: .topBarTrailing) {
+                DetailDuoRemoteToolbarButton(control: duoRemoteControl)
+            }
+            .siloVisibilityPriority(
+                SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: duoRemoteControl.isEngaged)
+            )
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                ControlGroup {
+                    Button {
+                        toolbarToggleCount += 1
+                        onToggleFavorite()
+                    } label: {
+                        Label(.detailFavorite, systemImage: isFavorite ? "heart.fill" : "heart")
+                    }
+
+                    Button {
+                        toolbarToggleCount += 1
+                        onToggleWatchlist()
+                    } label: {
+                        Label(.detailWatchlist, systemImage: inWatchlist ? "bookmark.fill" : "bookmark")
+                    }
+
+                    Button {
+                        toolbarToggleCount += 1
+                        onToggleWatched()
+                    } label: {
+                        Label(.detailWatched, systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle")
+                    }
+
+                    if showsDownloadButton {
+                        let label = downloadMenuController.primaryControlLabel(for: detail.contentId)
+                        Button {
+                            downloadMenuController.handlePrimaryTap(target: movieDownloadTarget) {
+                                showDownloadOptions = true
+                            }
+                        } label: {
+                            Label(label.title, systemImage: label.systemImage)
+                        }
+                    } else if showsUnavailableDownload {
+                        Button {
+                            isShowingDownloadRestrictedAlert = true
+                        } label: {
+                            Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
+                        }
+                    }
+                }
+
+                if showsDownloadButton,
+                   let status = downloadMenuController.record(for: detail.contentId)?.localStatus {
+                    switch status {
+                    case .downloading, .paused, .registering, .preparing, .queued, .fetchingAssets:
+                        Button(role: .destructive) {
+                            downloadMenuController.confirmingCancel = true
+                        } label: {
+                            Label(.audiobookDetailCancelDownload, systemImage: "xmark.circle")
+                        }
+                    case .completed, .revoked:
+                        Button(role: .destructive) {
+                            downloadMenuController.delete(contentId: detail.contentId)
+                        } label: {
+                            Label(.downloadsActionDelete, systemImage: "trash")
+                        }
+                    case .failed:
+                        Button(role: .destructive) {
+                            downloadMenuController.delete(contentId: detail.contentId)
+                        } label: {
+                            Label(.downloadsActionRemove, systemImage: "trash")
+                        }
+                    }
+                }
+
+                if hasOverflowMenu {
+                    Divider()
+                    overflowMenuItems
+                }
+            } label: {
+                Label(.detailMore, systemImage: "ellipsis")
+            }
+            .disabled(isProvisional)
+        }
+        .siloVisibilityPriority(.high)
+    }
+    #endif
 
     /// Under the overview in one column. A split page places the two parts
     /// separately: selectors in the sidebar, the translation under the overview.

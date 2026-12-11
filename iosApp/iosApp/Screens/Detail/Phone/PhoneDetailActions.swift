@@ -10,6 +10,7 @@ import SwiftUI
 struct PhoneVideoPlayButton: View {
     let title: String
     let action: () -> Void
+    var fullWidth: Bool = true
 
     #if os(iOS)
     /// Optional: the Mac has no TV control, and a preview may omit it.
@@ -17,12 +18,12 @@ struct PhoneVideoPlayButton: View {
     #endif
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: fullWidth ? .center : .leading, spacing: 8) {
             PhonePrimaryPillButton(
                 icon: remoteStatus == nil ? "play.fill" : "play.tv.fill",
                 title: title,
                 action: action,
-                fullWidth: true
+                fullWidth: fullWidth
             )
             if let remoteStatus {
                 HStack(spacing: 6) {
@@ -109,5 +110,44 @@ struct PhonePrimaryPillButton: View {
         .accessibilityHidden(true)
     }
 }
+
+#if os(iOS)
+/// Surfaces a prominent Play button in iPhone Duo's native trailing vertical
+/// toolbar once the viewer scrolls past the hero's inline Play pill. Reading
+/// only `scrollState.isHeroScrolledPast` keeps normal scrolling free of full
+/// detail-screen body invalidations.
+struct DuoScrollPlayToolbarItem: ToolbarContent {
+    let scrollState: PhoneDetailScrollState
+    let title: String
+    var usesTVRemoteGlyph = true
+    var isEnabled = true
+    let action: () -> Void
+
+    @Environment(SiloControlClient.self) private var siloControl: SiloControlClient?
+
+    private var iconName: String {
+        if usesTVRemoteGlyph, siloControl?.engagedStatus != nil {
+            return "play.tv.fill"
+        }
+        return "play.fill"
+    }
+
+    var body: some ToolbarContent {
+        if scrollState.isHeroScrolledPast {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: action) {
+                    Image(systemName: iconName)
+                        .foregroundStyle(.black)
+                }
+                .accessibilityLabel(Text(title))
+                .buttonStyle(.borderedProminent)
+                .tint(.white)
+                .disabled(!isEnabled)
+            }
+            .siloVisibilityPriority(.high)
+        }
+    }
+}
+#endif
 
 #endif

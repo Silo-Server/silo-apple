@@ -139,10 +139,14 @@ struct PhoneDetailTopChrome: View {
     /// Replaces the buttons' usual inset (18pt from the sides, 9pt from the
     /// top) with one distance from both, to sit them in a split page's sidebar.
     var cornerInset: CGFloat? = nil
-    /// On a split detail page (Open iPhone Duo landscape / wide iPad), keeps
+    /// On a split detail page without a native vertical bar (wide iPad), keeps
     /// Close and Remote paired inside the top of the leading glass sidebar
     /// instead of stranding Remote across the backdrop on the far trailing edge.
     var pairsTrailingInSplitSidebar: Bool = false
+    /// Omits the native toolbar's trailing Remote item when the active detail
+    /// content (Series, Movie, Audiobook on flat Open iPhone Duo landscape)
+    /// places Remote first inside its unified trailing vertical action rail.
+    var omitsTrailingToolbarItem: Bool = false
     /// Resolved split sidebar width (accounting for active book-posture vertical
     /// folds). When nil, falls back to `PhoneDetailHeroLayout.splitSidebarWidth`.
     var splitSidebarWidth: CGFloat? = nil
@@ -287,7 +291,7 @@ struct PhoneDetailTopChrome: View {
                         .accessibilityLabel(leadingAccessibilityLabel ?? AppLanguage.string(.rowPageClose, locale: locale))
                     }
                 }
-                if trailingSystemName != nil {
+                if trailingSystemName != nil, !omitsTrailingToolbarItem {
                     ToolbarItem(placement: .primaryAction) {
                         statusColumnToolbarTrailingButton
                     }
@@ -501,6 +505,41 @@ private func phoneDetailSmoothProgress(
     let progress = min(max((value - range.lowerBound) / (range.upperBound - range.lowerBound), 0), 1)
     return progress * progress * (3 - (2 * progress))
 }
+
+/// Supplies the detail page's Remote toolbar control to child content views on
+/// flat Open iPhone Duo landscape so Remote sits first in the unified vertical
+/// action capsule ahead of Favorite, Watchlist, Watched, Rate, Download, and More.
+struct DetailDuoRemoteControl {
+    let systemName: String
+    let engagedMenu: SiloControlEngagedMenuItems?
+    let onTap: () -> Void
+
+    var isEngaged: Bool { engagedMenu != nil }
+}
+
+extension EnvironmentValues {
+    @Entry var detailDuoRemoteControl: DetailDuoRemoteControl? = nil
+}
+
+struct DetailDuoRemoteToolbarButton: View {
+    let control: DetailDuoRemoteControl
+
+    var body: some View {
+        if let engagedMenu = control.engagedMenu {
+            Menu {
+                engagedMenu
+            } label: {
+                Label(.detailRemoteControl, systemImage: control.systemName)
+            }
+            .siloControlEngagedAccessibility(engagedMenu.controller)
+        } else {
+            Button(action: control.onTap) {
+                Label(.detailRemoteControl, systemImage: control.systemName)
+            }
+            .accessibilityLabel(Text(.detailRemoteControl))
+        }
+    }
+}
 #endif
 
 #if !os(tvOS)
@@ -643,8 +682,14 @@ private struct ItemDetailPhoneContent: View {
     /// Whether a movie or series page lays out as a split; see `supportsScrollGlassChrome`.
     @State private var isSplitPage = false
     #if os(iOS)
+    /// Flat Open iPhone Duo landscape cinema canvas paired with the native
+    /// trailing vertical action rail.
+    @State private var isDuoLandscapeCanvas = false
+    /// Whether iOS 27.1's native vertical edge bar hosts Close and Remote.
+    @State private var usesNativeVerticalBar = false
     /// Resolved sidebar width for split chrome (accounts for active book folds).
     @State private var splitSidebarWidth: CGFloat?
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.locale) private var locale
@@ -688,6 +733,10 @@ private struct ItemDetailPhoneContent: View {
                 ErrorView(state: error, onRetry: { Task { await viewModel.loadDetail(contentId: contentId) } })
             } else if let detail = viewModel.detail {
                 content(for: detail)
+                    #if os(iOS)
+                    .environment(\.detailUsesDuoLandscapeCanvas, isDuoLandscapeCanvas)
+                    .environment(\.detailDuoRemoteControl, isDuoLandscapeCanvas ? duoRemoteControl : nil)
+                    #endif
                     #if DEBUG
                     .onAppear { DetailLoadTrace.mark(.contentAppear) }
                     #endif
@@ -899,16 +948,26 @@ private struct ItemDetailPhoneContent: View {
             detailTopControls
         }
         .onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
-            PhoneDetailSplitChromeMetrics.resolve(
-                pageSize: proxy.size,
+            let fullHeight = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            let hasVerticalEdgeBar = verticalToolbarEdge != nil
+                || StatusColumnLayout(safeArea: proxy.safeAreaInsets) != nil
+            return PhoneDetailSplitChromeMetrics.resolve(
+                pageSize: CGSize(width: proxy.size.width, height: fullHeight),
                 verticalSizeClass: verticalSizeClass,
-                activeFold: ActiveFoldDivision.from(proxy)
+                activeFold: ActiveFoldDivision.from(proxy),
+                hasVerticalEdgeBar: hasVerticalEdgeBar
             )
         } action: { metrics in
             if isSplitPage != metrics.isSplitSidebar {
                 isSplitPage = metrics.isSplitSidebar
             }
-            let resolvedWidth: CGFloat? = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
+            if isDuoLandscapeCanvas != metrics.isDuoLandscapeCanvas {
+                isDuoLandscapeCanvas = metrics.isDuoLandscapeCanvas
+            }
+            if usesNativeVerticalBar != metrics.usesNativeVerticalBar {
+                usesNativeVerticalBar = metrics.usesNativeVerticalBar
+            }
+            let resolvedWidth: CGFloat? = metrics.pairsTrailingInSplitSidebar ? metrics.sidebarWidth : nil
             if splitSidebarWidth != resolvedWidth {
                 splitSidebarWidth = resolvedWidth
             }
@@ -955,6 +1014,7 @@ private struct ItemDetailPhoneContent: View {
     private var detailTopControls: some View {
         let showsClose = onClose != nil
         let showsBack = !showsClose && !router.itemDetailPath.isEmpty
+        let pairsInSidebar = isSplitPage && !usesNativeVerticalBar
 
         return PhoneDetailTopChrome(
             title: scrollTitle,
@@ -976,9 +1036,20 @@ private struct ItemDetailPhoneContent: View {
                 : "appletvremote.gen4",
             onTrailingTap: handleRemoteControlTap,
             trailingEngagedMenu: engagedRemoteMenu,
-            cornerInset: isSplitPage ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
-            pairsTrailingInSplitSidebar: isSplitPage,
+            cornerInset: pairsInSidebar ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
+            pairsTrailingInSplitSidebar: pairsInSidebar,
+            omitsTrailingToolbarItem: isDuoLandscapeCanvas && viewModel.detail != nil && viewModel.detail?.type != "season" && viewModel.detail?.type != "episode",
             splitSidebarWidth: splitSidebarWidth
+        )
+    }
+
+    private var duoRemoteControl: DetailDuoRemoteControl {
+        DetailDuoRemoteControl(
+            systemName: siloControl.remotePlaybackEngaged
+                ? "appletvremote.gen4.fill"
+                : "appletvremote.gen4",
+            engagedMenu: engagedRemoteMenu,
+            onTap: handleRemoteControlTap
         )
     }
 
@@ -1008,9 +1079,9 @@ private struct ItemDetailPhoneContent: View {
     private var supportsScrollGlassChrome: Bool {
         guard let detail = viewModel.detail else { return false }
         if SiloMediaType.isMovieLibrary(detail.type) || SiloMediaType.isSeries(detail.type) {
-            return !isSplitPage
+            return !isSplitPage && !isDuoLandscapeCanvas
         }
-        return detail.isAudiobook
+        return detail.isAudiobook && !isDuoLandscapeCanvas
     }
 
     /// With no TV engaged, movie and episode leaves cast the visible item,

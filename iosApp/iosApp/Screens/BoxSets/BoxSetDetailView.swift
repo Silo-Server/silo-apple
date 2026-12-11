@@ -133,6 +133,13 @@ struct BoxSetDetailView: View {
                     phoneMovies(detail)
                 }
                 .padding(.bottom, 40)
+            } duoLandscape: {
+                VStack(alignment: .leading, spacing: 24) {
+                    phoneHero(detail, pane: .duoCanvas)
+                        .padding(.horizontal, SiloTheme.safePadding)
+                    phoneMovies(detail)
+                }
+                .padding(.bottom, 40)
             }
         }
     }
@@ -166,7 +173,8 @@ struct BoxSetDetailView: View {
                             detail.isStarted ? .boxSetsContinue(movie.title) : .boxSetsPlay(movie.title),
                             locale: locale
                         ),
-                        action: { play(movie) }
+                        action: { play(movie) },
+                        fullWidth: pane != .duoCanvas
                     )
                 }
             },

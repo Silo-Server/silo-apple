@@ -91,7 +91,15 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @ViewBuilder let belowOverview: () -> BelowOverview
 
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(AppRouter.self) private var router
+    #if os(iOS)
+    @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
+    @Environment(\.detailDuoRemoteControl) private var duoRemoteControl
+    @State private var toolbarToggleCount = 0
+    @State private var isShowingSeriesDownloadSheet = false
+    @State private var isShowingDownloadRestrictedAlert = false
+    #endif
     @State private var shuffleLauncher = ShuffleLauncher()
     @State private var hierarchyRetryTask: Task<Void, Never>?
     private struct PendingResume {
@@ -141,6 +149,36 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         #if os(iOS)
         .environment(\.watchPartyEpisodePreview) { [detail, seasons] episode in
             WatchPartySelectedItem(previewing: episode, series: detail, seasons: seasons)
+        }
+        .toolbar {
+            if usesDuoLandscapeCanvas {
+                duoLandscapeToolbarActions
+            }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: toolbarToggleCount)
+        .sheet(isPresented: $isShowingSeriesDownloadSheet) {
+            SeriesDownloadSheet(
+                seriesId: detail.seriesId ?? detail.contentId,
+                seriesTitle: detail.title,
+                seasons: seasons,
+                selectedSeason: selectedSeason,
+                episode: nextUpEpisode,
+                episodeFileId: downloadEpisodeFileId,
+                versions: matchingNextUpWatchDetail?.versions ?? [],
+                selectedVersionFileId: matchingNextUpSelectedFileId,
+                selectedEditionId: matchingNextUpEditionId,
+                lastVersionFileId: matchingNextUpWatchDetail?.userData?.lastFileId,
+                lastFileInProgress: matchingNextUpWatchDetail?.userData?.hasResumePoint ?? false,
+                lastEditionKey: matchingNextUpWatchDetail?.userData?.lastEditionKey,
+                variants: matchingNextUpWatchDetail?.playbackVariants,
+                posterThumbhash: detail.posterThumbhash,
+                episodeLabels: detail.episodeLabels
+            )
+        }
+        .alert(Text(.downloadsManagerUnavailableTitle), isPresented: $isShowingDownloadRestrictedAlert) {
+            Button(.shellNoticeOk, role: .cancel) {}
+        } message: {
+            Text(.requestsErrorPermission)
         }
         #endif
         .siloResumePlaybackAlert(
@@ -245,14 +283,193 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             fallbackPosterUrl: seedArtwork?.poster,
             // A card seed's rating is unknown until the detail loads.
             personalRating: isProvisional ? nil : ratingSlot,
-            actions: { actionStack },
+            actions: {
+                if pane == .duoCanvas {
+                    duoCanvasActionStack
+                } else {
+                    actionStack
+                }
+            },
             // Match MovieDetailContent exactly through the playback controls:
             // Play/actions, show overview and credits, translation affordance,
             // then selectors. Seasons and episodes are the only series-only
             // extension and begin immediately after this shared hero.
-            belowOverview: { heroExtras }
+            belowOverview: {
+                if pane == .duoCanvas {
+                    belowOverview()
+                } else {
+                    heroExtras
+                }
+            }
         )
     }
+
+    @ViewBuilder
+    private var duoCanvasActionStack: some View {
+        #if os(iOS)
+        let playButton = PhoneVideoPlayButton(
+            title: nextUpEpisode.map(playButtonLabel)
+                ?? AppLanguage.string(isLoadingEpisodes ? .detailEpisodesLoading : .commonPlay, locale: locale),
+            action: handlePrimaryPlayTap,
+            fullWidth: false
+        )
+        .disabled(nextUpEpisode == nil && !isLoadingEpisodes)
+
+        VStack(alignment: .leading, spacing: 12) {
+            if isLoadingEpisodes || nextUpEpisode != nil {
+                let selectorBar = PhonePlaybackSelectorPill(
+                    versions: nextUpVersions,
+                    variants: nextUpWatchDetail?.playbackVariants,
+                    currentVersion: effectiveNextUpVersion,
+                    selectedVersionFileId: selectedNextUpFileId,
+                    selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
+                    selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
+                    previewsAutoSubtitle: nextUpWatchDetail != nil && !nextUpSubtitleOverrideCleared,
+                    subtitleLanguage: nextUpWatchDetail?.effectiveSubtitleLanguage,
+                    subtitleMode: nextUpWatchDetail?.effectiveSubtitleMode,
+                    subtitleSignature: nextUpWatchDetail?.effectiveSubtitleTrackSignature,
+                    showForcedSubtitles: nextUpWatchDetail?.showsForcedSubtitles ?? true,
+                    isLoading: isLoadingEpisodes || isLoadingSelectedEpisodePlayback || (isProvisional && effectiveNextUpVersion == nil),
+                    onSelectVersion: onSelectNextUpVersion,
+                    onSelectEdition: onSelectNextUpEdition,
+                    onSelectAudioTrack: onSelectNextUpAudioTrack,
+                    onSelectSubtitleTrack: onSelectNextUpSubtitleTrack
+                )
+
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 10) {
+                        playButton
+                        selectorBar
+                    }
+                } else {
+                    HStack(alignment: .top, spacing: 10) {
+                        playButton
+                        selectorBar
+                    }
+                }
+            } else {
+                playButton
+            }
+
+            AutoDownloadBanner(
+                seriesId: detail.seriesId ?? detail.contentId,
+                seriesTitle: detail.title,
+                seasons: seasons,
+                selectedSeason: selectedSeason,
+                episode: nextUpEpisode,
+                episodeFileId: downloadEpisodeFileId,
+                versions: matchingNextUpWatchDetail?.versions ?? [],
+                selectedVersionFileId: matchingNextUpSelectedFileId,
+                selectedEditionId: matchingNextUpEditionId,
+                lastVersionFileId: matchingNextUpWatchDetail?.userData?.lastFileId,
+                lastFileInProgress: matchingNextUpWatchDetail?.userData?.hasResumePoint ?? false,
+                lastEditionKey: matchingNextUpWatchDetail?.userData?.lastEditionKey,
+                variants: matchingNextUpWatchDetail?.playbackVariants,
+                posterThumbhash: detail.posterThumbhash,
+                episodeLabels: detail.episodeLabels
+            )
+
+            if let trailerStatusMessage {
+                PhoneTrailerStatusPill(
+                    message: trailerStatusMessage,
+                    isFetching: isFindingTrailers,
+                    onAutoDismiss: onTrailerStatusShown
+                )
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: trailerStatusMessage)
+        #else
+        actionStack
+        #endif
+    }
+
+    #if os(iOS)
+    private var isSeriesMonitored: Bool {
+        DownloadManager.shared.subscription(forSeriesId: detail.seriesId ?? detail.contentId)?.active == true
+    }
+
+    @ToolbarContentBuilder
+    private var duoLandscapeToolbarActions: some ToolbarContent {
+        DuoScrollPlayToolbarItem(
+            scrollState: scrollState,
+            title: nextUpEpisode.map(playButtonLabel)
+                ?? AppLanguage.string(.commonPlay, locale: locale),
+            isEnabled: nextUpEpisode != nil || isLoadingEpisodes,
+            action: handlePrimaryPlayTap
+        )
+
+        if !isProvisional, let ratingSlot {
+            ToolbarItem(placement: .topBarTrailing) {
+                PhoneRatingToolbarButton(slot: ratingSlot)
+            }
+            .siloVisibilityPriority(.high)
+        }
+
+        if let duoRemoteControl {
+            ToolbarItem(placement: .topBarTrailing) {
+                DetailDuoRemoteToolbarButton(control: duoRemoteControl)
+            }
+            .siloVisibilityPriority(
+                SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: duoRemoteControl.isEngaged)
+            )
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                ControlGroup {
+                    Button {
+                        toolbarToggleCount += 1
+                        onToggleFavorite()
+                    } label: {
+                        Label(.detailFavorite, systemImage: isFavorite ? "heart.fill" : "heart")
+                    }
+
+                    Button {
+                        toolbarToggleCount += 1
+                        onToggleWatchlist()
+                    } label: {
+                        Label(.detailWatchlist, systemImage: inWatchlist ? "bookmark.fill" : "bookmark")
+                    }
+
+                    Button {
+                        toolbarToggleCount += 1
+                        toggleNextUpEpisodeWatched()
+                    } label: {
+                        Label(
+                            .detailWatched,
+                            systemImage: isNextUpEpisodeWatched ? "checkmark.circle.fill" : "checkmark.circle"
+                        )
+                    }
+                    .disabled(isUpdatingWatched || nextUpEpisode == nil)
+
+                    if DownloadManager.shared.downloadsEnabled {
+                        Button {
+                            isShowingSeriesDownloadSheet = true
+                        } label: {
+                            Label(
+                                .audiobookDetailDownload,
+                                systemImage: isSeriesMonitored ? "arrow.down.circle.fill" : "arrow.down.to.line"
+                            )
+                        }
+                    } else if DownloadManager.shared.downloadsRestricted {
+                        Button {
+                            isShowingDownloadRestrictedAlert = true
+                        } label: {
+                            Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
+                        }
+                    }
+                }
+
+                Divider()
+                overflowMenuItems
+            } label: {
+                Label(.detailMore, systemImage: "ellipsis")
+            }
+            .disabled(isProvisional)
+        }
+        .siloVisibilityPriority(.high)
+    }
+    #endif
 
     /// Under the overview in one column. A split page places the two parts
     /// separately: selectors in the sidebar, the translation under the overview.

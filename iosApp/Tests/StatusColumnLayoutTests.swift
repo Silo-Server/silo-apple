@@ -398,6 +398,77 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(book.sidebarWidth, 210)
     }
 
+    func testDuoLandscapeCanvasAndNativeVerticalBarChromeRouting() {
+        let duoLandscape = CGSize(width: 875, height: 669)
+        let duoPortrait = CGSize(width: 669, height: 951)
+        let closedDuo = CGSize(width: 382, height: 678)
+        let iPadLandscape = CGSize(width: 1210, height: 802)
+
+        // Flat Open iPhone Duo landscape activates the full-bleed cinema canvas
+        // and keeps Close, Remote, Rate, and actions in iOS 27.1's native bar.
+        let flatDuo = PhoneDetailSplitChromeMetrics.resolve(
+            pageSize: duoLandscape,
+            verticalSizeClass: .regular,
+            activeFold: nil,
+            isPhoneIdiom: true,
+            hasVerticalEdgeBar: true
+        )
+        XCTAssertTrue(flatDuo.isDuoLandscapeCanvas)
+        XCTAssertFalse(flatDuo.isSplitSidebar)
+        XCTAssertTrue(flatDuo.usesNativeVerticalBar)
+        XCTAssertFalse(flatDuo.pairsTrailingInSplitSidebar)
+        XCTAssertEqual(flatDuo.sidebarWidth, 0)
+
+        // Half-folded Book posture on Duo keeps the fold-safe split while still
+        // hosting Close and Remote in the native vertical bar instead of top-left.
+        let duoBookFold = ActiveFoldDivision(
+            containerSize: duoLandscape,
+            foldFrame: CGRect(x: 418, y: 0, width: 40, height: 669),
+            isActive: true
+        )
+        XCTAssertNotNil(duoBookFold)
+        let bookDuo = PhoneDetailSplitChromeMetrics.resolve(
+            pageSize: duoLandscape,
+            verticalSizeClass: .regular,
+            activeFold: duoBookFold,
+            isPhoneIdiom: true,
+            hasVerticalEdgeBar: true
+        )
+        XCTAssertFalse(bookDuo.isDuoLandscapeCanvas)
+        XCTAssertTrue(bookDuo.isSplitSidebar)
+        XCTAssertTrue(bookDuo.usesNativeVerticalBar)
+        XCTAssertFalse(bookDuo.pairsTrailingInSplitSidebar)
+
+        // Closed Duo and Open Duo portrait never activate the landscape canvas.
+        XCTAssertFalse(PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
+            isPhoneIdiom: true,
+            pageSize: closedDuo,
+            verticalSizeClass: .regular,
+            hasVerticalEdgeBar: true,
+            activeFold: nil
+        ))
+        XCTAssertFalse(PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
+            isPhoneIdiom: true,
+            pageSize: duoPortrait,
+            verticalSizeClass: .regular,
+            hasVerticalEdgeBar: false,
+            activeFold: nil
+        ))
+
+        // iPad landscape keeps the split sidebar with paired top-left Close + Remote.
+        let iPad = PhoneDetailSplitChromeMetrics.resolve(
+            pageSize: iPadLandscape,
+            verticalSizeClass: .regular,
+            activeFold: nil,
+            isPhoneIdiom: false,
+            hasVerticalEdgeBar: false
+        )
+        XCTAssertFalse(iPad.isDuoLandscapeCanvas)
+        XCTAssertTrue(iPad.isSplitSidebar)
+        XCTAssertFalse(iPad.usesNativeVerticalBar)
+        XCTAssertTrue(iPad.pairsTrailingInSplitSidebar)
+    }
+
     func testCappedIdealWidthLayoutCapsNaturalWidthWithoutCollapsing() {
         // Long titles cap at maxWidth while shorter titles preserve their full
         // natural width without collapsing under narrow UIKit navigation-bar probes.
@@ -437,6 +508,39 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertGreaterThan(afterPrefix, afterExact)
         XCTAssertTrue(cache.wasInvalidated(key, after: afterExact))
         XCTAssertFalse(cache.wasInvalidated(key, after: afterPrefix))
+    }
+
+    @MainActor
+    func testPhoneDetailScrollStateHeroScrolledPastThreshold() {
+        let state = PhoneDetailScrollState()
+        XCTAssertFalse(state.isHeroScrolledPast)
+
+        state.update(180)
+        XCTAssertFalse(state.isHeroScrolledPast)
+
+        state.update(220)
+        XCTAssertTrue(state.isHeroScrolledPast)
+
+        state.update(360)
+        XCTAssertTrue(state.isHeroScrolledPast)
+
+        state.update(160)
+        XCTAssertFalse(state.isHeroScrolledPast)
+
+        state.update(260)
+        XCTAssertTrue(state.isHeroScrolledPast)
+
+        // Deep-stage Duo landscape pages wait until the lower-anchored Play pill
+        // actually clears the top edge before surfacing the toolbar Play CTA.
+        state.update(360, heroScrolledPastThreshold: 420)
+        XCTAssertFalse(state.isHeroScrolledPast)
+
+        state.update(430, heroScrolledPastThreshold: 420)
+        XCTAssertTrue(state.isHeroScrolledPast)
+
+        state.reset()
+        XCTAssertFalse(state.isHeroScrolledPast)
+        XCTAssertEqual(state.offset, 0)
     }
 }
 #endif
