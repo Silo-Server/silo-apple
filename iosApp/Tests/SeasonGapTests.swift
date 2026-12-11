@@ -204,6 +204,75 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(Self.describe(failing.seasonPicker([Self.have(1)])), ["have-1"])
     }
 
+    /// The page's season list and gap reads share one capability probe:
+    /// callers that start together wait for the same answer, even when the
+    /// one that started it leaves first. Only an answer is kept, so a failed
+    /// probe is asked again by the next read.
+    func testThePageSharesOneCapabilityProbeAndAsksAgainAfterAFailure() async {
+        let probes = ListCalls()
+        let gate = SeasonReadGate()
+        let aired = [Self.episode("s2e1", season: 2, number: 1, airDate: "2026-01-08")]
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: true, missingSeasonsRequestable: false)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: {
+                    probes.calls.append("probe")
+                    await gate.wait()
+                    if probes.calls.count == 1 { return .all }
+                    throw HTTPError.http(statusCode: 500, body: nil)
+                },
+                unavailableEpisodes: { _, _ in aired },
+                requestState: { _, _ in throw CancellationError() },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { _, _, _ in Self.pittUnavailable }
+            ),
+            requests: requests
+        )
+        let seasonsList = Task { await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today) }
+        let gapRead = Task { await self.load(store, Self.missing(2, aired: 1)) }
+        while probes.calls.isEmpty { await Task.yield() }
+        for _ in 0..<20 { await Task.yield() }
+        seasonsList.cancel()
+        await gate.open()
+        await seasonsList.value
+        await gapRead.value
+        XCTAssertEqual(probes.calls.count, 1, "both reads asked the server on their own")
+        XCTAssertEqual(store.gapRead("missing-2"), .loaded)
+
+        // The cancelled list reads again on the next visit, from the kept answer.
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        XCTAssertEqual(probes.calls.count, 1)
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
+
+        // A failed probe keeps nothing; the next read asks again.
+        let failingProbes = ListCalls()
+        let failing = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: {
+                    failingProbes.calls.append("probe")
+                    if failingProbes.calls.count == 1 { throw URLError(.timedOut) }
+                    return .all
+                },
+                unavailableEpisodes: { _, _ in aired },
+                requestState: { _, _ in throw CancellationError() },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { _, _, _ in Self.pittUnavailable }
+            ),
+            requests: requests
+        )
+        await load(failing, Self.missing(2, aired: 1))
+        XCTAssertEqual(failing.gapRead("missing-2"), .failed)
+        await failing.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        await load(failing, Self.missing(2, aired: 1))
+        XCTAssertEqual(failingProbes.calls.count, 2)
+        XCTAssertEqual(failing.gapRead("missing-2"), .loaded)
+        XCTAssertEqual(Self.describe(failing.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
+    }
+
     // MARK: Unfolding
 
     /// Selecting a run unfolds it in place: a Fold entry in its slot (the

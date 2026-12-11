@@ -515,6 +515,8 @@ final class EpisodeGapsStore {
 
     /// Nil until the capability probe answers.
     private var support: UnavailableEpisodesSupport?
+    /// The capability probe under way, shared by every caller until it ends.
+    private var supportProbe: Task<UnavailableEpisodesSupport?, Never>?
     /// The series' seasons no library has a file for: empty until read,
     /// without the server's support, and after a failed read.
     private(set) var unavailableSeasons: [UnavailableSeason] = []
@@ -709,11 +711,15 @@ final class EpisodeGapsStore {
     }
 
     /// Asks the server what it offers, once it has answered: anything other
-    /// than an answer asks again next time.
+    /// than an answer asks again next time. Callers that ask while a probe
+    /// is under way wait for that probe; a caller leaving does not cancel it.
     private func probeSupport() async -> UnavailableEpisodesSupport? {
-        if support == nil {
-            support = try? await service.support()
-        }
+        if let support { return support }
+        let probe = supportProbe ?? Task { [service] in try? await service.support() }
+        supportProbe = probe
+        let answer = await probe.value
+        if supportProbe == probe { supportProbe = nil }
+        if support == nil { support = answer }
         return support
     }
 
