@@ -197,13 +197,15 @@ enum EpisodeGapHeroButton: Equatable {
 
     var isEnabled: Bool { self == .request || self == .notifyMe || self == .notifying }
 
-    /// Drawn enabled, so focus stays on it. A Notify me toggle that is
-    /// sending keeps focus while it waits: disabled, tvOS would move focus
-    /// on to the next button, and the press meant to undo the toggle would
-    /// land there.
+    /// Drawn enabled, so focus stays on it. A request or Notify me toggle
+    /// that is sending keeps focus while it waits: disabled, tvOS would move
+    /// focus on to the next button (Watchlist), and the next press, such as
+    /// the one meant to undo the toggle, would land there.
     var keepsFocus: Bool {
-        if case .notifyPending = self { return true }
-        return isEnabled
+        switch self {
+        case .requesting, .notifyPending: true
+        default: isEnabled
+        }
     }
 
     /// Notify me, Notifying, or a toggle between them that is sending.

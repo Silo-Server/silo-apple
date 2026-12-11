@@ -646,6 +646,8 @@ struct TVSeriesDetailView: View {
                 "plus"
             )
         case .requesting:
+            // Still focusable (`keepsFocus`); a press does nothing until
+            // the request settles.
             (title, icon) = (AppLanguage.string(.detailMissingRequesting, locale: locale), "hourglass")
         case .requested:
             (title, icon) = (AppLanguage.string(.detailMissingRequested, locale: locale), "checkmark")
