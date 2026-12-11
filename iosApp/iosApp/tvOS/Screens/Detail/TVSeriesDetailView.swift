@@ -784,7 +784,7 @@ struct TVSeriesDetailView: View {
             tabs: entries.map(seasonTab),
             // A season inside a folded run shows (and takes focus) as the run.
             selectedId: EpisodeGapRules.selectedEntryId(in: entries, seasonId: selectedSeason?.id) ?? selectedModeId,
-            scrollsToSelection: selectedSeason != nil,
+            selectedSeasonId: selectedSeason?.id,
             // A failed library refresh always shows a Retry below the
             // row (in the rail's place, or under it), which Down reaches.
             handsDownToSupporting: railIsEmpty(gapMerge) && hierarchyError == nil,
@@ -1706,9 +1706,11 @@ private struct TVSeriesSeasonRow: View {
 
     let tabs: [Tab]
     let selectedId: String
-    /// False while no season is selected; the row is then not scrolled to
-    /// the selection.
-    let scrollsToSelection: Bool
+    /// The selected season, nil while none is. The row scrolls to the
+    /// selection when this changes, not when a run folding or unfolding
+    /// only moves the selection between the run and its season: the Fold
+    /// entry's handoff owns the viewport then.
+    let selectedSeasonId: String?
     /// True while the episode row has nothing focusable, so Down goes on to
     /// the supporting rails below the locked viewport.
     let handsDownToSupporting: Bool
@@ -1771,7 +1773,7 @@ private struct TVSeriesSeasonRow: View {
             .focusSection()
             .defaultFocus($focusedId, selectedId, priority: .userInitiated)
             .onAppear {
-                guard scrollsToSelection else { return }
+                guard selectedSeasonId != nil else { return }
                 proxy.scrollTo(selectedId, anchor: .center)
                 hasPositioned = true
             }
@@ -1784,13 +1786,15 @@ private struct TVSeriesSeasonRow: View {
                     focusAppearanceTask = nil
                     presentedFocusedId = newId
                 }
-                guard scrollsToSelection else { return }
+            }
+            .onChange(of: selectedSeasonId) { _, seasonId in
+                guard seasonId != nil else { return }
                 if hasPositioned {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: SiloTheme.fastDuration)) {
-                        proxy.scrollTo(newId, anchor: .center)
+                        proxy.scrollTo(selectedId, anchor: .center)
                     }
                 } else {
-                    proxy.scrollTo(newId, anchor: .center)
+                    proxy.scrollTo(selectedId, anchor: .center)
                     hasPositioned = true
                 }
             }

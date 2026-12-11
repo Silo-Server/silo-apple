@@ -70,8 +70,11 @@ struct PhoneSeasonChips: View {
             .onAppear {
                 scrollToSelection(selectedEntryId, using: proxy, animated: false)
             }
-            .onChange(of: selectedEntryId) { _, newId in
-                scrollToSelection(newId, using: proxy, animated: !reduceMotion)
+            // On a season change only: folding or unfolding a run moves the
+            // selection between the run and its season, and the Fold action
+            // owns the viewport then.
+            .onChange(of: selected?.id) { _, _ in
+                scrollToSelection(selectedEntryId, using: proxy, animated: !reduceMotion)
             }
         }
     }
