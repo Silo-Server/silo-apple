@@ -260,14 +260,17 @@ struct LibrariesTabView: View {
             applyLibrarySelection()
         }
         .onChange(of: requestedPresentationNonce) { _, _ in
-            guard fixedLibraryId == nil, let presentation = requestedPresentation else { return }
+            guard let presentation = requestedPresentation else { return }
+            if let fixedLibraryId, fixedLibraryId != presentation.libraryId { return }
             selectedTab = presentation.tab
             selectedVideoScope = presentation.videoScope
-            storedLibraryId = presentation.libraryId
-            if visibleLibraries.contains(where: { $0.id == presentation.libraryId }) {
-                selectLibrary(presentation.libraryId)
-            } else {
-                applyLibrarySelection()
+            if fixedLibraryId == nil {
+                storedLibraryId = presentation.libraryId
+                if visibleLibraries.contains(where: { $0.id == presentation.libraryId }) {
+                    selectLibrary(presentation.libraryId)
+                } else {
+                    applyLibrarySelection()
+                }
             }
         }
         .onChange(of: currentPresentationState, initial: true) { _, state in

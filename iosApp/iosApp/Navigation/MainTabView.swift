@@ -569,15 +569,14 @@ struct MainTabView: View {
             router.activeDestinationID = .app(.libraries)
         case .home(let route):
             let existingHomeRoutes = router.visiblePushedRoutes(for: .app(.home))
-            if existingHomeRoutes.last != route {
-                compactFoldedSidebarTab = CompactFoldedSidebarTab(
-                    destination: current,
-                    separatorRoute: route,
-                    homePrefixCount: existingHomeRoutes.count
-                )
-            } else {
-                compactFoldedSidebarTab = nil
-            }
+            let separatorIndex = existingHomeRoutes.last == route
+                ? max(0, existingHomeRoutes.count - 1)
+                : existingHomeRoutes.count
+            compactFoldedSidebarTab = CompactFoldedSidebarTab(
+                destination: current,
+                separatorRoute: route,
+                homePrefixCount: separatorIndex
+            )
             router.transferStack(
                 from: current,
                 to: .app(.home),
@@ -590,25 +589,68 @@ struct MainTabView: View {
         }
     }
 
+    /// Finds the sidebar Search or Requests tab to restore when widening an
+    /// iPad window from compact to regular width, whether Search/Requests was
+    /// folded onto Home during narrowing or pushed via the compact toolbar.
+    static func regularSidebarRestoreCandidate(
+        activeDestination: MainTabDestinationID,
+        visibleRoutesOnActiveTab: [Route],
+        foldedTab: (destination: MainTabDestinationID, separatorRoute: Route, prefixCount: Int)?,
+        visibleDestinations: [MainTabDestination]
+    ) -> (destination: MainTabDestinationID, separatorRoute: Route, prefixCount: Int)? {
+        if activeDestination == .app(.home),
+           let foldedTab,
+           visibleDestinations.contains(where: { $0.id == foldedTab.destination }),
+           visibleRoutesOnActiveTab.indices.contains(foldedTab.prefixCount),
+           visibleRoutesOnActiveTab[foldedTab.prefixCount] == foldedTab.separatorRoute {
+            return foldedTab
+        }
+
+        // Handle Search or Requests opened directly via the compact toolbar on
+        // any core tab: pick the topmost `.search` or `.requestsHub` route whose
+        // dedicated sidebar tab is visible at regular width.
+        for (index, route) in visibleRoutesOnActiveTab.enumerated().reversed() {
+            let target: MainTabDestinationID?
+            switch route {
+            case .search: target = .app(.search)
+            case .requestsHub: target = .app(.requests)
+            default: target = nil
+            }
+            if let target,
+               target != activeDestination,
+               visibleDestinations.contains(where: { $0.id == target }) {
+                return (destination: target, separatorRoute: route, prefixCount: index)
+            }
+        }
+        return nil
+    }
+
     /// Reverses compact fallback when an iPad window widens back to regular
     /// width so the user doesn't stay stranded on the sidebar-hidden
-    /// `.app(.libraries)` tab or with Search/Requests still stacked under Home.
+    /// `.app(.libraries)` tab or with Search/Requests still stacked under a
+    /// compact tab.
     private func reconcileRegularDestinationIfNeeded() {
         guard usesSidebarCapableIdiom else { return }
 
-        if router.activeDestinationID == .app(.home), let folded = compactFoldedSidebarTab {
-            compactFoldedSidebarTab = nil
-            let destinationStillVisible = visibleDestinations.contains { $0.id == folded.destination }
-            if destinationStillVisible,
-               router.restoreTransferredStack(
-                   from: .app(.home),
-                   to: folded.destination,
-                   separatorRoute: folded.separatorRoute,
-                   prefixCount: folded.homePrefixCount
-               ) {
-                router.activeDestinationID = folded.destination
-                return
-            }
+        let active = router.activeDestinationID
+        let foldedTuple = compactFoldedSidebarTab.map {
+            (destination: $0.destination, separatorRoute: $0.separatorRoute, prefixCount: $0.homePrefixCount)
+        }
+        compactFoldedSidebarTab = nil
+        if let candidate = Self.regularSidebarRestoreCandidate(
+            activeDestination: active,
+            visibleRoutesOnActiveTab: router.visiblePushedRoutes(for: active),
+            foldedTab: foldedTuple,
+            visibleDestinations: visibleDestinations
+        ),
+           router.restoreTransferredStack(
+               from: active,
+               to: candidate.destination,
+               separatorRoute: candidate.separatorRoute,
+               prefixCount: candidate.prefixCount
+           ) {
+            router.activeDestinationID = candidate.destination
+            return
         }
 
         let directLibraries = iPadSidebarLibraryDestinations

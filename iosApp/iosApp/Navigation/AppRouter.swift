@@ -165,10 +165,24 @@ final class AppRouter {
     /// confirm it (`AccountRemovalConfirmationModifier`).
     var pendingRemoval: AccountRemovalRequest?
     #if os(macOS)
-    /// True while the macOS Settings scene owns shared account confirmation
-    /// and error alerts, so prompts present on the originating window instead
-    /// of behind it in the main window.
-    var macSettingsWindowOwnsAlerts = false
+    /// Identifies which macOS scene initiated an account alert or confirmation
+    /// so async work never hands prompts or errors to the wrong window.
+    enum MacAlertScene: Equatable {
+        case main
+        case settings
+    }
+
+    /// Live hint updated by `MacSettingsSceneView` as its window gains/loses
+    /// key status; snapshotted at the start of every async account action.
+    var macKeyWindowIsSettings = false
+    /// Scene that initiated `pendingRemoval`.
+    var pendingRemovalScene: MacAlertScene = .main
+    /// Scene that initiated the action producing `accountActionError`.
+    var accountActionErrorScene: MacAlertScene = .main
+
+    var currentMacAlertScene: MacAlertScene {
+        macKeyWindowIsSettings ? .settings : .main
+    }
     #endif
     /// Add Profile was chosen in the profile menu and its new-profile form
     /// is up (`AddProfileFromMenuModifier`).

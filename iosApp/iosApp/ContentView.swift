@@ -61,9 +61,17 @@ struct ContentView: View {
     /// every publish.
     private let overlayPrefs = OverlayPrefsStore.shared
 
-    private var presentsSharedAccountAlerts: Bool {
+    private var presentsPendingRemovalAlert: Bool {
         #if os(macOS)
-        !router.macSettingsWindowOwnsAlerts
+        router.pendingRemovalScene == .main
+        #else
+        true
+        #endif
+    }
+
+    private var presentsAccountErrorAlert: Bool {
+        #if os(macOS)
+        router.accountActionErrorScene == .main
         #else
         true
         #endif
@@ -146,14 +154,14 @@ struct ContentView: View {
         .environmentObject(overlayPrefs)
         .preferredColorScheme(.dark)
         .alert(.accountAlertTitle, isPresented: Binding(
-            get: { presentsSharedAccountAlerts && router.accountActionError != nil },
-            set: { if !$0, presentsSharedAccountAlerts { router.accountActionError = nil } }
+            get: { presentsAccountErrorAlert && router.accountActionError != nil },
+            set: { if !$0, presentsAccountErrorAlert { router.accountActionError = nil } }
         )) {
             Button(.shellNoticeOk, role: .cancel) { router.accountActionError = nil }
         } message: {
             Text(router.accountActionError ?? "")
         }
-        .modifier(AccountRemovalConfirmationModifier(router: router, isActive: presentsSharedAccountAlerts))
+        .modifier(AccountRemovalConfirmationModifier(router: router, isActive: presentsPendingRemovalAlert))
         .modifier(AddProfileFromMenuModifier(router: router))
         #if !os(tvOS)
         .alert(LegacyDownloadStorage.noticeMessage, isPresented: Binding(

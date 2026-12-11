@@ -139,6 +139,29 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         ))
         XCTAssertEqual(poppedRouter.visiblePushedRoutes(for: .app(.home)), [.settings])
 
+        // Compact toolbar Search/Requests opened on any tab restores onto its
+        // sidebar tab when widening, and Home ending in the separator still
+        // restores the folded sidebar sub-routes cleanly.
+        let regularDestinations: [MainTabDestination] = [.app(.home), .app(.calendar), .app(.search), .app(.requests)]
+        let compactToolbarCandidate = MainTabView.regularSidebarRestoreCandidate(
+            activeDestination: .app(.calendar),
+            visibleRoutesOnActiveTab: [.search, .personDetail(personId: "9")],
+            foldedTab: nil,
+            visibleDestinations: regularDestinations
+        )
+        XCTAssertEqual(compactToolbarCandidate?.destination, .app(.search))
+        XCTAssertEqual(compactToolbarCandidate?.separatorRoute, .search)
+        XCTAssertEqual(compactToolbarCandidate?.prefixCount, 0)
+
+        let duplicateSeparatorCandidate = MainTabView.regularSidebarRestoreCandidate(
+            activeDestination: .app(.home),
+            visibleRoutesOnActiveTab: [.settings, .requestsHub, .myRequests],
+            foldedTab: (destination: .app(.requests), separatorRoute: .requestsHub, prefixCount: 1),
+            visibleDestinations: regularDestinations
+        )
+        XCTAssertEqual(duplicateSeparatorCandidate?.destination, .app(.requests))
+        XCTAssertEqual(duplicateSeparatorCandidate?.prefixCount, 1)
+
         // Empty Home still pops cleanly from sub-route -> Search -> Home.
         let freshRouter = AppRouter()
         freshRouter.authState = .authenticated

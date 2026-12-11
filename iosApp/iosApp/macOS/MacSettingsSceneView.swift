@@ -70,6 +70,7 @@ struct MacSettingsSceneView: View {
                 NavigationStack {
                     GeneralSettingsView()
                 }
+                .id(sessionKey)
             } label: {
                 Label(.settingsGeneral, systemImage: "gearshape")
             }
@@ -133,8 +134,8 @@ struct MacSettingsSceneView: View {
         }
         .frame(width: 680, height: 540)
         .alert(.accountAlertTitle, isPresented: Binding(
-            get: { router.macSettingsWindowOwnsAlerts && router.accountActionError != nil },
-            set: { if !$0, router.macSettingsWindowOwnsAlerts { router.accountActionError = nil } }
+            get: { router.accountActionErrorScene == .settings && router.accountActionError != nil },
+            set: { if !$0, router.accountActionErrorScene == .settings { router.accountActionError = nil } }
         )) {
             Button(.shellNoticeOk, role: .cancel) { router.accountActionError = nil }
         } message: {
@@ -142,21 +143,21 @@ struct MacSettingsSceneView: View {
         }
         .modifier(AccountRemovalConfirmationModifier(
             router: router,
-            isActive: router.macSettingsWindowOwnsAlerts
+            isActive: router.pendingRemovalScene == .settings
         ))
         .onChange(of: controlActiveState, initial: true) { _, state in
-            // Keep alert ownership frozen while an alert is already up; opening
-            // a sheet/alert briefly deactivates the underlying window.
-            guard router.pendingRemoval == nil, router.accountActionError == nil else { return }
-            router.macSettingsWindowOwnsAlerts = (state == .key)
-        }
-        .onChange(of: router.pendingRemoval == nil && router.accountActionError == nil) { _, alertsCleared in
-            if alertsCleared {
-                router.macSettingsWindowOwnsAlerts = (controlActiveState == .key)
-            }
+            router.macKeyWindowIsSettings = (state == .key)
         }
         .onDisappear {
-            router.macSettingsWindowOwnsAlerts = false
+            router.macKeyWindowIsSettings = false
+            // If Settings closes while a prompt or error is still pending,
+            // fall back to the main window so it is never trapped off-screen.
+            if router.pendingRemovalScene == .settings {
+                router.pendingRemovalScene = .main
+            }
+            if router.accountActionErrorScene == .settings {
+                router.accountActionErrorScene = .main
+            }
         }
         .onChange(of: isAuthenticated) { wasAuthenticated, nowAuthenticated in
             if !nowAuthenticated, selectedPane.requiresSession {
@@ -256,7 +257,7 @@ struct MacSettingsSceneView: View {
 
             Section {
                 Button(.settingsSignOut, role: .destructive) {
-                    router.macSettingsWindowOwnsAlerts = true
+                    router.macKeyWindowIsSettings = true
                     router.signOutAndReset()
                 }
             }
