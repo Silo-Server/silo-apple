@@ -998,11 +998,18 @@ final class EpisodeGapsStore {
 
 /// When Apple TV's rail stops moving focus back to a run's stack after the
 /// run was folded from its end card. The retry itself ends once focus has
-/// held on the stack from one check to the next.
+/// held on the stack: found there by two checks in a row.
 enum EpisodeGapFoldFocus {
-    /// Whether a focus move from `oldId` to `newId` ends the retry. `held`
-    /// says a check already found focus on the stack (`target`) after the
-    /// last write there.
+    /// Whether focus has held on the stack after `checksOnTarget` checks in
+    /// a row found it there. One is not enough: the engine drops some
+    /// writes after reporting them.
+    static func isHeld(checksOnTarget: Int) -> Bool {
+        checksOnTarget >= 2
+    }
+
+    /// Whether a focus move from `oldId` to `newId` ends the retry.
+    /// `checksOnTarget` counts the checks in a row that found focus on the
+    /// stack (`target`) since the last write there.
     /// - focus reached the stack: the engine may still drop the write that
     ///   put it there, so keep watching;
     /// - focus left the stack before it held: the engine dropped the
@@ -1014,9 +1021,10 @@ enum EpisodeGapFoldFocus {
     /// - focus left a card still in the rail, for another card or for
     ///   outside the rail: the viewer moved on, so stop.
     static func ends(
-        from oldId: String?, to newId: String?, target: String, held: Bool, isInRail: (String) -> Bool
+        from oldId: String?, to newId: String?, target: String, checksOnTarget: Int,
+        isInRail: (String) -> Bool
     ) -> Bool {
         guard newId != target, let oldId else { return false }
-        return oldId == target ? held : isInRail(oldId)
+        return oldId == target ? isHeld(checksOnTarget: checksOnTarget) : isInRail(oldId)
     }
 }

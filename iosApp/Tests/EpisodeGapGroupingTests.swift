@@ -547,28 +547,34 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
     /// After a fold from a run's end card, Apple TV moves focus back to the
     /// run's stack for a moment. A focus write the engine drops (back to
-    /// nothing or a neighbour, before focus held on the stack) or its move
-    /// off the removed end card keeps it trying; the viewer moving on from
-    /// a card still in the rail, or from the stack once focus held there,
-    /// ends it.
+    /// nothing or a neighbour, before focus held on the stack from one check
+    /// to the next) or its move off the removed end card keeps it trying;
+    /// the viewer moving on from a card still in the rail, or from the stack
+    /// once focus held there, ends it.
     func testTheFoldFocusRetryEndsOnlyWhenTheViewerMovesOn() {
         let rail: Set<String> = ["e1", "stack", "e9"]
-        func ends(_ old: String?, _ new: String?, held: Bool = false) -> Bool {
-            EpisodeGapFoldFocus.ends(from: old, to: new, target: "stack", held: held, isInRail: rail.contains)
+        func ends(_ old: String?, _ new: String?, checks: Int = 0) -> Bool {
+            EpisodeGapFoldFocus.ends(
+                from: old, to: new, target: "stack", checksOnTarget: checks, isInRail: rail.contains
+            )
         }
-        // The engine may still drop the write that put focus there; the
-        // retry itself ends once focus has held on the stack.
         XCTAssertFalse(ends("end", "stack"), "focus reached the stack")
         XCTAssertFalse(ends(nil, "stack"), "focus reached the stack")
         XCTAssertFalse(ends("stack", nil), "a dropped write reverts to nothing")
         XCTAssertFalse(ends("stack", "e9"), "a dropped write reverts to a neighbour")
+        // One check is not a hold: the engine drops some writes after
+        // reporting them.
+        XCTAssertFalse(ends("stack", nil, checks: 1), "a reported write dropped to nothing")
+        XCTAssertFalse(ends("stack", "e9", checks: 1), "a reported write dropped to a neighbour")
         XCTAssertFalse(ends("end", "e9"), "the engine moves off the removed end card")
         XCTAssertFalse(ends("end", nil), "the engine clears focus off the removed end card")
         XCTAssertTrue(ends("e9", "e1"), "the viewer moved to another card")
         XCTAssertTrue(ends("e9", nil), "the viewer left the rail")
-        XCTAssertTrue(ends("stack", "e9", held: true), "the viewer moved on from the stack")
-        XCTAssertTrue(ends("stack", nil, held: true), "the viewer left the rail from the stack")
-        XCTAssertFalse(ends("e9", "stack", held: true), "focus came back to the stack")
+        XCTAssertTrue(ends("stack", "e9", checks: 2), "the viewer moved on from the stack")
+        XCTAssertTrue(ends("stack", nil, checks: 2), "the viewer left the rail from the stack")
+        XCTAssertFalse(ends("e9", "stack", checks: 2), "focus came back to the stack")
+        XCTAssertFalse(EpisodeGapFoldFocus.isHeld(checksOnTarget: 1))
+        XCTAssertTrue(EpisodeGapFoldFocus.isHeld(checksOnTarget: 2))
     }
 
     /// A series whose TMDB id carries a slug ("4242-synthetic") is matched

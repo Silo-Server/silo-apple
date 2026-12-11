@@ -64,9 +64,9 @@ struct TVEpisodeRail: View {
     /// or the rail goes away.
     @State private var foldFocusTask: Task<Void, Never>?
     @State private var foldFocusTarget: String?
-    /// A check of the fold focus retry found focus on its target after the
-    /// last write there: a move off it now is the viewer's.
-    @State private var foldFocusHeld = false
+    /// The checks in a row of the fold focus retry that found focus on its
+    /// target since the last write there (see `EpisodeGapFoldFocus`).
+    @State private var foldFocusChecks = 0
     @State private var scrollViewport = ScrollViewport()
     @State private var focusTrace = TVEpisodeRailFocusTrace()
 
@@ -390,16 +390,16 @@ struct TVEpisodeRail: View {
                     // from one check to the next.
                     foldFocusTask?.cancel()
                     foldFocusTarget = target
-                    foldFocusHeld = false
+                    foldFocusChecks = 0
                     foldFocusTask = Task { @MainActor in
                         for _ in 0..<10 {
                             await Task.yield()
                             guard !Task.isCancelled else { return }
                             if focusedCardId == target {
-                                if foldFocusHeld { break }
-                                foldFocusHeld = true
+                                foldFocusChecks += 1
+                                if EpisodeGapFoldFocus.isHeld(checksOnTarget: foldFocusChecks) { break }
                             } else {
-                                foldFocusHeld = false
+                                foldFocusChecks = 0
                                 focusedCardId = target
                             }
                             try? await Task.sleep(for: .milliseconds(60))
@@ -411,7 +411,7 @@ struct TVEpisodeRail: View {
                 .onChange(of: focusedCardId) { oldId, contentId in
                     if let foldFocusTarget,
                        EpisodeGapFoldFocus.ends(
-                           from: oldId, to: contentId, target: foldFocusTarget, held: foldFocusHeld,
+                           from: oldId, to: contentId, target: foldFocusTarget, checksOnTarget: foldFocusChecks,
                            isInRail: { id in episodes.contains(where: { $0.contentId == id }) }
                        ) {
                         foldFocusTask?.cancel()
