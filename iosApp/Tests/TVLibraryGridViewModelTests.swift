@@ -130,6 +130,46 @@ final class TVLibraryGridViewModelTests: XCTestCase {
         XCTAssertNil(model.filter.namePrefix)
     }
 
+    func testFavoriteRemovalReindexesBeforeLetterJumpAndPagination() async throws {
+        // Removing A shifts Eagle to the front. Removing Eagle before paging
+        // then shifts Élite, the second E run, from position 2 to 1.
+        stub.sequence(path: "/api/v2/catalog/letters", [
+            .json(200, """
+                {"total":4,"letters":[{"letter":"A","count":1,"position":0},{"letter":"E","count":2,"position":1},{"letter":"F","count":1,"position":2}],
+                 "runs":[{"letter":"A","position":0},{"letter":"E","position":1},{"letter":"F","position":2},{"letter":"E","position":3}]}
+                """),
+            .json(200, """
+                {"total":3,"letters":[{"letter":"E","count":2,"position":0},{"letter":"F","count":1,"position":1}],
+                 "runs":[{"letter":"E","position":0},{"letter":"F","position":1},{"letter":"E","position":2}]}
+                """),
+            .json(200, """
+                {"total":2,"letters":[{"letter":"F","count":1,"position":0},{"letter":"E","count":1,"position":1}],
+                 "runs":[{"letter":"F","position":0},{"letter":"E","position":1}]}
+                """)
+        ])
+        stub.sequence(path: "/api/v2/catalog", [page(["movie:eagle"]), page(["movie:Élite"])])
+        let libraryId = 990_109
+        let gridKeys = CacheKey.tvLibrary(libraryId: libraryId, filterKey: "")
+        var filter = CatalogFilterState.none
+        filter.watchStatus = .favorited
+        let model = TVLibraryGridViewModel(
+            libraryId: libraryId, libraryType: "movies", initialFilter: filter, api: try await api()
+        )
+        await model.loadLetterIndex()
+
+        ResponseCache.shared.removeAll(withPrefix: gridKeys)
+        await model.jumpToPrefix("E")
+        XCTAssertNil(stub.requests.last?.query["seek"], "The first E is now at position zero")
+        XCTAssertEqual(model.availableLetters, ["E", "F"])
+        XCTAssertTrue(model.hasMore)
+
+        ResponseCache.shared.removeAll(withPrefix: gridKeys)
+        await model.loadMoreIfNeeded()
+        XCTAssertEqual(stub.requests.last?.query["seek"], "1")
+        XCTAssertEqual(model.items.map(\.contentId), ["movie:Élite"])
+        XCTAssertFalse(model.hasMore)
+    }
+
     func testOlderServerUsesLiteralLettersAndNeverRequestsLiteralHash() async throws {
         stub.sequence([.json(404, "{}"), page(["movie:eagle"])])
         let model = TVLibraryGridViewModel(libraryId: 990_108, libraryType: "movies", api: try await api())

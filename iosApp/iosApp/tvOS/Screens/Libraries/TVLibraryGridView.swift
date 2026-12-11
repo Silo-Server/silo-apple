@@ -93,7 +93,9 @@ struct TVLibraryGridView: View {
 
     var body: some View {
         ZStack {
-            HStack(alignment: .top, spacing: 0) {
+            // Center the rail in the grid's trailing inset. Expanding a letter
+            // leaves every poster and its native focus target in place.
+            ZStack(alignment: .trailing) {
                 gridColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .focusSection()
@@ -105,7 +107,7 @@ struct TVLibraryGridView: View {
                     ) { prefix in
                         Task { await viewModel.jumpToPrefix(prefix) }
                     }
-                    .padding(.trailing, 32)
+                    .frame(width: SiloTheme.safePadding)
                 }
             }
             // While a panel is open the grid is inert, so focus moves into the

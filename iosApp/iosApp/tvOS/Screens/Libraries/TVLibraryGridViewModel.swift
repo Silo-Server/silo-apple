@@ -20,7 +20,7 @@ final class TVLibraryGridViewModel {
     private(set) var filter: CatalogFilterState
     /// Live facet vocabulary for the filter panel (loaded lazily).
     private(set) var facets: CatalogFacets?
-    private var indexedLetters: (query: APIv2CatalogQuery, index: APIv2CatalogLetters?)?
+    private var indexedLetters: (query: APIv2CatalogQuery, index: APIv2CatalogLetters?, fetchedAt: UInt64)?
     private var letterIndexRead = 0
     // Freeze the runs for one selection. A refresh of the rail while a title
     // is open must not change the positions of a partially loaded grid.
@@ -41,6 +41,13 @@ final class TVLibraryGridViewModel {
         return indexedLetters.index
     }
 
+    // A personal-state change can shift every seek position in a filtered
+    // list without changing the query, even while the rail stays mounted.
+    private var letterIndexInvalidated: Bool {
+        guard let indexedLetters, indexedLetters.index != nil else { return false }
+        return ResponseCache.shared.wasInvalidated(currentCacheKey, after: indexedLetters.fetchedAt)
+    }
+
     var availableLetters: [String]? {
         // Do not offer a literal prefix while the first index is in flight.
         guard indexedLetters?.query == letterIndexQuery else { return [] }
@@ -51,13 +58,16 @@ final class TVLibraryGridViewModel {
         guard let query = letterIndexQuery else { return }
         letterIndexRead += 1
         let read = letterIndexRead
+        let token = ResponseCache.shared.writeToken
         do {
             let index = try await api.catalogLetters(query)
             guard read == letterIndexRead, query == letterIndexQuery, !Task.isCancelled else { return }
-            indexedLetters = (query, index)
+            indexedLetters = (query, index, token)
         } catch {
             guard read == letterIndexRead, query == letterIndexQuery, !Task.isCancelled else { return }
-            if indexedLetters?.query != query { indexedLetters = (query, nil) }
+            if indexedLetters?.query != query || letterIndexInvalidated {
+                indexedLetters = (query, nil, token)
+            }
         }
     }
 
@@ -165,6 +175,11 @@ final class TVLibraryGridViewModel {
 
     func loadMoreIfNeeded() async {
         guard hasMore, !isLoading, !isRefreshing else { return }
+        if !letterRuns.isEmpty, letterIndexInvalidated {
+            // Restart the letter instead of appending at an obsolete offset.
+            await reload()
+            return
+        }
         // Without a continuation the grid shows a cached page 1 whose refresh
         // failed; `fetchPage` starts over from page 1 instead of guessing a cursor.
         await fetchPage(reset: false)
@@ -284,13 +299,13 @@ final class TVLibraryGridViewModel {
         error = nil
         letterOwner = nil
         letterRuns = []
-        if refreshIndex {
+        if refreshIndex || (filter.namePrefix != nil && letterIndexInvalidated) {
             let revision = generation
             isLoading = true
             await loadLetterIndex()
             guard revision == generation else { return }
         }
-        if let letter = filter.namePrefix, let index = currentIndex {
+        if let letter = filter.namePrefix, let index = currentIndex, !letterIndexInvalidated {
             letterRuns = index.ranges(for: letter)[...]
             // The selected letter may have disappeared under a new filter.
             if letterRuns.isEmpty {
