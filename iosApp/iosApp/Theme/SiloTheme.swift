@@ -99,16 +99,16 @@ enum SiloTheme {
     // artwork is not cropped at the sides.
     static let posterCardWidth: CGFloat = 185
     static let posterCardHeight: CGFloat = 278
-    static let thumbnailCardWidth: CGFloat = 260
-    static let thumbnailCardHeight: CGFloat = 146
+    static let thumbnailCardWidth: CGFloat = 340
+    static let thumbnailCardHeight: CGFloat = 191
     #else
     // A true 2:3 at Home's poster size, so rows, grids, and collections all
     // show the whole poster at one shape. Grids shrink cards to fit three
     // columns on compact phones while keeping the shape.
     static let posterCardWidth: CGFloat = 140
     static let posterCardHeight: CGFloat = 210
-    static let thumbnailCardWidth: CGFloat = 160
-    static let thumbnailCardHeight: CGFloat = 90
+    static let thumbnailCardWidth: CGFloat = 256
+    static let thumbnailCardHeight: CGFloat = 144
     #endif
 
     // MARK: - Animation Durations

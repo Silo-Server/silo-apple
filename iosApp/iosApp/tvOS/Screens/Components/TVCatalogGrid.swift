@@ -26,6 +26,9 @@ struct TVCatalogGrid: View {
     /// side-rail squeezes the usable width and the default cards would
     /// overflow their grid cells.
     var cardWidth: CGFloat = SiloTheme.posterCardWidth
+    /// Optional uniform card aspect for mixed grids (e.g. Watchlist/Favorites)
+    /// so every card in a row shares the same height. Nil infers per item.
+    var aspectOverride: MediaCardAspect? = nil
     var prefersDefaultFocusOnFirstItem: Bool = false
     var focusRequest: Int = 0
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
@@ -102,7 +105,7 @@ struct TVCatalogGrid: View {
             action: { open(item) },
             playAction: playAction(for: item),
             cardWidth: cardWidth,
-            aspect: item.isAudiobook ? .square : .poster,
+            aspect: aspectOverride ?? (item.isAudiobook ? .square : .poster),
             prefersDefaultFocus: prefersDefaultFocusOnFirstItem && index == 0,
             defaultFocusNamespace: gridFocusNamespace,
             focusBinding: $focusedItemId,
@@ -207,8 +210,8 @@ struct TVCatalogFirstRowBoundary: ViewModifier {
 }
 
 extension EnvironmentValues {
-    /// Set by `tvCatalogGridWidthFitting()`. Nil keeps a grid at its
-    /// requested column count.
+    /// Set by `tvCatalogGridWidthFitting()`. Nil fits columns to the full
+    /// 1920pt tvOS canvas minus horizontal safe-area padding.
     @Entry var tvCatalogGridAvailableWidth: CGFloat? = nil
 }
 

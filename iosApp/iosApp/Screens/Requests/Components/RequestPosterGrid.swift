@@ -70,12 +70,13 @@ struct RequestPosterGrid: View {
                 ForEach(0..<placeholderCount, id: \.self) { _ in
                     VStack(alignment: .leading, spacing: 7) {
                         RequestsSkeleton.block(
-                            width: nil,
+                            width: cardWidth,
                             height: cardWidth * (SiloTheme.posterCardHeight / SiloTheme.posterCardWidth),
                             cornerRadius: SiloTheme.cornerRadius
                         )
                         RequestsSkeleton.bar(width: cardWidth * 0.7, height: 10, opacity: 0.14)
                     }
+                    .frame(maxWidth: .infinity)
                 }
             } else {
                 ForEach(results) { result in

@@ -445,6 +445,7 @@ struct FavoritesView: View {
                         onNearEnd: { _ in },
                         columnCount: 8,
                         cardWidth: SiloTheme.Skyline.densePosterCardWidth,
+                        aspectOverride: visibleItems.savedListCoverAspect,
                         onUserStateChanged: { item, update in
                             guard !update.isFavorite else { return }
                             withAnimation { items.removeAll { $0.contentId == item.contentId } }

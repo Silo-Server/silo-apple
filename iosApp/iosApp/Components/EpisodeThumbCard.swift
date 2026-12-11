@@ -47,7 +47,12 @@ struct EpisodeThumbCard: View {
     #endif
     #if !os(tvOS)
     @Environment(AppRouter.self) private var router
+    @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
     @State private var isShowingAddToCollection = false
+
+    private var showsPlayBadge: Bool {
+        !usesProvidedTapAction && allowsDirectPlayback
+    }
     #endif
 
     private var cardWidth: CGFloat { Self.artworkSize(baseWidth: baseCardWidth).width }
@@ -181,7 +186,7 @@ struct EpisodeThumbCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
         .overlay(alignment: .top) {
-            if !usesProvidedTapAction {
+            if showsPlayBadge {
                 Group {
                     if SiloMediaType.isDirectlyPlayable(item.type) {
                         Button(action: playItem) { playBadge }
@@ -245,6 +250,13 @@ struct EpisodeThumbCard: View {
 
     // MARK: - Thumbnail
 
+    private var thumbnailPlaceholderSymbol: String? {
+        #if !os(tvOS)
+        if showsPlayBadge { return nil }
+        #endif
+        return ArtworkPlaceholderSymbol.forMediaType(item.type)
+    }
+
     private var thumbnail: some View {
         let shape = RoundedRectangle(cornerRadius: SiloTheme.stillCornerRadius, style: .continuous)
         return ZStack(alignment: .bottomLeading) {
@@ -254,7 +266,7 @@ struct EpisodeThumbCard: View {
                 targetSize: CGSize(width: cardWidth, height: cardHeight),
                 contentMode: .fill,
                 placeholderStyle: .artwork,
-                placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(item.type)
+                placeholderSymbol: thumbnailPlaceholderSymbol
             )
             .frame(width: cardWidth, height: cardHeight)
             .episodeSpoilerBlur(hidesStill)

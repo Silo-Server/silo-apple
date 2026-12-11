@@ -186,6 +186,7 @@ struct WatchlistView: View {
                     onNearEnd: { _ in },
                     columnCount: 8,
                     cardWidth: SiloTheme.Skyline.densePosterCardWidth,
+                    aspectOverride: items.savedListCoverAspect,
                     focusRequest: gridFocusRequest,
                     onUserStateChanged: { item, update in
                         guard !update.inWatchlist else { return }

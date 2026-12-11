@@ -14,6 +14,15 @@ struct ErrorView: View {
     var onGoBack: (() -> Void)? = nil
     var onSignOut: (() -> Void)? = nil
     var onManageServers: (() -> Void)? = nil
+    #if os(tvOS)
+    /// Incremented by a parent shell when handing focus down into this error
+    /// state so the primary recovery button claims focus cleanly.
+    var primaryFocusRequest: Int = 0
+    /// Called only when the user presses Up from the primary (top) button,
+    /// leaving native vertical navigation intact between secondary buttons.
+    var onMoveUpFromPrimary: (() -> Void)? = nil
+    @FocusState private var isPrimaryFocused: Bool
+    #endif
 
     @Environment(AppRouter.self) private var router
 
@@ -65,6 +74,14 @@ struct ErrorView: View {
                     .siloPrimaryButton()
                     #if os(tvOS)
                     .fixedSize()
+                    .focused($isPrimaryFocused)
+                    .onMoveCommand { direction in
+                        if direction == .up { onMoveUpFromPrimary?() }
+                    }
+                    .onChange(of: primaryFocusRequest, initial: true) { _, request in
+                        guard request > 0 else { return }
+                        isPrimaryFocused = true
+                    }
                     #else
                     .frame(minWidth: 200)
                     #endif

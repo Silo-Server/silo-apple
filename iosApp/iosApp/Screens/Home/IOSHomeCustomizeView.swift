@@ -252,6 +252,21 @@ struct IOSHomeCustomizeView: View {
         .onTapGesture {
             if isHidden { toggleVisibility() }
         }
+        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+            if canEditRows, row.isCustom {
+                Button(role: .destructive) {
+                    hapticCount += 1
+                    withAnimation { editor.removeCustomRow(id: row.id) }
+                } label: {
+                    Label(.homeCustomizeDeleteRow, systemImage: "trash")
+                }
+            }
+        }
+        .accessibilityAction(named: Text(.homeCustomizeDeleteRow)) {
+            guard canEditRows, row.isCustom else { return }
+            hapticCount += 1
+            withAnimation { editor.removeCustomRow(id: row.id) }
+        }
         .contextMenu {
             if canEditRows {
                 if !isHidden {

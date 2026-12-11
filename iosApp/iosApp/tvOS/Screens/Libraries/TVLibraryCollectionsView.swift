@@ -52,6 +52,11 @@ struct TVLibraryCollectionsView: View {
                 claimContentFocusIfReady()
             }
         }
+        .onChange(of: collectionsError != nil) { _, hasError in
+            if hasError, hasPendingFocusClaim {
+                claimContentFocusIfReady()
+            }
+        }
         .onChange(of: isTopMenuFocused) { _, menuOwnsFocus in
             if menuOwnsFocus { hasPendingFocusClaim = false }
         }
@@ -61,10 +66,14 @@ struct TVLibraryCollectionsView: View {
     @ViewBuilder
     private var gridContent: some View {
         if let collectionsError {
-            ErrorView(state: collectionsError, onRetry: { Task { await loadCollections() } })
-                .frame(maxWidth: .infinity, minHeight: 400)
-                .focusSection()
-                .modifier(TVCatalogFirstRowBoundary(onMoveUp: onMoveUp))
+            ErrorView(
+                state: collectionsError,
+                onRetry: { Task { await loadCollections() } },
+                primaryFocusRequest: contentFocusToken,
+                onMoveUpFromPrimary: onMoveUp
+            )
+            .frame(maxWidth: .infinity, minHeight: 400)
+            .focusSection()
         } else if collectionSections.isEmpty {
             emptyContent
         } else {
@@ -161,7 +170,7 @@ struct TVLibraryCollectionsView: View {
             hasPendingFocusClaim = false
             return
         }
-        guard collectionSections.contains(where: { !$0.collections.isEmpty }) else {
+        guard collectionsError != nil || collectionSections.contains(where: { !$0.collections.isEmpty }) else {
             hasPendingFocusClaim = true
             return
         }

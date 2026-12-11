@@ -76,8 +76,14 @@ struct TVAlphabetRail: View {
         let available = Set(availableLetters)
         // Keep a selected prefix and the current focus target mounted across
         // a refresh so the next native move still has a starting point.
+        // Skip `#` from `catalogLetters`: the letter index buckets digits and
+        // non-Latin titles under `#`, whereas `name_prefix` matches literal
+        // prefixes, so advertising `#` would land on an empty grid.
         return Self.fallbackLetters.filter {
-            $0 == Self.allEntry || $0 == selected || $0 == focusedLetter || available.contains($0)
+            $0 == Self.allEntry
+                || $0 == selected
+                || $0 == focusedLetter
+                || ($0 != "#" && available.contains($0))
         }
     }
 

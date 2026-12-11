@@ -558,7 +558,7 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
         }
     }
 
-    /// Height of a card with a year under a two-line title, the tallest a
+    /// Height of a card with a year under a single-line title, the tallest a
     /// card in this grid gets.
     private func measuredRowHeight() -> CGFloat {
         let aspect: MediaCardAspect = model.layout.usesSquareArtwork ? .square : .poster
