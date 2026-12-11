@@ -679,6 +679,51 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(stateReads.calls, ["missing-2"])
     }
 
+    /// A load that joins a pending gap read with newer artwork keeps it:
+    /// the read is shared, the artwork is the latest caller's.
+    func testALoadThatJoinsAPendingGapReadKeepsItsNewerArtwork() async {
+        let reads = ListCalls()
+        let gate = SeasonReadGate()
+        let aired = [Self.episode("s2e1", season: 2, number: 1, airDate: "2026-01-08")]
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: true, missingSeasonsRequestable: false)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: { .all },
+                unavailableEpisodes: { id, _ in
+                    reads.calls.append(id)
+                    await gate.wait()
+                    return aired
+                },
+                requestState: { _, _ in throw CancellationError() },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { _, _, _ in [Self.missing(2, aired: 1)] }
+            ),
+            requests: requests
+        )
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        func season(_ poster: String) -> EpisodeGapsSeason {
+            EpisodeGapsSeason(
+                contentId: "missing-2", poster: EpisodeGapImage(url: poster), seriesPoster: EpisodeGapImage(),
+                seriesTmdbId: 42
+            )
+        }
+        let first = Task { await store.load(season("/a.webp")) }
+        while reads.calls.isEmpty { await Task.yield() }
+        let second = Task { await store.load(season("/b.webp")) }
+        for _ in 0..<20 { await Task.yield() }
+        await gate.open()
+        await first.value
+        await second.value
+        XCTAssertEqual(reads.calls, ["missing-2"])
+        guard case .gap(let gap) = store.merged([], today: Self.today, selectedSeasonId: "missing-2").entries["s2e1"] else {
+            return XCTFail("missing gap card")
+        }
+        XCTAssertEqual(gap.art, .image(url: "/b.webp", thumbhash: nil))
+    }
+
     // MARK: Selection
 
     /// Play and the season's actions follow the library's seasons alone: a

@@ -526,6 +526,9 @@ final class EpisodeGapsStore {
     /// load of it waits for that read, which alone publishes the answer;
     /// a caller leaving does not cancel it.
     private var gapReads: [String: Task<Void, Never>] = [:]
+    /// The artwork the latest load of a season passed while its gap read
+    /// was under way: the read is shared, its cards take this artwork.
+    @ObservationIgnored private var pendingArt: [String: (poster: EpisodeGapImage, seriesPoster: EpisodeGapImage)] = [:]
     /// The series whose unavailable seasons were read on this page.
     private var unavailableSeasonsSeries: String?
     /// The page's read of that series' unavailable seasons while it is
@@ -652,6 +655,7 @@ final class EpisodeGapsStore {
                 seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
             }
         } else {
+            pendingArt[season.contentId] = (season.poster, season.seriesPoster)
             await readGaps(season)
         }
         // A caller that left keeps the shared read's answer but asks no more.
@@ -676,9 +680,10 @@ final class EpisodeGapsStore {
                 episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId)
             }
             gapReads[key] = nil
+            let art = pendingArt.removeValue(forKey: season.contentId) ?? (season.poster, season.seriesPoster)
             if let episodes {
                 if seasons[season.contentId] == nil {
-                    seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
+                    seasons[season.contentId] = (episodes, art.poster, art.seriesPoster, season.libraryId)
                 }
             } else {
                 failedSeasons.insert(season.contentId)
