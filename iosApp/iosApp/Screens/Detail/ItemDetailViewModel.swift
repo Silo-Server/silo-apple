@@ -1144,7 +1144,10 @@ class ItemDetailViewModel {
             // A selection made while this read was under way still gets the
             // gained season's episodes; a newer selection supersedes them.
             let gainedGeneration = episodeLoadGeneration
-            if seasons.isEmpty, selectionGeneration == episodeLoadGeneration,
+            // Without library seasons there is no picker: a season that left
+            // the library or a fileless one, even one picked while this read
+            // was under way, is no selection to keep.
+            if seasons.isEmpty, selectionGeneration == episodeLoadGeneration || leftLibrary || selectedFileless,
                autoSelectInitial || detail?.type == "series" {
                 episodeLoadGeneration += 1
                 selectedSeason = nil

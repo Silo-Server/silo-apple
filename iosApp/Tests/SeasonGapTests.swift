@@ -607,6 +607,46 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(model.episodes.map(\.contentId), ["s2e1", "s2e2"])
     }
 
+    /// A series whose last library season goes away keeps no selection: not
+    /// the season that left, and not a missing season picked while the
+    /// refresh was under way. Neither would show in a picker or offer play.
+    func testLosingTheLastLibrarySeasonClearsTheSelection() async {
+        let seriesId = "series-seasons-loses-last"
+        clearCache(seriesId, seasons: [1, 2])
+        defer { clearCache(seriesId, seasons: [1, 2]) }
+        let one = SeasonsResponse(seasons: [Self.have(1)])
+        let none = SeasonsResponse(seasons: [])
+
+        let left = ItemDetailViewModel()
+        await left.loadSeasons(seriesId: seriesId, fetchSeasons: { _ in one }, fetchEpisodes: { _, season in Self.page(season, [1]) })
+        XCTAssertEqual(left.selectedSeason?.contentId, "have-1")
+        await left.loadSeasons(seriesId: seriesId, fetchSeasons: { _ in none }, fetchEpisodes: { _, season in Self.page(season, [1]) })
+        XCTAssertNil(left.selectedSeason)
+        XCTAssertTrue(left.episodes.isEmpty)
+
+        let picked = ItemDetailViewModel()
+        await picked.loadSeasons(seriesId: seriesId, fetchSeasons: { _ in one }, fetchEpisodes: { _, season in Self.page(season, [1]) })
+        let gate = SeasonReadGate()
+        let started = expectation(description: "seasons requested")
+        let refresh = Task {
+            await picked.loadSeasons(
+                seriesId: seriesId,
+                fetchSeasons: { _ in
+                    started.fulfill()
+                    await gate.wait()
+                    return none
+                },
+                fetchEpisodes: { _, season in Self.page(season, [1]) }
+            )
+        }
+        await fulfillment(of: [started], timeout: 2)
+        await picked.selectSeason(Season(unavailable: Self.missing(2)))
+        await gate.open()
+        await refresh.value
+        XCTAssertNil(picked.selectedSeason)
+        XCTAssertTrue(picked.episodes.isEmpty)
+    }
+
     // MARK: Pills and labels
 
     /// An upcoming season's pill shows its premiere date; no other entry does.
