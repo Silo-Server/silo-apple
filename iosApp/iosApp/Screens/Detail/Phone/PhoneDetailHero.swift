@@ -8,76 +8,54 @@ import SwiftUI
 @MainActor
 final class PhoneDetailScrollState {
     private(set) var offset: CGFloat = 0
-    /// Crosses once when the detail hero scrolls past the viewport top so the
-    /// Duo landscape toolbar can surface a quick Play action without invalidating
-    /// on every scroll frame.
+    /// Whether the open Duo canvas's inline Play has scrolled off the top,
+    /// so the toolbar rail shows its own Play. The hero's Play measures it
+    /// (`isDuoInlinePlayScrolledPast`), and it changes only when it crosses,
+    /// so scrolling doesn't re-render the toolbar.
     private(set) var isHeroScrolledPast = false
 
-    static let defaultHeroScrolledPastThreshold: CGFloat = 220
-
     /// Takes an offset already folded by `phoneDetailScrollTracking`.
-    func update(
-        _ offset: CGFloat,
-        heroScrolledPastThreshold: CGFloat = defaultHeroScrolledPastThreshold,
-        updatesHeroScrolledPast: Bool = true
-    ) {
-        let scrolledPast = updatesHeroScrolledPast ? (offset >= heroScrolledPastThreshold) : isHeroScrolledPast
-        guard abs(offset - self.offset) >= 0.5 || isHeroScrolledPast != scrolledPast else { return }
+    func update(_ offset: CGFloat) {
+        guard abs(offset - self.offset) >= 0.5 else { return }
         self.offset = offset
-        if isHeroScrolledPast != scrolledPast {
-            isHeroScrolledPast = scrolledPast
-        }
     }
 
-    /// Updates `isHeroScrolledPast` directly from the inline hero Play control's
-    /// rendered visibility so expanding synopses or Dynamic Type never desync
-    /// toolbar Play visibility.
     func setHeroScrolledPast(_ scrolledPast: Bool) {
         guard isHeroScrolledPast != scrolledPast else { return }
         isHeroScrolledPast = scrolledPast
     }
 
-    /// Whether the inline Play pill at the top of a Duo hero's `actions()` block
-    /// has scrolled past the top edge of the scroll viewport. Using `minY` + the
-    /// 52pt Play pill height ignores any wrapped droplets or banners below Play
-    /// while moving accurately with expanded synopses and Dynamic Type above it.
+    /// Whether the 52pt Play pill at the top of a Duo hero's actions has
+    /// left the scroll view's top edge. Measuring Play itself keeps this
+    /// right as the overview expands or the text size changes above it.
     static func isDuoInlinePlayScrolledPast(actionsFrame: CGRect) -> Bool {
         actionsFrame.height > 0 && actionsFrame.minY + 52 <= 12
     }
 
+    /// Leaves `isHeroScrolledPast` to the hero's measurement, which follows
+    /// the page back from the player at whatever position it kept.
     func reset() {
         offset = 0
-        isHeroScrolledPast = false
     }
 }
 
 extension EnvironmentValues {
-    /// Scroll state shared from `PhoneDetailDuoLandscapePage` down into
-    /// `PhoneDetailHero` so the inline Play action's actual rendered bounds
-    /// drive toolbar Play visibility.
+    /// The open Duo canvas's scroll state, for the hero's Play to report
+    /// whether it has scrolled off.
     @Entry var duoDetailScrollState: PhoneDetailScrollState? = nil
 }
 
 extension View {
     /// Feeds the native scroll offset into `state`. Nothing in the chrome
-    /// changes below 150 points or above the tracking cap, so those plateaus
-    /// fold onto their endpoints and the small chrome views stay untouched
-    /// while their rendered output is static.
-    func phoneDetailScrollTracking(
-        _ state: PhoneDetailScrollState,
-        heroScrolledPastThreshold: CGFloat = PhoneDetailScrollState.defaultHeroScrolledPastThreshold,
-        updatesHeroScrolledPast: Bool = true
-    ) -> some View {
-        let upperCap = max(480, heroScrolledPastThreshold + 80)
-        return onScrollGeometryChange(for: CGFloat.self) { geometry in
+    /// changes below 150 points or above 480, so those plateaus fold onto
+    /// their endpoints and the small chrome views stay untouched while their
+    /// rendered output is static.
+    func phoneDetailScrollTracking(_ state: PhoneDetailScrollState) -> some View {
+        onScrollGeometryChange(for: CGFloat.self) { geometry in
             let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-            return offset <= 150 ? 0 : min(offset, upperCap)
+            return offset <= 150 ? 0 : min(offset, 480)
         } action: { _, offset in
-            state.update(
-                offset,
-                heroScrolledPastThreshold: heroScrolledPastThreshold,
-                updatesHeroScrolledPast: updatesHeroScrolledPast
-            )
+            state.update(offset)
         }
     }
 }
@@ -417,9 +395,9 @@ enum PhoneDetailHeroPane {
     case sidebar
     /// Overview and credits, at the top of the content pane.
     case overview
-    /// Left-aligned editorial cinema hero over full-bleed artwork for flat
-    /// Open iPhone Duo landscape, where Close, Remote, Rate, and secondary
-    /// actions live in iOS 27.1's native trailing vertical sidebar.
+    /// The whole hero, leading-aligned over the artwork, for the flat open
+    /// iPhone Duo in landscape. Close, Remote, Rate and the secondary actions
+    /// sit in iOS's trailing vertical toolbar instead.
     case duoCanvas
 }
 
@@ -563,8 +541,8 @@ enum PhoneDetailHeroLayout {
     #if os(iOS)
     /// Flat Open iPhone Duo in landscape (`951 × 669`, regular height, native
     /// vertical edge bar active, no active fold) replaces the left-hand glass
-    /// sidebar with a full-bleed cinema canvas and moves Close, Remote, Rate,
-    /// and secondary actions into the native trailing vertical sidebar.
+    /// sidebar with the full-window canvas and moves Close, Remote, Rate,
+    /// and secondary actions into the native trailing vertical toolbar.
     /// Half-folded Book posture (`activeFold != nil`) keeps the two-pane split
     /// so controls and content sit cleanly on opposite sides of the hinge;
     /// iPad (`isPhoneIdiom == false`, no vertical edge bar) keeps its split.
@@ -925,23 +903,16 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         }
     }
 
-    /// Editorial cinema hero for flat Open iPhone Duo landscape: anchored low
-    /// enough to leave the upper backdrop unobstructed, with a compact single-row
-    /// metadata strip, concise synopsis, and the Play + direct segmented track
-    /// menu bar. Close, Rate, Remote, and the ControlGroup actions menu live in
-    /// iOS 27.1's native trailing vertical bar.
+    /// The open Duo landscape hero: title, a one-line metadata strip, a
+    /// three-line overview, and Play with its track droplets. The page sets
+    /// it low so the top of the artwork stays clear.
     @ViewBuilder
     private var paneDuoCanvas: some View {
         if case .cover(let aspectRatio, let placeholderSymbol) = artworkStyle {
             duoCanvasCoverHero(aspectRatio: aspectRatio, placeholderSymbol: placeholderSymbol)
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                if let eyebrow, !eyebrow.isEmpty {
-                    Text(eyebrow.uppercased(with: locale))
-                        .siloScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
-                        .tracking(1.2)
-                        .foregroundStyle(Color.siloOnSurface.opacity(0.72))
-                }
+                duoCanvasEyebrow
 
                 titleBlock(textAlignment: .leading, logoHeight: 62)
                     .frame(maxWidth: 400, alignment: .leading)
@@ -957,19 +928,35 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 belowOverview()
                     .frame(maxWidth: 540, alignment: .leading)
 
-                actions()
+                duoCanvasActions
                     .padding(.top, 4)
-                    .onGeometryChange(for: Bool.self) { proxy in
-                        PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
-                            actionsFrame: proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name))
-                        )
-                    } action: { scrolledPast in
-                        duoDetailScrollState?.setHeroScrolledPast(scrolledPast)
-                    }
             }
             .frame(maxWidth: 760, alignment: .leading)
             .preference(key: SplitSidebarOwnsCoverKey.self, value: false)
         }
+    }
+
+    @ViewBuilder
+    private var duoCanvasEyebrow: some View {
+        if let eyebrow, !eyebrow.isEmpty {
+            Text(eyebrow.uppercased(with: locale))
+                .siloScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
+                .tracking(1.2)
+                .foregroundStyle(Color.siloOnSurface.opacity(0.72))
+        }
+    }
+
+    /// The actions, reporting when their Play scrolls off so the toolbar
+    /// rail can show its own.
+    private var duoCanvasActions: some View {
+        actions()
+            .onGeometryChange(for: Bool.self) { proxy in
+                PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
+                    actionsFrame: proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name))
+                )
+            } action: { scrolledPast in
+                duoDetailScrollState?.setHeroScrolledPast(scrolledPast)
+            }
     }
 
     /// Pairs facts, certification badges, and external scores onto one compact
@@ -1037,12 +1024,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 10) {
-                if let eyebrow, !eyebrow.isEmpty {
-                    Text(eyebrow.uppercased(with: locale))
-                        .siloScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
-                        .tracking(1.2)
-                        .foregroundStyle(Color.siloOnSurface.opacity(0.72))
-                }
+                duoCanvasEyebrow
 
                 titleBlock(textAlignment: .leading, logoHeight: 72)
                 metadataBlock(
@@ -1054,15 +1036,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 overviewBlock(width: 480, textAlignment: .leading, collapsedLineLimit: 3)
                 creditBlock(alignment: .leading)
                 belowOverview()
-                actions()
+                duoCanvasActions
                     .padding(.top, 2)
-                    .onGeometryChange(for: Bool.self) { proxy in
-                        PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
-                            actionsFrame: proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name))
-                        )
-                    } action: { scrolledPast in
-                        duoDetailScrollState?.setHeroScrolledPast(scrolledPast)
-                    }
             }
             .frame(maxWidth: 520, alignment: .leading)
         }
@@ -2002,8 +1977,8 @@ private struct PhoneDetailTitleLogo: View {
     let title: String
     let textAlignment: TextAlignment
     let logoHeight: CGFloat
-    /// Bottom-aligns the logo inside its slot only on the Open Duo landscape
-    /// cinema stage so non-Duo layouts keep their existing top/center alignment.
+    /// Bottom-aligns the logo in its slot. Only the open Duo landscape canvas
+    /// sets it; other layouts keep their alignment.
     var bottomAligned: Bool = false
 
     /// The logo URL whose last load failed with nothing on screen.

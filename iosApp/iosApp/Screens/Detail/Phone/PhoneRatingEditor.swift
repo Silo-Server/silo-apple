@@ -119,28 +119,6 @@ final class PhoneRatingController {
     /// The open row's frame in `PhoneRatingController.pageSpace`; a page tap
     /// inside it is the row's own and commits nothing.
     @ObservationIgnored var openRowFrame: CGRect = .null
-    /// Global frame of `PhoneRatingToolbarButton` in iPhone Duo's trailing
-    /// vertical bar, used to anchor the floating Liquid Glass rating pill.
-    @ObservationIgnored var toolbarAnchorGlobalFrame: CGRect = .null
-    /// Global frame of the 5-star cells inside the floating toolbar rating pill,
-    /// used to map finger X directly to half-star ratings during press-and-slide.
-    @ObservationIgnored var toolbarTrackGlobalFrame: CGRect = .null
-    /// True while the floating Liquid Glass rating pill is shown beside the
-    /// Duo vertical toolbar (either pinned by tap or actively scrubbed).
-    private(set) var isToolbarOverlayOpen = false
-    /// True while a continuous touch-and-slide gesture from the toolbar star is
-    /// actively tracking the viewer's finger.
-    private(set) var isToolbarDragging = false
-    /// True once the active drag has entered the star pill so lifting the finger
-    /// commits immediately instead of leaving the pill pinned open.
-    private(set) var hasToolbarDragScrubbed = false
-    /// Bumped when a drag first pops the floating rating pill open, driving a
-    /// light tactile confirmation.
-    private(set) var toolbarDragOpenedCount = 0
-    /// Monotonic timestamp of the most recent completed drag, preventing a
-    /// simultaneous native `Button` tap-up from toggling the overlay right after
-    /// a press-and-slide commits.
-    @ObservationIgnored private var lastToolbarDragEndedUptime: TimeInterval = 0
     @ObservationIgnored var send: (Int?) -> Void = { _ in }
 
     /// The named coordinate space the page and the open row share.
@@ -152,102 +130,6 @@ final class PhoneRatingController {
         editor.open(saved: saved)
     }
 
-    func toggleToolbarOverlay(saved: RatingScore) {
-        guard !isToolbarDragging,
-              ProcessInfo.processInfo.systemUptime - lastToolbarDragEndedUptime > 0.25 else {
-            return
-        }
-        if isToolbarOverlayOpen {
-            commit()
-        } else {
-            open(saved: saved)
-            toolbarTrackGlobalFrame = .null
-            isToolbarOverlayOpen = true
-            isToolbarDragging = false
-            hasToolbarDragScrubbed = false
-        }
-    }
-
-    func beginToolbarDrag(saved: RatingScore) {
-        if !isToolbarOverlayOpen {
-            open(saved: saved)
-            toolbarTrackGlobalFrame = .null
-        }
-        isToolbarOverlayOpen = true
-        isToolbarDragging = true
-        hasToolbarDragScrubbed = false
-        toolbarDragOpenedCount += 1
-    }
-
-    /// Maps a global window X coordinate from a continuous press-and-slide
-    /// starting on the Duo toolbar star onto the floating 5-star track.
-    /// `anchorOnPhysicalRight` tells which physical side of the window holds
-    /// the vertical rail (independent of `isRightToLeft` when the rail stays
-    /// on the physical right or mirrors to the physical left).
-    func updateToolbarDrag(
-        globalX: CGFloat,
-        isRightToLeft: Bool,
-        anchorOnPhysicalRight: Bool? = nil
-    ) {
-        guard isToolbarOverlayOpen, isToolbarDragging else { return }
-
-        let anchor = toolbarAnchorGlobalFrame
-        let isAnchorOnPhysicalRight = anchorOnPhysicalRight ?? !isRightToLeft
-        let expectedTrackWidth = PhoneRatingRowFit.fullCell * CGFloat(RatingScore.starCount)
-        let trackFrame: CGRect
-        // Use the measured track once it finishes scaling in; during the first
-        // spring frames its scaled width is narrower, so fall back to the exact
-        // resting geometry (48pt glass pill half-width 24 + 8pt gap + 14pt bar
-        // padding = 46pt from star center to the rail-side edge of the track).
-        if !toolbarTrackGlobalFrame.isNull, toolbarTrackGlobalFrame.width >= expectedTrackWidth - 2 {
-            trackFrame = toolbarTrackGlobalFrame
-        } else if !anchor.isNull {
-            let centerToTrackEdge: CGFloat = 46
-            let minX = isAnchorOnPhysicalRight
-                ? anchor.midX - centerToTrackEdge - expectedTrackWidth
-                : anchor.midX + centerToTrackEdge
-            trackFrame = CGRect(x: minX, y: anchor.minY, width: expectedTrackWidth, height: anchor.height)
-        } else {
-            return
-        }
-
-        // Wait until the thumb actually crosses the rail-side edge of the 5-star
-        // track before overwriting the draft, so a hold or stopping in the gap
-        // between the rail and the floating capsule never saves 5 stars.
-        if !hasToolbarDragScrubbed {
-            let enteredTrack = isAnchorOnPhysicalRight
-                ? globalX <= trackFrame.maxX
-                : globalX >= trackFrame.minX
-            guard enteredTrack else { return }
-            hasToolbarDragScrubbed = true
-        }
-
-        let cellWidth = trackFrame.width / CGFloat(RatingScore.starCount)
-        let leadingOffset = RatingScore.leadingOffset(
-            x: globalX - trackFrame.minX,
-            width: trackFrame.width,
-            isRightToLeft: isRightToLeft
-        )
-        setDraft(RatingScore.fromTrack(x: leadingOffset, cellWidth: cellWidth))
-    }
-
-    func endToolbarDrag() {
-        guard isToolbarDragging else { return }
-        lastToolbarDragEndedUptime = ProcessInfo.processInfo.systemUptime
-        isToolbarDragging = false
-        if hasToolbarDragScrubbed {
-            hasToolbarDragScrubbed = false
-            commit()
-        }
-    }
-
-    func cancelToolbarDrag() {
-        lastToolbarDragEndedUptime = ProcessInfo.processInfo.systemUptime
-        isToolbarDragging = false
-        hasToolbarDragScrubbed = false
-        cancel()
-    }
-
     func savedRatingChanged() {
         editor.savedRatingChanged()
     }
@@ -257,25 +139,15 @@ final class PhoneRatingController {
     }
 
     func commit() {
-        clearToolbarOverlayState()
         perform(editor.commit())
     }
 
     func clear() {
-        clearToolbarOverlayState()
         perform(editor.clear())
     }
 
     func cancel() {
-        clearToolbarOverlayState()
         editor.cancel()
-    }
-
-    private func clearToolbarOverlayState() {
-        isToolbarOverlayOpen = false
-        isToolbarDragging = false
-        hasToolbarDragScrubbed = false
-        toolbarTrackGlobalFrame = .null
     }
 
     func undo() {
@@ -289,7 +161,7 @@ final class PhoneRatingController {
     /// A tap anywhere on the page. Outside the open row it commits, as Done.
     func pageTapped(at location: CGPoint) {
         // The tap that opened the row arrives before the row has a frame.
-        guard editor.isOpen, !isToolbarDragging, !openRowFrame.isNull, !openRowFrame.contains(location) else { return }
+        guard editor.isOpen, !openRowFrame.isNull, !openRowFrame.contains(location) else { return }
         commit()
     }
 

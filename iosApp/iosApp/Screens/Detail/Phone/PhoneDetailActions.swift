@@ -112,40 +112,125 @@ struct PhonePrimaryPillButton: View {
 }
 
 #if os(iOS)
-/// Surfaces a prominent Play button in iPhone Duo's native trailing vertical
-/// toolbar once the viewer scrolls past the hero's inline Play pill. Reading
-/// only `scrollState.isHeroScrolledPast` keeps normal scrolling free of full
-/// detail-screen body invalidations.
-struct DuoScrollPlayToolbarItem: ToolbarContent {
-    let scrollState: PhoneDetailScrollState
-    let title: String
-    var usesTVRemoteGlyph = true
-    var isEnabled = true
+// MARK: - Open Duo landscape
+
+/// Play with the track droplets beside it on the open iPhone Duo landscape
+/// canvas, stacked under it at accessibility text sizes.
+struct DuoCanvasPlayRow<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        layout { content() }
+    }
+}
+
+/// A Favorite, Watchlist or Watched toggle in the open Duo's More menu.
+struct DetailDuoMenuToggle {
+    let title: LocalizedStringResource
+    let systemImage: String
+    var isDisabled = false
     let action: () -> Void
+}
+
+/// The open iPhone Duo landscape detail page's controls in iOS's trailing
+/// vertical toolbar: Play once the hero's Play has scrolled off, Rate,
+/// Remote, and More, which holds the page's toggles, its download actions
+/// and its overflow items. Every item stays a plain `Button` or `Menu` so iOS
+/// keeps them in the rail's glass pill.
+struct DetailDuoToolbarRail<DownloadItems: View, OverflowItems: View>: ToolbarContent {
+    let scrollState: PhoneDetailScrollState
+    /// Play's spoken label.
+    let playTitle: String
+    /// Whether Play takes an engaged TV's glyph; a book plays here.
+    var playsOnTV = true
+    let canPlay: Bool
+    let play: () -> Void
+    let ratingSlot: PhoneRatingSlot?
+    let toggles: [DetailDuoMenuToggle]
+    /// A seed's toggles and menus act on state it doesn't have yet.
+    let isProvisional: Bool
+    @ViewBuilder let downloadItems: () -> DownloadItems
+    @ViewBuilder let overflowItems: () -> OverflowItems
 
     @Environment(SiloControlClient.self) private var siloControl: SiloControlClient?
-
-    private var iconName: String {
-        if usesTVRemoteGlyph, siloControl?.engagedStatus != nil {
-            return "play.tv.fill"
-        }
-        return "play.fill"
-    }
+    @Environment(\.detailDuoRemoteControl) private var remote
 
     var body: some ToolbarContent {
         if scrollState.isHeroScrolledPast {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(action: action) {
-                    Image(systemName: iconName)
+                Button(action: play) {
+                    Image(systemName: playsOnTV && siloControl?.engagedStatus != nil ? "play.tv.fill" : "play.fill")
                         .foregroundStyle(.black)
                 }
-                .accessibilityLabel(Text(title))
+                .accessibilityLabel(Text(playTitle))
                 .buttonStyle(.borderedProminent)
                 .tint(.white)
-                .disabled(!isEnabled)
+                .disabled(!canPlay)
             }
             .siloVisibilityPriority(.high)
         }
+
+        if !isProvisional, let ratingSlot {
+            ToolbarItem(placement: .topBarTrailing) {
+                PhoneRatingToolbarButton(slot: ratingSlot)
+            }
+            .siloVisibilityPriority(.high)
+        }
+
+        if let remote {
+            ToolbarItem(placement: .topBarTrailing) {
+                DetailRemoteToolbarButton(control: remote)
+            }
+            .siloVisibilityPriority(
+                SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: remote.isEngaged)
+            )
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            DetailDuoMoreMenu(toggles: toggles, downloadItems: downloadItems, overflowItems: overflowItems)
+                .disabled(isProvisional)
+        }
+        .siloVisibilityPriority(.high)
+    }
+}
+
+private struct DetailDuoMoreMenu<DownloadItems: View, OverflowItems: View>: View {
+    let toggles: [DetailDuoMenuToggle]
+    let downloadItems: () -> DownloadItems
+    let overflowItems: () -> OverflowItems
+
+    /// A light tap for each toggle, as the action row's toggles give.
+    @State private var toggleCount = 0
+
+    var body: some View {
+        Menu {
+            ControlGroup {
+                ForEach(toggles.indices, id: \.self) { index in
+                    let toggle = toggles[index]
+                    Button {
+                        toggleCount += 1
+                        toggle.action()
+                    } label: {
+                        Label(toggle.title, systemImage: toggle.systemImage)
+                    }
+                    .disabled(toggle.isDisabled)
+                }
+            }
+            Section {
+                downloadItems()
+            }
+            Section {
+                overflowItems()
+            }
+        } label: {
+            Label(.detailMore, systemImage: "ellipsis")
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: toggleCount)
     }
 }
 #endif

@@ -22,9 +22,10 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     @ViewBuilder let paneSidebar: () -> PaneSidebar
     /// Everything else, for the content pane beside the sidebar.
     @ViewBuilder let paneContent: () -> PaneContent
-    /// Full-bleed cinema canvas for flat Open iPhone Duo landscape, paired
-    /// with iOS 27.1's native trailing vertical action rail.
-    @ViewBuilder let duoLandscape: () -> DuoLandscape
+    /// The full-bleed canvas for the flat open iPhone Duo in landscape,
+    /// whose controls sit in iOS's trailing vertical toolbar. A page without
+    /// one keeps the split there.
+    let duoLandscape: (() -> DuoLandscape)?
 
     /// The page's size and side insets. A single column reads only the
     /// insets, so while neither the old nor the new size could split, a
@@ -79,6 +80,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
                 activeFold = fold
             }
         }
+        .preference(key: DetailUsesDuoLandscapeCanvasKey.self, value: usesDuoLandscapeCanvas)
         #endif
     }
 
@@ -125,26 +127,29 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
         verticalToolbarEdge != nil || statusColumn != nil
     }
 
+    /// The one place that decides the open Duo landscape canvas; the detail
+    /// screen reads it through `DetailUsesDuoLandscapeCanvasKey`.
     private var usesDuoLandscapeCanvas: Bool {
-        DuoLandscape.self != EmptyView.self
-            && PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
-                isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
-                pageSize: page.size,
-                verticalSizeClass: verticalSizeClass,
-                hasVerticalEdgeBar: hasVerticalEdgeBar,
-                activeFold: activeFold
-            )
+        duoLandscape != nil && PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
+            isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            pageSize: page.size,
+            verticalSizeClass: verticalSizeClass,
+            hasVerticalEdgeBar: hasVerticalEdgeBar,
+            activeFold: activeFold
+        )
     }
 
+    @ViewBuilder
     private var duoLandscapePage: some View {
-        PhoneDetailDuoLandscapePage(
-            page: page,
-            scrollState: scrollState,
-            paneArtwork: paneArtwork,
-            content: duoLandscape
-        )
-        .environment(\.statusColumn, statusColumn)
-        .environment(\.detailUsesDuoLandscapeCanvas, true)
+        if let duoLandscape {
+            PhoneDetailDuoLandscapePage(
+                page: page,
+                scrollState: scrollState,
+                paneArtwork: paneArtwork,
+                content: duoLandscape
+            )
+            .environment(\.statusColumn, statusColumn)
+        }
     }
     #endif
 
@@ -214,7 +219,26 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     #endif
 }
 
+extension PhoneDetailPageLayout {
+    init(
+        scrollState: PhoneDetailScrollState,
+        @ViewBuilder column: @escaping () -> Column,
+        @ViewBuilder paneArtwork: @escaping () -> PaneArtwork,
+        @ViewBuilder paneSidebar: @escaping () -> PaneSidebar,
+        @ViewBuilder paneContent: @escaping () -> PaneContent,
+        @ViewBuilder duoLandscape: @escaping () -> DuoLandscape
+    ) {
+        self.scrollState = scrollState
+        self.column = column
+        self.paneArtwork = paneArtwork
+        self.paneSidebar = paneSidebar
+        self.paneContent = paneContent
+        self.duoLandscape = duoLandscape
+    }
+}
+
 extension PhoneDetailPageLayout where DuoLandscape == EmptyView {
+    /// A page without the open Duo canvas.
     init(
         scrollState: PhoneDetailScrollState,
         @ViewBuilder column: @escaping () -> Column,
@@ -227,7 +251,7 @@ extension PhoneDetailPageLayout where DuoLandscape == EmptyView {
         self.paneArtwork = paneArtwork
         self.paneSidebar = paneSidebar
         self.paneContent = paneContent
-        self.duoLandscape = { EmptyView() }
+        duoLandscape = nil
     }
 }
 
@@ -298,61 +322,25 @@ struct ActiveFoldDivision: Equatable {
 }
 
 /// Shared fold-aware split chrome decision used by both `PhoneDetailPageLayout`
-/// and `ItemDetailView` so tabletop folds disable split sidebar chrome, flat
-/// Open iPhone Duo landscape switches to the full-bleed cinema canvas paired
-/// with iOS 27.1's native trailing vertical bar, and book folds propagate the
-/// exact narrowed sidebar width while keeping Duo navigation on the vertical bar.
+/// and `ItemDetailView` so tabletop folds disable split sidebar chrome and book
+/// folds propagate the exact narrowed sidebar width to `PhoneDetailTopChrome`.
 struct PhoneDetailSplitChromeMetrics: Equatable {
     let isSplitSidebar: Bool
     let sidebarWidth: CGFloat
-    let isDuoLandscapeCanvas: Bool
-    let usesNativeVerticalBar: Bool
-
-    /// Only non-vertical-bar splits (such as iPad landscape) pair floating
-    /// Close and Remote inside the top of the leading glass sidebar.
-    var pairsTrailingInSplitSidebar: Bool {
-        isSplitSidebar && !usesNativeVerticalBar
-    }
 
     static func resolve(
         pageSize: CGSize,
         verticalSizeClass: UserInterfaceSizeClass?,
-        activeFold: ActiveFoldDivision?,
-        isPhoneIdiom: Bool = PhoneDetailHeroLayout.isPhoneIdiom,
-        hasVerticalEdgeBar: Bool = false
+        activeFold: ActiveFoldDivision?
     ) -> PhoneDetailSplitChromeMetrics {
         if activeFold?.orientation == .horizontal {
-            return PhoneDetailSplitChromeMetrics(
-                isSplitSidebar: false,
-                sidebarWidth: 0,
-                isDuoLandscapeCanvas: false,
-                usesNativeVerticalBar: hasVerticalEdgeBar
-            )
-        }
-        if PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
-            isPhoneIdiom: isPhoneIdiom,
-            pageSize: pageSize,
-            verticalSizeClass: verticalSizeClass,
-            hasVerticalEdgeBar: hasVerticalEdgeBar,
-            activeFold: activeFold
-        ) {
-            return PhoneDetailSplitChromeMetrics(
-                isSplitSidebar: false,
-                sidebarWidth: 0,
-                isDuoLandscapeCanvas: true,
-                usesNativeVerticalBar: true
-            )
+            return PhoneDetailSplitChromeMetrics(isSplitSidebar: false, sidebarWidth: 0)
         }
         guard PhoneDetailHeroLayout.usesSplitLayout(
             pageSize: pageSize,
             verticalSizeClass: verticalSizeClass
         ) else {
-            return PhoneDetailSplitChromeMetrics(
-                isSplitSidebar: false,
-                sidebarWidth: 0,
-                isDuoLandscapeCanvas: false,
-                usesNativeVerticalBar: hasVerticalEdgeBar
-            )
+            return PhoneDetailSplitChromeMetrics(isSplitSidebar: false, sidebarWidth: 0)
         }
         let defaultWidth = PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: pageSize.width)
         let resolvedWidth: CGFloat
@@ -364,12 +352,7 @@ struct PhoneDetailSplitChromeMetrics: Equatable {
         } else {
             resolvedWidth = defaultWidth
         }
-        return PhoneDetailSplitChromeMetrics(
-            isSplitSidebar: true,
-            sidebarWidth: resolvedWidth,
-            isDuoLandscapeCanvas: false,
-            usesNativeVerticalBar: hasVerticalEdgeBar
-        )
+        return PhoneDetailSplitChromeMetrics(isSplitSidebar: true, sidebarWidth: resolvedWidth)
     }
 }
 #endif
@@ -647,10 +630,10 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
 }
 
 #if os(iOS)
-/// Flat Open iPhone Duo landscape detail page: deep cinema stage leaving the
-/// upper ~40% of widescreen artwork open above a lower-anchored hero while
-/// episodes or cast peek at the bottom edge, paired with iOS 27.1's native
-/// trailing vertical sidebar.
+/// The flat open iPhone Duo's landscape detail page: the artwork across the
+/// window with its top ~40% left open, the hero anchored low, and the first
+/// section (episodes or cast) peeking at the bottom edge. The page's controls
+/// sit in iOS's trailing vertical toolbar.
 private struct PhoneDetailDuoLandscapePage<PaneArtwork: View, Content: View>: View {
     let page: PageGeometry
     let scrollState: PhoneDetailScrollState
@@ -690,8 +673,7 @@ private struct PhoneDetailDuoLandscapePage<PaneArtwork: View, Content: View>: Vi
         .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
         .scrollClipDisabled()
         .detailScrollDismissal()
-        .phoneDetailScrollTracking(scrollState, updatesHeroScrolledPast: false)
-        .onDisappear { scrollState.setHeroScrolledPast(false) }
+        .phoneDetailScrollTracking(scrollState)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Rails keep clear of the leading edge while bleeding softly underneath
         // the translucent trailing vertical bar.
@@ -1131,9 +1113,9 @@ extension EnvironmentValues {
     /// portrait. False everywhere else.
     @Entry var detailUsesCenteredColumn = false
 
-    /// Set inside a flat Open iPhone Duo landscape detail page using the
-    /// full-bleed cinema canvas paired with iOS 27.1's native trailing vertical
-    /// action rail.
+    /// Set by the detail screen while its page shows the open iPhone Duo
+    /// landscape canvas (`DetailUsesDuoLandscapeCanvasKey`), so the content
+    /// views put their controls in the toolbar rail.
     @Entry var detailUsesDuoLandscapeCanvas = false
 
     #if os(macOS)
@@ -1218,4 +1200,17 @@ private struct PageGeometry: Equatable {
         PhoneDetailHeroLayout.splitSidebarWidth(forPageWidth: size.width)
     }
 }
+
+#if os(iOS)
+/// Whether a `PhoneDetailPageLayout` below shows the open iPhone Duo
+/// landscape canvas. The layout decides it; the detail screen reads it to
+/// move Close, Remote and the page's actions into the toolbar rail.
+struct DetailUsesDuoLandscapeCanvasKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+#endif
 #endif

@@ -19,78 +19,34 @@ extension View {
     func phoneRatingPage(
         _ controller: PhoneRatingController,
         savedScore: RatingScore,
-        hasToolbarRatingButton: Bool = false,
         write: @escaping (Int?) -> Void
     ) -> some View {
-        modifier(PhoneRatingPageHost(
-            controller: controller,
-            savedScore: savedScore,
-            hasToolbarRatingButton: hasToolbarRatingButton,
-            write: write
-        ))
+        modifier(PhoneRatingPageHost(controller: controller, savedScore: savedScore, write: write))
     }
 }
 
 private struct PhoneRatingPageHost: ViewModifier {
     let controller: PhoneRatingController
     let savedScore: RatingScore
-    let hasToolbarRatingButton: Bool
     let write: (Int?) -> Void
 
     @Environment(\.locale) private var locale
-    @Environment(\.layoutDirection) private var layoutDirection
-    #if os(iOS)
-    @State private var isPageVisible = false
-    #endif
 
     func body(content: Content) -> some View {
         content
             .coordinateSpace(.named(PhoneRatingController.pageSpace))
-            #if os(iOS)
-            .background {
-                DuoToolbarRatingGestureBridge(
-                    controller: controller,
-                    savedScore: savedScore,
-                    isRightToLeft: layoutDirection == .rightToLeft,
-                    isActive: isPageVisible && hasToolbarRatingButton
-                )
-                .allowsHitTesting(false)
-            }
-            .overlay {
-                DuoToolbarRatingOverlay(controller: controller)
-            }
-            .onChange(of: hasToolbarRatingButton) { _, hasButton in
-                guard !hasButton else { return }
-                controller.toolbarAnchorGlobalFrame = .null
-                if controller.isToolbarDragging {
-                    controller.cancelToolbarDrag()
-                } else if controller.isToolbarOverlayOpen {
-                    controller.commit()
-                }
-            }
-            #endif
             .simultaneousGesture(
                 SpatialTapGesture(coordinateSpace: .named(PhoneRatingController.pageSpace))
                     .onEnded { controller.pageTapped(at: $0.location) },
-                including: controller.editor.isOpen && !controller.isToolbarDragging ? .all : .subviews
+                including: controller.editor.isOpen ? .all : .subviews
             )
             .undoToast(toast) {
                 controller.undo()
             } onTimeout: { id in
                 controller.dismissRemoval(id: id)
             }
-            .onAppear {
-                #if os(iOS)
-                isPageVisible = true
-                #endif
-                controller.send = write
-            }
-            .onDisappear {
-                #if os(iOS)
-                isPageVisible = false
-                #endif
-                controller.commit()
-            }
+            .onAppear { controller.send = write }
+            .onDisappear { controller.commit() }
     }
 
     /// The removal toast, while the rating it removed is still gone. A
@@ -205,810 +161,62 @@ struct PhoneRatingLine: View {
 }
 
 #if os(iOS)
-/// Native toolbar item for rating a movie or series from iPhone Duo's trailing
-/// vertical action rail. Stays a plain SwiftUI `Button` so iOS 27 keeps it
-/// grouped inside the vertical Liquid Glass sidebar capsule alongside Remote
-/// and More; `DuoToolbarRatingGestureBridge` locates its rendered `UIControl`
-/// in the floating bar (without requiring VoiceOver) and handles continuous
-/// press-and-slide directly off the star.
+/// The rating control in the open iPhone Duo's trailing toolbar rail. It
+/// stays a plain `Button` so iOS keeps it grouped in the rail's glass pill;
+/// the open rating row shows in a popover anchored to it. Done and Clear
+/// work as on the hero line, and dismissing the popover commits the draft
+/// like a tap outside the row.
 struct PhoneRatingToolbarButton: View {
     let slot: PhoneRatingSlot
 
     @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var isPresented = false
 
     private var controller: PhoneRatingController { slot.controller }
     private var shownScore: RatingScore { controller.editor.shown(saved: slot.score) }
     private var isRated: Bool { shownScore.isRated }
 
-    static func accessibilityLabel(for score: RatingScore, locale: Locale) -> String {
-        score.isRated
-            ? AppLanguage.string(.detailRatingA11YYours(score.display(locale: locale)), locale: locale)
-            : AppLanguage.string(.detailRatingA11YRateThis, locale: locale)
-    }
-
     var body: some View {
         Button {
-            if let window = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .flatMap(\.windows)
-                .first(where: \.isKeyWindow),
-               let frame = DuoToolbarRatingGestureBridge.findStarButtonFrame(
-                   in: window,
-                   expectedLabel: Self.accessibilityLabel(for: shownScore, locale: locale)
-               ) {
-                controller.toolbarAnchorGlobalFrame = frame
-            }
-            controller.toggleToolbarOverlay(saved: shownScore)
+            controller.open(saved: shownScore)
+            isPresented = true
         } label: {
             Label {
-                Text(
-                    isRated
-                        ? shownScore.display(locale: locale)
-                        : AppLanguage.string(.detailRatingRate, locale: locale)
-                )
+                Text(isRated ? shownScore.display(locale: locale) : AppLanguage.string(.detailRatingRate, locale: locale))
             } icon: {
                 Image(systemName: isRated ? "star.fill" : "star")
                     .foregroundStyle(isRated ? Color.siloRatingStar : Color.primary)
             }
         }
         .tint(isRated ? Color.siloRatingStar : nil)
-        .accessibilityLabel(Text(Self.accessibilityLabel(for: shownScore, locale: locale)))
+        .accessibilityLabel(
+            isRated
+                ? Text(.detailRatingA11YYours(shownScore.display(locale: locale)))
+                : Text(.detailRatingA11YRateThis)
+        )
         .accessibilityHint(isRated ? Text(.detailRatingA11YChange) : Text(verbatim: ""))
+        .popover(isPresented: $isPresented) {
+            PhoneRatingRow(
+                controller: controller,
+                fit: PhoneRatingRowFit(width: 0, stacked: dynamicTypeSize.isAccessibilitySize),
+                stacked: dynamicTypeSize.isAccessibilitySize,
+                starSpace: nil
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .presentationCompactAdaptation(.popover)
+        }
+        // Done, Clear and Escape close the editor; the popover follows.
+        .onChange(of: controller.editor.isOpen) { _, isOpen in
+            if !isOpen { isPresented = false }
+        }
+        .onChange(of: isPresented) { _, presented in
+            if !presented { controller.commit() }
+        }
         .onChange(of: slot.score) { _, _ in controller.savedRatingChanged() }
-        .onDisappear { controller.toolbarAnchorGlobalFrame = .null }
-        .sensoryFeedback(.impact(weight: .light), trigger: controller.toolbarDragOpenedCount)
         .sensoryFeedback(.impact(weight: .medium), trigger: controller.savedCount)
         .sensoryFeedback(.impact(weight: .light), trigger: controller.removedCount)
-    }
-}
-
-/// Attaches a surgical window-level recognizer while a detail page is mounted
-/// so touching down on the native vertical-sidebar star button and sliding left
-/// blooms and scrubs `DuoToolbarRatingOverlay` in one continuous gesture without
-/// turning the toolbar item into a custom view (which iOS 27 evicts from the
-/// vertical sidebar pill).
-struct DuoToolbarRatingGestureBridge: UIViewRepresentable {
-    let controller: PhoneRatingController
-    let savedScore: RatingScore
-    let isRightToLeft: Bool
-    let isActive: Bool
-
-    @Environment(\.locale) private var locale
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            controller: controller,
-            savedScore: savedScore,
-            isRightToLeft: isRightToLeft,
-            isActive: isActive,
-            locale: locale
-        )
-    }
-
-    func makeUIView(context: Context) -> BridgeView {
-        let view = BridgeView()
-        view.backgroundColor = .clear
-        view.isUserInteractionEnabled = false
-        context.coordinator.bridgeView = view
-        view.onWindowChange = { [weak coordinator = context.coordinator] window in
-            coordinator?.attach(to: window)
-        }
-        return view
-    }
-
-    func updateUIView(_ uiView: BridgeView, context: Context) {
-        context.coordinator.controller = controller
-        context.coordinator.savedScore = savedScore
-        context.coordinator.isRightToLeft = isRightToLeft
-        context.coordinator.isActive = isActive
-        context.coordinator.locale = locale
-        context.coordinator.bridgeView = uiView
-        if isActive, let window = uiView.window {
-            context.coordinator.attach(to: window)
-        } else {
-            context.coordinator.detach()
-        }
-    }
-
-    static func dismantleUIView(_ uiView: BridgeView, coordinator: Coordinator) {
-        coordinator.detach()
-    }
-
-    final class BridgeView: UIView {
-        var onWindowChange: ((UIWindow?) -> Void)?
-
-        var isCoveredByPresentedModal: Bool {
-            var responder: UIResponder? = next
-            while let current = responder {
-                if let vc = current as? UIViewController {
-                    return vc.presentedViewController != nil
-                        || vc.navigationController?.presentedViewController != nil
-                }
-                responder = current.next
-            }
-            return false
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            onWindowChange?(window)
-        }
-    }
-
-    /// Finds the rendered `PhoneRatingToolbarButton` in `window` (or any visible
-    /// sibling window in the same scene) without requiring VoiceOver/AXRuntime.
-    ///
-    /// Uses three tiers in priority order:
-    /// 1. Exact `accessibilityLabel` match on a `UIControl` (when AX is active).
-    /// 2. Non-AX CoreUI `UIImage` symbol inspection (`star` / `star.fill`) on
-    ///    `UIButton` or `UIImageView` near the vertical bar edge.
-    /// 3. Structural fallback locating the topmost control in the tightly grouped
-    ///    trailing vertical pill (`★`, `Remote`, `•••`), which sits at a 52pt
-    ///    vertical pitch distinct from the standalone Close/Play circles above it.
-    @MainActor
-    static func findStarButtonFrame(in window: UIWindow, expectedLabel: String) -> CGRect? {
-        findStarButton(in: window, expectedLabel: expectedLabel)?.frame
-    }
-
-    @MainActor
-    static func findStarButton(in window: UIWindow, expectedLabel: String) -> (frame: CGRect, owningWindow: UIWindow)? {
-        let windows = candidateWindows(primary: window)
-        for candidate in windows {
-            if let raw = findStarControlByAccessibilityLabel(in: candidate, expectedLabel: expectedLabel) {
-                return (normalizedToolbarHitFrame(candidate.convert(raw, to: window)), candidate)
-            }
-        }
-        for candidate in windows {
-            if let raw = findStarRawFrameBySymbolImage(in: candidate) {
-                return (normalizedToolbarHitFrame(candidate.convert(raw, to: window)), candidate)
-            }
-        }
-        for candidate in windows {
-            if let raw = findStarRawFrameByVerticalBarStructure(in: candidate) {
-                return (normalizedToolbarHitFrame(candidate.convert(raw, to: window)), candidate)
-            }
-        }
-        return nil
-    }
-
-    @MainActor
-    static func findStarButtonFrameBySymbolImage(in window: UIWindow) -> CGRect? {
-        for candidate in candidateWindows(primary: window) {
-            if let raw = findStarRawFrameBySymbolImage(in: candidate) {
-                return normalizedToolbarHitFrame(candidate.convert(raw, to: window))
-            }
-        }
-        return nil
-    }
-
-    @MainActor
-    static func findStarButtonFrameByVerticalBarStructure(in window: UIWindow) -> CGRect? {
-        for candidate in candidateWindows(primary: window) {
-            if let raw = findStarRawFrameByVerticalBarStructure(in: candidate) {
-                return normalizedToolbarHitFrame(candidate.convert(raw, to: window))
-            }
-        }
-        return nil
-    }
-
-    static func isStarSymbolImage(_ image: UIImage) -> Bool {
-        if image.accessibilityIdentifier == "star" || image.accessibilityIdentifier == "star.fill" {
-            return true
-        }
-        guard image.isSymbolImage else { return false }
-        let description = String(describing: image)
-        return description.contains("symbol(system: star)")
-            || description.contains("symbol(system: star.fill)")
-            || description.contains("named(star)")
-            || description.contains("named(star.fill)")
-    }
-
-    @MainActor
-    private static func candidateWindows(primary: UIWindow) -> [UIWindow] {
-        var windows: [UIWindow] = [primary]
-        if let sceneWindows = primary.windowScene?.windows {
-            for candidate in sceneWindows.reversed()
-            where candidate !== primary && !candidate.isHidden && candidate.alpha >= 0.01 {
-                windows.append(candidate)
-            }
-        }
-        return windows
-    }
-
-    private static func normalizedToolbarHitFrame(_ rawFrame: CGRect) -> CGRect {
-        let hitWidth = max(44, rawFrame.width)
-        let hitHeight = max(44, rawFrame.height)
-        return CGRect(
-            x: rawFrame.midX - hitWidth / 2,
-            y: rawFrame.midY - hitHeight / 2,
-            width: hitWidth,
-            height: hitHeight
-        )
-    }
-
-    @MainActor
-    private static func findStarControlByAccessibilityLabel(in window: UIWindow, expectedLabel: String) -> CGRect? {
-        var match: CGRect?
-
-        func visit(_ view: UIView) {
-            if view.isHidden || view.alpha < 0.01 { return }
-            if let control = view as? UIControl, control.accessibilityLabel == expectedLabel {
-                let frame = control.convert(control.bounds, to: window)
-                if window.bounds.intersects(frame),
-                   frame.width >= 12, frame.width <= 96, frame.height >= 12, frame.height <= 96 {
-                    match = frame
-                    return
-                }
-            }
-            for subview in view.subviews {
-                visit(subview)
-                if match != nil { return }
-            }
-        }
-
-        visit(window)
-        return match
-    }
-
-    @MainActor
-    private static func findStarRawFrameBySymbolImage(in window: UIWindow) -> CGRect? {
-        let edgeMargin: CGFloat = 140
-        let windowWidth = window.bounds.width
-        var buttonMatch: CGRect?
-        var imageViewMatch: CGRect?
-
-        func visit(_ view: UIView) {
-            if view.isHidden || view.alpha < 0.01 { return }
-            if let button = view as? UIButton {
-                let images = [button.currentImage, button.image(for: .normal), button.configuration?.image].compactMap { $0 }
-                if images.contains(where: isStarSymbolImage) {
-                    let frame = button.convert(button.bounds, to: window)
-                    let nearEdge = frame.maxX >= windowWidth - edgeMargin || frame.minX <= edgeMargin
-                    if nearEdge, window.bounds.intersects(frame),
-                       frame.width >= 12, frame.width <= 96, frame.height >= 12, frame.height <= 96 {
-                        buttonMatch = frame
-                        return
-                    }
-                }
-            } else if let imageView = view as? UIImageView {
-                let matchesIdentifier = imageView.accessibilityIdentifier == "star"
-                    || imageView.accessibilityIdentifier == "star.fill"
-                let matchesImage = imageView.image.map(isStarSymbolImage) ?? false
-                if matchesIdentifier || matchesImage {
-                    let frame = imageView.convert(imageView.bounds, to: window)
-                    let nearEdge = frame.maxX >= windowWidth - edgeMargin || frame.minX <= edgeMargin
-                    if nearEdge, window.bounds.intersects(frame),
-                       frame.width >= 10, frame.width <= 72, frame.height >= 10, frame.height <= 72 {
-                        imageViewMatch = frame
-                    }
-                }
-            }
-            for subview in view.subviews {
-                visit(subview)
-                if buttonMatch != nil { return }
-            }
-        }
-
-        visit(window)
-        return buttonMatch ?? imageViewMatch
-    }
-
-    @MainActor
-    private static func findStarRawFrameByVerticalBarStructure(in window: UIWindow) -> CGRect? {
-        let edgeMargin: CGFloat = 140
-        let windowWidth = window.bounds.width
-        var edgeControls: [CGRect] = []
-
-        func visit(_ view: UIView) {
-            if view.isHidden || view.alpha < 0.01 { return }
-            if let control = view as? UIControl {
-                let frame = control.convert(control.bounds, to: window)
-                let nearEdge = frame.maxX >= windowWidth - edgeMargin || frame.minX <= edgeMargin
-                if nearEdge, window.bounds.intersects(frame),
-                   frame.width >= 16, frame.width <= 96, frame.height >= 16, frame.height <= 96 {
-                    let duplicate = edgeControls.contains { existing in
-                        abs(existing.midX - frame.midX) <= 16 && abs(existing.midY - frame.midY) <= 16
-                    }
-                    if !duplicate {
-                        edgeControls.append(frame)
-                    }
-                }
-            }
-            for subview in view.subviews {
-                visit(subview)
-            }
-        }
-
-        visit(window)
-        let sorted = edgeControls.sorted { $0.midY < $1.midY }
-        // The grouped trailing action pill stacks ★, Remote, and ••• at ~52pt
-        // center-to-center; standalone Close and Play circles sit >= 60pt away.
-        for index in 0..<sorted.count {
-            let current = sorted[index]
-            let hasGroupedNeighborBelow = sorted[(index + 1)...].contains { next in
-                let dy = next.midY - current.midY
-                return dy >= 36 && dy <= 58 && abs(next.midX - current.midX) <= 12
-            }
-            if hasGroupedNeighborBelow {
-                return current
-            }
-        }
-        return nil
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var controller: PhoneRatingController
-        var savedScore: RatingScore
-        var isRightToLeft: Bool
-        var isActive: Bool {
-            didSet {
-                recognizer.isEnabled = isActive
-            }
-        }
-        var locale: Locale
-        weak var bridgeView: BridgeView?
-
-        private weak var attachedWindow: UIWindow?
-        private lazy var recognizer: ToolbarStarSlideRecognizer = {
-            let rec = ToolbarStarSlideRecognizer(target: self, action: #selector(handleSlide(_:)))
-            rec.delegate = self
-            rec.cancelsTouchesInView = true
-            rec.delaysTouchesBegan = false
-            rec.isEnabled = isActive
-            rec.resolveStarFrame = { [weak self] window in
-                guard let self,
-                      self.isActive,
-                      self.bridgeView?.isCoveredByPresentedModal != true else { return nil }
-                let shown = self.controller.editor.shown(saved: self.savedScore)
-                let expected = PhoneRatingToolbarButton.accessibilityLabel(for: shown, locale: self.locale)
-                return DuoToolbarRatingGestureBridge.findStarButtonFrame(in: window, expectedLabel: expected)
-            }
-            rec.onStarTouchDown = { [weak self] frame in
-                self?.controller.toolbarAnchorGlobalFrame = frame
-            }
-            return rec
-        }()
-
-        init(
-            controller: PhoneRatingController,
-            savedScore: RatingScore,
-            isRightToLeft: Bool,
-            isActive: Bool,
-            locale: Locale
-        ) {
-            self.controller = controller
-            self.savedScore = savedScore
-            self.isRightToLeft = isRightToLeft
-            self.isActive = isActive
-            self.locale = locale
-        }
-
-        func attach(to window: UIWindow?) {
-            guard isActive, let window else {
-                detach()
-                return
-            }
-            let shown = controller.editor.shown(saved: savedScore)
-            let expected = PhoneRatingToolbarButton.accessibilityLabel(for: shown, locale: locale)
-            let targetWindow = DuoToolbarRatingGestureBridge.findStarButton(in: window, expectedLabel: expected)?.owningWindow ?? window
-            guard attachedWindow !== targetWindow else { return }
-            detach()
-            targetWindow.addGestureRecognizer(recognizer)
-            attachedWindow = targetWindow
-        }
-
-        func detach() {
-            if let attachedWindow {
-                attachedWindow.removeGestureRecognizer(recognizer)
-            }
-            attachedWindow = nil
-        }
-
-        /// Allow coexistence with `_UIButtonBarButton`'s tap/pointer recognizers
-        /// while preventing `UIPanGestureRecognizer`s (scroll views and zoom
-        /// sheet dismissal) from dragging the page once a star hold/slide starts.
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            !(otherGestureRecognizer is UIPanGestureRecognizer)
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            recognizer.isTrackingStarTouch && (otherGestureRecognizer is UIPanGestureRecognizer)
-        }
-
-        @objc private func handleSlide(_ recognizer: ToolbarStarSlideRecognizer) {
-            let shown = controller.editor.shown(saved: savedScore)
-            let anchorFrame = recognizer.capturedAnchorFrame ?? controller.toolbarAnchorGlobalFrame
-            let windowMidX = (recognizer.view as? UIWindow ?? recognizer.view?.window ?? attachedWindow)?.bounds.midX
-            let anchorOnPhysicalRight: Bool? = if !anchorFrame.isNull, let windowMidX {
-                anchorFrame.midX >= windowMidX
-            } else {
-                nil
-            }
-            switch recognizer.state {
-            case .began:
-                if let frame = recognizer.capturedAnchorFrame {
-                    controller.toolbarAnchorGlobalFrame = frame
-                }
-                controller.beginToolbarDrag(saved: shown)
-                controller.updateToolbarDrag(
-                    globalX: recognizer.latestGlobalPoint.x,
-                    isRightToLeft: isRightToLeft,
-                    anchorOnPhysicalRight: anchorOnPhysicalRight
-                )
-            case .changed:
-                controller.updateToolbarDrag(
-                    globalX: recognizer.latestGlobalPoint.x,
-                    isRightToLeft: isRightToLeft,
-                    anchorOnPhysicalRight: anchorOnPhysicalRight
-                )
-            case .ended:
-                controller.updateToolbarDrag(
-                    globalX: recognizer.latestGlobalPoint.x,
-                    isRightToLeft: isRightToLeft,
-                    anchorOnPhysicalRight: anchorOnPhysicalRight
-                )
-                controller.endToolbarDrag()
-            case .cancelled:
-                controller.cancelToolbarDrag()
-            default:
-                break
-            }
-        }
-    }
-
-    /// Fails immediately on touches outside the native sidebar star button so it
-    /// has zero impact on scrolling or other controls. Inside the star button:
-    /// - Quick tap (< `holdActivationDelay` and < `ratingTapSlop`): fails on lift
-    ///   so the native `Button` action toggles the pinned floating bar.
-    /// - Long press (`>= holdActivationDelay`) OR immediate drag (`>= ratingTapSlop`):
-    ///   claims the touch, blooms the floating rating bar right beside the star,
-    ///   and streams global X across the window until release.
-    final class ToolbarStarSlideRecognizer: UIGestureRecognizer {
-        /// Hold duration before a press on the star blooms the rating bar
-        /// while the finger is still down so the viewer can drag immediately.
-        static let holdActivationDelay: TimeInterval = 0.18
-
-        var resolveStarFrame: ((UIWindow) -> CGRect?)?
-        var onStarTouchDown: ((CGRect) -> Void)?
-
-        private var startPoint: CGPoint?
-        private var holdTimer: Timer?
-        private(set) var latestGlobalPoint: CGPoint = .zero
-        private(set) var capturedAnchorFrame: CGRect?
-        private var beganDragging = false
-
-        var isTrackingStarTouch: Bool { startPoint != nil }
-
-        deinit {
-            holdTimer?.invalidate()
-        }
-
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-            guard startPoint == nil,
-                  touches.count == 1,
-                  let touch = touches.first,
-                  let window = view as? UIWindow ?? view?.window,
-                  let starFrame = resolveStarFrame?(window) else {
-                state = .failed
-                return
-            }
-            let point = touch.location(in: window)
-            guard starFrame.insetBy(dx: -8, dy: -8).contains(point) else {
-                state = .failed
-                return
-            }
-            capturedAnchorFrame = starFrame
-            onStarTouchDown?(starFrame)
-            startPoint = point
-            latestGlobalPoint = point
-            beganDragging = false
-            scheduleHoldTimer()
-        }
-
-        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-            guard let start = startPoint,
-                  let touch = touches.first,
-                  let window = view as? UIWindow ?? view?.window else { return }
-            let point = touch.location(in: window)
-            latestGlobalPoint = point
-            if beganDragging {
-                state = .changed
-                return
-            }
-            if hypot(point.x - start.x, point.y - start.y) >= ratingTapSlop {
-                cancelHoldTimer()
-                beganDragging = true
-                state = .began
-            }
-        }
-
-        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-            cancelHoldTimer()
-            if let touch = touches.first, let window = view as? UIWindow ?? view?.window {
-                latestGlobalPoint = touch.location(in: window)
-            }
-            state = beganDragging ? .ended : .failed
-        }
-
-        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-            cancelHoldTimer()
-            state = beganDragging ? .cancelled : .failed
-        }
-
-        override func reset() {
-            super.reset()
-            cancelHoldTimer()
-            startPoint = nil
-            latestGlobalPoint = .zero
-            capturedAnchorFrame = nil
-            beganDragging = false
-        }
-
-        private func scheduleHoldTimer() {
-            cancelHoldTimer()
-            let timer = Timer(timeInterval: Self.holdActivationDelay, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated {
-                    self?.activateFromHold()
-                }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            holdTimer = timer
-        }
-
-        private func cancelHoldTimer() {
-            holdTimer?.invalidate()
-            holdTimer = nil
-        }
-
-        @MainActor
-        private func activateFromHold() {
-            holdTimer = nil
-            guard startPoint != nil, !beganDragging, state == .possible else { return }
-            beganDragging = true
-            state = .began
-        }
-    }
-}
-
-/// Logical layout parameters for `DuoToolbarRatingOverlay`, converting the
-/// toolbar star's physical window edge into SwiftUI's directional alignment,
-/// padding, scale anchor, and `HStack` order so the floating capsule always
-/// tucks directly beside the vertical rail in both LTR and RTL locales.
-struct DuoToolbarRatingPlacement: Equatable {
-    /// True when the rail sits on SwiftUI's logical trailing side (physical
-    /// right in LTR, physical left in RTL).
-    let anchorOnLogicalTrailing: Bool
-    let leadingPadding: CGFloat
-    let trailingPadding: CGFloat
-    let topPadding: CGFloat
-
-    var alignment: Alignment {
-        anchorOnLogicalTrailing ? .topTrailing : .topLeading
-    }
-
-    var scaleAnchor: UnitPoint {
-        anchorOnLogicalTrailing ? .trailing : .leading
-    }
-
-    static func resolve(
-        anchor: CGRect,
-        overlayFrame: CGRect,
-        isRightToLeft: Bool,
-        anchorCenterToCapsuleEdge: CGFloat = DuoToolbarRatingOverlay.anchorCenterToCapsuleEdge,
-        capsuleHeight: CGFloat = DuoToolbarRatingOverlay.capsuleHeight
-    ) -> Self {
-        let anchorOnPhysicalRight = anchor.midX >= overlayFrame.midX
-        // SwiftUI mirrors `.leading`/`.trailing` in RTL, so converting physical
-        // side via XOR keeps the capsule anchored to the same physical rail.
-        let anchorOnLogicalTrailing = anchorOnPhysicalRight != isRightToLeft
-
-        let halfHeight = capsuleHeight / 2
-        let localMidY = min(
-            max(anchor.midY - overlayFrame.minY, halfHeight + 12),
-            max(overlayFrame.height - halfHeight - 12, halfHeight + 12)
-        )
-        let physicalEdgeInset: CGFloat = if anchorOnPhysicalRight {
-            max(-24, overlayFrame.maxX - (anchor.midX - anchorCenterToCapsuleEdge))
-        } else {
-            max(-24, (anchor.midX + anchorCenterToCapsuleEdge) - overlayFrame.minX)
-        }
-        return Self(
-            anchorOnLogicalTrailing: anchorOnLogicalTrailing,
-            leadingPadding: anchorOnLogicalTrailing ? 12 : physicalEdgeInset,
-            trailingPadding: anchorOnLogicalTrailing ? physicalEdgeInset : 12,
-            topPadding: max(12, localMidY - halfHeight)
-        )
-    }
-}
-
-/// Floating Liquid Glass rating capsule anchored directly beside iPhone Duo's
-/// trailing vertical star button. Hosted inside `PhoneRatingPageHost` rather
-/// than a UIKit popover so a continuous long-press-and-slide starting on the
-/// toolbar star never loses touch tracking.
-private struct DuoToolbarRatingOverlay: View {
-    let controller: PhoneRatingController
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.layoutDirection) private var layoutDirection
-
-    /// Half-width of iOS 27's 48pt vertical Liquid Glass pill plus an 8pt gap
-    /// so the floating rating capsule tucks right beside the star button.
-    static let anchorCenterToCapsuleEdge: CGFloat = 32
-    static let capsuleHeight: CGFloat = 56
-
-    private var isOpen: Bool {
-        controller.isToolbarOverlayOpen
-    }
-
-    private func resolvedAnchorFrame(in overlayFrame: CGRect) -> CGRect {
-        let anchor = controller.toolbarAnchorGlobalFrame
-        if !anchor.isNull, anchor.width > 0, anchor.height > 0 {
-            return anchor
-        }
-        // Fallback positioned over the Duo vertical bar slot (~48pt inset from
-        // the window's trailing edge) so the capsule always lands beside ★
-        // rather than overlapping it even before geometry reports.
-        let windowBounds = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .first(where: \.isKeyWindow)?.bounds ?? overlayFrame
-        let isRTL = layoutDirection == .rightToLeft
-        let midX = isRTL ? windowBounds.minX + 48 : windowBounds.maxX - 48
-        return CGRect(x: midX - 22, y: windowBounds.minY + 186, width: 44, height: 44)
-    }
-
-    var body: some View {
-        GeometryReader { proxy in
-            let overlayFrame = proxy.frame(in: .global)
-            if isOpen, overlayFrame.width > 0 {
-                let anchor = resolvedAnchorFrame(in: overlayFrame)
-                let placement = DuoToolbarRatingPlacement.resolve(
-                    anchor: anchor,
-                    overlayFrame: overlayFrame,
-                    isRightToLeft: layoutDirection == .rightToLeft
-                )
-
-                DuoFloatingRatingBar(
-                    controller: controller,
-                    anchorOnLogicalTrailing: placement.anchorOnLogicalTrailing
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.alignment)
-                .padding(.trailing, placement.trailingPadding)
-                .padding(.leading, placement.leadingPadding)
-                .padding(.top, placement.topPadding)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .scale(scale: 0.72, anchor: placement.scaleAnchor)
-                            .combined(with: .opacity)
-                )
-            }
-        }
-        .ignoresSafeArea()
-        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .spring(response: 0.30, dampingFraction: 0.78), value: isOpen)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: controller.isToolbarDragging)
-        .allowsHitTesting(isOpen && !controller.isToolbarDragging)
-    }
-}
-
-/// The floating Liquid Glass star bar beside the Duo right rail. Keeps the
-/// numeric readout on the side away from the rail so the viewer's thumb never
-/// covers the live score while sliding across the 5 stars.
-private struct DuoFloatingRatingBar: View {
-    let controller: PhoneRatingController
-    let anchorOnLogicalTrailing: Bool
-
-    @Environment(\.locale) private var locale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var draft: RatingScore { controller.editor.draft }
-    private var isDragging: Bool { controller.isToolbarDragging }
-    private var fit: PhoneRatingRowFit { PhoneRatingRowFit(cell: PhoneRatingRowFit.fullCell, showsReadout: true) }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if anchorOnLogicalTrailing {
-                if !isDragging, draft.isRated {
-                    clearButton
-                }
-                readout
-                starsTrack
-                if !isDragging {
-                    doneButton
-                }
-            } else {
-                if !isDragging {
-                    doneButton
-                }
-                starsTrack
-                readout
-                if !isDragging, draft.isRated {
-                    clearButton
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 56)
-        .siloGlass(in: Capsule(), tint: .black.opacity(0.32), interactive: !isDragging)
-        .shadow(color: .black.opacity(0.34), radius: 18, y: 8)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named(PhoneRatingController.pageSpace))
-        } action: { frame in
-            controller.openRowFrame = frame
-        }
-        .onDisappear {
-            controller.openRowFrame = .null
-            controller.toolbarTrackGlobalFrame = .null
-        }
-    }
-
-    private var starsTrack: some View {
-        PhoneRatingTrack(
-            draft: draft,
-            fit: fit,
-            starSpace: nil,
-            includesLeadingInset: false,
-            onStarsGlobalFrameChange: { frame in
-                controller.toolbarTrackGlobalFrame = frame
-            },
-            onChange: { controller.setDraft($0) },
-            onDone: { controller.commit() },
-            onCancel: { controller.cancel() }
-        )
-    }
-
-    private var readout: some View {
-        Group {
-            if draft.isRated {
-                Text(draft.display(locale: locale))
-                    .siloScaledFont(size: 16, weight: .bold, relativeTo: .callout)
-                    .monospacedDigit()
-                    .foregroundStyle(Color.siloRatingStar)
-                    .contentTransition(.numericText(value: draft.stars))
-            } else {
-                Image(systemName: isDragging && controller.hasToolbarDragScrubbed ? "xmark.circle.fill" : "minus")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.45))
-            }
-        }
-        .frame(width: PhoneRatingRowFit.readoutWidth)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: draft)
-        .accessibilityHidden(true)
-    }
-
-    private var clearButton: some View {
-        Button { controller.clear() } label: {
-            Text(.detailRatingClear)
-                .siloScaledFont(size: 13, weight: .medium, relativeTo: .footnote)
-                .foregroundStyle(RatingPalette.clearText)
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .frame(minHeight: PhoneRatingRowFit.controlHeight)
-                .background(Capsule().fill(Color.white.opacity(0.12)))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(.detailRatingA11YRemove))
-    }
-
-    private var doneButton: some View {
-        Button { controller.commit() } label: {
-            Image(systemName: "checkmark")
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(RatingPalette.doneGlyph)
-                .frame(width: 34, height: 34)
-                .background(Circle().fill(Color.white))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(.commonDone))
     }
 }
 #endif
@@ -1278,8 +486,6 @@ private struct PhoneRatingTrack: View {
     let draft: RatingScore
     let fit: PhoneRatingRowFit
     let starSpace: Namespace.ID?
-    var includesLeadingInset = true
-    var onStarsGlobalFrameChange: ((CGRect) -> Void)? = nil
     let onChange: (RatingScore) -> Void
     let onDone: () -> Void
     let onCancel: () -> Void
@@ -1291,14 +497,6 @@ private struct PhoneRatingTrack: View {
     @AccessibilityFocusState private var isAccessibilityFocused: Bool
     /// One counter per star; each bump pops that star once.
     @State private var pops = Array(repeating: 0, count: RatingScore.starCount)
-
-    private var leadingInset: CGFloat {
-        includesLeadingInset ? PhoneRatingRowFit.trackInset : 0
-    }
-
-    private var resolvedWidth: CGFloat {
-        leadingInset + fit.cell * CGFloat(RatingScore.starCount)
-    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -1314,22 +512,17 @@ private struct PhoneRatingTrack: View {
                     .frame(width: fit.cell, height: PhoneRatingRowFit.lineHeight)
             }
         }
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .global)
-        } action: { frame in
-            onStarsGlobalFrameChange?(frame)
-        }
-        .padding(.leading, leadingInset)
-        .frame(width: resolvedWidth, height: PhoneRatingRowFit.lineHeight)
+        .padding(.leading, PhoneRatingRowFit.trackInset)
+        .frame(width: fit.trackWidth, height: PhoneRatingRowFit.lineHeight)
         .contentShape(Rectangle())
         .ratingTrackInput(
             leadingOffset: { x in
                 // Measured from the first cell's leading edge.
                 RatingScore.leadingOffset(
                     x: x,
-                    width: resolvedWidth,
+                    width: fit.trackWidth,
                     isRightToLeft: layoutDirection == .rightToLeft && Self.locationsStartAtLeft
-                ) - leadingInset
+                ) - PhoneRatingRowFit.trackInset
             },
             onDrag: { x in
                 onChange(RatingScore.fromTrack(x: x, cellWidth: fit.cell))
