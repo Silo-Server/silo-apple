@@ -410,10 +410,12 @@ struct SeasonGapPillLabel: View {
             Image(systemName: systemImage)
         } else {
             // Fold: two chevrons pointing at each other, as on the web.
-            HStack(spacing: -iconSize * 0.3) {
+            // Apart, so they never cross into a close "×".
+            HStack(spacing: iconSize * 0.1) {
                 Image(systemName: "chevron.right")
                 Image(systemName: "chevron.left")
             }
+            .imageScale(.small)
             .environment(\.layoutDirection, .leftToRight)
         }
     }
