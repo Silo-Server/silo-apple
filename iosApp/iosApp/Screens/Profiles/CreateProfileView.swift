@@ -221,21 +221,7 @@ struct CreateProfileView: View {
     private var pickerColumn: some View {
         VStack(alignment: .leading, spacing: 32) {
             section(title: .profilesFormStyle) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 14) {
-                        ForEach(ProfileAvatarPresets.styles) { style in
-                            StyleChip(
-                                style: style,
-                                isSelected: style.id == selectedStyleId,
-                                onSelect: { pickStyle(style.id) }
-                            )
-                        }
-                    }
-                    // Buffer so the chip's rounded corners don't sit flush
-                    // against the ScrollView's clip boundary.
-                    .padding(.vertical, 4)
-                }
-                .scrollClipDisabled()
+                styleChips(spacing: 14)
             }
 
             if isInitialsStyle {
@@ -243,45 +229,17 @@ struct CreateProfileView: View {
                     initialsHint
                 }
             } else {
-                // Built once per grid: each access rebuilds the batch.
-                let batch = presets
-                let activeSeed = activePreset?.seed
                 section(title: .profilesFormAvatar, trailing: { shuffleButton }) {
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 6),
-                        spacing: 14
-                    ) {
-                        ForEach(batch) { preset in
-                            PresetCell(
-                                preset: preset,
-                                isSelected: preset.seed == activeSeed,
-                                onSelect: { selectedSeed = preset.seed }
-                            )
-                        }
-                    }
+                    presetGrid(spacing: 14)
                 }
             }
 
             section(title: .newProfileName) {
-                TextField(text: $name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
-                    .textFieldStyle(SiloTextFieldStyle())
-                    .focused($focusedField, equals: .name)
-                    .autocorrectionDisabled()
-                    #if !os(macOS)
-                    .textInputAutocapitalization(.words)
-                    #endif
-                    .submitLabel(.next)
+                nameField.submitLabel(.next)
             }
 
             section(title: .newProfilePin) {
-                TextField(text: $pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
-                    .textFieldStyle(SiloTextFieldStyle())
-                    .focused($focusedField, equals: .pin)
-                    .autocorrectionDisabled()
-                    .onChange(of: pin) { _, newValue in
-                        let filtered = ProfilePIN.sanitized(newValue)
-                        if filtered != newValue { pin = filtered }
-                    }
+                pinField
                 // Plain text only: it must not join the focus graph.
                 if !ProfilePIN.isAcceptableForCreate(pin) {
                     Text(Self.incompletePINHint)
@@ -368,7 +326,7 @@ struct CreateProfileView: View {
                                     Spacer()
                                     shuffleButton
                                 }
-                                presetGrid
+                                presetGrid(spacing: 10)
                             }
                         }
 
@@ -376,29 +334,14 @@ struct CreateProfileView: View {
                             Text(.newProfileName)
                                 .font(.siloCaption)
                                 .foregroundColor(.siloSecondaryText)
-                            TextField(text: $name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
-                                .textFieldStyle(SiloTextFieldStyle())
-                                .focused($focusedField, equals: .name)
-                                .autocorrectionDisabled()
-                                #if !os(macOS)
-                                .textInputAutocapitalization(.words)
-                                #endif
+                            nameField
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text(.newProfilePin)
                                 .font(.siloCaption)
                                 .foregroundColor(.siloSecondaryText)
-                            TextField(text: $pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
-                                .textFieldStyle(SiloTextFieldStyle())
-                                .focused($focusedField, equals: .pin)
-                                #if !os(macOS)
-                                .keyboardType(.numberPad)
-                                #endif
-                                .onChange(of: pin) { _, newValue in
-                                    let filtered = ProfilePIN.sanitized(newValue)
-                                    if filtered != newValue { pin = filtered }
-                                }
+                            pinField
                             if !ProfilePIN.isAcceptableForCreate(pin) {
                                 Text(Self.incompletePINHint)
                                     .font(.siloCaption)
@@ -472,33 +415,67 @@ struct CreateProfileView: View {
             Text(.profilesFormStyle)
                 .font(.siloCaption)
                 .foregroundColor(.siloSecondaryText)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(ProfileAvatarPresets.styles) { style in
-                        StyleChip(
-                            style: style,
-                            isSelected: style.id == selectedStyleId,
-                            onSelect: { pickStyle(style.id) }
-                        )
-                    }
-                }
-                // Buffer so the chip's rounded corners don't sit flush
-                // against the ScrollView's clip boundary.
-                .padding(.vertical, 4)
-                .mouseDragScrolling()
-            }
-            .scrollClipDisabled()
+            styleChips(spacing: 8)
         }
     }
+    #endif
 
-    private var presetGrid: some View {
-        // Read once per grid: `activePreset` may rebuild the batch.
-        let activeSeed = activePreset?.seed
+    // MARK: - Shared bits
+
+    private var nameField: some View {
+        TextField(text: $name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
+            .textFieldStyle(SiloTextFieldStyle())
+            .focused($focusedField, equals: .name)
+            .autocorrectionDisabled()
+            #if !os(macOS)
+            .textInputAutocapitalization(.words)
+            #endif
+    }
+
+    private var pinField: some View {
+        TextField(text: $pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
+            .textFieldStyle(SiloTextFieldStyle())
+            .focused($focusedField, equals: .pin)
+            #if os(tvOS)
+            .autocorrectionDisabled()
+            #elseif os(iOS)
+            .keyboardType(.numberPad)
+            #endif
+            .onChange(of: pin) { _, newValue in
+                let filtered = ProfilePIN.sanitized(newValue)
+                if filtered != newValue { pin = filtered }
+            }
+    }
+
+    private func styleChips(spacing: CGFloat) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: spacing) {
+                ForEach(ProfileAvatarPresets.styles) { style in
+                    StyleChip(
+                        style: style,
+                        isSelected: style.id == selectedStyleId,
+                        onSelect: { pickStyle(style.id) }
+                    )
+                }
+            }
+            // Buffer so the chip's rounded corners don't sit flush
+            // against the ScrollView's clip boundary.
+            .padding(.vertical, 4)
+            #if !os(tvOS)
+            .mouseDragScrolling()
+            #endif
+        }
+        .scrollClipDisabled()
+    }
+
+    private func presetGrid(spacing: CGFloat) -> some View {
+        let batch = presets
+        let activeSeed = selectedSeed ?? batch.first?.seed
         return LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6),
-            spacing: 10
+            columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: 6),
+            spacing: spacing
         ) {
-            ForEach(presets) { preset in
+            ForEach(batch) { preset in
                 PresetCell(
                     preset: preset,
                     isSelected: preset.seed == activeSeed,
@@ -507,9 +484,6 @@ struct CreateProfileView: View {
             }
         }
     }
-    #endif
-
-    // MARK: - Shared bits
 
     /// `value` is sent to the server; only `label` is shown.
     private static let contentRatings: [(value: String, label: LocalizedStringResource)] = [
