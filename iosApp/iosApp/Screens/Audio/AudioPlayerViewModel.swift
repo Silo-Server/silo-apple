@@ -1159,6 +1159,7 @@ final class AudioPlayerViewModel {
               let activeTrackIndex,
               let current = context.tracks.first(where: { $0.index == activeTrackIndex }) else { return }
         let nextStart = current.startOffsetSeconds + current.durationSeconds + 0.01
+        var didTriggerEndOfChapterSleep = false
         if sleepTimer.isEndOfChapter, let targetID = sleepEndOfChapterID {
             let nextChapterID = AudioPlaybackTimeline.chapter(at: clampGlobal(nextStart), in: chapters)?.id
             if case .fire = AudioEndOfChapterSleepPolicy.evaluate(
@@ -1170,11 +1171,11 @@ final class AudioPlayerViewModel {
                 playbackRate: playbackRate
             ) {
                 sleepEndOfChapterID = nil
+                // Triggers `pause()` (`requestedPlayback = false`), so loading
+                // the successor track below leaves it paused and immediately
+                // resumable at the next chapter when the listener presses Play.
                 sleepTimer.triggerEndOfChapter()
-                setPlayhead(clampGlobal(nextStart))
-                pushNowPlaying()
-                await syncNow()
-                return
+                didTriggerEndOfChapterSleep = true
             }
         }
         if AudioPlaybackTimeline.trackIndex(at: nextStart, tracks: context.tracks) != activeTrackIndex,
@@ -1184,6 +1185,9 @@ final class AudioPlayerViewModel {
             pendingSeekTarget = nil
             do {
                 try await loadTrack(at: nextStart)
+                if didTriggerEndOfChapterSleep {
+                    await syncNow()
+                }
             } catch is CancellationError {
                 return
             } catch {
