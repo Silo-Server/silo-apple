@@ -41,6 +41,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 // Dates that do not exist are left out like undated ones.
                 Self.episode("impossible", airDate: "2026-02-30"),
                 Self.episode("garbled", airDate: "2026-12-1x"),
+                Self.episode("trailing", airDate: "2026-12-12x"),
             ],
             listed: [],
             today: today,

@@ -250,11 +250,11 @@ enum EpisodeGapRules {
     }
 
     /// A `YYYY-MM-DD` date as the start of that day in `calendar`'s time
-    /// zone, or nil for a date that does not exist. The wire date is
-    /// Gregorian whatever calendar the device uses.
+    /// zone, or nil for anything else, a date that does not exist included.
+    /// The wire date is Gregorian whatever calendar the device uses.
     static func airDate(_ value: String?, calendar: Calendar = .current) -> Date? {
-        guard let value,
-              let day = DetailDateFormatting.calendarDate(String(value.prefix(10)), in: calendar.timeZone)
+        guard let value, value.count == 10,
+              let day = DetailDateFormatting.calendarDate(value, in: calendar.timeZone)
         else { return nil }
         return calendar.startOfDay(for: day)
     }
