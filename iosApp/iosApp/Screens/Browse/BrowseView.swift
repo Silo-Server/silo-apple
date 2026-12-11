@@ -111,15 +111,6 @@ struct BrowseView: View {
         }
     }
 
-    /// Whether the page draws its own Sort, Filter and Shuffle chips.
-    private var showsControlBar: Bool {
-        #if os(iOS)
-        headerControls == nil
-        #else
-        true
-        #endif
-    }
-
     // MARK: - Content
 
     private var emptyContent: some View {
@@ -129,9 +120,7 @@ struct BrowseView: View {
                     searchBar
                 }
 
-                if showsControlBar {
-                    controlBar
-                }
+                controlBar
 
                 if hasActiveFilters {
                     activeFilterChips
@@ -221,9 +210,7 @@ struct BrowseView: View {
                 searchBar
             }
 
-            if showsControlBar {
-                controlBar
-            }
+            controlBar
 
             if hasActiveFilters {
                 activeFilterChips
@@ -239,9 +226,7 @@ struct BrowseView: View {
                     searchBar
                 }
 
-                if showsControlBar {
-                    controlBar
-                }
+                controlBar
 
                 if hasActiveFilters {
                     activeFilterChips
