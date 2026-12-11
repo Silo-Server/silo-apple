@@ -329,7 +329,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         })
         return EpisodeGapsStore(
             service: EpisodeGapsService(
-                isAvailable: { true },
+                support: { .episodesOnly },
                 unavailableEpisodes: { id, _ in missing[id] ?? [] },
                 requestState: { id, _ in try await server.read(id) },
                 createRequest: { try await server.post($0, for: $1) },
@@ -645,7 +645,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
     func testWithoutTheCapabilityTheListIsNotCalledAndNothingIsAdded() async {
         var listCalls = 0
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: { false },
+            support: { .unavailable },
             unavailableEpisodes: { _, _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
             requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
@@ -663,10 +663,10 @@ final class EpisodeGapGroupingTests: XCTestCase {
         var probes = 0
         var listCalls = 0
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: {
+            support: {
                 probes += 1
                 if probes == 1 { throw CancellationError() }
-                return true
+                return .episodesOnly
             },
             unavailableEpisodes: { _, _ in listCalls += 1; return [] },
             requestState: { _, _ in throw CancellationError() },
@@ -686,7 +686,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
     func testALaterSeasonPosterReplacesTheFallbackWithoutReadingTheListAgain() async {
         var listCalls = 0
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: { true },
+            support: { .episodesOnly },
             unavailableEpisodes: { _, _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
             requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
@@ -722,7 +722,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
     /// A failing list leaves the season's real episodes as they are.
     func testAFailingListLeavesTheRealEpisodesAlone() async {
         let store = EpisodeGapsStore(service: EpisodeGapsService(
-            isAvailable: { true },
+            support: { .episodesOnly },
             unavailableEpisodes: { _, _ in throw HTTPError.http(statusCode: 500, body: nil) },
             requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
@@ -975,7 +975,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         })
         let store = EpisodeGapsStore(
             service: EpisodeGapsService(
-                isAvailable: { true },
+                support: { .episodesOnly },
                 unavailableEpisodes: { _, library in
                     libraries["list"] = library
                     return [Self.episode("s1e2", number: 2, airDate: "2001-01-01")]

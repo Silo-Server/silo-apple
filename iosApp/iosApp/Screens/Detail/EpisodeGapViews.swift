@@ -345,6 +345,81 @@ struct EpisodeGapFoldStill: View {
     }
 }
 
+/// How a season picker entry for fileless seasons looks: a missing season
+/// or a run of them in amber with the missing marker, an upcoming season
+/// dashed with a calendar, a Fold entry dashed amber with the fold icon.
+enum SeasonGapPillKind {
+    case missing
+    case upcoming
+    case run
+    case fold
+
+    init?(_ entry: SeasonPickerEntry) {
+        switch entry {
+        case .season: return nil
+        case .unavailable(let season): self = season.state == .upcoming ? .upcoming : .missing
+        case .run: self = .run
+        case .fold: self = .fold
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .missing, .run: "exclamationmark.circle"
+        case .upcoming: "calendar"
+        case .fold: "arrow.right.and.line.vertical.and.arrow.left"
+        }
+    }
+
+    /// The accent: amber for missing seasons, the foreground for upcoming.
+    var accent: Color {
+        self == .upcoming ? Color.siloOnSurface : EpisodeGapStyle.amber
+    }
+
+    var isDashed: Bool { self == .upcoming || self == .fold }
+}
+
+/// A season picker pill's text with its kind's icon.
+struct SeasonGapPillLabel: View {
+    let kind: SeasonGapPillKind
+    let title: String
+    /// Filled (selected or focused): the icon takes the text's colour.
+    var isFilled = false
+    var iconSize: CGFloat = 13
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: kind.systemImage)
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(isFilled ? Color.black : kind.accent)
+            Text(title)
+        }
+    }
+}
+
+/// A season picker pill's capsule: filled while selected or focused,
+/// otherwise outlined in its kind's accent (dashed for upcoming and Fold).
+struct SeasonGapPillBackground: View {
+    let kind: SeasonGapPillKind
+    let isFilled: Bool
+    var lineWidth: CGFloat = 1.5
+
+    var body: some View {
+        if isFilled {
+            Capsule().fill(kind == .upcoming ? Color.white : EpisodeGapStyle.amber)
+        } else {
+            Capsule()
+                .fill(kind.accent.opacity(0.08))
+                .overlay(
+                    Capsule().strokeBorder(
+                        kind.accent.opacity(kind == .upcoming ? 0.45 : 0.6),
+                        style: StrokeStyle(lineWidth: lineWidth, dash: kind.isDashed ? [5, 4] : [])
+                    )
+                )
+        }
+    }
+}
+
 extension View {
     /// Says why a missing card's season request failed, as the request page
     /// does. The card stays requestable, so the user can try again.

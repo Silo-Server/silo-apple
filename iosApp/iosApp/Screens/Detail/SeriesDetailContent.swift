@@ -782,7 +782,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                     selected: selectedSeason,
                     onSelect: handleSeasonSelection,
                     onSetWatched: setSeasonWatched,
-                    isUpdatingWatched: isUpdatingWatched
+                    isUpdatingWatched: isUpdatingWatched,
+                    entries: episodeGaps.seasonPicker(seasons),
+                    onToggleRun: { episodeGaps.toggleSeasonRun($0) }
                 )
             }
 
@@ -813,10 +815,15 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, SiloTheme.safePadding)
                     } else if hierarchyError == nil || !episodes.isEmpty {
-                        let gapMerge = episodeGaps.merged(episodes, spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings)
+                        let gapMerge = episodeGaps.merged(
+                            episodes,
+                            spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
+                            selectedSeasonId: selectedSeason?.contentId
+                        )
                         PhoneEpisodeCarousel(
                             episodes: gapMerge.items,
-                            isLoading: isLoadingEpisodes,
+                            isLoading: isLoadingEpisodes
+                                || selectedSeason.map { episodeGaps.isLoadingFileless($0.contentId) } == true,
                             onSelect: handleEpisodeSelection,
                             onPlay: { contentId in
                                 guard let episode = episodes.first(where: {
@@ -856,6 +863,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             // On a split page, the sections start high enough to show the
             // episode titles under the thumbnails.
             .splitPaneLeadEnd()
+        }
+        .task(id: detail.contentId) {
+            // The series' missing and upcoming seasons, for the season picker.
+            await episodeGaps.loadUnavailableSeasons(seriesId: detail.contentId, libraryId: libraryId)
         }
     }
 

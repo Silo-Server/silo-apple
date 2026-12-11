@@ -1007,13 +1007,27 @@ struct APIv2Client: Sendable {
         return try response.completeItems()
     }
 
-    /// `GET /api/v2/capabilities/unavailable-episodes` reports `available`:
-    /// the server can list a season's fileless episodes. A missing route
+    /// What `GET /api/v2/capabilities/unavailable-episodes` reports: whether
+    /// the server lists a season's fileless episodes (`available`), and a
+    /// series' fileless seasons (`unavailable_seasons`). A missing route
     /// (older servers) throws, which callers read as unavailable.
-    func unavailableEpisodesAvailable() async throws -> Bool {
+    func unavailableEpisodesSupport() async throws -> UnavailableEpisodesSupport {
         let data = try await settingsRead("/api/v2/capabilities/unavailable-episodes", profileRequired: true)
         let capability = try HTTPClient.makeJSONDecoder().decode(APIv2UnavailableEpisodesCapability.self, from: data)
-        return capability.state == "available" && capability.allowed != false
+        let episodes = capability.state == "available" && capability.allowed != false
+        return UnavailableEpisodesSupport(episodes: episodes, seasons: episodes && capability.unavailableSeasons == true)
+    }
+
+    /// The series' seasons that no library has a file for, missing or
+    /// upcoming as of `today` (`YYYY-MM-DD`, the viewer's local date).
+    func catalogUnavailableSeasons(seriesId: String, libraryId: String? = nil, today: String,
+                                   artwork: [String: String] = [:]) async throws -> [UnavailableSeason] {
+        var query = catalogReadScope(libraryId: libraryId, artwork: artwork)
+        query["today"] = today
+        let response: APIv2CatalogReadCollection<UnavailableSeason> = try await catalogRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seriesId))/unavailable-seasons",
+            query: query)
+        return try response.completeItems()
     }
 
     /// Every listed, dated episode of the season that has no file, aired or
@@ -1708,4 +1722,6 @@ struct APIv2Client: Sendable {
 private struct APIv2UnavailableEpisodesCapability: Decodable {
     let state: String
     let allowed: Bool?
+    /// Servers that predate the unavailable-seasons list leave it out.
+    let unavailableSeasons: Bool?
 }

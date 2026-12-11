@@ -389,12 +389,24 @@ struct EpisodeGapMerge {
     }
 }
 
+/// What the server offers of upcoming and missing episodes and seasons.
+struct UnavailableEpisodesSupport: Equatable {
+    /// It lists a season's fileless episodes and answers season request states.
+    var episodes: Bool
+    /// It also lists a series' fileless seasons.
+    var seasons: Bool
+
+    static let unavailable = Self(episodes: false, seasons: false)
+    static let episodesOnly = Self(episodes: true, seasons: false)
+    static let all = Self(episodes: true, seasons: true)
+}
+
 /// The server calls gap cards need. `live` talks to the signed-in server.
 struct EpisodeGapsService {
-    /// `GET /api/v2/capabilities/unavailable-episodes` reports `available`.
-    /// Throws when there is no definite answer (cancelled, network, server
-    /// error), so the next season asks again.
-    var isAvailable: () async throws -> Bool
+    /// What `GET /api/v2/capabilities/unavailable-episodes` reports. Throws
+    /// when there is no definite answer (cancelled, network, server error),
+    /// so the next season asks again.
+    var support: () async throws -> UnavailableEpisodesSupport
     /// Both season reads take the library the page shows the series in.
     var unavailableEpisodes: (_ seasonId: String, _ libraryId: Int?) async throws -> [EpisodeListItem]
     var requestState: (_ seasonId: String, _ libraryId: Int?) async throws -> EpisodeGapSeasonRead
@@ -414,13 +426,17 @@ struct EpisodeGapsService {
     /// fresh, so the series' full request detail (a TMDB read with
     /// watchlist side effects) is never read for it.
     var titleState: (_ tmdbId: Int, _ owner: CapturedOrdinaryRequestAuth) async -> RequestState? = { _, _ in nil }
+    /// The series' fileless seasons as of `today` (`YYYY-MM-DD`), in the
+    /// library the page shows the series in.
+    var unavailableSeasons: (_ seriesId: String, _ libraryId: Int?, _ today: String) async throws -> [UnavailableSeason]
+        = { _, _, _ in [] }
 
     static let live = EpisodeGapsService(
-        isAvailable: {
+        support: {
             do {
-                return try await SiloAPI.shared.unavailableEpisodesAvailable()
+                return try await SiloAPI.shared.unavailableEpisodesSupport()
             } catch where isNotOffered(error) {
-                return false
+                return .unavailable
             }
         },
         unavailableEpisodes: { try await SiloAPI.shared.unavailableEpisodes(seasonId: $0, libraryId: $1) },
@@ -438,7 +454,8 @@ struct EpisodeGapsService {
             // The cache holds the current profile's titles only.
             guard await SiloAPI.shared.isCurrentOwner(owner) else { return nil }
             return await RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: tmdbId)
-        }
+        },
+        unavailableSeasons: { try await SiloAPI.shared.unavailableSeasons(seriesId: $0, libraryId: $1, today: $2) }
     )
 
     /// The server has no capability route: an older server answers 404.
@@ -497,7 +514,14 @@ final class EpisodeGapsStore {
     private let requests: RequestsFeatureStore
 
     /// Nil until the capability probe answers.
-    private var isAvailable: Bool?
+    private var support: UnavailableEpisodesSupport?
+    /// The series' seasons no library has a file for: empty until read,
+    /// without the server's support, and after a failed read.
+    private(set) var unavailableSeasons: [UnavailableSeason] = []
+    /// Seasons whose gap list is being read.
+    private var loadingSeasons: Set<String> = []
+    /// Ids of the runs of missing seasons the viewer unfolded in the picker.
+    private var unfoldedSeasonRuns: Set<String> = []
     /// Season content id → its fileless episodes and art.
     private var seasons: [String: (
         episodes: [EpisodeListItem], poster: EpisodeGapImage, seriesPoster: EpisodeGapImage, libraryId: Int?
@@ -605,11 +629,6 @@ final class EpisodeGapsStore {
     /// the season without gap cards; the real episodes are never affected.
     func load(_ season: EpisodeGapsSeason) async {
         seriesTmdbId = season.seriesTmdbId
-        if isAvailable == nil {
-            // Kept only once the server answered; anything else asks again.
-            isAvailable = try? await service.isAvailable()
-        }
-        guard isAvailable == true else { return }
         if let loaded = seasons[season.contentId] {
             // The list stays; the art follows what the page passes now (a
             // season poster can arrive with a later read of the seasons).
@@ -617,10 +636,73 @@ final class EpisodeGapsStore {
                 seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
             }
         } else {
-            guard let episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId) else { return }
-            seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
+            loadingSeasons.insert(season.contentId)
+            var episodes: [EpisodeListItem]?
+            if await probeSupport()?.episodes == true {
+                // Any failure leaves the season without gap cards.
+                episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId)
+            }
+            loadingSeasons.remove(season.contentId)
+            if let episodes, seasons[season.contentId] == nil {
+                seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
+            }
         }
+        guard support?.episodes == true, seasons[season.contentId] != nil else { return }
         await retryRequestState(for: season.contentId)
+    }
+
+    /// Whether `seasonId` is a missing or upcoming season whose episodes are
+    /// still being read: its rail has nothing else to show meanwhile.
+    func isLoadingFileless(_ seasonId: String) -> Bool {
+        loadingSeasons.contains(seasonId) && unavailableSeasons.contains { $0.contentId == seasonId }
+    }
+
+    /// Asks the server what it offers, once it has answered: anything other
+    /// than an answer asks again next time.
+    private func probeSupport() async -> UnavailableEpisodesSupport? {
+        if support == nil {
+            support = try? await service.support()
+        }
+        return support
+    }
+
+    /// Reads the series' missing and upcoming seasons for the season picker,
+    /// as of the device's local date.
+    func loadUnavailableSeasons(seriesId: String, libraryId: Int?, today: Date = Date()) async {
+        guard await probeSupport()?.seasons == true,
+              let seasons = try? await service.unavailableSeasons(seriesId, libraryId, Self.calendarDate(today))
+        else { return }
+        unavailableSeasons = seasons
+    }
+
+    /// `today` as the wire's `YYYY-MM-DD` in the device's time zone. The
+    /// wire date is Gregorian whatever calendar the device uses.
+    static func calendarDate(_ date: Date, calendar: Calendar = .current) -> String {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let day = gregorian.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", day.year ?? 0, day.month ?? 0, day.day ?? 0)
+    }
+
+    /// The season picker's entries: the library's seasons with the missing
+    /// and upcoming ones among them, each run of missing seasons folded
+    /// unless the viewer unfolded it.
+    func seasonPicker(_ seasons: [Season]) -> [SeasonPickerEntry] {
+        EpisodeGapRules.seasonPickerEntries(seasons: seasons, unavailable: unavailableSeasons).flatMap { entry in
+            guard case .run(let run) = entry, unfoldedSeasonRuns.contains(run.id) else { return [entry] }
+            return [.fold(run, atEnd: false)] + run.seasons.map { .unavailable($0) } + [.fold(run, atEnd: true)]
+        }
+    }
+
+    /// Unfolds a folded run of missing seasons, or folds an unfolded one.
+    /// `id` is the run's id or the id of either of its Fold entries. Runs
+    /// stay as the viewer left them while seasons are picked, even one
+    /// inside the run; the page's store starts again for another title.
+    func toggleSeasonRun(_ id: String) {
+        let runId = id.hasPrefix(UnavailableSeasonRun.endIdPrefix)
+            ? UnavailableSeasonRun.idPrefix + id.dropFirst(UnavailableSeasonRun.endIdPrefix.count)
+            : id
+        if unfoldedSeasonRuns.remove(runId) == nil { unfoldedSeasonRuns.insert(runId) }
     }
 
     /// Reads `seasonId`'s request state when the viewer comes to it and no
@@ -636,15 +718,19 @@ final class EpisodeGapsStore {
     /// The real episodes with every loaded gap placed by episode number in
     /// its season, long missing runs folded into one stack card (or, while
     /// unfolded, a Fold card, the run, and a second Fold card). A gap whose
-    /// season has no real episode in the list is left out, and so is one the
-    /// list already holds (a file arrived since). Reads the store only, so
-    /// a view body can call it.
+    /// season has no real episode in the list is left out, unless its season
+    /// is `selectedSeasonId` and the library has none of it (a missing or
+    /// upcoming season picked in the season picker): its cards then follow
+    /// the list. A gap the list already holds (a file arrived since) is left
+    /// out. Reads the store only, so a view body can call it.
     func merged(
         _ episodes: [EpisodeListItem],
         spoilers: EpisodeSpoilerSettings = .off,
-        today: Date = Date()
+        today: Date = Date(),
+        selectedSeasonId: String? = nil
     ) -> EpisodeGapMerge {
-        guard !seasons.isEmpty, !episodes.isEmpty else { return .plain(episodes) }
+        let filelessId = unavailableSeasons.contains { $0.contentId == selectedSeasonId } ? selectedSeasonId : nil
+        guard !seasons.isEmpty, !episodes.isEmpty || filelessId != nil else { return .plain(episodes) }
         let listed = Set(episodes.map(\.contentId))
         var realNumbers: [Int: [Int]] = [:]
         for episode in episodes {
@@ -671,7 +757,7 @@ final class EpisodeGapsStore {
             let upcoming = split.upcoming.map { gap(.upcoming, $0) }
             let missing = split.missing.map { gap(.missing, $0) }
             guard let number = (upcoming.first ?? missing.first)?.episode.seasonNumber,
-                  let shown = realNumbers[number] else { continue }
+                  let shown = realNumbers[number] ?? (seasonId == filelessId ? [] : nil) else { continue }
 
             var items: [(number: Int, item: EpisodeListItem)] = []
             for gap in upcoming {
@@ -730,6 +816,10 @@ final class EpisodeGapsStore {
                 result += rest.map(\.item)
                 inserts[season] = []
             }
+        }
+        // A fileless season's cards have no real episode to sit among.
+        for number in inserts.keys.sorted() {
+            result += inserts[number, default: []].map(\.item)
         }
         return EpisodeGapMerge(items: result, entries: found)
     }
