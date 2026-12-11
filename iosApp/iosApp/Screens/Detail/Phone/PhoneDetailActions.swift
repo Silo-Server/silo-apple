@@ -241,7 +241,7 @@ private struct DetailDuoMoreMenu<DownloadItems: View, OverflowItems: View>: View
                     })) {
                         Label(
                             toggle.title,
-                            systemImage: toggle.isOn ? "\(toggle.systemImage).fill" : toggle.systemImage
+                            systemImage: toggle.isOn ? "\(toggle.systemImage).fill" : toggle.systemImage // i18n-ignore: SF Symbol name
                         )
                     }
                     .disabled(toggle.isDisabled)
