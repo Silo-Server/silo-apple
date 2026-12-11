@@ -64,6 +64,9 @@ struct TVEpisodeRail: View {
     /// or the rail goes away.
     @State private var foldFocusTask: Task<Void, Never>?
     @State private var foldFocusTarget: String?
+    /// A check of the fold focus retry found focus on its target after the
+    /// last write there: a move off it now is the viewer's.
+    @State private var foldFocusHeld = false
     @State private var scrollViewport = ScrollViewport()
     @State private var focusTrace = TVEpisodeRailFocusTrace()
 
@@ -387,16 +390,16 @@ struct TVEpisodeRail: View {
                     // from one check to the next.
                     foldFocusTask?.cancel()
                     foldFocusTarget = target
+                    foldFocusHeld = false
                     foldFocusTask = Task { @MainActor in
-                        var held = false
                         for _ in 0..<10 {
                             await Task.yield()
                             guard !Task.isCancelled else { return }
                             if focusedCardId == target {
-                                if held { break }
-                                held = true
+                                if foldFocusHeld { break }
+                                foldFocusHeld = true
                             } else {
-                                held = false
+                                foldFocusHeld = false
                                 focusedCardId = target
                             }
                             try? await Task.sleep(for: .milliseconds(60))
@@ -408,7 +411,7 @@ struct TVEpisodeRail: View {
                 .onChange(of: focusedCardId) { oldId, contentId in
                     if let foldFocusTarget,
                        EpisodeGapFoldFocus.ends(
-                           from: oldId, to: contentId, target: foldFocusTarget,
+                           from: oldId, to: contentId, target: foldFocusTarget, held: foldFocusHeld,
                            isInRail: { id in episodes.contains(where: { $0.contentId == id }) }
                        ) {
                         foldFocusTask?.cancel()

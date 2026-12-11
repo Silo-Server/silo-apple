@@ -547,13 +547,14 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
     /// After a fold from a run's end card, Apple TV moves focus back to the
     /// run's stack for a moment. A focus write the engine drops (back to
-    /// nothing) or its move off the removed end card keeps it trying; focus
-    /// reaching the stack, or the viewer moving on from a card still in the
-    /// rail, ends it.
+    /// nothing or a neighbour, before focus held on the stack) or its move
+    /// off the removed end card keeps it trying; the viewer moving on from
+    /// a card still in the rail, or from the stack once focus held there,
+    /// ends it.
     func testTheFoldFocusRetryEndsOnlyWhenTheViewerMovesOn() {
         let rail: Set<String> = ["e1", "stack", "e9"]
-        func ends(_ old: String?, _ new: String?) -> Bool {
-            EpisodeGapFoldFocus.ends(from: old, to: new, target: "stack", isInRail: rail.contains)
+        func ends(_ old: String?, _ new: String?, held: Bool = false) -> Bool {
+            EpisodeGapFoldFocus.ends(from: old, to: new, target: "stack", held: held, isInRail: rail.contains)
         }
         // The engine may still drop the write that put focus there; the
         // retry itself ends once focus has held on the stack.
@@ -565,6 +566,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertFalse(ends("end", nil), "the engine clears focus off the removed end card")
         XCTAssertTrue(ends("e9", "e1"), "the viewer moved to another card")
         XCTAssertTrue(ends("e9", nil), "the viewer left the rail")
+        XCTAssertTrue(ends("stack", "e9", held: true), "the viewer moved on from the stack")
+        XCTAssertTrue(ends("stack", nil, held: true), "the viewer left the rail from the stack")
+        XCTAssertFalse(ends("e9", "stack", held: true), "focus came back to the stack")
     }
 
     /// A series whose TMDB id carries a slug ("4242-synthetic") is matched
