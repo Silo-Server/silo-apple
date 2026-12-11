@@ -10,26 +10,38 @@ final class DiagnosticsViewModel {
     private(set) var sentHistory: [DiagnosticsSentReport] = []
     private(set) var consentMode: DiagnosticsConsentChoice = .ask
     private(set) var selectedDestination: DiagnosticsDestinationChoice
-    private(set) var canManageDiagnostics = false
+    private var profile: UserProfile?
+
+    var canManageDiagnostics: Bool {
+        DiagnosticsConsentStore.canManageDiagnostics(profile: profile)
+    }
+
+    private var canSendDiagnostics: Bool {
+        guard featureState.isUploadAvailable, let profile,
+              selectedDestination.allowsReports(isChild: profile.isChild),
+              statusSnapshot?.binding.destinationChoice == selectedDestination else { return false }
+        return !profile.isChild || consentMode != .never
+    }
+
     private(set) var isWorking = false
     var notice: DiagnosticsNotice?
     var prompt: DiagnosticsPrompt?
     var debugLoggingEnabled: Bool {
         didSet {
-            consentStore.debugLoggingEnabled = debugLoggingEnabled
+            if canManageDiagnostics { consentStore.debugLoggingEnabled = debugLoggingEnabled }
         }
     }
 
     var shouldShowSettings: Bool {
-        canManageDiagnostics && featureState != .permanentlyHidden
+        canManageDiagnostics ? featureState != .permanentlyHidden : canSendDiagnostics
     }
 
     var canChangeConsent: Bool {
-        statusSnapshot != nil
+        canManageDiagnostics && statusSnapshot != nil
     }
 
     var allowsAlwaysSend: Bool {
-        selectedDestination == .selfHosted
+        canManageDiagnostics && selectedDestination == .selfHosted
     }
 
     var destinationServerName: LocalizedStringResource {
@@ -79,16 +91,19 @@ final class DiagnosticsViewModel {
     }
 
     func load(profile: UserProfile?) async {
-        synchronizeSelectedDestination()
+        prepare(profile: profile)
+        let expectedGeneration = generation
         await coordinator.scheduleHostedDeletionMaintenance()
-        canManageDiagnostics = DiagnosticsConsentStore.canManageDiagnostics(profile: profile)
-        guard canManageDiagnostics else {
-            prompt = nil
-            pendingReports = []
-            sentHistory = []
-            return
-        }
+        guard generation == expectedGeneration else { return }
         await refreshStatusAndLocalState()
+    }
+
+    private func prepare(profile: UserProfile?) {
+        if self.profile?.id != profile?.id || self.profile?.isChild != profile?.isChild {
+            reset()
+        }
+        self.profile = profile
+        synchronizeSelectedDestination()
     }
 
     func reset() {
@@ -98,7 +113,7 @@ final class DiagnosticsViewModel {
         sentHistory = []
         consentMode = .ask
         selectedDestination = destinationStore.selectedDestination
-        canManageDiagnostics = false
+        profile = nil
         isWorking = false
         notice = nil
         prompt = nil
@@ -117,20 +132,22 @@ final class DiagnosticsViewModel {
         isHandlingForeground = true
         defer { isHandlingForeground = false }
 
-        let startingGeneration = generation
+        let lookupGeneration = generation
         guard let startingIdentity = await currentIdentity() else {
             reset()
             return
         }
         let profile = await activeProfile()
-        await load(profile: profile)
+        guard startingIdentity == (await currentIdentity()), lookupGeneration == generation else { return }
+        prepare(profile: profile)
+        let startingGeneration = generation
+        await refreshStatusAndLocalState()
         guard startingGeneration == generation,
               startingIdentity == (await currentIdentity()) else {
             reset()
             return
         }
-        guard canManageDiagnostics,
-              featureState == .available,
+        guard canSendDiagnostics,
               let snapshot = statusSnapshot else {
             return
         }
@@ -144,7 +161,7 @@ final class DiagnosticsViewModel {
             return
         }
 
-        let eligible = pendingReports.filter { report in
+        let eligible = foregroundReports.filter { report in
             report.binding.type != .manual
                 && !report.state.isPermanentFailure
                 && !report.state.promptDeclined
@@ -212,7 +229,7 @@ final class DiagnosticsViewModel {
     }
 
     func setDestination(_ destination: DiagnosticsDestinationChoice) async {
-        guard destination != selectedDestination else { return }
+        guard canManageDiagnostics, destination != selectedDestination else { return }
         generation &+= 1
         let refreshGeneration = generation
         destinationStore.select(destination)
@@ -233,7 +250,7 @@ final class DiagnosticsViewModel {
     }
 
     func createAndSendManualReport() async {
-        guard canManageDiagnostics, featureState.isUploadAvailable else { return }
+        guard canSendDiagnostics else { return }
         isWorking = true
         notice = nil
         defer { isWorking = false }
@@ -251,6 +268,7 @@ final class DiagnosticsViewModel {
     }
 
     func delete(_ report: PendingReport) async {
+        guard canManageDiagnostics else { return }
         isWorking = true
         let erased = await coordinator.delete(report: report)
         isWorking = false
@@ -264,7 +282,7 @@ final class DiagnosticsViewModel {
     }
 
     func send(_ report: PendingReport) async {
-        guard canManageDiagnostics, featureState.isUploadAvailable else { return }
+        guard canManageDiagnostics, canSendDiagnostics else { return }
         isWorking = true
         defer { isWorking = false }
         let decision = await coordinator.upload(report: report)
@@ -284,7 +302,7 @@ final class DiagnosticsViewModel {
     }
 
     func sendPrompt(always: Bool) async {
-        guard let prompt, let snapshot = statusSnapshot else { return }
+        guard canSendDiagnostics, let prompt, let snapshot = statusSnapshot else { return }
         let shouldAlwaysSend = always && allowsAlwaysSend
         let startingGeneration = generation
         isWorking = true
@@ -336,6 +354,7 @@ final class DiagnosticsViewModel {
     }
 
     private func refreshStatusAndLocalState() async {
+        guard let profile, selectedDestination.allowsReports(isChild: profile.isChild) else { return }
         await refreshStatusAndLocalState(
             destination: selectedDestination,
             expectedGeneration: generation
@@ -352,12 +371,13 @@ final class DiagnosticsViewModel {
                 return
             }
             statusSnapshot = snapshot
-            featureState = Self.featureState(for: snapshot.status.status)
             await reloadLocalState(
                 for: snapshot,
                 destination: destination,
                 expectedGeneration: expectedGeneration
             )
+            guard isCurrent(destination: destination, generation: expectedGeneration) else { return }
+            featureState = Self.featureState(for: snapshot.status.status)
         } catch APIv2Error.serverUpdateRequired {
             guard isCurrent(destination: destination, generation: expectedGeneration) else {
                 return
@@ -417,7 +437,7 @@ final class DiagnosticsViewModel {
         )
         let reports: [PendingReport]
         if record.mode == .never {
-            _ = await coordinator.turnOffAndDelete(binding: snapshot.binding)
+            if canManageDiagnostics { _ = await coordinator.turnOffAndDelete(binding: snapshot.binding) }
             reports = []
         } else {
             reports = await coordinator.pendingReports(for: snapshot.binding)
@@ -426,8 +446,10 @@ final class DiagnosticsViewModel {
             return
         }
         consentMode = record.mode
-        pendingReports = reports
-        sentHistory = consentStore.sentHistory(for: snapshot.binding)
+        pendingReports = canManageDiagnostics ? reports : reports.filter {
+            $0.binding.profileID == profile?.id && $0.binding.binding.destinationChoice == .selfHosted
+        }
+        sentHistory = canManageDiagnostics ? consentStore.sentHistory(for: snapshot.binding) : []
         debugLoggingEnabled = consentStore.debugLoggingEnabled
     }
 
@@ -455,6 +477,14 @@ final class DiagnosticsViewModel {
         notice = nil
     }
 
+    // Adults can manage the account queue, but only the capturing profile
+    // can answer a prompt or spend the retry allowance on its own server.
+    private var foregroundReports: [PendingReport] {
+        pendingReports.filter {
+            $0.binding.binding.destinationChoice == .hosted || $0.binding.profileID == profile?.id
+        }
+    }
+
     private func uploadAutomaticallyEligibleReports(binding: DiagnosticsBinding) async {
         isWorking = true
         defer { isWorking = false }
@@ -462,7 +492,7 @@ final class DiagnosticsViewModel {
         // A report the user explicitly declined stays sendable manually but is
         // never sent automatically — not by prompt and not by Always-mode
         // auto-upload — even if they later switch to Always.
-        for report in pendingReports where !report.state.isPermanentFailure
+        for report in foregroundReports where !report.state.isPermanentFailure
             && !report.state.promptDeclined
             && pendingStore.canAutoUpload(
                 fingerprint: report.binding.fingerprint,

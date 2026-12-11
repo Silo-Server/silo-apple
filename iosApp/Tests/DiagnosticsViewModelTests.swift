@@ -3,6 +3,60 @@ import XCTest
 
 @MainActor
 final class DiagnosticsViewModelTests: XCTestCase {
+    func testAdultDestinationFollowsAccountAcrossProfileSwitches() throws {
+        let name = "diagnostics-destination-\(UUID())"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { suite.removePersistentDomain(forName: name) }
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let store = DiagnosticsDestinationStore(defaults: defaults)
+        let first = AccountSelection(serverId: "home", localAccountId: UUID().uuidString)
+        let second = AccountSelection(serverId: "home", localAccountId: UUID().uuidString)
+        defaults.set(first.serverId, forKey: SharedStorage.activeServerIdKey)
+        defaults.set(try JSONEncoder().encode(first), forKey: SharedStorage.activeAccountKey)
+        store.select(.selfHosted)
+        defaults.set("kid", forKey: SharedStorage.profileIdKey)
+        XCTAssertEqual(store.selectedDestination, .selfHosted)
+        defaults.set(try JSONEncoder().encode(second), forKey: SharedStorage.activeAccountKey)
+        XCTAssertEqual(store.selectedDestination, .hosted)
+        defaults.set(try JSONEncoder().encode(first), forKey: SharedStorage.activeAccountKey)
+        XCTAssertEqual(store.selectedDestination, .selfHosted)
+    }
+
+    func testChildFollowsAdultDestinationAndConsent() async throws {
+        let name = "child-diagnostics-\(UUID())"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { suite.removePersistentDomain(forName: name) }
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let destinations = DiagnosticsDestinationStore(defaults: defaults)
+        let consent = DiagnosticsConsentStore(defaults: defaults, onNeverSelected: { _ in })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pending = PendingReportStore(rootDirectory: root)
+        let coordinator = DiagnosticsCoordinator(
+            consentStore: consent, destinationStore: destinations, pendingStore: pending
+        )
+        let snapshot = makeSnapshot(destination: .selfHosted, status: .available)
+        let model = DiagnosticsViewModel(
+            coordinator: coordinator, consentStore: consent, pendingStore: pending, destinationStore: destinations,
+            statusRefresher: { _ in snapshot }
+        )
+        let child = UserProfile(id: "kid", name: "Kid", avatarEmoji: nil, hasPin: false, isChild: true)
+        await model.load(profile: child)
+        XCTAssertFalse(model.shouldShowSettings)
+        destinations.select(.selfHosted)
+        await model.load(profile: child)
+        XCTAssertTrue(model.shouldShowSettings)
+        XCTAssertFalse(model.canManageDiagnostics)
+        XCTAssertFalse(model.allowsAlwaysSend)
+        await model.setConsentMode(.always)
+        XCTAssertEqual(model.consentMode, .ask)
+        await model.setDestination(.hosted)
+        XCTAssertEqual(destinations.selectedDestination, .selfHosted)
+        consent.setMode(.never, for: snapshot.binding, noticeVersion: 1)
+        await model.load(profile: child)
+        XCTAssertFalse(model.shouldShowSettings)
+    }
+
     func testEquivalentStatusRefreshesShareAnEpoch() {
         var epoch = DiagnosticsStatusRefreshEpoch()
 
@@ -90,6 +144,9 @@ final class DiagnosticsViewModelTests: XCTestCase {
         )
         defer { DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil) }
 
+        await model.load(profile: UserProfile(
+            id: "adult", name: "Adult", avatarEmoji: nil, hasPin: false, isChild: false
+        ))
         let slowRefresh = Task { await model.setDestination(.selfHosted) }
         await provider.waitForSelfHostedRequest()
 

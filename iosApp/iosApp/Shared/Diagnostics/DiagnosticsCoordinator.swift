@@ -352,7 +352,7 @@ actor DiagnosticsCoordinator {
     /// (`activeProfileDidChange`) and status refreshes. Defaults to ineligible:
     /// a restored child profile can cold-launch without performing a profile
     /// write, so capture must stay off until an async child check positively
-    /// confirms the active profile is not a child. Guarded by
+    /// confirms the profile can report to this destination. Guarded by
     /// `breadcrumbContextLock`.
     nonisolated(unsafe) private static var activeProfileBreadcrumbEligible = false
     /// Monotonic token for async profile-eligibility checks. A profile/server
@@ -664,15 +664,13 @@ actor DiagnosticsCoordinator {
         }
     }
 
-    /// Child status of the profile active right now. No profile selected means
-    /// no child session is in front of us, so it reports non-child (false); an
-    /// active profile whose child status can't be resolved reports nil.
+    /// An unselected or unresolved profile cannot authorize a hosted report.
     private func activeProfileIsChild(
         binding: DiagnosticsBinding,
         persistResult: Bool = true
     ) async -> Bool? {
         guard let activeProfileID = AuthService.shared.profileId else {
-            return false
+            return nil
         }
         let serverRegistryID = ServerRegistry.activeServerIDSnapshot
         let lookup = await profileLookupResult(activeProfileID)
@@ -709,7 +707,7 @@ actor DiagnosticsCoordinator {
     /// entry fails closed.
     private func cachedActiveProfileIsChild(binding: DiagnosticsBinding) -> Bool? {
         guard let activeProfileID = AuthService.shared.profileId else {
-            return false
+            return nil
         }
         return profileEligibilityStore.isChild(profileID: activeProfileID, binding: binding)
     }
@@ -743,7 +741,7 @@ actor DiagnosticsCoordinator {
             }
         }
         return pendingStore.listReports(for: binding, now: Date()).filter {
-            !deleting.contains($0.id)
+            !deleting.contains($0.id) && $0.isUploadable(to: binding)
         }
     }
 
@@ -805,7 +803,9 @@ actor DiagnosticsCoordinator {
         // erasure would undo the erasure.
         Self.purgeBreadcrumbJournal()
         DiagLog.ring.clear()
-        #if os(tvOS)
+        #if os(iOS)
+        MetricKitCapture.shared.endSession()
+        #elseif os(tvOS)
         ExitSentinel.shared.purge()
         #endif
         guard erased else { return false }
@@ -915,7 +915,9 @@ actor DiagnosticsCoordinator {
             )
         }
 
-        let ringSnapshot = DiagLog.ring.snapshot()
+        let ringSnapshot = report.binding.binding.destinationChoice == .hosted
+            ? LogRingSnapshot(lines: [], droppedCount: 0)
+            : DiagLog.ring.snapshot()
         return try bundleBuilder.build(
             report: report,
             logLines: ringSnapshot.lines,
@@ -1168,6 +1170,8 @@ actor DiagnosticsCoordinator {
             guard await Self.currentAccessTokenFingerprint() != nil,
                   ServerRegistry.activeServerIDSnapshot == destinationServerRegistryID,
                   activeProfileID == destinationProfileID,
+                  destinationStore.selectedDestination == .selfHosted,
+                  capturedProfileID == nil || activeProfileID != nil,
                   !Self.isProfileUploadMismatch(
                     captured: capturedProfileID,
                     active: activeProfileID
@@ -1309,11 +1313,13 @@ actor DiagnosticsCoordinator {
             // literal network handoff boundary; otherwise the durable
             // account-A envelope could still be POSTed after account B takes
             // ownership of the active credentials.
-            guard Self.hostedCredentialIdentityMatches(
-                expected: destinationCredentialIdentity,
-                current: await TokenStore.shared.refreshAccountIdentity(),
-                serverRegistryID: ServerRegistry.activeServerIDSnapshot
-            ) else {
+            let profileID = AuthService.shared.profileId
+            guard await activeProfileIsChild(binding: context.binding) == false,
+                  Self.hostedCredentialIdentityMatches(
+                    expected: destinationCredentialIdentity,
+                    current: await TokenStore.shared.refreshAccountIdentity(),
+                    serverRegistryID: ServerRegistry.activeServerIDSnapshot
+                  ) else {
                 return .keptRetryable
             }
 
@@ -1325,7 +1331,9 @@ actor DiagnosticsCoordinator {
                 for: report.binding.binding,
                 currentNoticeVersion: context.noticeVersion
             )
-            guard let deletionIntents = try? pendingStore.hostedDeletionIntents(),
+            guard destinationStore.selectedDestination == .hosted,
+                  profileID == AuthService.shared.profileId,
+                  let deletionIntents = try? pendingStore.hostedDeletionIntents(),
                   currentConsent.mode != .never,
                   !deletionIntents.contains(report.id),
                   pendingStore.report(id: report.id) != nil else {
@@ -1519,6 +1527,7 @@ actor DiagnosticsCoordinator {
         requirePersistentCapture: Bool = true
     ) async -> DiagnosticsCaptureContext? {
         let destination = destination ?? destinationStore.selectedDestination
+        let startingProfileID = AuthService.shared.profileId
         let snapshot: DiagnosticsStatusSnapshot
         let usedLastKnownSnapshot: Bool
         let usedHostedFallback: Bool
@@ -1567,43 +1576,27 @@ actor DiagnosticsCoordinator {
             for: snapshot.binding,
             currentNoticeVersion: snapshot.status.consentNoticeVersion
         )
-        if requirePersistentCapture {
-            if usedHostedFallback {
-                let fallback = HostedPersistentCaptureFallback(
-                    snapshot: snapshot,
-                    requiresCachedProfileEligibility: usedLastKnownSnapshot
-                )
-                guard await activateHostedPersistentCaptureFallback(fallback) else {
-                    return nil
-                }
-            } else {
-                // The server-side feature must be available. When offline we fall
-                // back to the last-known status above, so persist only if that
-                // last-known status was itself available — a disabled or
-                // storage-unavailable server must never accumulate crash reports
-                // that could auto-upload once it is re-enabled.
-                guard snapshot.status.status == .available else {
-                    return nil
-                }
-                if record.mode == .never {
-                    return nil
-                }
-                // Child profiles cannot manage diagnostics. Resolve live whenever
-                // the status request succeeded. If the status itself fell back
-                // because the server is offline, use only the last eligibility
-                // recorded for this exact binding/profile; making another live
-                // `/profiles` request there would always fail and discard a
-                // one-shot MetricKit delivery. Missing or stale identity data still
-                // fails closed.
-                let isChild = usedLastKnownSnapshot
-                    ? cachedActiveProfileIsChild(binding: snapshot.binding)
-                    : await activeProfileIsChild(binding: snapshot.binding)
-                guard isChild == false else {
-                    return nil
-                }
+        guard destination == destinationStore.selectedDestination else { return nil }
+        if usedHostedFallback {
+            let fallback = HostedPersistentCaptureFallback(
+                snapshot: snapshot,
+                requiresCachedProfileEligibility: usedLastKnownSnapshot
+            )
+            guard await activateHostedPersistentCaptureFallback(fallback) else { return nil }
+        } else if requirePersistentCapture || destination == .hosted || AuthService.shared.profileId != nil {
+            // Manual creation and retries need the same profile check as crash capture.
+            // Only a transient status failure permits an exact binding/profile cache hit.
+            let isChild = usedLastKnownSnapshot
+                ? cachedActiveProfileIsChild(binding: snapshot.binding)
+                : await activeProfileIsChild(binding: snapshot.binding)
+            guard destination.allowsReports(isChild: isChild) else { return nil }
+            if requirePersistentCapture || isChild == true {
+                guard snapshot.status.status == .available, record.mode != .never else { return nil }
             }
         }
 
+        guard startingProfileID == AuthService.shared.profileId,
+              destination == destinationStore.selectedDestination else { return nil }
         let manifestConsentMode: ConsentMode = destination == .hosted && record.mode == .always
             ? .prompt
             : record.mode.manifestMode
@@ -1713,7 +1706,9 @@ actor DiagnosticsCoordinator {
         _ fallback: HostedPersistentCaptureFallback
     ) async -> Bool {
         let snapshot = fallback.snapshot
-        let generation = Self.beginActiveProfileEligibilityResolution(invalidateCurrent: true)
+        let generation = Self.beginActiveProfileEligibilityResolution(
+            invalidateCurrent: true, preservingMetricKitSession: true
+        )
         updateBreadcrumbConsentContext(
             binding: snapshot.binding,
             noticeVersion: snapshot.status.consentNoticeVersion,
@@ -1731,17 +1726,7 @@ actor DiagnosticsCoordinator {
         let isChild = fallback.requiresCachedProfileEligibility
             ? cachedActiveProfileIsChild(binding: snapshot.binding)
             : await activeProfileIsChild(binding: snapshot.binding)
-        let eligible = isChild == false
-        _ = Self.publishActiveProfileBreadcrumbEligibility(eligible, generation: generation)
-        #if os(tvOS)
-        if eligible {
-            ExitSentinel.shared.profileEligibilityDidResolve(
-                binding: snapshot.binding,
-                profileID: AuthService.shared.profileId
-            )
-        }
-        #endif
-        return eligible
+        return publishEligibility(isChild: isChild, binding: snapshot.binding, generation: generation)
     }
 
     nonisolated static func hostedPersistentCaptureFallbackSnapshot(
@@ -1849,42 +1834,20 @@ actor DiagnosticsCoordinator {
         guard let context = await captureContext() else {
             return false
         }
-        // Attribute the report to the account that was active when the marker
-        // was written, never to whoever is active now. The evidence (this-run
-        // breadcrumbs/logs) belongs to the crashed account.
-        //
-        // - Marker carries a binding (written with binding support): capture
-        //   only when it still matches the active account. A mismatch means a
-        //   different account is in front of us now; drop the stale marker
-        //   rather than leak the crashed account's breadcrumbs/logs to it.
-        // - Legacy marker without a binding (predates binding support): we
-        //   cannot prove which account crashed, so fall back to the current
-        //   binding — the pre-existing best-effort behavior.
-        if let markerBinding = marker.binding, markerBinding != context.binding {
+        // The marker was armed only after eligibility resolved for that destination.
+        // A legacy marker without an owner cannot establish an adult hosted session.
+        guard marker.binding == context.binding, let profileID = marker.profileID else { return true }
+        switch await profileLookupResult(profileID) {
+        case .missing:
             return true
+        case .unavailable:
+            return false
+        case .child where context.destinationChoice == .hosted:
+            return true
+        case .child, .adult:
+            break
         }
-        // The marker records the profile active when the crashed run started. A
-        // child profile can't manage diagnostics, so an abnormal exit captured
-        // under one must never be re-attributed to (and later uploaded by) an
-        // adult profile on the same account. captureContext() above only gates
-        // the profile active *now*, so re-check the marker's own profile and
-        // drop child-run markers. A legacy marker without a profile id keeps the
-        // pre-existing behavior; an undeterminable status keeps the marker for a
-        // later retry (captureContext already resolved the account's profiles,
-        // so this is normally a cache hit) rather than losing or leaking it.
-        if let markerProfileID = marker.profileID {
-            switch await profileLookupResult(markerProfileID) {
-            case .child, .missing:
-                return true
-            case .unavailable:
-                return false
-            case .adult:
-                break
-            }
-        }
-        let boundContext = marker.binding != nil
-            ? context.overridingProfileID(marker.profileID)
-            : context
+        let boundContext = context.overridingProfileID(profileID)
         let fingerprint = DiagnosticsSHA256.hex(
             data: Data("exit_sentinel|\(marker.runID)|\(marker.startedAt)".utf8)
         )
@@ -1921,9 +1884,7 @@ actor DiagnosticsCoordinator {
             capturedAt: capturedAt,
             crash: crash,
             deviceSummary: deviceSnapshotBuilder.deviceSummary(from: device),
-            playbackSessionIDs: boundContext.destinationChoice == .hosted
-                ? []
-                : RecentSessionTracker.shared.recentSessionIDs(for: boundContext.binding),
+            playbackSessionIDs: [],
             captureSessionID: marker.runID
         )
         var artifacts: [PendingReportArtifact] = []
@@ -2621,7 +2582,7 @@ actor DiagnosticsCoordinator {
     }
 
     /// Whether diagnostics is actively collecting for the account currently in
-    /// view — server-available, consent not Never, and a non-child profile.
+    /// view — server available, consent enabled, and an eligible profile.
     /// Exposed so playback-session recording (RecentSessionTracker) uses the
     /// same gate as breadcrumb capture and does not accumulate session IDs while
     /// collection is off; those would otherwise surface in a later manual report
@@ -2648,6 +2609,9 @@ actor DiagnosticsCoordinator {
         breadcrumbConsentContext = nil
         destinationTransitionInProgress = true
         activeProfileBreadcrumbEligible = false
+        #if os(iOS)
+        MetricKitCapture.shared.endSession()
+        #endif
         activeProfileEligibilityGeneration &+= 1
         breadcrumbContextLock.unlock()
         invalidateCaptureGateCache()
@@ -2771,12 +2735,8 @@ actor DiagnosticsCoordinator {
     }
     #endif
 
-    /// Re-evaluate breadcrumb eligibility for the profile now active. Call on
-    /// profile switches: a child profile can't manage diagnostics, so breadcrumb
-    /// capture and the tvOS exit sentinel must disarm even though the
-    /// server/account binding (and its consent) is unchanged. Fails closed
-    /// immediately, then confirms asynchronously so a switch into a child profile
-    /// can't capture even one breadcrumb before the child lookup lands.
+    /// A profile switch closes capture until the new profile is checked against
+    /// the destination, even when the account and its consent stay the same.
     nonisolated static func activeProfileWillChange() {
         if let binding = currentDiagnosticsBinding {
             RecentSessionTracker.shared.purge(binding: binding)
@@ -2823,7 +2783,7 @@ actor DiagnosticsCoordinator {
         // closed the eligibility gate above, and the staged lines still reach
         // disk only through `applyEarlyBootStaging` (first establish, consent
         // permits) and then `flushEarlyBootBufferIfArmed`, which re-checks the
-        // live gate — so a restored *child* profile never resolves eligible,
+        // live gate — so a restored child with hosted selected never resolves eligible,
         // never flushes, and the staging window expires the lines instead.
         if !isLaunchProfileRestoration {
             discardEarlyBootBuffer()
@@ -2871,10 +2831,13 @@ actor DiagnosticsCoordinator {
             binding: binding,
             persistResult: false
         )
-        // Eligible only when positively known to be a non-child profile; an
-        // undeterminable status (offline getProfiles failure) fails closed,
-        // consistent with the persistent-capture child gate in captureContext().
-        let eligible = isChild == false
+        _ = publishEligibility(isChild: isChild, binding: binding, generation: generation)
+    }
+
+    private func publishEligibility(
+        isChild: Bool?, binding: DiagnosticsBinding, generation: UInt64
+    ) -> Bool {
+        let eligible = binding.destinationChoice.allowsReports(isChild: isChild)
         let resolvedEligibility = isChild.flatMap { isChild in
             AuthService.shared.profileId.map { profileID in
                 (
@@ -2890,7 +2853,7 @@ actor DiagnosticsCoordinator {
             generation: generation,
             resolvedEligibility: resolvedEligibility
         ) else {
-            return
+            return false
         }
         #if os(tvOS)
         ExitSentinel.shared.profileEligibilityDidResolve(
@@ -2898,6 +2861,7 @@ actor DiagnosticsCoordinator {
             profileID: AuthService.shared.profileId
         )
         #endif
+        return eligible
     }
 
     /// Start an async resolution and return its ownership token. Explicit
@@ -2905,11 +2869,14 @@ actor DiagnosticsCoordinator {
     /// status refreshes keep the last resolved gate while revalidating so they
     /// do not create a sentinel coverage gap.
     nonisolated private static func beginActiveProfileEligibilityResolution(
-        invalidateCurrent: Bool
+        invalidateCurrent: Bool, preservingMetricKitSession: Bool = false
     ) -> UInt64 {
         breadcrumbContextLock.lock()
         activeProfileEligibilityGeneration &+= 1
         if invalidateCurrent {
+            #if os(iOS)
+            if !preservingMetricKitSession { MetricKitCapture.shared.endSession() }
+            #endif
             activeProfileBreadcrumbEligible = false
         }
         let generation = activeProfileEligibilityGeneration
@@ -2954,6 +2921,17 @@ actor DiagnosticsCoordinator {
                 binding: resolvedEligibility.binding
             )
         }
+        #if os(iOS)
+        if eligible, let resolvedEligibility,
+           let context = breadcrumbConsentContext, context.binding == resolvedEligibility.binding,
+           breadcrumbCaptureEnabled(for: context) {
+            MetricKitCapture.shared.beginSession(
+                binding: resolvedEligibility.binding, profileID: resolvedEligibility.profileID
+            )
+        } else {
+            MetricKitCapture.shared.endSession()
+        }
+        #endif
         activeProfileBreadcrumbEligible = eligible
         breadcrumbContextLock.unlock()
         // The gate's profile-eligibility input just changed. Invalidate before
@@ -3002,7 +2980,7 @@ actor DiagnosticsCoordinator {
             epoch: captureGateCache.currentEpoch,
             consentGeneration: DiagnosticsConsentStore.shared.mutationGeneration,
             serverRegistryID: ServerRegistry.activeServerIDSnapshot,
-            destination: DiagnosticsDestinationStore.shared.selectedDestination
+            destination: DiagnosticsDestinationStore.shared.cachedSelection
         )
     }
 
@@ -3014,13 +2992,7 @@ actor DiagnosticsCoordinator {
     }
 
     nonisolated private static func breadcrumbCaptureEnabledUncached() -> Bool {
-        // A child profile can't manage diagnostics, so breadcrumb capture (and
-        // the tvOS exit sentinel that shares this gate) must disarm the moment
-        // one becomes active — even though the server/account binding and its
-        // consent are unchanged. Mirrors the persistent-capture child gate in
-        // captureContext(); the eligibility flag is re-resolved on profile
-        // switches and status refreshes. Read the flag before resolving the
-        // context, which takes the same lock.
+        // Eligibility is resolved for the selected destination on every profile change.
         breadcrumbContextLock.lock()
         let profileEligible = activeProfileBreadcrumbEligible
         breadcrumbContextLock.unlock()
@@ -3098,6 +3070,10 @@ actor DiagnosticsCoordinator {
         }
     }
 
+    nonisolated static func hasSelfHostedStatus(for scope: AccountScope) -> Bool {
+        LastKnownStatusStore.hasOwner(scope, destination: .selfHosted)
+    }
+
     /// Persists the last successful diagnostics status per server registry id
     /// so a persistent capture (crash/hang/abnormal-exit) can still be queued
     /// when the server is unreachable — including on the very next launch after
@@ -3110,6 +3086,12 @@ actor DiagnosticsCoordinator {
         /// have no entry.
         private static let accountsKey = "diagnostics.lastKnownStatusAccount.v1"
         private static let lock = NSLock()
+
+        static func hasOwner(_ scope: AccountScope, destination: DiagnosticsDestinationChoice) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return loadAccounts()[key(serverId: scope.serverId, destination: destination)] == scope.localAccountId
+        }
 
         static func record(
             _ snapshot: DiagnosticsStatusSnapshot,

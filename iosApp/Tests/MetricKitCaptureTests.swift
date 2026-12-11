@@ -2,6 +2,19 @@ import XCTest
 @testable import Silo
 
 final class MetricKitCaptureTests: XCTestCase {
+    func testDelayedChildCrashCannotFollowAnAdultToHostedDiagnostics() throws {
+        let own = DiagnosticsBinding(serverInstanceID: "home", accountUserID: "parent")
+        let hosted = DiagnosticsBinding.hosted(serverRegistryID: "home", accountUserID: "parent")
+        let start = Date(timeIntervalSince1970: 100)
+        let end = start.addingTimeInterval(5)
+        let session = MetricKitSession(binding: own, profileID: "kid", start: start)
+        let restored = try JSONDecoder().decode(MetricKitSession.self, from: JSONEncoder().encode(session))
+        XCTAssertTrue(restored.covers(start: start, end: end, through: end, binding: own))
+        XCTAssertFalse(restored.covers(start: start, end: end, through: end, binding: hosted))
+        let adult = MetricKitSession(binding: hosted, profileID: "adult", start: end)
+        XCTAssertFalse(adult.covers(start: start, end: end, through: end, binding: hosted))
+    }
+
     func testFixtureFingerprintDedupeUsesCanonicalDiagnosticJSON() throws {
         let store = try makeStore()
         let context = DiagnosticsCaptureContext(

@@ -70,6 +70,30 @@ final class PendingReportStoreTests: XCTestCase {
         XCTAssertEqual(store.listReports(for: binding, now: now), [])
     }
 
+    func testChildCrashStaysOnOwnServerAfterReload() throws {
+        let store = try makeStore()
+        let home = DiagnosticsBinding(serverInstanceID: "home", accountUserID: "42")
+        let hosted = DiagnosticsBinding.hosted(serverRegistryID: "home", accountUserID: "42")
+        let report = try store.save(makeCapture(binding: home, fingerprint: "kid", capturedAt: Date()))
+        let restored = try XCTUnwrap(store.report(id: report.id))
+        XCTAssertEqual(restored.binding.profileID, "profile-a")
+        XCTAssertEqual(restored.binding.sourceDestination, .selfHosted)
+        XCTAssertTrue(restored.isUploadable(to: home))
+        XCTAssertFalse(restored.isUploadable(to: hosted))
+    }
+
+    func testLegacyCrashCannotUploadEvenToMatchingHostedBinding() throws {
+        let store = try makeStore()
+        let hosted = DiagnosticsBinding.hosted(serverRegistryID: "home", accountUserID: "42")
+        let report = try store.save(makeCapture(binding: hosted, fingerprint: "old", capturedAt: Date()))
+        XCTAssertTrue(report.isUploadable(to: hosted))
+        var legacy = report.binding
+        legacy.sourceDestination = nil
+        try JSONEncoder().encode(legacy).write(to: report.directoryURL.appendingPathComponent("binding.json"))
+        let restored = try XCTUnwrap(store.report(id: report.id))
+        XCTAssertFalse(restored.isUploadable(to: hosted))
+    }
+
     func testBindingIsolationAndUploadability() throws {
         let store = try makeStore()
         let first = DiagnosticsBinding(serverInstanceID: "srv-a", accountUserID: "42")

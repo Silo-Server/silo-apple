@@ -14,7 +14,7 @@ struct DiagnosticsPromptPolicy {
             && status == .available
             && mode == .ask
             && !isSuppressed
-            && !isChildProfile
+            && currentBinding.destinationChoice.allowsReports(isChild: isChildProfile)
     }
 }
 #endif

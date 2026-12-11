@@ -27,8 +27,24 @@ final class DiagnosticsPromptPolicyTests: XCTestCase {
         XCTAssertFalse(isEligible(isSuppressed: true))
     }
 
-    func testChildProfileIsIneligible() {
-        XCTAssertFalse(isEligible(isChildProfile: true))
+    func testOnlyConfirmedAdultsCanUseHostedDiagnostics() {
+        XCTAssertTrue(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: false))
+        XCTAssertFalse(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: nil))
+        XCTAssertFalse(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: true))
+        XCTAssertTrue(DiagnosticsDestinationChoice.selfHosted.allowsReports(isChild: true))
+    }
+
+    func testChildMayOnlyPromptForOwnServer() {
+        XCTAssertTrue(isEligible(isChildProfile: true))
+        let hosted = DiagnosticsBinding.hosted(serverRegistryID: "server-a", accountUserID: "account-a")
+        XCTAssertFalse(DiagnosticsPromptPolicy.isEligible(
+            reportBinding: hosted, currentBinding: hosted, status: .available,
+            mode: .ask, isSuppressed: false, isChildProfile: true
+        ))
+        XCTAssertFalse(DiagnosticsPromptPolicy.isEligible(
+            reportBinding: current, currentBinding: hosted, status: .available,
+            mode: .ask, isSuppressed: false, isChildProfile: false
+        ))
     }
 
     private func isEligible(

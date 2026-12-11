@@ -6,6 +6,11 @@ enum DiagnosticsDestinationChoice: String, Codable, CaseIterable, Sendable {
     case hosted
     case selfHosted = "self_hosted"
 
+    func allowsReports(isChild: Bool?) -> Bool {
+        guard let isChild else { return false }
+        return !isChild || self == .selfHosted
+    }
+
     var title: LocalizedStringResource {
         switch self {
         case .hosted:
@@ -21,29 +26,48 @@ final class DiagnosticsDestinationStore: Sendable {
 
     private static let selectedDestinationKey = "diagnostics.destination.v1"
     private let defaults: SharedDefaults
-    /// In-memory copy of the choice, because the log gate reads it on every
-    /// line. Loaded on first read and written through by `select`; no other
-    /// process writes the key.
     private let selection = Mutex<DiagnosticsDestinationChoice?>(nil)
 
     init(defaults: SharedDefaults = .shared) {
         self.defaults = defaults
     }
 
+    // The log gate reads this on every line. Profile and account switches
+    // invalidate the gate before it can reopen with the new account's choice.
+    var cachedSelection: DiagnosticsDestinationChoice {
+        selection.withLock { $0 } ?? selectedDestination
+    }
+
+    private var key: String {
+        guard let scope = AccountScope.current(defaults: defaults) else { return Self.selectedDestinationKey }
+        return "diagnostics.destination.v2.\(scope.serverId).\(scope.localAccountId)"
+    }
+
     var selectedDestination: DiagnosticsDestinationChoice {
-        selection.withLock { selection in
-            if let selection { return selection }
-            let stored = defaults.string(forKey: Self.selectedDestinationKey)
-                .flatMap(DiagnosticsDestinationChoice.init(rawValue:)) ?? .hosted
-            selection = stored
-            return stored
+        let destinationKey = key
+        let stored = defaults.string(forKey: destinationKey).flatMap(DiagnosticsDestinationChoice.init(rawValue:))
+        // The old preference was device wide. Only honor My Silo Server when
+        // this account previously fetched that server's diagnostics status.
+        let choice: DiagnosticsDestinationChoice
+        if let stored {
+            choice = stored
+        } else if defaults.string(forKey: Self.selectedDestinationKey) == DiagnosticsDestinationChoice.selfHosted.rawValue,
+                  let scope = AccountScope.current(defaults: defaults),
+                  DiagnosticsCoordinator.hasSelfHostedStatus(for: scope) {
+            choice = .selfHosted
+        } else {
+            choice = .hosted
         }
+        if stored == nil, destinationKey != Self.selectedDestinationKey,
+           defaults.containsObject(forKey: Self.selectedDestinationKey) {
+            defaults.set(choice.rawValue, forKey: destinationKey)
+        }
+        selection.withLock { $0 = choice }
+        return choice
     }
 
     func select(_ destination: DiagnosticsDestinationChoice) {
-        // Outside the lock: a defaults write posts its change notification
-        // synchronously, and an observer that logs would re-enter the getter.
-        defaults.set(destination.rawValue, forKey: Self.selectedDestinationKey)
+        defaults.set(destination.rawValue, forKey: key)
         selection.withLock { $0 = destination }
     }
 }

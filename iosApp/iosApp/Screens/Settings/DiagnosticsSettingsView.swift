@@ -14,10 +14,12 @@ struct DiagnosticsSettingsView: View {
     var body: some View {
         List {
             availabilitySection
-            preferencesSection
-            pendingSection
+            if model.canManageDiagnostics {
+                preferencesSection
+                pendingSection
+            }
             manualSection
-            sentHistorySection
+            if model.canManageDiagnostics { sentHistorySection }
         }
         .settingsListChrome()
         .settingsPage(title: .settingsDiagnostics)
@@ -45,7 +47,7 @@ struct DiagnosticsSettingsView: View {
             }
             .accessibilityElement(children: .combine)
             LabeledContent {
-                Text(model.destinationServerName)
+                Text(model.canManageDiagnostics ? model.destinationServerName : model.selectedDestination.title)
             } label: {
                 Text(.diagnosticsRowDestination)
             }
