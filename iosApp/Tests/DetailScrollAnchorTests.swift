@@ -108,4 +108,30 @@ final class DetailScrollAnchorTests: XCTestCase {
         XCTAssertEqual(anchor.target?.offset, 120)
         XCTAssertEqual(anchor.target?.id, 2)
     }
+
+    /// A scroll the page did not ask for (a status-bar tap scrolling to the
+    /// top, the keyboard, VoiceOver) ends the hold, so it is not undone.
+    /// The anchor's own scroll, still on its way, does not.
+    func testAScrollDuringAHoldIsNotUndone() {
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: 250))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+        anchor.anchorMoved(to: 180)
+        XCTAssertEqual(anchor.target?.offset, 130)
+
+        // Its own correction animating there keeps the hold.
+        anchor.scrollPhaseChanged(to: .animating)
+        anchor.scrolled(geometry(offset: 130))
+        anchor.anchorMoved(to: 240)
+        XCTAssertEqual(anchor.target?.offset, 190)
+        anchor.scrolled(geometry(offset: 190))
+
+        // A status-bar tap scrolls to the top: the page stays there.
+        let request = anchor.target
+        anchor.scrollPhaseChanged(to: .animating)
+        anchor.scrolled(geometry(offset: 0))
+        anchor.anchorMoved(to: 180)
+        XCTAssertEqual(anchor.target, request)
+    }
 }

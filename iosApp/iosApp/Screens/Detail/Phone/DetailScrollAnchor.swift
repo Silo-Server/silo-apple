@@ -8,8 +8,8 @@ import SwiftUI
 ///
 /// The view's top is read in the scroll content's own coordinates, which
 /// only layout moves, so the offset it asks for does not depend on the
-/// scroll offset it moves. A hold lasts until the viewer scrolls or
-/// `holdDuration` passes; layout changes outside one (the page loading, an
+/// scroll offset it moves. A hold lasts until the page scrolls other than
+/// by its own correction, or `holdDuration` passes; layout changes outside one (the page loading, an
 /// overview expanding) move nothing.
 @MainActor
 @Observable
@@ -57,11 +57,31 @@ final class DetailScrollAnchor {
         requestedOffset = nil
     }
 
-    /// The viewer scrolls: the page is theirs again.
+    /// The page is the viewer's again.
     func release() {
         heldViewportTop = nil
         heldUntil = nil
         requestedOffset = nil
+    }
+
+    /// The page starts scrolling. The viewer dragging ends the hold, and
+    /// so does any other scroll (a status-bar tap, the keyboard,
+    /// VoiceOver) unless it is the anchor's own correction on its way.
+    func scrollPhaseChanged(to phase: ScrollPhase) {
+        switch phase {
+        case .interacting:
+            release()
+        case .decelerating, .animating:
+            if !correcting { release() }
+        case .idle, .tracking:
+            break
+        }
+    }
+
+    /// The anchor asked for an offset the page has not reached yet.
+    private var correcting: Bool {
+        guard let requestedOffset, let geometry else { return false }
+        return abs(geometry.offset - requestedOffset) >= 0.5
     }
 
     /// The held view's top, in the scroll content's coordinates.
@@ -136,7 +156,7 @@ private struct DetailScrollAnchoring: ViewModifier {
                 anchor.scrolled(geometry)
             }
             .onScrollPhaseChange { _, phase in
-                if phase == .interacting { anchor.release() }
+                anchor.scrollPhaseChanged(to: phase)
             }
             .onChange(of: anchor.target) { _, target in
                 guard let target else { return }
