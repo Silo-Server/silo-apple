@@ -82,7 +82,7 @@ final class PendingReportStoreTests: XCTestCase {
         XCTAssertFalse(restored.isUploadable(to: hosted))
     }
 
-    func testLegacyCrashCannotUploadEvenToMatchingHostedBinding() throws {
+    func testLegacyHostedCrashRemainsAvailableOnlyForDeletion() async throws {
         let store = try makeStore()
         let hosted = DiagnosticsBinding.hosted(serverRegistryID: "home", accountUserID: "42")
         let report = try store.save(makeCapture(binding: hosted, fingerprint: "old", capturedAt: Date()))
@@ -92,6 +92,12 @@ final class PendingReportStoreTests: XCTestCase {
         try JSONEncoder().encode(legacy).write(to: report.directoryURL.appendingPathComponent("binding.json"))
         let restored = try XCTUnwrap(store.report(id: report.id))
         XCTAssertFalse(restored.isUploadable(to: hosted))
+        let current = try store.save(makeCapture(binding: hosted, fingerprint: "new", capturedAt: Date()))
+        let coordinator = DiagnosticsCoordinator(pendingStore: store)
+        let reports = await coordinator.pendingReports(for: hosted)
+        XCTAssertEqual(Set(reports.map(\.id)), [report.id, current.id])
+        try store.stageHostedDeletionAndDelete(restored)
+        XCTAssertEqual(store.listReports().map(\.id), [current.id])
     }
 
     func testBindingIsolationAndUploadability() throws {

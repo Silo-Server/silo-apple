@@ -80,7 +80,10 @@ struct DiagnosticsSettingsView: View {
                 }
             }
 
-            Toggle(.diagnosticsRowDebugLogging, isOn: $model.debugLoggingEnabled)
+            Toggle(.diagnosticsRowDebugLogging, isOn: Binding(
+                get: { model.debugLoggingEnabled },
+                set: { enabled in Task { await model.setDebugLogging(enabled) } }
+            ))
                 .tint(.siloSwitchOn)
 
             Picker(.diagnosticsRowCrashReports, selection: $selectedMode) {
@@ -101,7 +104,7 @@ struct DiagnosticsSettingsView: View {
                 titleVisibility: .visible
             ) {
                 Button(.diagnosticsAlwaysSendConfirm) {
-                    Task { await model.setConsentMode(.always) }
+                    applyMode(.always)
                 }
                 Button(.commonCancel, role: .cancel, action: cancelModeChange)
             } message: {
@@ -109,7 +112,7 @@ struct DiagnosticsSettingsView: View {
             }
             .alert(Text(.diagnosticsTurnOffTitle), isPresented: $showNeverConfirmation) {
                 Button(.diagnosticsTurnOffConfirm, role: .destructive) {
-                    Task { await model.setConsentMode(.never) }
+                    applyMode(.never)
                 }
                 Button(.commonCancel, role: .cancel, action: cancelModeChange)
             } message: {
@@ -224,11 +227,18 @@ struct DiagnosticsSettingsView: View {
     private func requestModeChange(_ mode: DiagnosticsConsentChoice) {
         switch mode {
         case .ask:
-            Task { await model.setConsentMode(.ask) }
+            applyMode(.ask)
         case .always:
             showAlwaysConfirmation = true
         case .never:
             showNeverConfirmation = true
+        }
+    }
+
+    private func applyMode(_ mode: DiagnosticsConsentChoice) {
+        Task {
+            await model.setConsentMode(mode)
+            selectedMode = model.consentMode
         }
     }
 

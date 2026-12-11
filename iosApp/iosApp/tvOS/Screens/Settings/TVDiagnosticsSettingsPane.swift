@@ -74,7 +74,7 @@ struct TVDiagnosticsSettingsPane: View {
             title: .diagnosticsRowDebugLogging,
             isOn: model.debugLoggingEnabled
         ) {
-            model.debugLoggingEnabled.toggle()
+            Task { await model.setDebugLogging(!model.debugLoggingEnabled) }
         }
 
         TVSettingsPickerRow(

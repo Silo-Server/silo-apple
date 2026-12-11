@@ -11,6 +11,7 @@ final class DiagnosticsViewModel {
     private(set) var consentMode: DiagnosticsConsentChoice = .ask
     private(set) var selectedDestination: DiagnosticsDestinationChoice
     private var profile: UserProfile?
+    private var profileScope: AccountScope?
 
     var canManageDiagnostics: Bool {
         DiagnosticsConsentStore.canManageDiagnostics(profile: profile)
@@ -26,11 +27,7 @@ final class DiagnosticsViewModel {
     private(set) var isWorking = false
     var notice: DiagnosticsNotice?
     var prompt: DiagnosticsPrompt?
-    var debugLoggingEnabled: Bool {
-        didSet {
-            if canManageDiagnostics { consentStore.debugLoggingEnabled = debugLoggingEnabled }
-        }
-    }
+    private(set) var debugLoggingEnabled: Bool
 
     var shouldShowSettings: Bool {
         canManageDiagnostics ? featureState != .permanentlyHidden : canSendDiagnostics
@@ -59,6 +56,7 @@ final class DiagnosticsViewModel {
     }
 
     private let coordinator: DiagnosticsCoordinator
+    private let lookupProfile: (String) async throws -> UserProfile?
     private let consentStore: DiagnosticsConsentStore
     private let pendingStore: PendingReportStore
     private let destinationStore: DiagnosticsDestinationStore
@@ -73,10 +71,14 @@ final class DiagnosticsViewModel {
         consentStore: DiagnosticsConsentStore = .shared,
         pendingStore: PendingReportStore = .shared,
         destinationStore: DiagnosticsDestinationStore = .shared,
+        lookupProfile: @escaping (String) async throws -> UserProfile? = { id in
+            try await AuthService.shared.getProfiles().first { $0.id == id }
+        },
         statusRefresher: ((DiagnosticsDestinationChoice) async throws -> DiagnosticsStatusSnapshot)? = nil,
         cachedStatusProvider: ((DiagnosticsDestinationChoice) async -> DiagnosticsStatusSnapshot?)? = nil
     ) {
         self.coordinator = coordinator
+        self.lookupProfile = lookupProfile
         self.consentStore = consentStore
         self.pendingStore = pendingStore
         self.destinationStore = destinationStore
@@ -99,11 +101,20 @@ final class DiagnosticsViewModel {
     }
 
     private func prepare(profile: UserProfile?) {
-        if self.profile?.id != profile?.id || self.profile?.isChild != profile?.isChild {
+        let scope = destinationStore.accountScope
+        if profileScope != scope || self.profile?.id != profile?.id || self.profile?.isChild != profile?.isChild {
             reset()
         }
         self.profile = profile
+        profileScope = scope
         synchronizeSelectedDestination()
+        // A role change on another device does not trigger a local profile switch.
+        // An ineligible profile skips the status refresh that normally closes capture.
+        if let scope, profile == nil || scope.profileId == profile?.id,
+           !selectedDestination.allowsReports(isChild: profile?.isChild, explicitChoice: destinationStore.explicitChoice),
+           DiagnosticsCoordinator.isDiagnosticsCaptureEnabled {
+            DiagnosticsCoordinator.activeProfileWillChange()
+        }
     }
 
     func reset() {
@@ -114,6 +125,7 @@ final class DiagnosticsViewModel {
         consentMode = .ask
         selectedDestination = destinationStore.selectedDestination
         profile = nil
+        profileScope = nil
         isWorking = false
         notice = nil
         prompt = nil
@@ -123,7 +135,6 @@ final class DiagnosticsViewModel {
     func handleForeground() async {
         synchronizeSelectedDestination()
         await coordinator.scheduleHostedDeletionMaintenance()
-        guard prompt == nil else { return }
         // Collapse overlapping triggers (auth-state, server/profile,
         // notification, scene-phase) into a single refresh. The guard is set
         // before the first suspension so concurrent callers on the main actor
@@ -140,6 +151,7 @@ final class DiagnosticsViewModel {
         let profile = await activeProfile()
         guard startingIdentity == (await currentIdentity()), lookupGeneration == generation else { return }
         prepare(profile: profile)
+        guard prompt == nil else { return }
         let startingGeneration = generation
         await refreshStatusAndLocalState()
         guard startingGeneration == generation,
@@ -189,8 +201,39 @@ final class DiagnosticsViewModel {
         }
     }
 
+    // Settings and the foreground prompt have independent lifetimes. Verify
+    // the adult again before granting permission, including on re-selection.
+    private func authorizeManagement(allowOffline: Bool = false) async -> Bool {
+        guard canManageDiagnostics, let profileScope, let id = profileScope.profileId,
+              id == profile?.id, profileScope == destinationStore.accountScope else { return false }
+        let expectedGeneration = generation
+        let consentGeneration = consentStore.mutationGeneration
+        let fresh: UserProfile?
+        do {
+            fresh = try await lookupProfile(id)
+        } catch {
+            // Loss of connectivity must not prevent a local opt-out or erasure.
+            guard allowOffline, DiagnosticsCoordinator.isTransientCaptureFallbackFailure(error) else { return false }
+            fresh = profile
+        }
+        guard !Task.isCancelled, generation == expectedGeneration,
+              profileScope == destinationStore.accountScope else { return false }
+        guard fresh?.id == id, fresh?.isChild == false else {
+            prepare(profile: fresh)
+            return false
+        }
+        // A delayed approval cannot undo an opt-out made during the lookup.
+        return allowOffline || consentGeneration == consentStore.mutationGeneration
+    }
+
+    func setDebugLogging(_ enabled: Bool) async {
+        guard await authorizeManagement(allowOffline: !enabled) else { return }
+        consentStore.debugLoggingEnabled = enabled
+        debugLoggingEnabled = enabled
+    }
+
     func setConsentMode(_ mode: DiagnosticsConsentChoice) async {
-        guard canManageDiagnostics, let snapshot = statusSnapshot else { return }
+        guard await authorizeManagement(allowOffline: mode == .never), let snapshot = statusSnapshot else { return }
         guard mode != .always || allowsAlwaysSend else { return }
         let operationGeneration = generation
         consentStore.setMode(
@@ -239,8 +282,8 @@ final class DiagnosticsViewModel {
     }
 
     func setDestination(_ destination: DiagnosticsDestinationChoice) async {
-        guard canManageDiagnostics else { return }
-        destinationStore.select(destination)
+        guard await authorizeManagement(), let profileScope else { return }
+        destinationStore.select(destination, for: profileScope)
         guard destination != selectedDestination else { return }
         generation &+= 1
         let refreshGeneration = generation
@@ -294,7 +337,7 @@ final class DiagnosticsViewModel {
     }
 
     func delete(_ report: PendingReport) async {
-        guard canManageDiagnostics else { return }
+        guard await authorizeManagement(allowOffline: true) else { return }
         isWorking = true
         let erased = await coordinator.delete(report: report)
         isWorking = false
@@ -307,8 +350,13 @@ final class DiagnosticsViewModel {
         await reloadLocalStateIfPossible()
     }
 
+    func canSend(_ report: PendingReport) -> Bool {
+        guard canManageDiagnostics, canSendDiagnostics, let statusSnapshot else { return false }
+        return report.isUploadable(to: statusSnapshot.binding)
+    }
+
     func send(_ report: PendingReport) async {
-        guard canManageDiagnostics, canSendDiagnostics else { return }
+        guard canSend(report) else { return }
         isWorking = true
         defer { isWorking = false }
         let decision = await coordinator.upload(report: report)
@@ -333,6 +381,10 @@ final class DiagnosticsViewModel {
         let startingGeneration = generation
         isWorking = true
         if shouldAlwaysSend {
+            guard await authorizeManagement(), self.prompt?.id == prompt.id else {
+                if startingGeneration == generation { isWorking = false }
+                return
+            }
             consentStore.setMode(
                 .always,
                 for: snapshot.binding,
@@ -506,8 +558,9 @@ final class DiagnosticsViewModel {
     // Adults can manage the account queue, but only the capturing profile
     // can answer a prompt or spend the retry allowance on its own server.
     private var foregroundReports: [PendingReport] {
-        pendingReports.filter {
-            $0.binding.binding.destinationChoice == .hosted || $0.binding.profileID == profile?.id
+        guard let binding = statusSnapshot?.binding else { return [] }
+        return pendingReports.filter {
+            $0.isUploadable(to: binding) && (binding.destinationChoice == .hosted || $0.binding.profileID == profile?.id)
         }
     }
 
@@ -595,8 +648,7 @@ final class DiagnosticsViewModel {
 
     private func activeProfile() async -> UserProfile? {
         guard let activeID = AuthService.shared.profileId else { return nil }
-        let profiles = (try? await AuthService.shared.getProfiles()) ?? []
-        return profiles.first { $0.id == activeID }
+        return try? await lookupProfile(activeID)
     }
 
     private func currentIdentity() async -> RuntimeIdentity? {

@@ -39,13 +39,14 @@ final class DiagnosticsDestinationStore: Sendable {
 
     // Earlier keys include device preferences and inferred choices. Only
     // an adult's explicit selection for this account can enable child reports.
-    private var key: String? {
-        guard let scope = AccountScope.current(defaults: defaults) else { return nil }
+    var accountScope: AccountScope? { AccountScope.current(defaults: defaults) }
+
+    private func key(for scope: AccountScope) -> String {
         return "diagnostics.destination.v3.\(scope.serverId).\(scope.localAccountId)"
     }
 
     var explicitChoice: DiagnosticsDestinationChoice? {
-        key.flatMap { defaults.string(forKey: $0) }.flatMap(DiagnosticsDestinationChoice.init(rawValue:))
+        accountScope.flatMap { defaults.string(forKey: key(for: $0)) }.flatMap(DiagnosticsDestinationChoice.init(rawValue:))
     }
 
     var selectedDestination: DiagnosticsDestinationChoice {
@@ -55,9 +56,9 @@ final class DiagnosticsDestinationStore: Sendable {
         return choice
     }
 
-    func select(_ destination: DiagnosticsDestinationChoice) {
-        guard let key else { return }
-        defaults.set(destination.rawValue, forKey: key)
+    func select(_ destination: DiagnosticsDestinationChoice, for expected: AccountScope? = nil) {
+        guard let scope = accountScope, expected == nil || scope == expected else { return }
+        defaults.set(destination.rawValue, forKey: key(for: scope))
         selection.withLock { $0 = destination }
     }
 }

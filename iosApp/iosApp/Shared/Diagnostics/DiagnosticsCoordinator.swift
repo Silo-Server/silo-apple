@@ -573,11 +573,7 @@ actor DiagnosticsCoordinator {
             currentNoticeVersion: status.consentNoticeVersion
         )
         if record.mode == .always {
-            consentStore.setMode(
-                .ask,
-                for: binding,
-                noticeVersion: status.consentNoticeVersion
-            )
+            consentStore.requestConsentAgain(for: binding, noticeVersion: status.consentNoticeVersion)
         }
         return snapshot
     }
@@ -740,8 +736,10 @@ actor DiagnosticsCoordinator {
                 )
             }
         }
+        // Adults can still delete a legacy crash whose origin is unknown.
+        // Upload and prompt eligibility are checked separately.
         return pendingStore.listReports(for: binding, now: Date()).filter {
-            !deleting.contains($0.id) && $0.isUploadable(to: binding)
+            !deleting.contains($0.id)
         }
     }
 
@@ -778,6 +776,8 @@ actor DiagnosticsCoordinator {
     func turnOffAndDelete(binding: DiagnosticsBinding) async -> Bool {
         #if os(iOS)
         MetricKitCapture.shared.discardSessions(for: binding)
+        #elseif os(tvOS)
+        ExitSentinel.shared.purge()
         #endif
         let erased: Bool
         if binding.destinationChoice == .selfHosted {
@@ -806,9 +806,6 @@ actor DiagnosticsCoordinator {
         // erasure would undo the erasure.
         Self.purgeBreadcrumbJournal()
         DiagLog.ring.clear()
-        #if os(tvOS)
-        ExitSentinel.shared.purge()
-        #endif
         guard erased else { return false }
         guard binding.destinationChoice == .hosted else { return true }
         return await drainHostedDeletionIntents(maximumAttempts: 4)
@@ -1446,12 +1443,10 @@ actor DiagnosticsCoordinator {
             return .keptTooLarge
         case .staleConsent:
             pendingStore.markHostedConsentRefreshRequired(report)
-            consentStore.setMode(
-                .ask,
+            return consentStore.requestConsentAgain(
                 for: report.binding.binding,
                 noticeVersion: report.manifest.consent.noticeVersion
-            )
-            return .keptStaleConsent
+            ) ? .keptStaleConsent : .keptRetryable
         case .invalidLocalBundle:
             let rejectionCode = code?.isEmpty == false ? code : "invalid_hosted_envelope"
             pendingStore.markHostedRejected(report, code: rejectionCode)
@@ -1844,7 +1839,7 @@ actor DiagnosticsCoordinator {
     }
 
     #if os(tvOS)
-    func captureAbnormalExit(marker: ExitSentinelMarker) async -> Bool {
+    func captureAbnormalExit(marker: ExitSentinelMarker, sentinel: ExitSentinel) async -> Bool {
         guard let context = await captureContext() else {
             return false
         }
@@ -1862,11 +1857,14 @@ actor DiagnosticsCoordinator {
         case .adult:
             isChild = false
         }
-        return saveAbnormalExit(marker: marker, context: context.overridingProfileID(profileID), isChild: isChild)
+        return saveAbnormalExit(
+            marker: marker, context: context.overridingProfileID(profileID), isChild: isChild, sentinel: sentinel
+        )
     }
 
     func saveAbnormalExit(
-        marker: ExitSentinelMarker, context boundContext: DiagnosticsCaptureContext, isChild: Bool
+        marker: ExitSentinelMarker, context boundContext: DiagnosticsCaptureContext, isChild: Bool,
+        sentinel: ExitSentinel
     ) -> Bool {
         // Hosted contexts omit the profile ID after the marker owner's eligibility is resolved.
         guard marker.binding == boundContext.binding,
@@ -1931,7 +1929,8 @@ actor DiagnosticsCoordinator {
                 deviceSnapshot: device,
                 artifacts: artifacts
             )) {
-                Self.canCommitCrashReport(
+                // Consent may have been re-enabled after this marker was erased.
+                sentinel.currentLeftoverMarker() == marker && Self.canCommitCrashReport(
                     context: boundContext, isChild: isChild,
                     destinationStore: destinationStore, consentStore: consentStore
                 )
@@ -2291,12 +2290,10 @@ actor DiagnosticsCoordinator {
             pendingStore.markNeedsServerUpdate(report)
             return .keptNeedsServerUpdate
         case .staleConsent:
-            consentStore.setMode(
-                .ask,
+            return consentStore.requestConsentAgain(
                 for: report.binding.binding,
                 noticeVersion: report.manifest.consent.noticeVersion
-            )
-            return .keptStaleConsent
+            ) ? .keptStaleConsent : .keptRetryable
         case .destinationMismatch:
             return .keptDestinationMismatch
         case .archiveMismatch, .invalidBundle:

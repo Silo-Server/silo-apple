@@ -227,6 +227,25 @@ final class DiagnosticsConsentStore {
         }
     }
 
+    /// A stale response may revoke Always for the notice it used. It cannot
+    /// grant consent after an opt-out or replace a newer notice.
+    @discardableResult
+    func requestConsentAgain(for binding: DiagnosticsBinding, noticeVersion: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var records = loadRecords()
+        guard var record = records[binding.storageKey] else { return true } // Defaults to Ask.
+        guard record.mode != .never, record.noticeVersion == noticeVersion else { return false }
+        if record.mode == .always {
+            record.mode = .ask
+            record.updatedAt = DiagnosticsTimestamp.string(from: Date())
+            records[binding.storageKey] = record
+            saveRecords(records)
+            bumpMutationGeneration()
+        }
+        return true
+    }
+
     /// Whether stored consent permits capture for `binding`. Deliberately reads
     /// through `resolvedRecord`, not `record(for:)`: this is the predicate the
     /// synchronous log gate ends up calling, and evaluating "should I log?"
