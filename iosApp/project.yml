@@ -416,6 +416,8 @@ targets:
           - "DetailSeedTests.swift"
           # DetailFrameCommit (PhoneDetailPageLayout, #if os(iOS)).
           - "DetailFrameCommitTests.swift"
+          # DetailScrollAnchor (PhoneDetailPageLayout, #if !os(tvOS)).
+          - "DetailScrollAnchorTests.swift"
           # PlayerOrientationCoordinator, AppRouter, DetailDismissalPolicy (iOS player/detail).
           - "DetailDismissalNavigationTests.swift"
           # Unguarded `import UIKit`, UIApplication.shared, phone home-feed rails.
