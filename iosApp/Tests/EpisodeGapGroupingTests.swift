@@ -1038,7 +1038,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
     }
 
     /// The request screens (My Requests, the request page) hear a follow
-    /// or unfollow made from a missing card, with the title's new state.
+    /// or unfollow made from a missing card, with the title's new state. An
+    /// unfollow, which answers nothing, is told only when the app knows the
+    /// title's state.
     func testAFollowToggleTellsTheRequestScreens() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
@@ -1060,6 +1062,15 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await store.toggleFollow(gap)
         XCTAssertEqual(bus.lastTitleState?.request.following, false)
         XCTAssertEqual(bus.lastTitleState?.request.requestId, "request-1")
+
+        // No screen knows the title: the follow tells what it answered, the
+        // unfollow tells nothing (a request screen opened later reads fresh).
+        bus.reset()
+        server.titleState = nil
+        await store.toggleFollow(gap)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(server.follows.map(\.on), [true, false, true, false])
+        XCTAssertEqual(bus.lastTitleState?.request.following, true)
     }
 
     /// A follow toggled on another screen shows on the page's cards at

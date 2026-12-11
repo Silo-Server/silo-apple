@@ -401,8 +401,10 @@ struct EpisodeGapsService {
         _ tmdbId: Int, _ following: Bool, _ owner: CapturedOrdinaryRequestAuth
     ) async throws -> RequestState? = { _, _, _ in nil }
     /// The series' request state as the request screens know it, to tell
-    /// them about a follow that answered none: the app's last read of it,
-    /// else a fresh one for `owner`. Nil when neither is to be had.
+    /// them about a follow that answered none: the app's last read of it.
+    /// Nil when the app has none; a request screen opened later reads it
+    /// fresh, so the series' full request detail (a TMDB read with
+    /// watchlist side effects) is never read for it.
     var titleState: (_ tmdbId: Int, _ owner: CapturedOrdinaryRequestAuth) async -> RequestState? = { _, _ in nil }
 
     static let live = EpisodeGapsService(
@@ -424,12 +426,8 @@ struct EpisodeGapsService {
             try await SiloAPI.shared.unfollowRequestMedia(mediaType: .series, tmdbId: tmdbId, owner: owner)
             return nil
         },
-        titleState: { tmdbId, owner in
-            if let known = await RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: tmdbId) {
-                return known
-            }
-            guard await SiloAPI.shared.isCurrentOwner(owner) else { return nil }
-            return try? await SiloAPI.shared.requestsDetail(mediaType: .series, tmdbId: tmdbId).request
+        titleState: { tmdbId, _ in
+            await RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: tmdbId)
         }
     )
 
@@ -861,7 +859,8 @@ final class EpisodeGapsStore {
 
     /// Tells the request screens about this page's toggle, as the request
     /// page does: with the state the follow answered, else the title's
-    /// state as they know it, now (un)followed.
+    /// state as they know it, now (un)followed. When they know nothing of
+    /// the title, nothing is told.
     private func publishFollow(
         _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth
     ) async {
