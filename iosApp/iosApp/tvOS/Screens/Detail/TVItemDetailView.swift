@@ -176,7 +176,7 @@ struct TVItemDetailView: View {
                 if isReturning, let playback = takePlaybackReturn() {
                     await applySeriesPlaybackReturn(playback)
                 }
-                viewModel.initialResumeSeasonNumber = viewModel.selectedSeason?.seasonNumber
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
             }
             hasStartedDetailLoad = true

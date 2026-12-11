@@ -462,6 +462,22 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(model.seasons.librarySeasonCount, 1)
     }
 
+    /// Back from a trailer or extra, the page reloads on the season it
+    /// showed when the library has it; a missing or upcoming season has no
+    /// episodes to read, so the reload starts on the page's default season.
+    func testAReloadAfterPlaybackResumesOnlyALibrarySeason() async {
+        let model = ItemDetailViewModel()
+        let library = SeasonsResponse(seasons: [Self.have(1)])
+        await model.loadSeasons(
+            seriesId: "series-pitt-reload",
+            fetchSeasons: { _ in library },
+            fetchEpisodes: { _, _ in EpisodesResponse(episodes: []) }
+        )
+        XCTAssertEqual(model.reloadSeasonNumber, 1)
+        await model.selectSeason(Season(unavailable: Self.missing(2)))
+        XCTAssertNil(model.reloadSeasonNumber)
+    }
+
     // MARK: A fileless season's gap read
 
     /// A missing season's rail loads until its gap read answers, even before

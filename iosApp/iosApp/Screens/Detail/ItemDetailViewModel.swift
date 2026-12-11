@@ -152,6 +152,13 @@ class ItemDetailViewModel {
     /// once the seasons loaded. A selection stranded outside every list
     /// returns to it.
     private(set) var openingSeasonNumber: Int?
+    /// The season a reload of the page (back from a trailer, an extra or
+    /// the player) opens on: the selected one when the library has it. A
+    /// missing or upcoming season has no episodes to read.
+    var reloadSeasonNumber: Int? {
+        EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+            ? nil : selectedSeason?.seasonNumber
+    }
     var episodes: [EpisodeListItem] = [] {
         didSet {
             #if DEBUG

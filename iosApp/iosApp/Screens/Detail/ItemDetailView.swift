@@ -774,7 +774,7 @@ private struct ItemDetailPhoneContent: View {
             if isReturning {
                 // Read after the wait, so a Series return that arrived during
                 // it keeps the season it chose.
-                viewModel.initialResumeSeasonNumber = viewModel.selectedSeason?.seasonNumber
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
             }
             await viewModel.loadDetail(contentId: contentId)
@@ -812,7 +812,7 @@ private struct ItemDetailPhoneContent: View {
             playerCleanupGeneration = nil
             Task {
                 await PlayerCleanupBarrier.waitForCleanup(of: cleanupGeneration)
-                viewModel.initialResumeSeasonNumber = viewModel.selectedSeason?.seasonNumber
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
                 await viewModel.loadDetail(contentId: contentId)
                 // A track picked inside the player persisted server-side and
