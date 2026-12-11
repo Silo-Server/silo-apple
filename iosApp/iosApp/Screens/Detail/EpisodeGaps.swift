@@ -838,8 +838,12 @@ final class EpisodeGapsStore {
                    fresh.owner.sameCredentialIdentity(as: read.owner),
                    fresh.answer.followableTmdbId == tmdbId,
                    fresh.answer.following == follow {
-                    // It landed: confirm it like any other toggle.
+                    // It landed: confirm it like any other toggle, on every
+                    // season the request covers, whether or not their own
+                    // reads answered.
                     requestError = nil
+                    setFollowing(follow, forTitle: tmdbId)
+                    readGeneration += 1
                     await publishFollow(follow, tmdbId: tmdbId, answered: nil, owner: read.owner)
                 }
             } else if case APIv2Error.problem = error {
