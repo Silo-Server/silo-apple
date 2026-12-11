@@ -731,8 +731,10 @@ struct TVSeriesDetailView: View {
             }
             episodeBody(gapMerge)
             // A failed library refresh with the rail still showing: its
-            // episodes, or a fileless season's gap states (as on the phone).
-            if let hierarchyError, !episodeWindow.episodes.isEmpty || selectedFilelessSeason != nil {
+            // episodes, or a fileless season's gap cards (as on the phone).
+            // A fileless season with no cards shows it in the rail's place.
+            if let hierarchyError, !showsFilelessGapState(gapMerge),
+               !episodeWindow.episodes.isEmpty || selectedFilelessSeason != nil {
                 HStack {
                     Text(hierarchyError)
                     Button(.commonRetry, action: retryHierarchy)
@@ -1012,26 +1014,45 @@ struct TVSeriesDetailView: View {
             }
             .frame(maxWidth: .infinity, minHeight: episodeRailReservedHeight, alignment: .topLeading)
             .focusSection()
-        } else if filelessGapRead == .failed, let season = selectedFilelessSeason {
-            // The season's episodes could not be read: nothing was kept,
-            // and Retry reads them again.
+        } else if let season = selectedFilelessSeason, showsFilelessGapState(gapMerge) {
+            // A fileless season with no cards: its read failed, is loading or
+            // found nothing. A failed library refresh puts its error and
+            // Retry first, inside the rail's reserved height: the season
+            // row's focus pins the page, so anything below that height can
+            // sit under the screen's edge, and Down lands here instead.
             VStack(alignment: .leading, spacing: 18) {
-                Text(.detailErrorLoadEpisodes)
-                    .foregroundStyle(Color.siloSecondaryText)
-                Button(.commonRetry) {
-                    Task { await episodeGaps.load(EpisodeGapsSeason(season: season, series: detail, libraryId: libraryId)) }
+                if let hierarchyError {
+                    HStack {
+                        Text(hierarchyError)
+                        Button(.commonRetry, action: retryHierarchy)
+                    }
+                    .font(.system(size: 18))
+                }
+                if filelessGapRead == .failed {
+                    // The season's episodes could not be read: nothing was
+                    // kept, and Retry reads them again.
+                    Text(.detailErrorLoadEpisodes)
+                        .foregroundStyle(Color.siloSecondaryText)
+                    Button(.commonRetry) {
+                        Task { await episodeGaps.load(EpisodeGapsSeason(season: season, series: detail, libraryId: libraryId)) }
+                    }
+                } else if isLoadingEpisodes || filelessGapRead == .loading {
+                    // Gives way to the error row above it.
+                    railPlaceholder
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .clipped()
+                } else {
+                    Text(.detailEpisodesEmpty)
+                        .font(.system(size: 22))
+                        .foregroundStyle(Color.siloSecondaryText)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: episodeRailReservedHeight, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: episodeRailReservedHeight, alignment: .topLeading)
             .focusSection()
-        } else if (isLoadingEpisodes || filelessGapRead == .loading) && gapMerge.items.isEmpty {
-            TVEpisodeRailPlaceholder(
-                cardWidth: SiloTheme.thumbnailCardWidth
-                    * uiCustomization.cardPresentation.posterSize.scale,
-                cardHeightRatio: SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth,
-                cardSpacing: 40
-            )
-            .frame(height: episodeRailReservedHeight)
+        } else if isLoadingEpisodes && gapMerge.items.isEmpty {
+            railPlaceholder
+                .frame(height: episodeRailReservedHeight)
         } else if gapMerge.items.isEmpty {
             Text(.detailEpisodesEmpty)
                 .font(.system(size: 22))
@@ -1077,6 +1098,21 @@ struct TVSeriesDetailView: View {
             }
             .padding(.trailing, -TVDetailLayout.horizontalInset)
         }
+    }
+
+    private var railPlaceholder: some View {
+        TVEpisodeRailPlaceholder(
+            cardWidth: SiloTheme.thumbnailCardWidth
+                * uiCustomization.cardPresentation.posterSize.scale,
+            cardHeightRatio: SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth,
+            cardSpacing: 40
+        )
+    }
+
+    /// A fileless season's rail has no cards to show: its gap read failed,
+    /// is loading, or found none.
+    private func showsFilelessGapState(_ gapMerge: EpisodeGapMerge) -> Bool {
+        selectedFilelessSeason != nil && (filelessGapRead == .failed || gapMerge.items.isEmpty)
     }
 
     /// The gap inputs of each season with real episodes in the rail, the
