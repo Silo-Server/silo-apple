@@ -721,15 +721,8 @@ final class EpisodeGapsStore {
         guard unavailableSeasonsSettled,
               EpisodeGapRules.selectsUnavailableSeason(library: library, selected: selected),
               let selected else { return nil }
-        let listed = EpisodeGapRules.seasonPickerEntries(seasons: library, unavailable: unavailableSeasons)
-            .contains { entry in
-                switch entry {
-                case .unavailable(let season): season.contentId == selected.contentId
-                case .run(let run): run.seasons.contains { $0.contentId == selected.contentId }
-                case .season, .fold: false
-                }
-            }
-        guard !listed else { return nil }
+        let entries = EpisodeGapRules.seasonPickerEntries(seasons: library, unavailable: unavailableSeasons)
+        guard EpisodeGapRules.selectedEntryId(in: entries, seasonId: selected.id) == nil else { return nil }
         return library.first { $0.seasonNumber == opening } ?? library.preferredResumeSeason()
     }
 
