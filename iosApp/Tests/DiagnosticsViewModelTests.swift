@@ -3,10 +3,14 @@ import XCTest
 
 @MainActor
 final class DiagnosticsViewModelTests: XCTestCase {
-    private func selectAccount(in defaults: SharedDefaults) throws {
+    private func accountDefaults(named name: String) throws -> SharedDefaults {
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let defaults = SharedDefaults(suite: suite, standard: suite)
         let account = AccountSelection(serverId: "home", localAccountId: UUID().uuidString)
         defaults.set(account.serverId, forKey: SharedStorage.activeServerIdKey)
         defaults.set(try JSONEncoder().encode(account), forKey: SharedStorage.activeAccountKey)
+        return defaults
     }
 
     func testAdultDestinationFollowsAccountAcrossProfileSwitches() throws {
@@ -116,20 +120,14 @@ final class DiagnosticsViewModelTests: XCTestCase {
 
     func testLoadSynchronizesDestinationChangedByAnotherViewModel() async throws {
         let suiteName = "diagnostics-view-model-shared-destination-\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        suite.removePersistentDomain(forName: suiteName)
-        let defaults = SharedDefaults(suite: suite, standard: suite)
-        try selectAccount(in: defaults)
+        let defaults = try accountDefaults(named: suiteName)
         let destinationStore = DiagnosticsDestinationStore(defaults: defaults)
         destinationStore.select(.hosted)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(
             "DiagnosticsViewModel-shared-destination-\(UUID().uuidString)",
             isDirectory: true
         )
-        addTeardownBlock {
-            try? FileManager.default.removeItem(at: root)
-            UserDefaults().removePersistentDomain(forName: suiteName)
-        }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let pendingStore = PendingReportStore(rootDirectory: root)
         let coordinator = DiagnosticsCoordinator(
             destinationStore: destinationStore,
@@ -151,10 +149,7 @@ final class DiagnosticsViewModelTests: XCTestCase {
 
     func testOutOfOrderDestinationRefreshCannotPublishStaleState() async throws {
         let suiteName = "diagnostics-view-model-\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        suite.removePersistentDomain(forName: suiteName)
-        let defaults = SharedDefaults(suite: suite, standard: suite)
-        try selectAccount(in: defaults)
+        let defaults = try accountDefaults(named: suiteName)
         let destinationStore = DiagnosticsDestinationStore(defaults: defaults)
         destinationStore.select(.hosted)
         let consentStore = DiagnosticsConsentStore(
@@ -231,17 +226,12 @@ final class DiagnosticsViewModelTests: XCTestCase {
         consent: DiagnosticsConsentStore, pending: PendingReportStore, eligibility: DiagnosticsProfileEligibilityStore
     ) {
         let name = "child-diagnostics-\(UUID())"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        let defaults = SharedDefaults(suite: suite, standard: suite)
-        try selectAccount(in: defaults)
+        let defaults = try accountDefaults(named: name)
         defaults.set("self_hosted", forKey: "diagnostics.destination.v1")
         let destinations = DiagnosticsDestinationStore(defaults: defaults)
         let consent = DiagnosticsConsentStore(defaults: defaults, onNeverSelected: { _ in })
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        addTeardownBlock {
-            UserDefaults().removePersistentDomain(forName: name)
-            try? FileManager.default.removeItem(at: root)
-        }
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let pending = PendingReportStore(rootDirectory: root)
         let eligibility = DiagnosticsProfileEligibilityStore(defaults: defaults)
         let coordinator = DiagnosticsCoordinator(

@@ -27,7 +27,10 @@ final class MetricKitCaptureTests: XCTestCase {
         let source = try XCTUnwrap(capture.currentSession)
         defer { capture.endSession() }
         let coordinator = DiagnosticsCoordinator(pendingStore: store)
+        await coordinator.turnOffAndDelete(binding: DiagnosticsBinding(serverInstanceID: "other", accountUserID: "account"))
+        XCTAssertEqual(capture.currentSession, source)
         await coordinator.turnOffAndDelete(binding: binding)
+        XCTAssertNil(capture.currentSession)
         capture.beginSession(binding: binding, profileID: "kid")
         XCTAssertThrowsError(try MetricKitCapture.captureFixtureDiagnostic(
             rawJSON: Data(Self.fixtureA.utf8), type: .hang, periodStart: source.start, periodEnd: Date(),

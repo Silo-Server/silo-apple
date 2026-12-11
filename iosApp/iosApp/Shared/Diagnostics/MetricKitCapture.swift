@@ -39,8 +39,9 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
         }
     }
 
-    func endSession() {
+    func endSession(matching binding: DiagnosticsBinding? = nil) {
         current.withLock { session in
+            if let binding, session?.binding != binding { return }
             session = nil
             UserDefaults.standard.removeObject(forKey: Self.key)
         }
@@ -50,7 +51,7 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
         previous.withLock { session in
             if session?.binding == binding { session = nil }
         }
-        endSession()
+        endSession(matching: binding)
     }
 
     func start() {
