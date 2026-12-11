@@ -33,10 +33,9 @@ final class DetailScrollAnchorTests: XCTestCase {
 
         // The scroll lands; nothing more to do, and later reports of the
         // same layout ask for nothing new.
-        let request = anchor.target
         anchor.scrolled(geometry(offset: 130))
         anchor.anchorMoved(to: 180)
-        XCTAssertEqual(anchor.target, request)
+        XCTAssertNil(anchor.target)
     }
 
     /// Content above that grows moves the page down by as much.
@@ -165,6 +164,39 @@ final class DetailScrollAnchorTests: XCTestCase {
         anchor.scrolled(geometry(offset: 0))
         anchor.scrollPhaseChanged(to: .idle)
         anchor.anchorMoved(to: 150)
+        XCTAssertNil(anchor.target)
+    }
+
+    /// The page reports it is already where the hold wants it (here held
+    /// at its end) before the scroll view has acted on a correction queued
+    /// earlier: that correction is dropped, so it cannot move the pills off
+    /// the spot the page settled on.
+    func testLandingDropsACorrectionQueuedEarlier() {
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: 250))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+        anchor.anchorMoved(to: 420)
+        XCTAssertEqual(anchor.target?.offset, 370)
+
+        anchor.scrolled(geometry(offset: 340, max: 340))
+        XCTAssertNil(anchor.target)
+    }
+
+    /// A tap that leaves the hero as it was, then a scroll the viewer
+    /// starts (a status-bar tap) whose new offset arrives before its scroll
+    /// phase: the anchor does not ask to go back, and the scroll ends the
+    /// hold.
+    func testAScrollReportedBeforeItsPhaseIsNotUndone() {
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: 250))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+
+        anchor.scrolled(geometry(offset: 0))
+        XCTAssertNil(anchor.target)
+        anchor.scrollPhaseChanged(to: .animating)
+        anchor.anchorMoved(to: 180)
         XCTAssertNil(anchor.target)
     }
 

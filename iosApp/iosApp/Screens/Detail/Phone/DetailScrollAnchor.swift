@@ -118,9 +118,12 @@ final class DetailScrollAnchor {
         }
         let goal = min(max(anchorTop - heldViewportTop, geometry.minOffset), geometry.maxOffset)
         if abs(goal - geometry.offset) < 0.5 {
-            // Landed, or the page's end stopped the scroll at the goal.
+            // Landed, or the page's end stopped the scroll at the goal; a
+            // correction the scroll view has not acted on yet would move
+            // the view off it.
             requestedOffset = goal
             ownScroll = nil
+            target = nil
             return
         }
         guard goal != requestedOffset else { return }
