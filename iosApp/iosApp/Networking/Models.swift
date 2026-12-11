@@ -270,93 +270,53 @@ enum SiloMediaType {
         type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    private static let movies: Set<String> = ["movie", "movies"]
+    private static let series: Set<String> = ["series", "show", "shows", "tv", "tvshows"]
+    private static let episodes: Set<String> = ["episode", "episodes"]
+    private static let audiobookLibraries: Set<String> = ["audiobook", "audiobooks"]
+    // Accept book aliases for individual items only. A book library can contain ebooks.
+    private static let audiobooks = audiobookLibraries.union(["book", "books"])
+    private static let playable = movies.union(audiobooks).union(episodes)
+    private static let libraryTypes = movies.union(series).union(audiobookLibraries).union(["mixed"])
+    private static let sectionTypes = playable.union(series)
+
     static func isAudiobook(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "audiobook", "audiobooks", "book", "books":
-            return true
-        default:
-            return false
-        }
+        audiobooks.contains(normalized(type))
     }
 
     static func isSeries(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "series", "show", "shows", "tv", "tvshows":
-            return true
-        default:
-            return false
-        }
+        series.contains(normalized(type))
     }
 
     static func isMovieLibrary(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "movie", "movies":
-            return true
-        default:
-            return false
-        }
+        movies.contains(normalized(type))
     }
 
     static func isEpisode(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "episode", "episodes":
-            return true
-        default:
-            return false
-        }
+        episodes.contains(normalized(type))
     }
 
-    static func isSeason(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "season", "seasons":
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// Leaf media that can be handed directly to the player. Container
-    /// types such as series and seasons still open their detail screen.
+    /// Leaf media that can be handed directly to the player.
     static func isDirectlyPlayable(_ type: String) -> Bool {
-        isMovieLibrary(type)
-            || isAudiobook(type)
-            || isEpisode(type)
+        playable.contains(normalized(type))
     }
 
     static func isAudiobookLibrary(_ type: String) -> Bool {
-        switch normalized(type) {
-        case "audiobook", "audiobooks":
-            return true
-        default:
-            return false
-        }
+        audiobookLibraries.contains(normalized(type))
     }
 
-    /// A "mixed" library holds movies and series in one folder; each item
-    /// still carries its own concrete `type`, so it browses as one library.
+    /// A mixed library holds movies and series, each with its own concrete type.
     static func isMixedLibrary(_ type: String) -> Bool {
         normalized(type) == "mixed"
     }
 
     static func isSupportedLibrary(_ type: String) -> Bool {
-        isMovieLibrary(type) || isSeries(type) || isAudiobookLibrary(type) || isMixedLibrary(type)
+        libraryTypes.contains(normalized(type))
     }
 
-    /// Section items are kept only when their type maps to a library type
-    /// the Apple clients support (see ``isSupportedLibrary``). The server
-    /// builds Home sections for every library type, so items from hidden
-    /// libraries (ebook, manga, comics, music, …) must be stripped
-    /// client-side or those libraries leak rows into Home.
+    /// Home includes rows from unsupported libraries, so filter each item.
     static func isSupportedSectionItem(_ type: String) -> Bool {
-        if isMovieLibrary(type) || isSeries(type) || isAudiobook(type) {
-            return true
-        }
-        switch normalized(type) {
-        case "episode", "episodes":
-            return true
-        default:
-            return false
-        }
+        sectionTypes.contains(normalized(type))
     }
 }
 

@@ -296,16 +296,6 @@ struct APIv2CatalogLetters: Decodable, Equatable {
     /// comes from these rather than from `letters`.
     let runs: [Run]
 
-    /// The letter whose titles the list shows at `position`.
-    func letter(at position: Int) -> String? {
-        var current: String?
-        for run in runs {
-            if run.position > position { break }
-            current = run.letter
-        }
-        return current
-    }
-
     /// The first position of `letter`, or nil when no title files under it.
     func position(of letter: String) -> Int? {
         letters.first { $0.letter == letter }?.position
