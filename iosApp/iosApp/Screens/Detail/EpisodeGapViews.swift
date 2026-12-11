@@ -11,6 +11,19 @@ enum EpisodeGapStyle {
     static func isNarrow(width: CGFloat) -> Bool {
         width < 320
     }
+
+    /// How far the centred pill moves up on a card of `size`: on a narrow
+    /// card, where the bottom-trailing `chip` would reach under it, it sits
+    /// midway in the space above the chip; otherwise it stays centred.
+    static func pillLift(in size: CGSize, pill: CGSize, chip: CGSize) -> CGFloat {
+        let centredTop = (size.height - pill.height) / 2
+        let chipTop = size.height - chip.height
+        let reachesUnderChip = chip.width > 0 && chip.height > 0
+            && (size.width + pill.width) / 2 > size.width - chip.width
+            && centredTop + pill.height > chipTop
+        guard reachesUnderChip else { return 0 }
+        return centredTop - max((chipTop - pill.height) / 2, 0)
+    }
 }
 
 /// What VoiceOver says a gap's settled request control does, on every
@@ -58,11 +71,18 @@ struct EpisodeGapStill<Accessory: View>: View {
     /// be reached.
     var accessibilityLabel: String? = nil
     @ViewBuilder var accessory: () -> Accessory
+    @State private var pillSize: CGSize = .zero
+    @State private var chipSize: CGSize = .zero
+
+    private var pillLift: CGFloat {
+        EpisodeGapStyle.pillLift(in: CGSize(width: width, height: height), pill: pillSize, chip: chipSize)
+    }
 
     var body: some View {
         ZStack {
             labelled(artwork)
             accessory()
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { chipSize = $0 }
                 .frame(width: width, height: height, alignment: .bottomTrailing)
         }
         .frame(width: width, height: height)
@@ -103,8 +123,10 @@ struct EpisodeGapStill<Accessory: View>: View {
                     .font(.system(size: 30 * scale, weight: .regular))
                     .foregroundStyle(Color.white.opacity(0.18))
                     // Above the pill; with no pill (a list row's small
-                    // still) it stays centred.
+                    // still) it stays centred. A pill moved up above the
+                    // chip leaves it no room.
                     .offset(y: showsPill ? -40 * scale : 0)
+                    .opacity(showsPill && pillLift > 0 ? 0 : 1)
             }
 
             if gap.kind == .upcoming {
@@ -123,6 +145,8 @@ struct EpisodeGapStill<Accessory: View>: View {
                             .padding(.horizontal, 8 * scale)
                     }
                 }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { pillSize = $0 }
+                .offset(y: -pillLift)
                 .frame(width: width, height: height)
             }
         }
