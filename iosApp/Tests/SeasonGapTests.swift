@@ -1094,6 +1094,63 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(single.pillId, "missing-12")
     }
 
+    /// Select on a marker moves focus up to its pill, as Android TV does:
+    /// a run unfolds and focus lands on its leading Fold pill (which keeps
+    /// the run pill's id); a run already unfolded stays open; a single
+    /// missing season is selected and its own pill takes focus.
+    func testSelectingARailMarkerOpensItsPillAndHandsItFocus() async throws {
+        let simpsons = seasonsStore(list: { (2...37).map { Self.missing($0) } })
+        await simpsons.loadUnavailableSeasons(seriesId: "series-simpsons", libraryId: nil, today: Self.today)
+        let library = [Self.have(1), Self.have(38)]
+        let run = try XCTUnwrap(simpsons.markingSkippedSeasons(
+            EpisodeGapMerge.plain(Self.rail([(1, 1), (38, 1)])), library: library
+        ).seasonMarkers.values.first)
+
+        let opened = simpsons.openSeasonMarker(run)
+        XCTAssertEqual(opened, SeasonGapMarker.Opening(focusId: run.pillId, selectsSeason: false))
+        XCTAssertEqual(Self.describe(simpsons.seasonPicker(library)).first { $0.hasPrefix("fold:") }, "fold:2")
+        XCTAssertEqual(simpsons.seasonPicker(library).first { $0.id == run.pillId }, .fold(UnavailableSeasonRun(seasons: (2...37).map { Self.missing($0) }), atEnd: false))
+
+        XCTAssertEqual(simpsons.openSeasonMarker(run), opened)
+        XCTAssertTrue(Self.describe(simpsons.seasonPicker(library)).contains("fold:2"), "an unfolded run stays open")
+
+        let single = SeasonGapMarker(entry: .unavailable(Self.missing(12, aired: 20)))
+        XCTAssertEqual(simpsons.openSeasonMarker(single), SeasonGapMarker.Opening(focusId: "missing-12", selectsSeason: true))
+    }
+
+    /// A marker shows its first skipped season's poster greyed out, as a
+    /// missing card shows its art; without one the series poster, and
+    /// without either the plain card.
+    func testARailMarkerShowsItsFirstSkippedSeasonsPoster() async throws {
+        let seriesPoster = EpisodeGapImage(url: "https://img/series.jpg", thumbhash: "s")
+        func marker(_ seasons: [UnavailableSeason], seriesPoster: EpisodeGapImage) async throws -> SeasonGapMarker {
+            let store = seasonsStore(list: { seasons })
+            await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+            return try XCTUnwrap(store.markingSkippedSeasons(
+                EpisodeGapMerge.plain(Self.rail([(1, 1), (38, 1)])), library: [Self.have(1), Self.have(38)],
+                seriesPoster: seriesPoster
+            ).seasonMarkers.values.first)
+        }
+        func posters(_ urls: [String?]) -> [UnavailableSeason] {
+            urls.enumerated().map { index, url in
+                UnavailableSeason(
+                    contentId: "missing-\(index + 2)", seasonNumber: index + 2, posterUrl: url,
+                    posterThumbhash: url.map { _ in "t\(index + 2)" }, state: .missing,
+                    firstAirDate: "2001-01-01", airedEpisodeCount: 10
+                )
+            }
+        }
+
+        let run = try await marker(posters(["https://img/s2.jpg", "https://img/s3.jpg"]), seriesPoster: seriesPoster)
+        XCTAssertEqual(run.art, .image(url: "https://img/s2.jpg", thumbhash: "t2"))
+        let single = try await marker(posters(["https://img/s2.jpg"]), seriesPoster: seriesPoster)
+        XCTAssertEqual(single.art, .image(url: "https://img/s2.jpg", thumbhash: "t2"))
+        let noSeasonPoster = try await marker(posters([nil, "https://img/s3.jpg"]), seriesPoster: seriesPoster)
+        XCTAssertEqual(noSeasonPoster.art, .image(url: "https://img/series.jpg", thumbhash: "s"))
+        let none = try await marker(posters([nil]), seriesPoster: EpisodeGapImage())
+        XCTAssertEqual(none.art, .blank)
+    }
+
     // MARK: Pills and labels
 
     /// An upcoming season's pill shows its premiere date; no other entry does.

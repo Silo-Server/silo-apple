@@ -289,6 +289,7 @@ struct TVSeasonGapMarkerCard: View {
     var body: some View {
         Button(action: onSelect) {
             TVSeasonGapMarkerLabel(
+                marker: marker,
                 kind: SeasonGapPillKind(marker.entry) ?? .missing,
                 title: marker.title(locale: locale), cardWidth: cardWidth, stillHeight: cardWidth * cardHeightRatio
             )
@@ -302,38 +303,17 @@ struct TVSeasonGapMarkerCard: View {
 private struct TVSeasonGapMarkerLabel: View {
     @Environment(\.isFocused) private var isFocused
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let marker: SeasonGapMarker
     let kind: SeasonGapPillKind
     let title: String
     let cardWidth: CGFloat
     let stillHeight: CGFloat
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: TVEpisodeGapMetrics.cornerRadius)
         VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.gap - 2 * TVEpisodeGapMetrics.edgeHeight) {
             VStack(spacing: 0) {
-                ZStack {
-                    Color.siloSurfaceElevated
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 30 * TVEpisodeGapMetrics.scale, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.18))
-                        .offset(y: -40 * TVEpisodeGapMetrics.scale)
-                    SeasonGapPillLabel(kind: kind, title: title, isFilled: true, iconSize: 12 * TVEpisodeGapMetrics.scale)
-                        .font(.system(size: 12 * TVEpisodeGapMetrics.scale, weight: .semibold))
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 10 * TVEpisodeGapMetrics.scale)
-                        .padding(.vertical, 5 * TVEpisodeGapMetrics.scale)
-                        .background(Capsule().fill(EpisodeGapStyle.amber))
-                        .minimumScaleFactor(0.7)
-                        .padding(4 * TVEpisodeGapMetrics.scale)
-                }
-                .frame(width: cardWidth, height: stillHeight)
-                .clipShape(shape)
-                .overlay {
-                    if !isFocused {
-                        shape.strokeBorder(EpisodeGapStyle.amber.opacity(0.6), lineWidth: 1.5 * TVEpisodeGapMetrics.scale)
-                    }
-                }
-                .tvFocusRing(isFocused: isFocused, cornerRadius: TVEpisodeGapMetrics.cornerRadius)
+                still
+                    .tvFocusRing(isFocused: isFocused, cornerRadius: TVEpisodeGapMetrics.cornerRadius)
 
                 EpisodeGapStackEdges(
                     width: cardWidth, edgeHeight: TVEpisodeGapMetrics.edgeHeight, lineWidth: 2,
@@ -349,6 +329,48 @@ private struct TVSeasonGapMarkerLabel: View {
             )
         }
         .frame(width: cardWidth, alignment: .leading)
+    }
+
+    /// The first skipped season's art greyed out behind the pill, as the
+    /// missing stack shows its still; the plain card without art.
+    @ViewBuilder
+    private var still: some View {
+        if case .image = marker.art {
+            EpisodeGapStill(
+                gap: marker.card,
+                width: cardWidth, height: stillHeight,
+                cornerRadius: TVEpisodeGapMetrics.cornerRadius, scale: TVEpisodeGapMetrics.scale,
+                pillText: title, showsOutline: !isFocused
+            ) { EmptyView() }
+        } else {
+            plainStill
+        }
+    }
+
+    private var plainStill: some View {
+        let shape = RoundedRectangle(cornerRadius: TVEpisodeGapMetrics.cornerRadius)
+        return ZStack {
+            Color.siloSurfaceElevated
+            Image(systemName: "exclamationmark.circle")
+                .font(.system(size: 30 * TVEpisodeGapMetrics.scale, weight: .regular))
+                .foregroundStyle(Color.white.opacity(0.18))
+                .offset(y: -40 * TVEpisodeGapMetrics.scale)
+            SeasonGapPillLabel(kind: kind, title: title, isFilled: true, iconSize: 12 * TVEpisodeGapMetrics.scale)
+                .font(.system(size: 12 * TVEpisodeGapMetrics.scale, weight: .semibold))
+                .foregroundStyle(Color.black)
+                .padding(.horizontal, 10 * TVEpisodeGapMetrics.scale)
+                .padding(.vertical, 5 * TVEpisodeGapMetrics.scale)
+                .background(Capsule().fill(EpisodeGapStyle.amber))
+                .minimumScaleFactor(0.7)
+                .padding(4 * TVEpisodeGapMetrics.scale)
+        }
+        .frame(width: cardWidth, height: stillHeight)
+        .clipShape(shape)
+        .overlay {
+            if !isFocused {
+                shape.strokeBorder(EpisodeGapStyle.amber.opacity(0.6), lineWidth: 1.5 * TVEpisodeGapMetrics.scale)
+            }
+        }
     }
 }
 

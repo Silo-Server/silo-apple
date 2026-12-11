@@ -798,6 +798,11 @@ final class EpisodeGapsStore {
         }
     }
 
+    /// The viewer unfolded the run of missing seasons `id`.
+    func isSeasonRunUnfolded(_ id: String) -> Bool {
+        unfoldedSeasonRuns.contains(id)
+    }
+
     /// Unfolds a folded run of missing seasons, or folds an unfolded one.
     /// `id` is the run's id or the id of either of its Fold entries. Runs
     /// stay as the viewer left them while seasons are picked, even one

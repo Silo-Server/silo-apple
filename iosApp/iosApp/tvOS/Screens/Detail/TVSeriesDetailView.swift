@@ -148,6 +148,9 @@ struct TVSeriesDetailView: View {
     @State private var supportingRailHandoffTarget: SupportingRail?
     @State private var seasonSelection = SeriesSeasonSelection()
     @State private var episodeScrollTarget: String?
+    /// The season row tab a rail marker hands focus to, with a count that
+    /// repeats the same request.
+    @State private var seasonRowFocusRequest: TVSeriesSeasonRow.FocusRequest?
     @State private var episodeScrollRequest = 0
     @State private var pageScroller = TVDetailPageScroller()
     @State private var uiCustomization = UICustomizationPreferences.shared
@@ -797,7 +800,8 @@ struct TVSeriesDetailView: View {
                 setSeasonWatched(season)
             },
             onMoveDownPastEmptyEpisodes: focusSupportingRail,
-            onFocusChange: modeFocusChanged
+            onFocusChange: modeFocusChanged,
+            focusRequest: seasonRowFocusRequest
         )
     }
 
@@ -830,8 +834,22 @@ struct TVSeriesDetailView: View {
         }
     }
 
-    /// Select on a season row tab, or on a rail marker standing for one:
-    /// selects its season, or unfolds (folds) its run.
+    /// Select on a rail marker: what its season row tab does, then focus
+    /// moves up to that tab (an unfolded run's leading Fold tab), as on
+    /// Android TV. Down from there comes back to the rail.
+    private func openSeasonMarker(_ marker: SeasonGapMarker) {
+        userNavigated = true
+        let opening = episodeGaps.openSeasonMarker(marker)
+        if opening.selectsSeason, let season = pickerSeason(opening.focusId) {
+            activateSeason(season, explicitly: true)
+        }
+        seasonRowFocusRequest = TVSeriesSeasonRow.FocusRequest(
+            id: opening.focusId, count: (seasonRowFocusRequest?.count ?? 0) + 1
+        )
+    }
+
+    /// Select on a season row tab: selects its season, or unfolds (folds)
+    /// its run.
     private func selectPickerEntry(_ id: String) {
         userNavigated = true
         if let season = pickerSeason(id) {
@@ -1014,7 +1032,8 @@ struct TVSeriesDetailView: View {
                 spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
                 selectedSeasonId: selectedFilelessSeason?.contentId
             ),
-            library: seasons
+            library: seasons,
+            seriesPoster: EpisodeGapImage(url: detail.posterUrl, thumbhash: detail.posterThumbhash)
         )
     }
 
@@ -1099,7 +1118,7 @@ struct TVSeriesDetailView: View {
                     gapEntries: gapMerge.entries,
                     gaps: episodeGaps,
                     seasonMarkers: gapMerge.seasonMarkers,
-                    onSelectSeasonMarker: { selectPickerEntry($0.pillId) }
+                    onSelectSeasonMarker: openSeasonMarker
                 )
             }
             .episodeGapRequestErrorAlert(episodeGaps)
@@ -1775,6 +1794,14 @@ private struct TVSeriesSeasonRow: View {
     let onToggleWatched: (String) -> Void
     let onMoveDownPastEmptyEpisodes: () -> Void
     let onFocusChange: (String?) -> Void
+    /// Moves focus to a tab from outside the row (a rail marker standing
+    /// for it was selected); a new count repeats it.
+    var focusRequest: FocusRequest? = nil
+
+    struct FocusRequest: Equatable {
+        let id: String
+        let count: Int
+    }
 
     @Namespace private var focusNamespace
     @FocusState private var focusedId: String?
@@ -1858,6 +1885,15 @@ private struct TVSeriesSeasonRow: View {
             .onChange(of: focusedId) { _, id in
                 updateFocusAppearance(for: id)
                 onFocusChange(id)
+            }
+            .onChange(of: focusRequest) { _, request in
+                guard let request else { return }
+                // The tab may be new (an unfolded run's Fold tab): hand it
+                // focus once the row has it.
+                DispatchQueue.main.async {
+                    proxy.scrollTo(request.id, anchor: .center)
+                    focusedId = request.id
+                }
             }
             .onDisappear {
                 focusAppearanceTask?.cancel()
