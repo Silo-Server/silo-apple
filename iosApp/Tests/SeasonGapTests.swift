@@ -98,6 +98,37 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(Self.describe(entries), ["have-1", "run:2,3,6"])
     }
 
+    /// The seasons list as the server sends it: snake-case keys, no poster
+    /// on a season without one, and a state this app does not know, which
+    /// the picker leaves out.
+    func testDecodesTheServersSeasonsList() throws {
+        let body = #"""
+        {"items":[
+          {"content_id":"season-2","season_number":2,"title":"Season 2","state":"missing",
+           "first_air_date":"2025-01-09","last_air_date":"2025-04-10","aired_episode_count":15,"upcoming_episode_count":0},
+          {"content_id":"season-3","season_number":3,"title":"Season 3","poster_url":"https://img.example/s3.jpg",
+           "poster_thumbhash":"abc","state":"upcoming","first_air_date":"2027-01-07","last_air_date":"2027-01-14",
+           "aired_episode_count":0,"upcoming_episode_count":2},
+          {"content_id":"season-4","season_number":4,"state":"archived","aired_episode_count":3}
+        ],"page":{"has_more":false}}
+        """#
+        let seasons = try HTTPClient.makeJSONDecoder()
+            .decode(APIv2CatalogReadCollection<UnavailableSeason>.self, from: Data(body.utf8))
+            .completeItems()
+        XCTAssertEqual(seasons.map(\.contentId), ["season-2", "season-3", "season-4"])
+        XCTAssertEqual(seasons.map(\.state), [.missing, .upcoming, .unknown])
+        XCTAssertNil(seasons[0].posterUrl)
+        XCTAssertEqual(seasons[0].airedEpisodeCount, 15)
+        XCTAssertEqual(seasons[0].firstAirDate, "2025-01-09")
+        XCTAssertEqual(seasons[1].posterUrl, "https://img.example/s3.jpg")
+        XCTAssertEqual(seasons[1].posterThumbhash, "abc")
+        XCTAssertEqual(seasons[1].firstAirDate, "2027-01-07")
+        XCTAssertEqual(
+            Self.describe(EpisodeGapRules.seasonPickerEntries(seasons: [Self.have(1)], unavailable: seasons)),
+            ["have-1", "season-2", "season-3"]
+        )
+    }
+
     // MARK: Loading
 
     /// The Pitt as the server lists it: season 2 missing, season 3 upcoming.
