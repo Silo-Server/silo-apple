@@ -845,6 +845,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             // The rail shows one season: a new one starts folded.
                             episodeGaps.resetUnfoldedRuns()
                         }
+                        .onChange(of: episodes.map(\.contentId), initial: true) { _, _ in
+                            episodeGaps.listEpisodes(episodes)
+                        }
                     }
                 }
             }
