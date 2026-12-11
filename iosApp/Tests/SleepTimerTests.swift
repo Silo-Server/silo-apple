@@ -171,13 +171,66 @@ final class SleepTimerTests: XCTestCase {
         player.setPlaybackRate(1.5)
         XCTAssertEqual(player.sleepTimer.remainingSeconds, 200)
 
-        // Explicit seek into Chapter 2 re-anchors End of Chapter to Chapter 2 instead of firing.
+        // Requesting an explicit seek does not mutate the committed chapter target
+        // until the seek actually commits; committing re-anchors to Chapter 2.
+        let chapter1ID = try XCTUnwrap(context.chapters.first?.id)
+        let chapter2ID = try XCTUnwrap(context.chapters.last?.id)
         player.seek(to: 900)
         XCTAssertTrue(player.sleepTimer.isEndOfChapter)
+        XCTAssertEqual(player.sleepEndOfChapterTargetIDForTesting, chapter1ID)
+
+        player.commitPlayheadForTesting(at: 900, isExplicitSeek: true)
+        XCTAssertTrue(player.sleepTimer.isEndOfChapter)
+        XCTAssertEqual(player.sleepEndOfChapterTargetIDForTesting, chapter2ID)
         XCTAssertEqual(player.sleepTimer.remainingSeconds, 600)
+
+        // Automatic non-explicit track commit must not re-anchor away from Chapter 2.
+        player.commitPlayheadForTesting(at: 100, isExplicitSeek: false)
+        XCTAssertEqual(player.sleepEndOfChapterTargetIDForTesting, chapter2ID)
 
         player.cancelSleepTimer()
         XCTAssertFalse(player.sleepTimer.isActive)
+    }
+
+    func testEndOfChapterSleepPreservedUntilChapterlessSeekCommits() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let manifest = try decoder.decode(OfflineManifest.self, from: Data("""
+        {"download_id":"eoc-2","content_id":"book-eoc-2","type":"audiobook","title":"Dune","quality":"original","media_file_id":"42",
+         "chapters":[
+           {"index":0,"title":"Chapter 1","start_seconds":10,"end_seconds":600},
+           {"index":1,"title":"Chapter 2","start_seconds":600,"end_seconds":1800}
+         ]}
+        """.utf8))
+        let record = DownloadRecord(
+            id: "eoc-2", contentId: "book-eoc-2", episodeId: nil, batchId: nil, mediaFileId: "42",
+            format: "original", serverStatus: "ready", localStatus: .completed, fileSize: 1, bytesDownloaded: 1,
+            mediaFilename: "media.m4a", manifestFilename: "manifest.json", posterFilename: nil,
+            backdropFilename: nil, logoFilename: nil, subtitleFilenames: [:], title: "Dune",
+            subtitle: "Frank Herbert", type: "audiobook", seriesId: nil, posterThumbhash: nil,
+            container: "mp4", stableIdentity: nil, registeredAt: Date(), downloadedAt: nil, lastError: nil,
+            retryCount: 0, taskIdentifier: nil
+        )
+        let context = try XCTUnwrap(AudiobookPlaybackContext(
+            download: record, manifest: manifest, posterUrl: nil, resumePositionSeconds: 700
+        ))
+        let player = AudioPlayerViewModel()
+        addTeardownBlock { @MainActor in player.cancelSleepTimer() }
+        player.installPreviewSession(context: context, currentTime: 700, isPlaying: true, playbackRate: 1.0)
+        player.startSleepEndOfChapter()
+
+        let chapter2ID = try XCTUnwrap(context.chapters.last?.id)
+        // Seeking to 0s (before Chapter 1 starts at 10s) must keep the committed
+        // Chapter 2 timer intact while the seek is still negotiating.
+        player.seek(to: 0)
+        XCTAssertTrue(player.sleepTimer.isEndOfChapter)
+        XCTAssertEqual(player.sleepEndOfChapterTargetIDForTesting, chapter2ID)
+
+        // Once the explicit seek to a chapterless position commits, cancel the timer.
+        player.commitPlayheadForTesting(at: 0, isExplicitSeek: true)
+        XCTAssertFalse(player.sleepTimer.isActive)
+        XCTAssertFalse(player.sleepTimer.isEndOfChapter)
+        XCTAssertNil(player.sleepEndOfChapterTargetIDForTesting)
     }
     #endif
 
@@ -281,6 +334,66 @@ final class SleepTimerTests: XCTestCase {
             ),
             .fire
         )
+    }
+
+    func testChapterEndIgnoresEqualStartSiblingAndUsesNextStrictlyLaterStart() {
+        let chapters = [
+            AudioPlaybackChapter(index: 0, title: "Intro", startSeconds: 0, endSeconds: 600, trackIndex: 0),
+            AudioPlaybackChapter(index: 1, title: "Part 1", startSeconds: 0, endSeconds: nil, trackIndex: 0),
+            AudioPlaybackChapter(index: 2, title: "Chapter 2", startSeconds: 600, endSeconds: 1_200, trackIndex: 0),
+        ]
+        XCTAssertEqual(AudioPlaybackTimeline.chapterEnd(at: 0, in: chapters, totalDuration: 1_200), 600)
+        XCTAssertEqual(AudioPlaybackTimeline.chapterDuration(at: 0, in: chapters, totalDuration: 1_200), 600)
+        XCTAssertEqual(AudioPlaybackTimeline.chapterProgress(at: 300, in: chapters, totalDuration: 1_200), 0.5)
+        XCTAssertEqual(
+            AudioEndOfChapterSleepPolicy.evaluate(
+                currentTime: 300,
+                currentChapterID: chapters[0].id,
+                targetChapterID: chapters[0].id,
+                chapters: chapters,
+                totalDuration: 1_200,
+                playbackRate: 1.0
+            ),
+            .remaining(300)
+        )
+
+        let trailingDuplicates = [
+            AudioPlaybackChapter(index: 0, title: "Only", startSeconds: 0, endSeconds: 450, trackIndex: 0),
+            AudioPlaybackChapter(index: 1, title: "Duplicate", startSeconds: 0, endSeconds: nil, trackIndex: 0),
+        ]
+        XCTAssertEqual(AudioPlaybackTimeline.chapterEnd(at: 0, in: trailingDuplicates, totalDuration: 900), 450)
+        XCTAssertEqual(AudioPlaybackTimeline.chapterEnd(at: 1, in: trailingDuplicates, totalDuration: 900), 900)
+    }
+
+    func testCompactDurationLabelAndMiniPlayerSubtitleSubMinuteAndMetadataFallback() {
+        let en = Locale(identifier: "en_US")
+        XCTAssertEqual(AudioFullPlayerView.compactDurationLabel(30, locale: en), "0:30")
+        XCTAssertEqual(AudioFullPlayerView.compactDurationLabel(0.4, locale: en), "0:01")
+        XCTAssertEqual(AudioFullPlayerView.compactDurationLabel(60, locale: en), "1m")
+        XCTAssertEqual(AudioChaptersSheet.chapterDurationLabel(45, locale: en), "0:45")
+
+        // Book with valid duration but no author or chapter still appends
+        // remaining time on regular-width mini shelves, using sub-minute clock format.
+        let expanded = AudioMiniPlayerLayout.subtitleText(
+            chapterTitle: nil,
+            authorSubtitle: nil,
+            currentTime: 120,
+            remainingSeconds: 45,
+            showsRemainingTime: true,
+            locale: en
+        )
+        XCTAssertTrue(expanded.hasPrefix("2:00 · "), "Expected elapsed prefix, got \(expanded)")
+        XCTAssertTrue(expanded.contains("0:45"), "Expected sub-minute remaining time, got \(expanded)")
+
+        let compact = AudioMiniPlayerLayout.subtitleText(
+            chapterTitle: nil,
+            authorSubtitle: nil,
+            currentTime: 120,
+            remainingSeconds: 45,
+            showsRemainingTime: false,
+            locale: en
+        )
+        XCTAssertEqual(compact, "2:00")
     }
 }
 

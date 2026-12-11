@@ -145,9 +145,6 @@ struct AudioChaptersSheet: View {
     }
 
     static func chapterDurationLabel(_ seconds: Double, locale: Locale) -> String {
-        guard seconds.isFinite, seconds > 0 else { return "" }
-        let runtime = PlayerTimeFormatter.formatRuntime(seconds, locale: locale)
-        if !runtime.isEmpty { return runtime }
-        return PlayerTimeFormatter.formatHMS(seconds, locale: locale)
+        AudioFullPlayerView.compactDurationLabel(seconds, locale: locale)
     }
 }

@@ -131,18 +131,37 @@ private struct AudioMiniSubtitleLine: View {
     }
 
     private var subtitleText: String {
+        AudioMiniPlayerLayout.subtitleText(
+            chapterTitle: player.currentChapter?.displayTitle(locale: locale),
+            authorSubtitle: player.subtitle,
+            currentTime: player.currentTime,
+            remainingSeconds: player.effectiveChapterRemainingSeconds ?? player.effectiveBookRemainingSeconds,
+            showsRemainingTime: showsRemainingTime,
+            locale: locale
+        )
+    }
+}
+
+extension AudioMiniPlayerLayout {
+    static func subtitleText(
+        chapterTitle: String?,
+        authorSubtitle: String?,
+        currentTime: Double,
+        remainingSeconds: Double,
+        showsRemainingTime: Bool,
+        locale: Locale
+    ) -> String {
         let base: String
-        if let chapter = player.currentChapter {
-            base = chapter.displayTitle(locale: locale)
-        } else if let subtitle = player.subtitle, !subtitle.isEmpty {
-            base = subtitle
+        if let chapterTitle, !chapterTitle.isEmpty {
+            base = chapterTitle
+        } else if let authorSubtitle, !authorSubtitle.isEmpty {
+            base = authorSubtitle
         } else {
-            return PlayerTimeFormatter.formatHMS(player.currentTime, locale: locale)
+            base = PlayerTimeFormatter.formatHMS(currentTime, locale: locale)
         }
 
         guard showsRemainingTime else { return base }
-        let remainingSeconds = player.effectiveChapterRemainingSeconds ?? player.effectiveBookRemainingSeconds
-        let formatted = PlayerTimeFormatter.formatRuntime(remainingSeconds, locale: locale)
+        let formatted = AudioFullPlayerView.compactDurationLabel(remainingSeconds, locale: locale)
         guard !formatted.isEmpty else { return base }
         let left = AppLanguage.string(.detailAudiobookTimeLeft(formatted), locale: locale)
         return "\(base) · \(left)"

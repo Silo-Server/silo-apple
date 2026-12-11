@@ -217,22 +217,63 @@ final class PlayerOrientationCoordinator {
             ))
     }
 
+    enum TentLandscapeUpdateAction: Equatable {
+        case none
+        case requestOrientation(UIInterfaceOrientationMask)
+        case notifyControllersOnly
+    }
+
+    static func tentLandscapeUpdateAction(
+        wasAllowed: Bool,
+        isAllowed: Bool,
+        requestPortraitOnDisable: Bool,
+        isPlayerActive: Bool,
+        currentInterfaceOrientation: UIInterfaceOrientation?,
+        browsingOrientations: UIInterfaceOrientationMask? = nil
+    ) -> TentLandscapeUpdateAction {
+        guard !isPlayerActive else { return .none }
+        let defaults = browsingOrientations ?? appDefaultOrientations
+        let portraitMask: UIInterfaceOrientationMask = defaults.contains(.portrait) ? .portrait : defaults
+        if wasAllowed == isAllowed {
+            // Closing Tent via an unfolded state stores `false` without
+            // requesting portrait; once folded back to a compact browsing
+            // axis while still in landscape, still request portrait.
+            if !isAllowed,
+               requestPortraitOnDisable,
+               defaults == .portrait,
+               currentInterfaceOrientation?.isLandscape == true {
+                return .requestOrientation(portraitMask)
+            }
+            return .none
+        }
+        if isAllowed {
+            return .requestOrientation(.allButUpsideDown)
+        }
+        if requestPortraitOnDisable {
+            return .requestOrientation(portraitMask)
+        }
+        return .notifyControllersOnly
+    }
+
     /// Unlocks landscape rotation across the app while an iPhone Duo is propped
     /// in Tent Mode (hinge partially open on the cover display), and restores
     /// portrait when closed flat. Never overrides an active video player's own
     /// orientation policy.
     func setTentLandscapeAllowed(_ allowed: Bool, requestPortraitOnDisable: Bool = true) {
-        guard allowsTentLandscape != allowed else { return }
+        let wasAllowed = allowsTentLandscape
         allowsTentLandscape = allowed
-        guard !isPlayerActive else { return }
-        if allowed {
-            updateOrientationPolicy(preferredOrientation: .allButUpsideDown)
-        } else if requestPortraitOnDisable {
-            let preferred: UIInterfaceOrientationMask = Self.appDefaultOrientations.contains(.portrait)
-                ? .portrait
-                : Self.appDefaultOrientations
+        switch Self.tentLandscapeUpdateAction(
+            wasAllowed: wasAllowed,
+            isAllowed: allowed,
+            requestPortraitOnDisable: requestPortraitOnDisable,
+            isPlayerActive: isPlayerActive,
+            currentInterfaceOrientation: currentInterfaceOrientation()
+        ) {
+        case .none:
+            return
+        case .requestOrientation(let preferred):
             updateOrientationPolicy(preferredOrientation: preferred)
-        } else {
+        case .notifyControllersOnly:
             for scene in activeWindowScenes() {
                 for window in scene.windows {
                     guard let rootViewController = window.rootViewController else { continue }

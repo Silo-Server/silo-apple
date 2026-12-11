@@ -250,6 +250,54 @@ final class PlayerTabletopLayoutTests: XCTestCase {
             ),
             .allButUpsideDown
         )
+
+        // Closing Tent through an unfolded state stores `false` without
+        // requesting portrait; once folded to compact browsing while still
+        // landscape, the follow-up disable call still requests portrait.
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.tentLandscapeUpdateAction(
+                wasAllowed: true,
+                isAllowed: false,
+                requestPortraitOnDisable: false,
+                isPlayerActive: false,
+                currentInterfaceOrientation: .landscapeLeft,
+                browsingOrientations: .portrait
+            ),
+            .notifyControllersOnly
+        )
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.tentLandscapeUpdateAction(
+                wasAllowed: false,
+                isAllowed: false,
+                requestPortraitOnDisable: true,
+                isPlayerActive: false,
+                currentInterfaceOrientation: .landscapeLeft,
+                browsingOrientations: .portrait
+            ),
+            .requestOrientation(.portrait)
+        )
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.tentLandscapeUpdateAction(
+                wasAllowed: false,
+                isAllowed: false,
+                requestPortraitOnDisable: true,
+                isPlayerActive: false,
+                currentInterfaceOrientation: .portrait,
+                browsingOrientations: .portrait
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.tentLandscapeUpdateAction(
+                wasAllowed: false,
+                isAllowed: false,
+                requestPortraitOnDisable: true,
+                isPlayerActive: false,
+                currentInterfaceOrientation: .landscapeLeft,
+                browsingOrientations: .allButUpsideDown
+            ),
+            .none
+        )
     }
 
     func testAudioPlayerPresentationCoversWindowAndLatchesAcrossTransitions() {
@@ -367,6 +415,33 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(ipadMetrics.trailingWidth, AudioBookSplitGeometry.inspectorMaxWidth)
         XCTAssertGreaterThan(ipadMetrics.leadingWidth, ipadMetrics.trailingWidth)
         XCTAssertGreaterThanOrEqual(ipadMetrics.cinemaCoverSide, 320)
+
+        // Asymmetric vertical folds near either edge keep both panes and artwork
+        // strictly clear of the hinge instead of clamping past fold clearance.
+        let asymmetricSize = CGSize(width: 800, height: 600)
+        for foldFrame in [
+            CGRect(x: 212, y: 0, width: 11, height: 600),
+            CGRect(x: 577, y: 0, width: 11, height: 600),
+        ] {
+            let fold = try XCTUnwrap(ActiveFoldDivision(containerSize: asymmetricSize, foldFrame: foldFrame, isActive: true))
+            for showsInspector in [false, true] {
+                let metrics = AudioBookSplitGeometry.resolve(
+                    containerSize: asymmetricSize,
+                    activeVerticalFold: fold,
+                    showsInspector: showsInspector
+                )
+                let leadingMaxX = AudioBookSplitGeometry.horizontalMargin + metrics.leadingWidth
+                let trailingMinX = leadingMaxX + metrics.gapWidth
+                XCTAssertLessThanOrEqual(leadingMaxX, foldFrame.minX - ActiveFoldDivision.clearance)
+                XCTAssertGreaterThanOrEqual(trailingMinX, foldFrame.maxX + ActiveFoldDivision.clearance)
+                XCTAssertLessThanOrEqual(
+                    AudioBookSplitGeometry.horizontalMargin * 2 + metrics.leadingWidth + metrics.gapWidth + metrics.trailingWidth,
+                    asymmetricSize.width
+                )
+                XCTAssertLessThanOrEqual(metrics.cinemaCoverSide, metrics.leadingWidth)
+                XCTAssertLessThanOrEqual(metrics.splitCoverSide, metrics.leadingWidth)
+            }
+        }
     }
 
     func testAudioTabletopDeckAndMiniPlayerAdaptiveRules() {

@@ -57,7 +57,9 @@ enum AudioPlaybackTimeline {
 
     /// Global end time of the chapter at `index`, honoring an explicit
     /// `endSeconds` when valid (for books with inter-chapter gaps or trailing
-    /// silence after the final chapter).
+    /// silence after the final chapter). Equal-start siblings do not collapse
+    /// the chapter's end to zero; the fallback cap is the next strictly later
+    /// chapter start (or `totalDuration`).
     static func chapterEnd(
         at index: Int,
         in chapters: [AudioPlaybackChapter],
@@ -65,8 +67,8 @@ enum AudioPlaybackTimeline {
     ) -> Double {
         guard chapters.indices.contains(index) else { return max(0, totalDuration) }
         let start = chapters[index].startSeconds
-        let fallbackEnd: Double = if index + 1 < chapters.count {
-            max(start, chapters[index + 1].startSeconds)
+        let fallbackEnd: Double = if let nextLaterStart = chapters[(index + 1)...].first(where: { $0.startSeconds > start })?.startSeconds {
+            nextLaterStart
         } else {
             max(start, totalDuration)
         }

@@ -157,21 +157,15 @@ struct AudioBookSplitGeometry: Equatable {
         let trailingWidth: CGFloat
 
         if let fold = verticalFold {
-            let maxLeading = max(200, (fold.frame.minX - horizontalMargin - ActiveFoldDivision.clearance).rounded(.down))
+            // Treat the fold edges minus clearance as hard bounds so neither
+            // pane can ever cross the physical hinge, even for asymmetric folds.
+            let leadingBound = max(0, (fold.frame.minX - horizontalMargin - ActiveFoldDivision.clearance).rounded(.down))
             let trailingStart = (fold.frame.maxX + ActiveFoldDivision.clearance).rounded(.up)
-            let computedGap = max(defaultGap, trailingStart - (horizontalMargin + maxLeading))
-            let rawTrailing = max(200, (containerSize.width - horizontalMargin - trailingStart).rounded(.down))
-            let clampedTrailing = showsInspector ? min(inspectorMaxWidth, rawTrailing) : rawTrailing
-            if maxLeading + computedGap + clampedTrailing <= availableWidth {
-                leadingWidth = maxLeading
-                gapWidth = computedGap
-                trailingWidth = clampedTrailing
-            } else {
-                let half = max(200, ((availableWidth - defaultGap) / 2).rounded(.down))
-                leadingWidth = half
-                gapWidth = defaultGap
-                trailingWidth = max(200, availableWidth - defaultGap - half)
-            }
+            let trailingBound = max(0, (containerSize.width - horizontalMargin - trailingStart).rounded(.down))
+            let computedGap = max(defaultGap, trailingStart - (horizontalMargin + leadingBound))
+            leadingWidth = leadingBound
+            gapWidth = computedGap
+            trailingWidth = showsInspector ? min(inspectorMaxWidth, trailingBound) : trailingBound
         } else if showsInspector {
             let targetInspector = min(
                 inspectorMaxWidth,
@@ -189,13 +183,14 @@ struct AudioBookSplitGeometry: Equatable {
             trailingWidth = max(240, min(520, availableWidth - coverColumn - cinemaGap))
         }
 
+        let maxLeadingCover = max(0, leadingWidth - (verticalFold == nil ? 0 : 24))
         let cinemaCover = min(
-            max(min(containerSize.height * 0.48, leadingWidth - (verticalFold == nil ? 0 : 24)), 220),
-            368
+            maxLeadingCover,
+            min(max(min(containerSize.height * 0.48, maxLeadingCover), 220), 368)
         )
         let splitCover = min(
-            max(min(containerSize.height * 0.34, leadingWidth * 0.56), 176),
-            276
+            maxLeadingCover,
+            min(max(min(containerSize.height * 0.34, leadingWidth * 0.56), 176), 276)
         )
 
         return AudioBookSplitGeometry(
@@ -297,6 +292,9 @@ struct AudioFullPlayerView: View {
 
     static func compactDurationLabel(_ seconds: Double, locale: Locale) -> String {
         guard seconds.isFinite, seconds > 0 else { return "" }
+        if seconds < 60 {
+            return PlayerTimeFormatter.formatHMS(max(1, seconds), locale: locale)
+        }
         let runtime = PlayerTimeFormatter.formatRuntime(seconds, locale: locale)
         if !runtime.isEmpty { return runtime }
         return PlayerTimeFormatter.formatHMS(seconds, locale: locale)
@@ -551,7 +549,8 @@ private struct AudioFullPlayerNavigationHost: View {
                     player: player,
                     isPreparing: player.isLoading,
                     onShowChapters: onShowChapters,
-                    onMinimize: onMinimize
+                    onMinimize: onMinimize,
+                    onStop: onStop
                 )
             case .foldedStatusColumn:
                 PortraitPlayerLayout(
@@ -1080,6 +1079,7 @@ struct TentAudioPlayerLayout: View {
     var isPreparing = false
     let onShowChapters: () -> Void
     let onMinimize: () -> Void
+    let onStop: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
@@ -1157,7 +1157,7 @@ struct TentAudioPlayerLayout: View {
     }
 
     private var topUtilityRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Menu {
                 AudioSleepMenuContent(player: player)
             } label: {
@@ -1219,6 +1219,16 @@ struct TentAudioPlayerLayout: View {
                     .contentShape(Circle())
             }
             .accessibilityLabel(Text(.audiobookPlayerMinimize))
+
+            Button(action: onStop) {
+                Image(systemName: "xmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.siloOnSurface)
+                    .frame(width: 40, height: 40)
+                    .siloGlass(in: Circle())
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel(Text(.audiobookPlayerStopListening))
         }
         .buttonStyle(.plain)
         .menuStyle(.button)

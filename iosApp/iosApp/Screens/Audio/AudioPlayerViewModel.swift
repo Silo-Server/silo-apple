@@ -441,9 +441,6 @@ final class AudioPlayerViewModel {
     func seek(to globalTime: Double) {
         guard context != nil else { return }
         let target = clampGlobal(globalTime)
-        if sleepTimer.isEndOfChapter {
-            reanchorEndOfChapterSleep(at: target)
-        }
         let isMidLoad = isLoading || loadingEngineEpoch != nil || pendingSeekTarget != nil
         if !isMidLoad {
             requestedPlayback = isPlaying
@@ -461,14 +458,14 @@ final class AudioPlayerViewModel {
                 // superseded this load (close, scope/owner change, or an
                 // automatic part advance) abandoned the target, so later skips
                 // must start from the playhead again.
-                if seekSequence == sequence, sleepTimer.isEndOfChapter {
-                    reanchorEndOfChapterSleep(at: currentTime)
+                if seekSequence == sequence {
+                    refreshEndOfChapterSleepRemaining(at: currentTime)
                 }
                 releasePendingSeek(sequence)
                 return
             } catch {
-                if seekSequence == sequence, sleepTimer.isEndOfChapter {
-                    reanchorEndOfChapterSleep(at: currentTime)
+                if seekSequence == sequence {
+                    refreshEndOfChapterSleepRemaining(at: currentTime)
                 }
                 releasePendingSeek(sequence)
                 handlePlaybackError(error)
@@ -560,7 +557,24 @@ final class AudioPlayerViewModel {
         self.isLoading = false
         self.error = nil
     }
+
+    /// Exercises the exact playhead/sleep-timer commit transition that
+    /// `loadTrack` performs once a seek or automatic advance commits.
+    func commitPlayheadForTesting(at globalTime: Double, isExplicitSeek: Bool) {
+        let clampedTarget = clampGlobal(globalTime)
+        applyCommittedPlayhead(clampedTarget, isExplicitSeek: isExplicitSeek)
+        pendingSeekTarget = nil
+    }
+
+    var sleepEndOfChapterTargetIDForTesting: String? { sleepEndOfChapterID }
     #endif
+
+    private func applyCommittedPlayhead(_ clampedTarget: Double, isExplicitSeek: Bool) {
+        setPlayhead(clampedTarget)
+        if isExplicitSeek, sleepTimer.isEndOfChapter {
+            reanchorEndOfChapterSleep(at: clampedTarget)
+        }
+    }
 
     private func reanchorEndOfChapterSleep(at globalTime: Double) {
         guard let chapter = AudioPlaybackTimeline.chapter(at: globalTime, in: chapters) else {
@@ -852,10 +866,7 @@ final class AudioPlayerViewModel {
         try requireCurrentLoad(generation)
         let previousGlobalTime = currentTime
         let clampedTarget = clampGlobal(resolvedGlobalTime)
-        setPlayhead(clampedTarget)
-        if isExplicitSeek, sleepTimer.isEndOfChapter {
-            reanchorEndOfChapterSleep(at: clampedTarget)
-        }
+        applyCommittedPlayhead(clampedTarget, isExplicitSeek: isExplicitSeek)
         if abs(clampedTarget - previousGlobalTime) > AudioPlayheadTickFilter.backwardJitterTolerance {
             armSeekFilter(origin: previousGlobalTime, target: clampedTarget)
         } else {
@@ -1154,7 +1165,9 @@ final class AudioPlayerViewModel {
     }
 
     private func advanceAfterTrackEnd(expectedGeneration: Int) async {
-        guard expectedGeneration == loadGeneration else { return }
+        // Yield to an in-flight explicit seek so EOF on the departing track
+        // cannot cancel the user's seek or fire End-of-Chapter against it.
+        guard expectedGeneration == loadGeneration, pendingSeekTarget == nil else { return }
         guard let context,
               let activeTrackIndex,
               let current = context.tracks.first(where: { $0.index == activeTrackIndex }) else { return }
@@ -1180,9 +1193,6 @@ final class AudioPlayerViewModel {
         }
         if AudioPlaybackTimeline.trackIndex(at: nextStart, tracks: context.tracks) != activeTrackIndex,
            nextStart < duration {
-            // The advance replaces any in-flight seek load, so that seek's
-            // target no longer describes where playback is heading.
-            pendingSeekTarget = nil
             do {
                 try await loadTrack(at: nextStart)
                 if didTriggerEndOfChapterSleep {
