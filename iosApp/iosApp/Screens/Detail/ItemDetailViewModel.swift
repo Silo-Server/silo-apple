@@ -1057,6 +1057,7 @@ class ItemDetailViewModel {
             return false
         }
         if selectedSeason != target { selectedSeason = target }
+        openingSeasonNumber = target.seasonNumber
 
         if target.seasonNumber != seasonNumber {
             // The requested season is missing; fall back to preferredInitialSeason.

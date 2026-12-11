@@ -478,6 +478,26 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertNil(model.reloadSeasonNumber)
     }
 
+    #if !os(tvOS)
+    /// A page opened through Continue Watching records the season it opened
+    /// on, so a stranded selection returns there, not to the default one.
+    func testAPageOpenedThroughContinueWatchingRecordsItsOpeningSeason() async {
+        let seriesId = "series-seasons-continue-watching"
+        clearCache(seriesId, seasons: [1, 3])
+        defer { clearCache(seriesId, seasons: [1, 3]) }
+        let model = ItemDetailViewModel()
+        let library = SeasonsResponse(seasons: [Self.have(1), Self.have(3)])
+        let loaded = await model.loadContinueWatchingStructure(
+            contentId: seriesId, seasonNumber: 3,
+            fetchSeasons: { _ in library },
+            fetchEpisodes: { _, season in Self.page(season, [1, 2]) }
+        )
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 3)
+        XCTAssertEqual(model.openingSeasonNumber, 3)
+    }
+    #endif
+
     // MARK: A fileless season's gap read
 
     /// A missing season's rail loads until its gap read answers, even before
