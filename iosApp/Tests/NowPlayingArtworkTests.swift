@@ -114,8 +114,8 @@ final class NowPlayingArtworkTests: XCTestCase {
         let second = UUID().uuidString
         let url = try XCTUnwrap(URL(string: "https://example.test/\(first).jpg"))
         let request = cacheCover(url)
-        let detail = try JSONDecoder().decode(ItemDetail.self, from: Data("""
-            {"contentId":"\(first)","type":"movie","title":"First","posterUrl":"\(url.absoluteString)"}
+        let detail = try HTTPClient.makeJSONDecoder().decode(ItemDetail.self, from: Data("""
+            {"content_id":"\(first)","type":"movie","title":"First","poster_url":"\(url.absoluteString)"}
             """.utf8))
         let key = CacheKey.itemDetail(first)
         ResponseCache.shared.set(detail, for: key)
@@ -148,8 +148,8 @@ final class NowPlayingArtworkTests: XCTestCase {
         model.retry()
         XCTAssertEqual(model.lastLoadRequest?.artworkURLHint, second)
 
-        let episode = try JSONDecoder().decode(EpisodeListItem.self, from: Data(
-            #"{"contentId":"ep-3","seasonNumber":1,"episodeNumber":3,"title":"Three"}"#.utf8))
+        let episode = try HTTPClient.makeJSONDecoder().decode(EpisodeListItem.self, from: Data(
+            #"{"content_id":"ep-3","season_number":1,"episode_number":3,"title":"Three"}"#.utf8))
         model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "series", seriesTitle: "Series")
         model.playNextEpisodeNow()
         XCTAssertEqual(model.lastLoadRequest?.contentId, "ep-3")
@@ -182,10 +182,10 @@ final class NowPlayingArtworkTests: XCTestCase {
     func testUnwatchedEpisodeUsesSafeArtworkWhenStillsAreHidden() throws {
         let hidden = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
         func artwork(played: Bool, spoilers: EpisodeSpoilerSettings) throws -> String? {
-            let detail = try JSONDecoder().decode(ItemDetail.self, from: Data("""
-                {"contentId":"ep-1","type":"episode","title":"Pilot","userData":{"played":\(played)},
-                 "posterUrl":"https://example.test/still.jpg","posterIsEpisodeStill":true,
-                 "seriesPosterUrl":"https://example.test/series.jpg"}
+            let detail = try HTTPClient.makeJSONDecoder().decode(ItemDetail.self, from: Data("""
+                {"content_id":"ep-1","type":"episode","title":"Pilot","user_data":{"played":\(played)},
+                 "poster_url":"https://example.test/still.jpg","poster_is_episode_still":true,
+                 "series_poster_url":"https://example.test/series.jpg"}
                 """.utf8))
             return NowPlayingController.preferredArtworkURL(for: detail, spoilers: spoilers)?.lastPathComponent
         }

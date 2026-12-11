@@ -478,8 +478,8 @@ final class SleepTimerExpiryTests: XCTestCase {
     }
 
     private func startCountdown(settings: PlayerSettings) throws -> PlayerViewModel {
-        let episode = try JSONDecoder().decode(EpisodeListItem.self, from: Data(
-            #"{"contentId":"synthetic-episode-b","seasonNumber":1,"episodeNumber":2,"title":"Next"}"#.utf8
+        let episode = try HTTPClient.makeJSONDecoder().decode(EpisodeListItem.self, from: Data(
+            #"{"content_id":"synthetic-episode-b","season_number":1,"episode_number":2,"title":"Next"}"#.utf8
         ))
         let model = PlayerViewModel(settings: settings)
         model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "synthetic-series", seriesTitle: "Series")
