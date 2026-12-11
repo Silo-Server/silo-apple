@@ -338,7 +338,7 @@ private struct TVEpisodeGapRequestChip: View {
             // Plain text: a focused card's "Hold to…" would invite a long
             // press whose menu has nothing to offer until the toggle settles.
             chip(
-                systemImage: "hourglass",
+                systemImage: nil,
                 text: following ? .detailMissingNotifying : .detailMissingNotifyMe,
                 highlighted: highlighted
             )
@@ -354,10 +354,19 @@ private struct TVEpisodeGapRequestChip: View {
         }
     }
 
-    private func chip(systemImage: String, text: LocalizedStringResource, highlighted: Bool) -> some View {
+    /// With no image, a spinner: the toggle is sending.
+    private func chip(systemImage: String?, text: LocalizedStringResource, highlighted: Bool) -> some View {
         HStack(spacing: 7) {
-            Image(systemName: systemImage)
-                .font(.system(size: 16, weight: .bold))
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .bold))
+            } else {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(highlighted ? Color.black : Color.white)
+                    .scaleEffect(0.7)
+                    .frame(width: 20, height: 20)
+            }
             Text(text)
         }
         .font(.system(size: 19, weight: .semibold))
