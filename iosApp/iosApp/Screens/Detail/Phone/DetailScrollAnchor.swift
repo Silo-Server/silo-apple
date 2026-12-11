@@ -32,6 +32,8 @@ final class DetailScrollAnchor {
     /// The scroll content's coordinate space, in which the held view's top
     /// is read.
     static let contentSpace = "detail-scroll-anchor-content"
+    /// How far apart two offsets can be and still count as the same.
+    private static let tolerance: CGFloat = 0.5
 
     private(set) var target: Target?
 
@@ -119,7 +121,7 @@ final class DetailScrollAnchor {
             return
         }
         let goal = min(max(anchorTop - heldViewportTop, geometry.minOffset), geometry.maxOffset)
-        if abs(goal - geometry.offset) < 0.5 {
+        if abs(goal - geometry.offset) < Self.tolerance {
             // Landed, or the page's end stopped the scroll at the goal; a
             // correction the scroll view has not acted on yet would move
             // the view off it.
@@ -128,7 +130,9 @@ final class DetailScrollAnchor {
             target = nil
             return
         }
-        guard goal != requestedOffset else { return }
+        // Positions on 3x screens fall on thirds of a point, so the goal
+        // worked back out of them can be a hair off the offset requested.
+        if let requestedOffset, abs(goal - requestedOffset) < Self.tolerance { return }
         requestedOffset = goal
         ownScroll = .requested
         lastTargetId += 1

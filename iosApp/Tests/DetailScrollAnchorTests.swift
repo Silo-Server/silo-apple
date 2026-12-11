@@ -200,6 +200,24 @@ final class DetailScrollAnchorTests: XCTestCase {
         XCTAssertNil(anchor.target)
     }
 
+    /// The same, on a 3x screen where positions fall on thirds of a point:
+    /// working the hold's goal back out of those positions can land a hair
+    /// off the offset the hold began at, which still counts as where the
+    /// page already was.
+    func testAScrollReportedBeforeItsPhaseIsNotUndoneOnFractionalPositions() {
+        let top: CGFloat = 300 + 1.0 / 3
+        let offset: CGFloat = 14 + 1.0 / 3
+        XCTAssertNotEqual(top - (top - offset), offset, "these positions must drift to exercise the case")
+
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: offset))
+        anchor.anchorMoved(to: top)
+        anchor.hold()
+
+        anchor.scrolled(geometry(offset: 0))
+        XCTAssertNil(anchor.target)
+    }
+
     /// Ending a hold drops a correction the scroll view has not acted on yet.
     func testReleasingDropsAnUnsentCorrection() {
         let anchor = anchor(Clock())
