@@ -1016,7 +1016,7 @@ class ItemDetailViewModel {
         }
         if episodes.isEmpty, !isLoadingEpisodes { isLoadingEpisodes = true }
         let fetchSeasons = fetchSeasons ?? { [libraryId] in
-            try await MetadataRequestPool.shared.seasons(seriesId: $0, libraryId: libraryId)
+            try await MetadataRequestPool.shared.seasons(seriesId: $0, libraryId: libraryId, posters: true)
         }
         let fetchEpisodes = fetchEpisodes ?? { [libraryId] in
             try await MetadataRequestPool.shared.episodes(seriesId: $0, seasonNumber: $1, libraryId: libraryId)
@@ -1111,9 +1111,11 @@ class ItemDetailViewModel {
             if let fetchSeasons {
                 response = try await fetchSeasons(seriesId)
             } else if coalescesMetadataRequest {
-                response = try await MetadataRequestPool.shared.seasons(seriesId: seriesId, libraryId: libraryId)
+                response = try await MetadataRequestPool.shared.seasons(
+                    seriesId: seriesId, libraryId: libraryId, posters: true
+                )
             } else {
-                response = try await SiloAPI.shared.seasons(seriesId: seriesId, libraryId: libraryId)
+                response = try await SiloAPI.shared.seasons(seriesId: seriesId, libraryId: libraryId, posters: true)
             }
             guard !Task.isCancelled, generation == seasonsLoadGeneration else { return }
             ResponseCache.shared.set(response, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
