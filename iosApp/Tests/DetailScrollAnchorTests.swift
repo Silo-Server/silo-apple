@@ -88,4 +88,24 @@ final class DetailScrollAnchorTests: XCTestCase {
         anchor.anchorMoved(to: 40)
         XCTAssertNil(anchor.target)
     }
+
+    /// A later hold that needs the offset an earlier hold already asked for
+    /// still moves the page: the pills go 0 → 120 on one tap, the viewer
+    /// scrolls on, and the next tap needs 120 again.
+    func testALaterHoldCanAskForTheOffsetAnEarlierHoldAskedFor() {
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: 0))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+        anchor.anchorMoved(to: 420)
+        XCTAssertEqual(anchor.target?.offset, 120)
+        anchor.scrolled(geometry(offset: 120))
+
+        anchor.release()
+        anchor.scrolled(geometry(offset: 240))
+        anchor.hold()
+        anchor.anchorMoved(to: 300)
+        XCTAssertEqual(anchor.target?.offset, 120)
+        XCTAssertEqual(anchor.target?.id, 2)
+    }
 }

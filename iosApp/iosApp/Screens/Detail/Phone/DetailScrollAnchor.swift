@@ -40,6 +40,9 @@ final class DetailScrollAnchor {
     /// Where the held view showed in the visible area when the hold began.
     @ObservationIgnored private var heldViewportTop: CGFloat?
     @ObservationIgnored private var heldUntil: ContinuousClock.Instant?
+    /// The offset this hold last asked for, so a repeated layout report
+    /// does not ask again; an earlier hold's request does not count.
+    @ObservationIgnored private var requestedOffset: CGFloat?
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
 
     init(now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }) {
@@ -51,12 +54,14 @@ final class DetailScrollAnchor {
         guard let anchorTop, let geometry else { return }
         heldViewportTop = anchorTop - geometry.offset
         heldUntil = now() + Self.holdDuration
+        requestedOffset = nil
     }
 
     /// The viewer scrolls: the page is theirs again.
     func release() {
         heldViewportTop = nil
         heldUntil = nil
+        requestedOffset = nil
     }
 
     /// The held view's top, in the scroll content's coordinates.
@@ -77,7 +82,8 @@ final class DetailScrollAnchor {
             return
         }
         let goal = min(max(anchorTop - heldViewportTop, geometry.minOffset), geometry.maxOffset)
-        guard abs(goal - geometry.offset) >= 0.5, goal != target?.offset else { return }
+        guard abs(goal - geometry.offset) >= 0.5, goal != requestedOffset else { return }
+        requestedOffset = goal
         target = Target(offset: goal, id: (target?.id ?? 0) + 1)
     }
 }
