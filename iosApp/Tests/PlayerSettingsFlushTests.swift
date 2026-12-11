@@ -3031,13 +3031,17 @@ final class PlayerSettingsHarness {
         let suiteName = "player-settings-flush-tests-\(UUID().uuidString)"
         self.suiteName = suiteName
         self.defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        // Reset and relaunch must use the same partition as the cache. If the
+        // test host has a profile, start its isolated suite with no overrides
+        // and no legacy settings to import. Migration tests seed their own scope.
+        if let scope = PlayerSettings.currentScopeIdentifier {
+            defaults.set(true, forKey: "player.serverDeviceSettingsMigration.\(scope)")
+            defaults.set([String](), forKey: "player.serverDeviceSettings.\(scope).player.deviceOverriddenKeys")
+        }
         self.transport = FakeSettingsTransport()
         self.settings = PlayerSettings(
             defaults: defaults,
-            flusher: PlayerSettingsFlusher(transport: transport, debounce: debounce, retryPolicy: retryPolicy),
-            // A simulator login must not trigger first-run imports in a new test suite.
-            // Migration and scope-switch tests supply their own scopes.
-            scopeIdentifier: { nil }
+            flusher: PlayerSettingsFlusher(transport: transport, debounce: debounce, retryPolicy: retryPolicy)
         )
     }
 

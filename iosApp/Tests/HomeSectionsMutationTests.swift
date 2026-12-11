@@ -148,10 +148,19 @@ final class HomeSectionsMutationTests: XCTestCase {
         XCTAssertEqual(viewModel.sections.first?.items.map(\.contentId), ["other"])
     }
 
+    /// A signed-in test host may already be fetching For You. Do not join
+    /// that request or initialize the test model with its cached rows.
+    @MainActor
+    private func isolateRecommendations() {
+        StartupContentPrefetcher.resetProfileScopedPrefetches()
+        ResponseCache.shared.remove(CacheKey.recommendations)
+    }
+
     /// A For You load the server answered before the mark still lists the
     /// title; it must not bring the card back.
     @MainActor
     func testForYouLoadStartedBeforeAMarkLeavesTheTitleOut() async throws {
+        isolateRecommendations()
         defer { ResponseCache.shared.remove(CacheKey.recommendations) }
         let target = try makeItem(contentId: "target")
         let other = try makeItem(contentId: "other")
@@ -175,6 +184,7 @@ final class HomeSectionsMutationTests: XCTestCase {
 
     @MainActor
     func testForYouRetriesInvalidatedLoadAndRefreshWithoutPublishingOldRows() async throws {
+        isolateRecommendations()
         defer { ResponseCache.shared.remove(CacheKey.recommendations) }
         let old = makeSection(id: "old", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "a")])
         let fresh = makeSection(id: "fresh", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "b")])
@@ -211,6 +221,7 @@ final class HomeSectionsMutationTests: XCTestCase {
 
     @MainActor
     func testForYouReusesNewerRowsWhenAnInvalidatedReadFinishesLast() async throws {
+        isolateRecommendations()
         defer { ResponseCache.shared.remove(CacheKey.recommendations) }
         let fresh = makeSection(id: "fresh", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "b")])
         var calls = 0
@@ -230,6 +241,7 @@ final class HomeSectionsMutationTests: XCTestCase {
 
     @MainActor
     func testForYouDoesNotRetryOrPublishAfterProfileReset() async throws {
+        isolateRecommendations()
         defer { ResponseCache.shared.remove(CacheKey.recommendations) }
         let old = makeSection(id: "old", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "a")])
         var calls = 0
