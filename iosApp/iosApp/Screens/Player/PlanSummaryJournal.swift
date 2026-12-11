@@ -69,6 +69,9 @@ final class PlanSummaryJournal {
 
     /// How long a playback attempt stays current.
     static let attemptLifetime: TimeInterval = 24 * 60 * 60
+    /// How long a playback start or a connection read waits for the summaries
+    /// on their way (``waitForSends()``).
+    static let sendWait: Duration = .milliseconds(1000)
 
     #if os(macOS)
     /// Posted on the main thread as the Mac app is asked to quit, before it
@@ -165,15 +168,25 @@ final class PlanSummaryJournal {
         // race to resume once rather than being joined.
         let done = Once()
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            Task { @MainActor in
-                for task in work { await task.value }
-                if done.claim() { continuation.resume() }
-            }
-            Task { @MainActor in
+            let timeout = Task { @MainActor in
                 try? await Task.sleep(for: limit)
                 if done.claim() { continuation.resume() }
             }
+            Task { @MainActor in
+                for task in work { await task.value }
+                timeout.cancel()
+                if done.claim() { continuation.resume() }
+            }
         }
+    }
+
+    /// Waits, at most ``sendWait``, for the summaries this run has started
+    /// sending. A playback start and a connection read call it first: the
+    /// ending plan's summary can carry headroom that changes what the server
+    /// plans and answers. A send that fails or takes longer holds nothing up
+    /// past the bound, and with nothing on its way this returns at once.
+    func waitForSends() async {
+        await waitForWork(upTo: Self.sendWait)
     }
 
     var hasWorkInFlight: Bool { !inFlight.isEmpty }

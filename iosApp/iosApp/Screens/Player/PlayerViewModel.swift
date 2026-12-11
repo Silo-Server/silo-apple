@@ -2031,7 +2031,7 @@ class PlayerViewModel {
         bufferingQuality.onOutput = { [weak self] output in
             self?.handleBufferingQualityOutput(output)
         }
-        bufferingQuality.onCountedStall = { [weak self] in
+        bufferingQuality.onCleanWindowRestart = { [weak self] in
             self?.upstreamMeter.resetRecovery()
             self?.relayMeter.resetRecovery()
         }
@@ -6072,6 +6072,9 @@ class PlayerViewModel {
 
         if !isPremature {
             recordCurrentPlaybackMutation()
+            // Solo playback cannot run this plan again: its summary goes
+            // while the postroll counts down, so the next start finds it sent.
+            if refusesSeekAtEndOfFile { sendBufferingPlanSummaryNow() }
 
             // Aether has already delivered the native terminal event, so
             // publish the terminal position now rather than waiting for the
@@ -6574,6 +6577,8 @@ class PlayerViewModel {
         recordCurrentPlaybackMutation()
         let pendingNaturalEndProgressTask = naturalEndProgressTask
         naturalEndProgressTask = nil
+        // The plan playing now ends with this start, whatever it loads.
+        sendBufferingPlanSummaryNow()
         // Every other start is a new attempt, which drops a kept step-down
         // estimate, and ends a quality change still on its way.
         let qualityChange: UInt64?
@@ -12815,6 +12820,17 @@ extension PlayerViewModel {
             "[CMP-BUFFERING] plan summary id=\(summary.planId, privacy: .public) played_ms=\(summary.playedMs, privacy: .public) clean_played_ms=\(summary.cleanPlayedMs.map(String.init) ?? "none", privacy: .public) stalls=\(summary.stallCount, privacy: .public) stall_ms=\(summary.stallTotalMs, privacy: .public) action=\(summary.action.rawValue, privacy: .public) throughput=\(summary.throughputKbps.map(String.init) ?? "none", privacy: .public) headroom=\(summary.headroomKbps.map(String.init) ?? "none", privacy: .public) sent=\(entry.prepared.advertisesPlanSummary, privacy: .public)"
         )
         recordBufferingPlanSummary(summary, of: entry, sending: true)
+    }
+
+    /// The playing plan cannot play on: its summary goes now rather than once
+    /// a successor is adopted, so the next start request, which waits for it
+    /// (``PlanSummaryJournal/waitForSends()``), goes out after it and the
+    /// estimate that start sends already reflects its headroom. The
+    /// controller keeps the plan until then, and the summary it emits at that
+    /// point is ignored as sent.
+    private func sendBufferingPlanSummaryNow() {
+        guard let summary = bufferingQuality.runningSummary else { return }
+        reportBufferingPlanSummary(summary)
     }
 
     /// The playing plan's summary so far, kept on the device in case the app

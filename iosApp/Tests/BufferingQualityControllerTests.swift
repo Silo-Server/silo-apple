@@ -299,26 +299,62 @@ final class BufferingQualityControllerTests: XCTestCase {
         ))
     }
 
-    func testCleanPlayedMsSkipsPausesAndResetsOnCountedStalls() {
+    /// `clean_played_ms` is playing time since the clean window last
+    /// restarted, and the host restarts the headroom meters with it: at a
+    /// counted stall and at a pause, whose resume plays in the new window.
+    func testTheCleanWindowRestartsAtCountedStallsAndPauses() {
         let h = Harness(mode: .never)
-        var resets = 0
-        h.controller.onCountedStall = { resets += 1 }
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
         h.startPlaying(Self.plan("p1"))
-        h.at(30_000) { $0.paused() }
-        h.at(50_000) { $0.playing() }
-        // Brief wait under 1 s does not reset cleanPlayedMs.
         h.at(60_000) { $0.waiting() }
         h.at(60_500) { $0.playing() }
-        XCTAssertEqual(resets, 0)
-        // Counted stall (>= 1 s) resets cleanPlayedMs and notifies recovery meters.
+        XCTAssertEqual(restarts, [], "a wait under 1 s is no counted stall")
         h.at(70_500) { $0.waiting() }
         h.at(72_000) { $0.playing() }
-        XCTAssertEqual(resets, 1)
-        h.at(197_000) { $0.planEnded() }
+        XCTAssertEqual(restarts, [72_000], "a counted stall")
+        h.at(150_000) { $0.paused() }
+        h.at(170_000) { $0.playing() }
+        XCTAssertEqual(restarts, [72_000, 150_000], "a pause")
+        h.at(200_000) { $0.planEnded() }
 
         XCTAssertEqual(h.summaries.first?.stallCount, 1)
-        XCTAssertEqual(h.summaries.first?.playedMs, 175_000)
-        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 125_000)
+        XCTAssertEqual(h.summaries.first?.playedMs, 60_000 + 10_000 + 78_000 + 30_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 30_000, "only what played since the resume")
+    }
+
+    /// The window restarts as transport trouble begins: what plays on from
+    /// the buffer through the outage counts, nothing from before it.
+    func testTheCleanWindowRestartsWhenTransportTroubleBegins() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(100_000) { $0.transportTroubleChanged(true) }
+        h.at(105_000) { $0.transportTroubleChanged(false) }
+        XCTAssertEqual(restarts, [100_000], "as the trouble begins, not as it ends")
+        h.at(150_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.playedMs, 150_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 50_000)
+    }
+
+    /// A stall a source reload ended stays uncounted once its plan runs
+    /// again, but the link stalled: the window restarts there.
+    func testAStallASourceReloadEndedRestartsTheCleanWindow() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(100_000) { $0.waiting() }
+        h.at(103_000) { $0.waiting(cause: .reload) }
+        XCTAssertEqual(restarts, [103_000])
+        h.at(110_000) { $0.playing() }
+        h.at(130_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.stallCount, 0, "the plan ran again")
+        XCTAssertEqual(h.summaries.first?.playedMs, 120_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 20_000)
     }
 
     /// The stall that triggers a lowering ends when the player swaps in the

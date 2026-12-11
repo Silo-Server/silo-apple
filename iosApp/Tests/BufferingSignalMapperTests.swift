@@ -342,6 +342,27 @@ final class BufferingSignalMapperTests: XCTestCase {
         XCTAssertEqual(upstream.headroomKbps(cleanPlayedMs: 120_000), 8_000)
     }
 
+    /// Segment headroom needs 8 completed segments and at least 100 ms of
+    /// union receiving time across them, never a shorter time floored up,
+    /// and reads floor(0.4 x bytes x 8 / ms).
+    func testSegmentHeadroomNeedsEightSegmentsOverATenthOfASecond() {
+        func headroom(bytes: Int64, ms: Int64, count: Int64) -> Int? {
+            var relay = RelayPlanThroughput()
+            relay.planAdopted(networkKey: "wifi")
+            relay.note(
+                .init(load: 1, bytes: 0, receivingMs: 0, segmentBytes: bytes, segmentReceivingMs: ms, segmentCount: count),
+                networkKey: "wifi"
+            )
+            return relay.headroomKbps(cleanPlayedMs: 120_000)
+        }
+        XCTAssertNil(headroom(bytes: 2_000_000, ms: 99, count: 8), "under 100 ms of union time")
+        XCTAssertNil(headroom(bytes: 2_000_000, ms: 5, count: 8), "a short union is not floored up")
+        XCTAssertNil(headroom(bytes: 2_000_000, ms: 400, count: 7), "under 8 segments")
+        XCTAssertEqual(headroom(bytes: 2_000_000, ms: 100, count: 8), 64_000)
+        // 0.4 x 26_667.904 kbps is 10_667.16: rounded once, not twice.
+        XCTAssertEqual(headroom(bytes: 3_333_488, ms: 1_000, count: 8), 10_667)
+    }
+
     /// Opening a plan's source: the same 45 s, held by an outage, cancelling
     /// the step in flight and any step begun once it has run out.
     @MainActor
@@ -851,6 +872,34 @@ final class BufferingQualityPlayerTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertFalse(model.owesBufferingLearnedLimitClear, "sent once that replan settled")
+    }
+
+    /// A start of the title already playing (a retry, a recovery, a version
+    /// switch) ends the plan playing: its summary goes before the start
+    /// request, not once the start's plan is adopted.
+    func testARestartOfTheSameTitleSendsThePlansSummaryBeforeItsStart() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        model.loadAndPlay(contentId: "movie-1", startFromBeginning: false)
+        try play(try preparedPlan(), on: model, quality: "auto")
+        XCTAssertNotNil(model.bufferingPlanId)
+
+        model.loadAndPlay(contentId: "movie-1", startFromBeginning: false)
+        XCTAssertNil(model.bufferingPlanId, "its summary went as the start began")
+    }
+
+    /// A solo title that plays to its end cannot run its plan again: the
+    /// summary goes then, while the postroll counts down, so the next start
+    /// finds it sent.
+    func testANaturalEndSendsThePlansSummary() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try play(try preparedPlan(), on: model, quality: "auto")
+        model.duration = 1_200
+        model.currentTime = 1_199
+        model.handleEndOfFile()
+        XCTAssertTrue(model.hasReachedEndOfFile)
+        XCTAssertNil(model.bufferingPlanId)
     }
 
     /// The server's `plan_id` hashes the route, so a lowering that comes back

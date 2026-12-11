@@ -249,6 +249,7 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         clock = ManualBufferingQualityClock()
         server = FakeProbeServer()
         scheduler = BandwidthProbeScheduler(server: server, clock: clock)
+        scheduler.planSummariesSent = {}
         scheduler.setForeground(true)
     }
 
@@ -854,15 +855,15 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         XCTAssertEqual(server.modes, [.quick(targetKbps: 50_000)])
     }
 
-    func testConstrainedPlaybackExitRechecksAndRecoveryDropsStaleLocalProbe() async {
+    /// Clean playback that outgrew the cached settled probe replaces it with
+    /// its headroom, a lower bound measured now, so the next start sends the
+    /// headroom rather than the stale slow rate. A later read that returns the
+    /// server's older copy keeps it; the server's own replacement, once the
+    /// summary reaches it, is newer and is adopted.
+    func testPlaybackRecoveryReplacesAnOutgrownProbeWithItsHeadroom() async {
         server.targetKbps = 50_000
         server.stored = BandwidthStoredReadings(
-            probe: BandwidthReading(
-                kbps: 10_000,
-                lowerBound: false,
-                measuredAt: clock.now.addingTimeInterval(-10 * 60),
-                source: .probe(transport: "wifi")
-            ),
+            probe: probe(kbps: 10_000, ageDays: 10.0 / (24 * 60)),
             playbackSample: nil,
             learnedLimitPresent: true,
             retestAfter: clock.now.addingTimeInterval(20 * 60)
@@ -872,12 +873,14 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         await advance(seconds: 1)
         XCTAssertEqual(scheduler.freshEstimateKbps(), 10_000)
 
-        // Clean post-stall recovery drops the stale 10 Mbps settled probe locally.
         scheduler.notePlaybackRecovery(headroomKbps: 40_000, cleanPlayedMs: 180_000)
-        XCTAssertNil(scheduler.freshEstimateKbps())
+        XCTAssertEqual(scheduler.probeReading, BandwidthReading(
+            kbps: 40_000, lowerBound: true, measuredAt: clock.now, source: .probe(transport: "wifi")
+        ))
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 40_000)
 
-        // Playback exits while constrained: triggers a fresh check, and keeps the
-        // stale server probe invalidated while the recovery summary is in flight.
+        // Playback exits while constrained: the check's read returns the
+        // server's stale copy, which is older than the replacement.
         let player = NSObject()
         scheduler.playbackStarting(by: player)
         await advance(seconds: 120)
@@ -885,79 +888,78 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         scheduler.playbackEnded(by: player)
         await advance(seconds: 1)
         XCTAssertGreaterThan(server.storedCount, readsBefore)
-        XCTAssertNil(scheduler.freshEstimateKbps(), "connection read must not restore the invalidated stale probe")
-        XCTAssertNil(scheduler.probeReading)
+        XCTAssertEqual(scheduler.freshEstimateKbps(), 40_000)
+
+        server.stored.probe = probe(kbps: 40_000, lowerBound: true, ageDays: 0)
+        scheduler.setForeground(false)
+        scheduler.setForeground(true)
+        await advance(seconds: 1)
+        XCTAssertEqual(scheduler.probeReading, server.stored.probe, "the server's replacement, as it stored it")
     }
 
-    func testPlaybackRecoveryInvalidationAcceptsStrictlyNewerProbeAndClearsOnForget() async {
-        server.targetKbps = 50_000
-        let staleMeasuredAt = clock.now.addingTimeInterval(-10 * 60)
-        server.stored = BandwidthStoredReadings(
-            probe: BandwidthReading(
-                kbps: 10_000,
-                lowerBound: false,
-                measuredAt: staleMeasuredAt,
-                source: .probe(transport: "wifi")
-            ),
-            playbackSample: nil,
-            learnedLimitPresent: true,
-            retestAfter: clock.now.addingTimeInterval(20 * 60)
-        )
+    /// Only an outgrown settled probe is replaced: one measured before the
+    /// clean window began, below the target, with headroom of at least
+    /// ceil(1.25 x) its rate, after 2 minutes of clean playback.
+    func testPlaybackRecoveryReplacesOnlyAnOutgrownSettledProbe() async {
+        func recovered(
+            probe stale: BandwidthReading, target: Int? = 50_000, headroom: Int, cleanPlayedMs: Int = 180_000
+        ) async -> BandwidthReading? {
+            let server = FakeProbeServer()
+            server.targetKbps = target
+            server.stored = BandwidthStoredReadings(probe: stale)
+            let scheduler = BandwidthProbeScheduler(server: server, clock: clock)
+            scheduler.planSummariesSent = {}
+            scheduler.setForeground(true)
+            scheduler.networkChanged(Self.wifi)
+            scheduler.setActiveServer("server")
+            for _ in 0..<50 { await Task.yield() }
+            scheduler.notePlaybackRecovery(headroomKbps: headroom, cleanPlayedMs: cleanPlayedMs)
+            return scheduler.probeReading
+        }
+        let stale = probe(kbps: 10_000, ageDays: 10.0 / (24 * 60))
+        let replaced = await recovered(probe: stale, headroom: 12_500)
+        XCTAssertEqual(replaced?.kbps, 12_500, "ceil(1.25 x 10000) is enough")
+        XCTAssertEqual(replaced?.lowerBound, true)
+        let unknownTarget = await recovered(probe: stale, target: nil, headroom: 12_500)
+        XCTAssertEqual(unknownTarget?.kbps, 12_500, "with no target there is none to reach")
+
+        let short = await recovered(probe: stale, headroom: 12_499)
+        XCTAssertEqual(short, stale, "headroom under 1.25 x")
+        let early = await recovered(probe: stale, headroom: 40_000, cleanPlayedMs: 119_999)
+        XCTAssertEqual(early, stale, "under 2 minutes of clean playback")
+        let inWindow = await recovered(probe: stale, headroom: 40_000, cleanPlayedMs: 11 * 60_000)
+        XCTAssertEqual(inWindow, stale, "measured inside the clean window")
+        let atTarget = probe(kbps: 50_000, ageDays: 10.0 / (24 * 60))
+        let reached = await recovered(probe: atTarget, headroom: 80_000)
+        XCTAssertEqual(reached, atTarget, "a probe at the target is not outgrown")
+        let bound = probe(kbps: 10_000, lowerBound: true, ageDays: 10.0 / (24 * 60))
+        let lowerBound = await recovered(probe: bound, headroom: 40_000)
+        XCTAssertEqual(lowerBound, bound, "a lower bound is not a settled rate")
+    }
+
+    /// A connection read waits for the plan summaries on their way: one can
+    /// carry headroom that changes what the server answers.
+    func testAConnectionReadWaitsForThePlanSummariesOnTheirWay() async {
+        final class Gate {
+            var waiting: CheckedContinuation<Void, Never>?
+            var passed = false
+        }
+        let gate = Gate()
+        scheduler.planSummariesSent = {
+            await withCheckedContinuation { gate.waiting = $0 }
+            gate.passed = true
+        }
         scheduler.networkChanged(Self.wifi)
         scheduler.setActiveServer("server")
         await advance(seconds: 1)
-        XCTAssertEqual(scheduler.freshEstimateKbps(), 10_000)
+        XCTAssertNotNil(gate.waiting)
+        XCTAssertEqual(server.storedCount, 0, "the read waits for the summaries")
 
-        // Invalidate the stale 10 Mbps settled probe via clean post-stall headroom.
-        scheduler.notePlaybackRecovery(headroomKbps: 40_000, cleanPlayedMs: 180_000)
-        XCTAssertNil(scheduler.freshEstimateKbps())
-
-        // A subsequent read returning the same stale probe is rejected.
-        scheduler.setForeground(false)
-        scheduler.setForeground(true)
+        gate.waiting?.resume()
         await advance(seconds: 1)
-        XCTAssertNil(scheduler.freshEstimateKbps(), "stale probe <= cutoff must stay rejected")
-        XCTAssertNil(scheduler.probeReading)
-
-        // A strictly newer probe (measuredAt > cutoff) is accepted and clears the cutoff.
-        server.stored.probe = BandwidthReading(
-            kbps: 42_000,
-            lowerBound: false,
-            measuredAt: clock.now,
-            source: .probe(transport: "wifi")
-        )
-        scheduler.setForeground(false)
-        scheduler.setForeground(true)
-        await advance(seconds: 1)
-        XCTAssertEqual(scheduler.freshEstimateKbps(), 42_000)
-        XCTAssertEqual(scheduler.probeReading?.kbps, 42_000)
-
-        // Re-invalidate on a fresh stale probe, then verify forget() / key change clears the cutoff.
-        let olderMeasuredAt = clock.now.addingTimeInterval(-15 * 60)
-        server.stored.probe = BandwidthReading(
-            kbps: 10_000,
-            lowerBound: false,
-            measuredAt: olderMeasuredAt,
-            source: .probe(transport: "wifi")
-        )
-        scheduler.networkChanged(Self.otherWifi)
-        await advance(seconds: 1)
-        XCTAssertEqual(scheduler.freshEstimateKbps(), 10_000)
-        scheduler.notePlaybackRecovery(headroomKbps: 40_000, cleanPlayedMs: 180_000)
-        XCTAssertNil(scheduler.freshEstimateKbps())
-
-        // Switching networks triggers forget(), so the next connection adopts its stored probe.
-        scheduler.networkChanged(Self.wifi)
-        await advance(seconds: 1)
-        XCTAssertEqual(scheduler.freshEstimateKbps(), 10_000, "network change clears the prior connection's cutoff")
-
-        // Signing out and back in also clears the cutoff.
-        scheduler.notePlaybackRecovery(headroomKbps: 40_000, cleanPlayedMs: 180_000)
-        XCTAssertNil(scheduler.freshEstimateKbps())
-        scheduler.setActiveServer(nil)
-        scheduler.setActiveServer("server")
-        await advance(seconds: 1)
-        XCTAssertEqual(scheduler.freshEstimateKbps(), 10_000, "session reset clears the invalidation cutoff")
+        XCTAssertTrue(gate.passed)
+        XCTAssertEqual(server.storedCount, 1)
+        XCTAssertEqual(scheduler.freshEstimateKbps(), nil, "nothing stored yet")
     }
 
     func testPlaybackRecoveryIgnoresStaleScopeAfterLocalRouteChange() async {
@@ -1103,220 +1105,6 @@ final class BandwidthProbeSchedulerTests: XCTestCase {
         // Once recovered and retest_after is cleared, no further periodic probes run.
         await advance(seconds: 40 * 60)
         XCTAssertEqual(server.modes.count, 2)
-    }
-
-    func testFailedPostProbeRefreshRetriesAndAdoptsUpdatedRetestAfter() async {
-        server.targetKbps = 50_000
-        server.stored = BandwidthStoredReadings(
-            probe: BandwidthReading(
-                kbps: 10_000,
-                lowerBound: false,
-                measuredAt: clock.now.addingTimeInterval(-20 * 60),
-                source: .probe(transport: "wifi")
-            ),
-            playbackSample: nil,
-            learnedLimitPresent: true,
-            retestAfter: clock.now.addingTimeInterval(10 * 60)
-        )
-        server.result = .measured(.init(kbps: 12_000, lowerBound: false, bytes: 4_500_000, durationMs: 3_000))
-        let clock = self.clock!
-        let server = self.server!
-        server.duringReport = {
-            server.stored.retestAfter = clock.now.addingTimeInterval(30 * 60)
-            server.readsFail = true
-        }
-
-        scheduler.networkChanged(Self.wifi)
-        scheduler.setActiveServer("server")
-        await advance(seconds: 10 * 60 + 6)
-        XCTAssertEqual(server.modes, [.quick(targetKbps: 50_000)])
-        let readsAfterFailedPostProbe = server.storedCount
-
-        // Server recovers from transient read failure before the retry fires.
-        server.readsFail = false
-        await advance(seconds: BandwidthProbeScheduler.postProbeRefreshRetryDelay - 1)
-        XCTAssertEqual(server.storedCount, readsAfterFailedPostProbe, "retry must wait for postProbeRefreshRetryDelay")
-        XCTAssertEqual(server.modes.count, 1)
-
-        // Retry timer fires check(), fetches and adopts the 30-minute retest_after without probing again.
-        await advance(seconds: 1)
-        XCTAssertEqual(server.storedCount, readsAfterFailedPostProbe + 1, "retry timer must re-read server state")
-        await advance(seconds: BandwidthProbeScheduler.startDelay + 1)
-        XCTAssertEqual(server.modes.count, 1, "adopting the future retest_after must not trigger a duplicate probe")
-
-        // Stay quiet until the updated 30-minute deadline (set at t=606s -> due at t=2406s; now at t=672s).
-        await advance(seconds: 28 * 60 + 50)
-        XCTAssertEqual(server.modes.count, 1, "must not probe before the adopted retest_after")
-
-        // Advance past the updated deadline + startDelay: re-armed retestTimer fires and probes.
-        server.result = .measured(.init(kbps: 50_000, lowerBound: true, bytes: 6_250_000, durationMs: 1_000))
-        server.duringReport = {
-            server.stored.retestAfter = nil
-            server.stored.learnedLimitPresent = false
-        }
-        await advance(seconds: 10)
-        XCTAssertEqual(server.modes.count, 2, "adopted retest_after must trigger the next recovery probe")
-    }
-
-    func testFailedPostProbeRefreshRetriesUpToCapThenStops() async {
-        server.targetKbps = 50_000
-        server.stored = BandwidthStoredReadings(
-            probe: BandwidthReading(
-                kbps: 10_000,
-                lowerBound: false,
-                measuredAt: clock.now.addingTimeInterval(-35 * 60),
-                source: .probe(transport: "wifi")
-            ),
-            playbackSample: nil,
-            learnedLimitPresent: true,
-            retestAfter: clock.now.addingTimeInterval(-60)
-        )
-        server.result = .measured(.init(kbps: 12_000, lowerBound: false, bytes: 4_500_000, durationMs: 3_000))
-        let clock = self.clock!
-        let server = self.server!
-        server.duringReport = {
-            server.stored.retestAfter = clock.now.addingTimeInterval(30 * 60)
-            server.readsFail = true
-        }
-
-        scheduler.networkChanged(Self.wifi)
-        scheduler.setActiveServer("server")
-        await advance(seconds: BandwidthProbeScheduler.startDelay)
-        XCTAssertEqual(server.modes.count, 1)
-        let readsAfterPostProbe = server.storedCount
-
-        for attempt in 1...BandwidthProbeScheduler.maxPostProbeRefreshRetries {
-            await advance(seconds: BandwidthProbeScheduler.postProbeRefreshRetryDelay)
-            XCTAssertEqual(server.storedCount, readsAfterPostProbe + attempt, "retry #\(attempt) must fire")
-            await advance(seconds: BandwidthProbeScheduler.startDelay)
-        }
-
-        // Once retries reach the cap, persistent failures stop polling.
-        await advance(seconds: 60 * 60)
-        XCTAssertEqual(
-            server.storedCount,
-            readsAfterPostProbe + BandwidthProbeScheduler.maxPostProbeRefreshRetries,
-            "persistent read failures must stop after maxPostProbeRefreshRetries"
-        )
-        XCTAssertEqual(server.modes.count, 1)
-    }
-
-    func testFailedPostProbeRefreshRetryCancelsOnHideNetworkChangeAndSignOut() async {
-        func armFailedRefresh() async -> (BandwidthProbeScheduler, FakeProbeServer, ManualBufferingQualityClock) {
-            let localClock = ManualBufferingQualityClock()
-            let localServer = FakeProbeServer()
-            localServer.targetKbps = 50_000
-            localServer.stored = BandwidthStoredReadings(
-                probe: BandwidthReading(
-                    kbps: 10_000,
-                    lowerBound: false,
-                    measuredAt: localClock.now.addingTimeInterval(-35 * 60),
-                    source: .probe(transport: "wifi")
-                ),
-                playbackSample: nil,
-                learnedLimitPresent: true,
-                retestAfter: localClock.now.addingTimeInterval(-60)
-            )
-            localServer.result = .measured(.init(kbps: 12_000, lowerBound: false, bytes: 4_500_000, durationMs: 3_000))
-            localServer.duringReport = {
-                localServer.stored.retestAfter = localClock.now.addingTimeInterval(30 * 60)
-                localServer.readsFail = true
-            }
-            let localScheduler = BandwidthProbeScheduler(server: localServer, clock: localClock)
-            localScheduler.setForeground(true)
-            localScheduler.networkChanged(Self.wifi)
-            localScheduler.setActiveServer("server")
-            localClock.advance(to: Int(BandwidthProbeScheduler.startDelay * 1000))
-            for _ in 0..<50 { await Task.yield() }
-            XCTAssertEqual(localServer.modes.count, 1)
-            return (localScheduler, localServer, localClock)
-        }
-
-        // Hide cancels the pending retry timer.
-        do {
-            let (localScheduler, localServer, localClock) = await armFailedRefresh()
-            localServer.readsFail = false
-            let readsBefore = localServer.storedCount
-            localScheduler.setHidden(true)
-            localClock.advance(to: localClock.nowMs + 120_000)
-            for _ in 0..<50 { await Task.yield() }
-            XCTAssertEqual(localServer.storedCount, readsBefore, "hiding must cancel pending post-probe retry")
-        }
-
-        // Sign-out (forget) cancels the pending retry timer.
-        do {
-            let (localScheduler, localServer, localClock) = await armFailedRefresh()
-            localServer.readsFail = false
-            let readsBefore = localServer.storedCount
-            localScheduler.setActiveServer(nil)
-            localClock.advance(to: localClock.nowMs + 120_000)
-            for _ in 0..<50 { await Task.yield() }
-            XCTAssertEqual(localServer.storedCount, readsBefore, "sign-out must cancel pending post-probe retry")
-        }
-
-        // Network change cancels the prior network's retry timer and clears retry state.
-        do {
-            let (localScheduler, localServer, localClock) = await armFailedRefresh()
-            localServer.readsFail = false
-            localServer.stored = BandwidthStoredReadings(
-                probe: BandwidthReading(
-                    kbps: 60_000,
-                    lowerBound: true,
-                    measuredAt: localClock.now,
-                    source: .probe(transport: "wifi")
-                )
-            )
-            localScheduler.networkChanged(Self.otherWifi)
-            localClock.advance(to: localClock.nowMs + 10_000)
-            for _ in 0..<50 { await Task.yield() }
-            let readsAfterSwitch = localServer.storedCount
-            localClock.advance(to: localClock.nowMs + 120_000)
-            for _ in 0..<50 { await Task.yield() }
-            XCTAssertEqual(localServer.storedCount, readsAfterSwitch, "network change must cancel prior retry timer")
-        }
-    }
-
-    func testFailedPostProbeRefreshSubTargetDefersForPlaybackAndRechecksOnExit() async {
-        server.targetKbps = 50_000
-        server.stored = .none
-        server.result = .measured(.init(kbps: 12_000, lowerBound: false, bytes: 4_500_000, durationMs: 3_000))
-        let clock = self.clock!
-        let server = self.server!
-        server.duringReport = {
-            server.stored.retestAfter = clock.now.addingTimeInterval(30 * 60)
-            server.readsFail = true
-        }
-
-        scheduler.networkChanged(Self.wifi)
-        scheduler.setActiveServer("server")
-        await advance(seconds: BandwidthProbeScheduler.startDelay)
-        XCTAssertEqual(server.modes, [.quick(targetKbps: 50_000)])
-
-        // Start playback before the retry timer fires.
-        await advance(seconds: 10)
-        let player = NSObject()
-        scheduler.playbackStarting(by: player)
-        server.readsFail = false
-        let readsBeforePlayback = server.storedCount
-
-        // Retry timer fires during active playback and must not check.
-        await advance(seconds: 90)
-        XCTAssertEqual(server.storedCount, readsBeforePlayback, "retry timer must not check during active playback")
-
-        // Playback exits: triggers a fresh check even though constrained was never adopted locally yet.
-        scheduler.playbackEnded(by: player)
-        await advance(seconds: BandwidthProbeScheduler.startDelay + 1)
-        XCTAssertGreaterThan(server.storedCount, readsBeforePlayback)
-        XCTAssertEqual(server.modes.count, 1, "must stay quiet until the adopted 30-minute retest_after")
-
-        // Adopted 30-minute deadline arrives (set at t=5s -> due at t=1805s; now at t=111s).
-        server.result = .measured(.init(kbps: 50_000, lowerBound: true, bytes: 6_250_000, durationMs: 1_000))
-        server.duringReport = {
-            server.stored.retestAfter = nil
-            server.stored.learnedLimitPresent = false
-        }
-        await advance(seconds: 1705)
-        XCTAssertEqual(server.modes.count, 2, "adopted retest_after must trigger recovery probe after playback")
     }
 }
 

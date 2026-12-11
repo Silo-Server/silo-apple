@@ -53,7 +53,8 @@ struct UpstreamReadMeter {
     // The playing plan's books.
     private var receivedBytes: Int64 = 0
     private var receivingMs = 0
-    /// Post-stall clean books, cleared on counted stalls.
+    /// The same books for the clean window, which restarts with it
+    /// (``resetRecovery()``).
     private var cleanReceivedBytes: Int64 = 0
     private var cleanReceivingMs = 0
     /// The same books with the ticks another reader may have shared.
@@ -135,7 +136,9 @@ struct UpstreamReadMeter {
         networkChanged = false
     }
 
-    /// Discards pre-stall recovery bytes after a counted stall.
+    /// The clean window restarted
+    /// (``BufferingQualityController/onCleanWindowRestart``): nothing from
+    /// before it counts toward headroom.
     mutating func resetRecovery() {
         cleanReceivedBytes = 0
         cleanReceivingMs = 0
@@ -156,7 +159,8 @@ struct UpstreamReadMeter {
         rate(bytes: receivedBytes, overMs: receivingMs)
     }
 
-    /// Conservative post-stall link headroom once `cleanPlayedMs` reaches 2 minutes.
+    /// The clean window's rate as `headroom_kbps`, once `cleanPlayedMs`
+    /// reaches 2 minutes.
     func headroomKbps(cleanPlayedMs: Int) -> Int? {
         guard cleanPlayedMs >= Self.minHeadroomCleanPlayedMs else { return nil }
         return rate(bytes: cleanReceivedBytes, overMs: cleanReceivingMs)
@@ -269,8 +273,11 @@ struct RelayPlanThroughput {
         var segmentCount: Int64 = 0
     }
 
+    /// Segment headroom needs this many completed segments in the clean
+    /// window, and this much union receiving time across them. AetherEngine
+    /// counts a segment only at 256 KiB or more, received over 10 ms or more.
     static let minHeadroomSegments: Int64 = 8
-    static let minHeadroomDurationMs: Int64 = 10
+    static let minHeadroomSegmentReceivingMs: Int64 = 100
 
     /// The relay's totals at the last tick that counted toward a plan.
     private var last: Totals?
@@ -331,7 +338,9 @@ struct RelayPlanThroughput {
         networkChanged = false
     }
 
-    /// Discards pre-stall recovery totals after a counted stall.
+    /// The clean window restarted
+    /// (``BufferingQualityController/onCleanWindowRestart``): nothing from
+    /// before it counts toward headroom.
     mutating func resetRecovery() {
         cleanBytes = 0
         cleanReceivingMs = 0
@@ -349,19 +358,19 @@ struct RelayPlanThroughput {
         return UpstreamReadMeter.reportable(kbps: bytes * 8 / receivingMs)
     }
 
-    /// Conservative post-stall headroom once `cleanPlayedMs` reaches 2 minutes:
-    /// the higher of post-stall sustained (>= 1 s) throughput and the 0.4x-discounted
-    /// rate of >= 8 completed >= 256 KiB media segments.
+    /// The clean window's `headroom_kbps` once `cleanPlayedMs` reaches 2
+    /// minutes: the higher of its sustained rate (bodies of 1 s or more) and
+    /// 0.4 times the rate of its completed segments, which arrive in bursts.
     func headroomKbps(cleanPlayedMs: Int) -> Int? {
         guard !networkChanged, cleanPlayedMs >= UpstreamReadMeter.minHeadroomCleanPlayedMs else { return nil }
         let sustained: Int? = cleanReceivingMs >= Int64(UpstreamReadMeter.minReceivingMs)
             ? UpstreamReadMeter.reportable(kbps: cleanBytes * 8 / cleanReceivingMs)
             : nil
         let shortFloor: Int?
-        if cleanSegmentCount >= Self.minHeadroomSegments {
-            let ms = max(cleanSegmentReceivingMs, Self.minHeadroomDurationMs)
-            let raw = (cleanSegmentBytes * 8) / ms
-            shortFloor = UpstreamReadMeter.reportable(kbps: raw * 4 / 10)
+        if cleanSegmentCount >= Self.minHeadroomSegments,
+           cleanSegmentReceivingMs >= Self.minHeadroomSegmentReceivingMs {
+            // floor(0.4 * bytes * 8 / ms), in integers.
+            shortFloor = UpstreamReadMeter.reportable(kbps: cleanSegmentBytes * 32 / (cleanSegmentReceivingMs * 10))
         } else {
             shortFloor = nil
         }
