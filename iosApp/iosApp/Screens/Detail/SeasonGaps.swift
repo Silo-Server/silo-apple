@@ -276,3 +276,82 @@ extension SeasonPickerEntry {
         }
     }
 }
+
+/// Apple TV: a rail card where the continuous episode rail crosses from one
+/// library season into the next over missing seasons, so the jump does not
+/// go unseen. It stands for the season picker entry of those seasons (one
+/// missing season, or their folded run) and says and does what its pill
+/// does.
+struct SeasonGapMarker: Hashable {
+    /// A missing season's entry, or a folded run's.
+    let entry: SeasonPickerEntry
+
+    static let idPrefix = "season-gap:"
+
+    var id: String { Self.idPrefix + entry.id }
+    /// The id of the season picker entry selecting the marker selects.
+    var pillId: String { entry.id }
+    var seasonNumber: Int {
+        switch entry {
+        case .unavailable(let season): season.seasonNumber
+        case .run(let run), .fold(let run, _): run.first
+        case .season(let season): season.seasonNumber
+        }
+    }
+
+    /// "Seasons 2–37", or the season's name.
+    func title(locale: Locale) -> String {
+        entry.gapPillText(locale: locale)?.title ?? ""
+    }
+
+    func accessibilityLabel(locale: Locale) -> String {
+        entry.gapPillText(locale: locale)?.accessibilityLabel ?? ""
+    }
+}
+
+extension EpisodeGapsStore {
+    /// The rail with a marker wherever it crosses from one library season
+    /// into the next with missing seasons between them: one per picker
+    /// entry of those seasons as the picker shows them folded, so a run
+    /// the viewer unfolded still gets one marker. Nothing marks seasons
+    /// before the first library season or after the last, or where the
+    /// rail does not hold both neighbours; without the seasons list the
+    /// rail stays as it is.
+    func markingSkippedSeasons(_ merge: EpisodeGapMerge, library: [Season]) -> EpisodeGapMerge {
+        let entries = EpisodeGapRules.seasonPickerEntries(seasons: library, unavailable: unavailableSeasons)
+        let markers: [SeasonGapMarker] = entries.compactMap { entry in
+            switch entry {
+            case .run: SeasonGapMarker(entry: entry)
+            case .unavailable(let season) where season.state == .missing: SeasonGapMarker(entry: entry)
+            default: nil
+            }
+        }
+        guard !markers.isEmpty, !merge.items.isEmpty else { return merge }
+        let libraryNumbers = Set(library.map(\.seasonNumber))
+        var result = merge
+        result.items = []
+        result.items.reserveCapacity(merge.items.count + markers.count)
+        var previous: Int?
+        for item in merge.items {
+            let season = item.seasonNumber
+            if let low = previous, season > low, libraryNumbers.contains(low), libraryNumbers.contains(season) {
+                for marker in markers where marker.seasonNumber > low && marker.seasonNumber < season {
+                    result.seasonMarkers[marker.id] = marker
+                    result.items.append(Self.placeholder(for: marker))
+                }
+            }
+            result.items.append(item)
+            previous = season
+        }
+        return result
+    }
+
+    /// A rail item standing for a marker, in its first season's place.
+    private static func placeholder(for marker: SeasonGapMarker) -> EpisodeListItem {
+        EpisodeListItem(
+            contentId: marker.id, seasonNumber: marker.seasonNumber, episodeNumber: 0, title: nil, overview: nil,
+            airDate: nil, runtime: nil, imdbId: nil, tmdbId: nil, tvdbId: nil,
+            stillUrl: nil, stillThumbhash: nil, userData: nil, files: nil
+        )
+    }
+}

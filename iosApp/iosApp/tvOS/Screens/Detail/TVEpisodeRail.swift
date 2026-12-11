@@ -53,6 +53,10 @@ struct TVEpisodeRail: View {
     /// Upcoming and missing episodes merged into `episodes`, by id.
     var gapEntries: [String: EpisodeGapEntry] = [:]
     var gaps: EpisodeGapsStore? = nil
+    /// Markers for missing seasons the rail skips, merged into `episodes`,
+    /// by id, and what selecting one does.
+    var seasonMarkers: [String: SeasonGapMarker] = [:]
+    var onSelectSeasonMarker: ((SeasonGapMarker) -> Void)? = nil
 
     private struct SeasonScrollUpdate: Equatable {
         let request: Int
@@ -266,7 +270,15 @@ struct TVEpisodeRail: View {
 
     @ViewBuilder
     private func episodeCard(_ episode: EpisodeListItem) -> some View {
-        if let gaps, let entry = gapEntries[episode.contentId] {
+        if let marker = seasonMarkers[episode.contentId] {
+            TVSeasonGapMarkerCard(
+                marker: marker,
+                onSelect: { onSelectSeasonMarker?(marker) },
+                baseCardWidth: baseCardWidth,
+                posterSize: uiCustomization.cardPresentation.posterSize,
+                cardHeightRatio: cardHeightRatio
+            )
+        } else if let gaps, let entry = gapEntries[episode.contentId] {
             switch entry {
             case .gap(let gap):
                 TVEpisodeGapCard(

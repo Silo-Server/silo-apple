@@ -791,14 +791,7 @@ struct TVSeriesDetailView: View {
             // A failed library refresh always shows a Retry below the
             // row (in the rail's place, or under it), which Down reaches.
             handsDownToSupporting: railIsEmpty(gapMerge) && hierarchyError == nil,
-            onSelect: { id in
-                userNavigated = true
-                if let season = pickerSeason(id) {
-                    activateSeason(season, explicitly: true)
-                } else {
-                    episodeGaps.toggleSeasonRun(id)
-                }
-            },
+            onSelect: selectPickerEntry,
             onToggleWatched: { id in
                 guard let season = seasons.first(where: { $0.id == id }) else { return }
                 setSeasonWatched(season)
@@ -834,6 +827,17 @@ struct TVSeriesDetailView: View {
                 gapKind: SeasonGapPillKind(entry), accessibilityLabel: text.accessibilityLabel,
                 date: text.date, focusAfterSelect: focusAfterSelect
             )
+        }
+    }
+
+    /// Select on a season row tab, or on a rail marker standing for one:
+    /// selects its season, or unfolds (folds) its run.
+    private func selectPickerEntry(_ id: String) {
+        userNavigated = true
+        if let season = pickerSeason(id) {
+            activateSeason(season, explicitly: true)
+        } else {
+            episodeGaps.toggleSeasonRun(id)
         }
     }
 
@@ -1002,12 +1006,15 @@ struct TVSeriesDetailView: View {
     /// One lazy native focus row spans the loaded season window. Season
     /// chips scroll this row rather than mounting a second horizontal pager.
     /// The rail's episodes with their gap cards, or a fileless season's
-    /// gap cards alone.
+    /// gap cards alone, with a marker where it skips missing seasons.
     private var railGapMerge: EpisodeGapMerge {
-        episodeGaps.merged(
-            episodeWindow.episodes,
-            spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
-            selectedSeasonId: selectedFilelessSeason?.contentId
+        episodeGaps.markingSkippedSeasons(
+            episodeGaps.merged(
+                episodeWindow.episodes,
+                spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
+                selectedSeasonId: selectedFilelessSeason?.contentId
+            ),
+            library: seasons
         )
     }
 
@@ -1090,7 +1097,9 @@ struct TVSeriesDetailView: View {
                     onRequestPrevious: episodeWindow.previousSeason == nil ? nil : onLoadMoreEpisodes,
                     onRequestNext: episodeWindow.nextSeason == nil ? nil : onLoadMoreEpisodes,
                     gapEntries: gapMerge.entries,
-                    gaps: episodeGaps
+                    gaps: episodeGaps,
+                    seasonMarkers: gapMerge.seasonMarkers,
+                    onSelectSeasonMarker: { selectPickerEntry($0.pillId) }
                 )
             }
             .episodeGapRequestErrorAlert(episodeGaps)
@@ -1180,6 +1189,12 @@ struct TVSeriesDetailView: View {
             break
         }
 
+        // A season marker has no episode or season of its own to show: the
+        // hero keeps what it showed.
+        guard !contentId.hasPrefix(SeasonGapMarker.idPrefix) else {
+            focusedGapId = nil
+            return
+        }
         // A gap card has no episode to activate; the hero describes it
         // instead (see `heroGap`).
         let gap = gapEntries[contentId]

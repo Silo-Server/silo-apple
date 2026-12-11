@@ -1028,6 +1028,72 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertTrue(picked.episodes.isEmpty)
     }
 
+    // MARK: Apple TV rail markers
+
+    private static func rail(_ cards: [(season: Int, number: Int)]) -> [EpisodeListItem] {
+        cards.map { Self.episode("s\($0.season)e\($0.number)", season: $0.season, number: $0.number, airDate: "2001-01-01") }
+    }
+
+    /// The Simpsons: seasons 1 and 38 in the library, 2–37 missing. Where
+    /// the rail crosses from season 1 into season 38 it shows one marker
+    /// for the run, which selects the run's pill; a run unfolded in the
+    /// season row still gets one marker. Days of our Lives: seasons
+    /// missing before the first library season and after the last get
+    /// none, a lone missing season between two library seasons gets its
+    /// own, and only adjacent library seasons in the rail count.
+    func testTheRailMarksMissingSeasonsBetweenTwoLibrarySeasonsOnce() async throws {
+        let simpsons = seasonsStore(list: { (2...37).map { Self.missing($0) } })
+        await simpsons.loadUnavailableSeasons(seriesId: "series-simpsons", libraryId: nil, today: Self.today)
+        let library = [Self.have(1), Self.have(38)]
+        let rail = EpisodeGapMerge.plain(Self.rail([(1, 1), (1, 14), (38, 1), (38, 2)]))
+        let marked = simpsons.markingSkippedSeasons(rail, library: library)
+        let runPill = try XCTUnwrap(simpsons.seasonPicker(library).first { if case .run = $0 { true } else { false } })
+        let markerId = SeasonGapMarker.idPrefix + runPill.id
+        XCTAssertEqual(marked.items.map(\.contentId), ["s1e1", "s1e14", markerId, "s38e1", "s38e2"])
+        XCTAssertEqual(marked.seasonMarkers.count, 1)
+        XCTAssertEqual(marked.seasonMarkers[markerId]?.pillId, runPill.id)
+
+        simpsons.toggleSeasonRun(runPill.id)
+        XCTAssertEqual(simpsons.markingSkippedSeasons(rail, library: library).items, marked.items)
+
+        let days = seasonsStore(list: { [1, 2, 6, 7, 8, 12, 14].map { Self.missing($0) } })
+        await days.loadUnavailableSeasons(seriesId: "series-days", libraryId: nil, today: Self.today)
+        let daysLibrary = [Self.have(3), Self.have(5), Self.have(9), Self.have(13)]
+        let daysRail = EpisodeGapMerge.plain(Self.rail([(3, 1), (5, 1), (9, 1), (13, 1)]))
+        XCTAssertEqual(
+            days.markingSkippedSeasons(daysRail, library: daysLibrary).items.map(\.contentId),
+            ["s3e1", "s5e1", SeasonGapMarker.idPrefix + "season-run:missing-6", "s9e1",
+             SeasonGapMarker.idPrefix + "missing-12", "s13e1"]
+        )
+        // Season 9 is not in this rail: 5 and 13 are not neighbours here.
+        let partial = EpisodeGapMerge.plain(Self.rail([(13, 1)]))
+        XCTAssertEqual(days.markingSkippedSeasons(partial, library: daysLibrary).items.map(\.contentId), ["s13e1"])
+    }
+
+    /// Without the seasons list (no capability, or its read failed) the
+    /// rail is left as it is.
+    func testTheRailHasNoMarkerWithoutTheSeasonsList() async {
+        let store = seasonsStore(support: .episodesOnly)
+        await store.loadUnavailableSeasons(seriesId: "series-simpsons", libraryId: nil, today: Self.today)
+        let rail = EpisodeGapMerge.plain(Self.rail([(1, 1), (38, 1)]))
+        let marked = store.markingSkippedSeasons(rail, library: [Self.have(1), Self.have(38)])
+        XCTAssertEqual(marked.items.map(\.contentId), ["s1e1", "s38e1"])
+        XCTAssertTrue(marked.seasonMarkers.isEmpty)
+    }
+
+    /// A marker says what its season pill says, to the eye and the screen
+    /// reader: "Seasons 2–37" for a run, the season's name for one season.
+    func testARailMarkerSaysWhatItsPillSays() {
+        let english = Locale(identifier: "en_US")
+        let run = SeasonGapMarker(entry: .run(UnavailableSeasonRun(seasons: (2...37).map { Self.missing($0) })))
+        XCTAssertEqual(run.title(locale: english), "Seasons 2\u{2013}37")
+        XCTAssertTrue(run.accessibilityLabel(locale: english).hasPrefix("Seasons 2 to 37 missing"))
+        let single = SeasonGapMarker(entry: .unavailable(Self.missing(12, aired: 20)))
+        XCTAssertEqual(single.title(locale: english), "Season 12")
+        XCTAssertEqual(single.accessibilityLabel(locale: english), Self.missing(12, aired: 20).accessibilityLabel(locale: english))
+        XCTAssertEqual(single.pillId, "missing-12")
+    }
+
     // MARK: Pills and labels
 
     /// An upcoming season's pill shows its premiere date; no other entry does.

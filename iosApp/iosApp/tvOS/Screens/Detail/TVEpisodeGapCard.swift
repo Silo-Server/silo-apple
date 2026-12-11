@@ -273,6 +273,85 @@ private struct TVEpisodeGapFoldLabel: View {
     }
 }
 
+/// Missing seasons the rail jumps over between two library seasons: a
+/// folded stack in the missing cards' look, titled as its season pill
+/// ("Seasons 2–37"). Select does what Select on that pill does.
+struct TVSeasonGapMarkerCard: View {
+    @Environment(\.locale) private var locale
+    let marker: SeasonGapMarker
+    let onSelect: () -> Void
+    var baseCardWidth: CGFloat = 480
+    var posterSize: CardPosterSize = .standard
+    var cardHeightRatio: CGFloat = 9 / 16
+
+    private var cardWidth: CGFloat { baseCardWidth * posterSize.scale }
+
+    var body: some View {
+        Button(action: onSelect) {
+            TVSeasonGapMarkerLabel(
+                kind: SeasonGapPillKind(marker.entry) ?? .missing,
+                title: marker.title(locale: locale), cardWidth: cardWidth, stillHeight: cardWidth * cardHeightRatio
+            )
+        }
+        .buttonStyle(TVEpisodeGapButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(marker.accessibilityLabel(locale: locale))
+    }
+}
+
+private struct TVSeasonGapMarkerLabel: View {
+    @Environment(\.isFocused) private var isFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let kind: SeasonGapPillKind
+    let title: String
+    let cardWidth: CGFloat
+    let stillHeight: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: TVEpisodeGapMetrics.cornerRadius)
+        VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.gap - 2 * TVEpisodeGapMetrics.edgeHeight) {
+            VStack(spacing: 0) {
+                ZStack {
+                    Color.siloSurfaceElevated
+                    Image(systemName: "exclamationmark.circle")
+                        .font(.system(size: 30 * TVEpisodeGapMetrics.scale, weight: .regular))
+                        .foregroundStyle(Color.white.opacity(0.18))
+                        .offset(y: -40 * TVEpisodeGapMetrics.scale)
+                    SeasonGapPillLabel(kind: kind, title: title, isFilled: true, iconSize: 12 * TVEpisodeGapMetrics.scale)
+                        .font(.system(size: 12 * TVEpisodeGapMetrics.scale, weight: .semibold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 10 * TVEpisodeGapMetrics.scale)
+                        .padding(.vertical, 5 * TVEpisodeGapMetrics.scale)
+                        .background(Capsule().fill(EpisodeGapStyle.amber))
+                        .minimumScaleFactor(0.7)
+                        .padding(4 * TVEpisodeGapMetrics.scale)
+                }
+                .frame(width: cardWidth, height: stillHeight)
+                .clipShape(shape)
+                .overlay {
+                    if !isFocused {
+                        shape.strokeBorder(EpisodeGapStyle.amber.opacity(0.6), lineWidth: 1.5 * TVEpisodeGapMetrics.scale)
+                    }
+                }
+                .tvFocusRing(isFocused: isFocused, cornerRadius: TVEpisodeGapMetrics.cornerRadius)
+
+                EpisodeGapStackEdges(
+                    width: cardWidth, edgeHeight: TVEpisodeGapMetrics.edgeHeight, lineWidth: 2,
+                    cornerRadius: TVEpisodeGapMetrics.cornerRadius
+                )
+            }
+            .frame(width: cardWidth)
+            .tvCardLift(isFocused: isFocused)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.30, extraBounce: 0), value: isFocused)
+
+            TVEpisodeGapCaption(
+                title: title, isItalic: false, kind: .missing, detail: nil, isFocused: isFocused, cardWidth: cardWidth
+            )
+        }
+        .frame(width: cardWidth, alignment: .leading)
+    }
+}
+
 private enum TVEpisodeGapMetrics {
     static let cornerRadius: CGFloat = 18
     static let scale: CGFloat = 1.6

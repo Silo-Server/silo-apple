@@ -383,6 +383,9 @@ enum EpisodeGapEntry: Hashable {
 struct EpisodeGapMerge {
     var items: [EpisodeListItem]
     var entries: [String: EpisodeGapEntry]
+    /// Apple TV: the markers among `items` for missing seasons the rail
+    /// skips, by id (see `EpisodeGapsStore.markingSkippedSeasons`).
+    var seasonMarkers: [String: SeasonGapMarker] = [:]
 
     static func plain(_ episodes: [EpisodeListItem]) -> EpisodeGapMerge {
         EpisodeGapMerge(items: episodes, entries: [:])
