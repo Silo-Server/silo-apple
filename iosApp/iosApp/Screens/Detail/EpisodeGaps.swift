@@ -820,36 +820,46 @@ final class EpisodeGapsStore {
         do {
             answered = try await service.setFollowing(tmdbId, follow, read.owner)
         } catch {
-            requestError = RequestErrorCopy.message(for: error)
+            let message = RequestErrorCopy.message(for: error)
             // As on the request page: a toggle that may have landed, or one
             // the server answered with a problem (the request may have
             // changed meanwhile), is settled by reading again. A read for
             // another profile says nothing about it.
-            guard await service.isCurrentOwner(read.owner) else { return }
-            if RequestMutationFailure.isUncertain(error) {
-                guard !RequestMutationFailure.isOwnerChanged(error) else { return }
-                readGeneration += 1
-                await readRequestStates()
-                guard await service.isCurrentOwner(read.owner) else { return }
-                // Only an answer that still offers the title to follow says
-                // whether it landed: a request closed meanwhile answers
-                // `none`, not following, whatever happened to the toggle.
-                if let fresh = seasonRequests[gap.seasonId],
-                   fresh.owner.sameCredentialIdentity(as: read.owner),
-                   fresh.answer.followableTmdbId == tmdbId,
-                   fresh.answer.following == follow {
-                    // It landed: confirm it like any other toggle, on every
-                    // season the request covers, whether or not their own
-                    // reads answered.
-                    requestError = nil
-                    setFollowing(follow, forTitle: tmdbId)
-                    readGeneration += 1
-                    await publishFollow(follow, tmdbId: tmdbId, answered: nil, owner: read.owner)
-                }
-            } else if case APIv2Error.problem = error {
-                readGeneration += 1
-                await readRequestStates()
+            guard await service.isCurrentOwner(read.owner) else {
+                requestError = message
+                return
             }
+            guard RequestMutationFailure.isUncertain(error),
+                  !RequestMutationFailure.isOwnerChanged(error) else {
+                requestError = message
+                if case APIv2Error.problem = error {
+                    readGeneration += 1
+                    await readRequestStates()
+                }
+                return
+            }
+            // A toggle that may have landed shows no failure until the
+            // read says it did not.
+            readGeneration += 1
+            await readRequestStates()
+            guard await service.isCurrentOwner(read.owner),
+                  let fresh = seasonRequests[gap.seasonId],
+                  fresh.owner.sameCredentialIdentity(as: read.owner) else {
+                requestError = message
+                return
+            }
+            // Only an answer that still offers the title to follow says
+            // whether it landed: a request closed meanwhile answers `none`,
+            // not following, whatever happened to the toggle.
+            guard fresh.answer.followableTmdbId == tmdbId, fresh.answer.following == follow else {
+                requestError = message
+                return
+            }
+            // It landed: confirm it like any other toggle, on every season
+            // the request covers, whether or not their own reads answered.
+            setFollowing(follow, forTitle: tmdbId)
+            readGeneration += 1
+            await publishFollow(follow, tmdbId: tmdbId, answered: nil, owner: read.owner)
             return
         }
         // Every season the same request covers changed with it, whether or

@@ -1214,7 +1214,14 @@ final class EpisodeGapGroupingTests: XCTestCase {
         let store = requestsStore(server)
         await load(store, "season-1")
         let gap = try gap("s1e2", in: store)
-        await store.toggleFollow(gap)
+        // No failure shows while the read that may confirm it is under way.
+        let reading = Gate()
+        server.heldReads["season-1"] = reading
+        async let toggle: Void = store.toggleFollow(gap)
+        await server.untilRead("season-1", count: 2)
+        XCTAssertNil(store.requestError)
+        reading.open()
+        await toggle
         XCTAssertEqual(server.reads, ["season-1", "season-1"])
         XCTAssertEqual(store.requestState(for: gap), .notifying)
         XCTAssertNil(store.requestError)
