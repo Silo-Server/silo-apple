@@ -115,6 +115,31 @@ struct BrowseGridMetrics: Equatable {
     /// Width a card draws its artwork at.
     var cardWidth: CGFloat
 
+    var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: columnCount)
+    }
+
+    static func resolve(
+        containerWidth: CGFloat,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?,
+        dynamicTypeSize: DynamicTypeSize,
+        posterSize: CardPosterSize,
+        forcesThreeColumnsOnPhone: Bool
+    ) -> BrowseGridMetrics {
+        resolve(
+            containerWidth: containerWidth,
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            inputs: BrowseGridLayoutInputs(
+                horizontalSizeClass: horizontalSizeClass,
+                verticalSizeClass: verticalSizeClass,
+                isAccessibilitySize: dynamicTypeSize.isAccessibilitySize,
+                posterSize: posterSize,
+                forcesThreeColumnsOnPhone: forcesThreeColumnsOnPhone
+            )
+        )
+    }
+
     static func resolve(containerWidth: CGFloat, isPhone: Bool, inputs: BrowseGridLayoutInputs) -> BrowseGridMetrics {
         let scale = inputs.posterSize.scale
         if inputs.isAccessibilitySize {
@@ -409,19 +434,18 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
         let width = metrics.cardWidth
         let aspect: MediaCardAspect = model.layout.usesSquareArtwork ? .square : .poster
         let content: BrowseCardCell.Content = model.item(at: position).map {
-            .card($0, width: width, rowTitles: rowTitles(at: position))
+            .card($0, width: width)
         } ?? .placeholder(width: width, aspect: aspect)
         guard force || cell.content != content else { return }
         cell.content = content
         let widthOverride = width / model.layout.posterSize.scale
         let environment = environment
         switch content {
-        case .card(let item, _, let rowTitles):
+        case .card(let item, _):
             cell.contentConfiguration = UIHostingConfiguration {
                 CatalogGridCard(
                     item: item,
                     widthOverride: widthOverride,
-                    rowTitles: rowTitles,
                     onItemTap: { [weak self] in self?.model.grid.onItemTap($0) }
                 )
                 // A reused cell must not carry one title's menu state to the next.
@@ -443,17 +467,6 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
                     .accessibilityHidden(true)
             }
             .margins(.all, 0)
-        }
-    }
-
-    /// Titles of the cards in `position`'s row that have been read, so the
-    /// row's cards line their years up under its tallest title. The row
-    /// itself keeps one height for any titles.
-    private func rowTitles(at position: Int) -> [String] {
-        let columns = max(metrics.columnCount, 1)
-        let rowStart = position - position % columns
-        return (rowStart..<min(rowStart + columns, cardCount)).compactMap {
-            model.item(at: $0).map(EpisodeCardCaption.cardTitle(for:))
         }
     }
 
@@ -641,7 +654,7 @@ final class BrowseGridController: UIViewController, UICollectionViewDelegate, UI
         configure(cell, at: indexPath.item, force: false)
         let grid = model.grid
         if grid.pager == nil, grid.hasMore, !grid.items.isEmpty,
-           indexPath.item >= grid.items.count - CatalogGrid.loadMoreLead {
+           indexPath.item >= grid.items.count - catalogGridLoadMoreLead {
             grid.onLoadMore()
         }
     }
@@ -659,7 +672,7 @@ private final class BrowseGridCollectionView: UICollectionView {
 
 private final class BrowseCardCell: UICollectionViewCell {
     enum Content: Equatable {
-        case card(BrowseItem, width: CGFloat, rowTitles: [String])
+        case card(BrowseItem, width: CGFloat)
         case placeholder(width: CGFloat, aspect: MediaCardAspect)
     }
 

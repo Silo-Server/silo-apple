@@ -74,7 +74,7 @@ struct HomeFeedRow: View {
     /// The artwork a card in `section`'s row draws, and its size.
     static func cardArtwork(for item: SectionItem, in section: ResolvedSection) -> CardArtwork? {
         if usesStills(section) {
-            return CardArtwork(url: HomeStillCard.art(for: item).url, pointSize: HomeStillCard.artworkSize(width: stillWidth))
+            return CardArtwork(url: EpisodeThumbCard.imageURL(for: item), pointSize: HomeStillCard.artworkSize(width: stillWidth))
         }
         guard let url = item.posterUrl else { return nil }
         return CardArtwork(
@@ -195,7 +195,7 @@ struct HomeFeedRow: View {
         ArtworkLookahead.warmCards(after: index, in: section.items) { Self.cardArtwork(for: $0, in: section) }
     }
 
-    /// The page this row's card opens, as `HomeCardTap` opens it.
+    /// The page this row's card opens, matching the card tap.
     private func prewarmTarget(for item: SectionItem) -> DetailPrewarmTarget? {
         .homeCard(item, opensResumeContext: isResume, libraryId: browseLibraryId)
     }

@@ -54,6 +54,7 @@ struct TVMediaCard: View {
     /// shows this card in its box set row. The focus ring replaces the
     /// outline while focused.
     var marksCurrentFilm = false
+    var onUserStateChanged: ((MediaItemUserState) -> Void)? = nil
 
     enum FocusTreatment {
         case nativeCard
@@ -83,10 +84,7 @@ struct TVMediaCard: View {
     /// card-size setting.
     static func artworkSize(cardWidth: CGFloat, aspect: MediaCardAspect) -> CGSize {
         let width = cardWidth * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
-        switch aspect {
-        case .poster: return CGSize(width: width, height: width * 1.5)
-        case .square: return CGSize(width: width, height: width)
-        }
+        return aspect.artworkSize(width: width)
     }
 
     var body: some View {
@@ -151,22 +149,22 @@ struct TVMediaCard: View {
 
     private func toggleWatched() {
         guard let contentId else { return }
-        personalState.toggleWatched(from: userState, via: .catalog(contentId: contentId))
+        personalState.toggleWatched(from: userState, via: .catalog(contentId: contentId), onApplied: onUserStateChanged)
     }
 
     private func togglePersonalFavorite() {
         guard let contentId else { return }
-        personalState.toggleFavorite(contentId: contentId, from: userState)
+        personalState.toggleFavorite(contentId: contentId, from: userState, onApplied: onUserStateChanged)
     }
 
     private func togglePersonalWatchlist() {
         guard let contentId else { return }
-        personalState.toggleWatchlist(contentId: contentId, from: userState)
+        personalState.toggleWatchlist(contentId: contentId, from: userState, onApplied: onUserStateChanged)
     }
 
     private func toggleNotInterested() {
         guard let contentId else { return }
-        personalState.toggleNotInterested(contentId: contentId, from: userState)
+        personalState.toggleNotInterested(contentId: contentId, from: userState, onApplied: onUserStateChanged)
     }
 
     @ViewBuilder

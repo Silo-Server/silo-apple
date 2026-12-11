@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Browse/catalog screen with grid display and filters — Plezy style.
+#if !os(tvOS)
+/// Browse catalog and filters for iPhone, iPad, and Mac.
 struct BrowseView: View {
     let libraryId: Int?
     var title: LocalizedStringResource? = .libraryBrowse
@@ -465,6 +466,8 @@ struct BrowseView: View {
         .siloGlass(in: .capsule)
     }
 }
+
+#endif
 
 /// The sort orders a library offers, as menu items; the chosen one shows
 /// its direction.

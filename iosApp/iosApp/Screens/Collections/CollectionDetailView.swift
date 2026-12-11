@@ -83,6 +83,17 @@ struct CollectionDetailView: View {
         ScrollView {
             actionBar(showsShuffle: true)
             VStack(alignment: .leading, spacing: 0) {
+                #if os(tvOS)
+                TVCatalogGrid(
+                    items: items,
+                    isLoading: false,
+                    hasMore: false,
+                    onItemTap: { item in
+                        router.navigate(to: .itemDetail(browseItem: item))
+                    },
+                    onNearEnd: { _ in }
+                )
+                #else
                 CatalogGrid(
                     items: items,
                     isLoading: false,
@@ -93,6 +104,7 @@ struct CollectionDetailView: View {
                     },
                     onLoadMore: {}
                 )
+                #endif
             }
             .padding(SiloTheme.padding)
         }

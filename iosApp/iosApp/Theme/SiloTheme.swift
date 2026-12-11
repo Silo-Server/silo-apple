@@ -22,6 +22,15 @@ enum SiloTheme {
     static let cardCornerRadius: CGFloat = 14
     #endif
 
+    #if os(tvOS)
+    static let posterCornerRadius = cornerRadius
+    #else
+    static let posterCornerRadius: CGFloat = 10
+    #endif
+    static let stillCornerRadius: CGFloat = 12
+    static let cardBorderColor = Color.white.opacity(0.08)
+    static let cardBorderWidth: CGFloat = 0.5
+
     // MARK: - Top Bar
 
     /// Tap-target frame for chrome-free top-bar icon buttons (Search / Cast).

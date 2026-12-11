@@ -6,6 +6,10 @@ enum MediaCardAspect {
     case poster
     /// 1:1 tile for audiobook covers.
     case square
+
+    func artworkSize(width: CGFloat) -> CGSize {
+        CGSize(width: width, height: self == .square ? width : width * 1.5)
+    }
 }
 
 /// `subtitle` is the card's second caption line, spoken in place of the year.
@@ -161,11 +165,6 @@ struct MediaCard: View {
     /// menu commits server-side, with the item's new state. Favorites /
     /// Watchlist grids use it to drop the card from the list in place.
     var onUserStateChanged: ((MediaItemUserState) -> Void)? = nil
-    /// Titles of every card in this card's grid row, this one included.
-    /// The title takes the height of the tallest of them, so a row lines up
-    /// when one title wraps and has no empty second line when none does.
-    /// Nil reserves two lines, for rows that can't be grouped.
-    var rowTitles: [String]? = nil
     /// Draws the card as this movie box set: its label and film count over
     /// the poster. Pass `progress` for its watched share and no `contentId`,
     /// so a tap runs `action` and the card has no title menu.
@@ -173,6 +172,10 @@ struct MediaCard: View {
     /// Outlines the poster and labels it THIS FILM: the movie whose page
     /// shows this card in its box set row.
     var marksCurrentFilm = false
+
+    /// A picker can use the same card and state menu with its own tap route.
+    var usesProvidedTapAction = false
+    var opensContinueWatching = false
 
     @State private var personalState = MediaCardPersonalState()
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
@@ -193,12 +196,7 @@ struct MediaCard: View {
     static func artworkSize(cardWidthOverride: CGFloat?, aspect: MediaCardAspect) -> CGSize {
         let width = (cardWidthOverride ?? SiloTheme.posterCardWidth)
             * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
-        switch aspect {
-        case .poster:
-            return CGSize(width: width, height: width * (SiloTheme.posterCardHeight / SiloTheme.posterCardWidth))
-        case .square:
-            return CGSize(width: width, height: width)
-        }
+        return aspect.artworkSize(width: width)
     }
 
     /// This card's own artwork, so the detail zooms from the card that was
@@ -253,7 +251,7 @@ struct MediaCard: View {
             if let targetId = addToCollectionTargetId {
                 IOSAddToCollectionSheet(
                     contentId: targetId,
-                    itemTitle: seriesContext != nil ? collectionTargetTitle : title
+                    itemTitle: collectionTargetTitle ?? title
                 )
             }
         }
@@ -263,38 +261,27 @@ struct MediaCard: View {
 
     #if !os(tvOS)
     private var iosCardButton: some View {
-        Group {
-            if let contentId {
-                Button {
-                    DetailSeedStore.offer(
-                        detailSeedSource,
-                        opening: seriesContext?.seriesContentId ?? contentId
-                    )
-                    if let seriesContext {
-                        router.presentItemDetail(
-                            contentId: seriesContext.seriesContentId,
-                            libraryId: browseLibraryId,
-                            resumeContext: seriesContext,
-                            zoomSourceID: zoomSourceID
-                        )
-                    } else {
-                        router.presentItemDetail(
-                            contentId: contentId,
-                            libraryId: browseLibraryId,
-                            zoomSourceID: zoomSourceID
-                        )
-                    }
-                } label: {
-                    cardContent
-                }
-                .buttonStyle(.plain)
-            } else {
-                Button(action: action) {
-                    cardContent
-                }
-                .buttonStyle(.plain)
+        Button {
+            guard let contentId, !usesProvidedTapAction else {
+                action()
+                return
             }
+            if opensContinueWatching, case .section(let item)? = detailSeedSource {
+                router.presentContinueWatchingDetail(for: item, libraryId: browseLibraryId, zoomSourceID: zoomSourceID)
+                return
+            }
+            let destinationId = seriesContext?.seriesContentId ?? contentId
+            DetailSeedStore.offer(detailSeedSource, opening: destinationId)
+            router.presentItemDetail(
+                contentId: destinationId,
+                libraryId: browseLibraryId,
+                resumeContext: seriesContext,
+                zoomSourceID: zoomSourceID
+            )
+        } label: {
+            cardContent
         }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
     }
@@ -313,9 +300,13 @@ struct MediaCard: View {
             Button(role: .destructive) {
                 onRemoveFromContinueWatching()
             } label: {
-                Label(.cardMenuRemoveContinueWatching, systemImage: "xmark.circle")
+                Label(removalTitle, systemImage: "xmark.circle")
             }
         }
+    }
+    private var removalTitle: LocalizedStringResource {
+        if case .section(let item)? = detailSeedSource { return HomeDismissal.menuTitle(for: item) }
+        return .cardMenuRemoveContinueWatching
     }
     #endif
 
@@ -345,6 +336,7 @@ struct MediaCard: View {
     private var addToCollectionTargetId: String? {
         guard hasPersonalActions else { return nil }
         if let mediaType, SiloMediaType.isEpisode(mediaType) {
+            if case .section(let item)? = detailSeedSource { return item.seriesId }
             return seriesContext?.seriesContentId
         }
         return seriesContext?.seriesContentId ?? contentId
@@ -376,7 +368,13 @@ struct MediaCard: View {
             // Home's injected handler owns its page-level failure alert.
             write = .host(onSetWatched)
         } else if let contentId {
-            write = .catalog(contentId: contentId)
+            let seriesId: String?
+            if case .section(let item)? = detailSeedSource, item.isEpisodeItem {
+                seriesId = item.seriesId
+            } else {
+                seriesId = nil
+            }
+            write = .catalog(contentId: contentId, seriesId: seriesId)
         } else {
             return
         }
@@ -398,13 +396,20 @@ struct MediaCard: View {
         personalState.toggleNotInterested(contentId: contentId, from: userState, onApplied: onUserStateChanged)
     }
 
+    #if !os(tvOS)
     private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        PosterCardLayout(title: title, width: cardWidth) {
             posterImage.detailZoomSource(zoomSourceID)
-            titleText
-            yearText
+        } metadata: {
+            if let secondLine = subtitle ?? year.map({ LocaleFormat.integer($0, locale: locale) }) {
+                Text(secondLine)
+                    .font(.siloCardMetadata)
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .lineLimit(1)
+            }
         }
     }
+    #endif
 
     // MARK: - Subviews
 
@@ -464,7 +469,13 @@ struct MediaCard: View {
         .frame(width: cardWidth, height: cardHeight)
         // One mask for every layer, so overlays and the progress bar stay
         // inside the rounded corners.
-        .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+        .clipShape(RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius, style: .continuous))
+        #if !os(tvOS)
+        .overlay(
+            RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius, style: .continuous)
+                .stroke(SiloTheme.cardBorderColor, lineWidth: SiloTheme.cardBorderWidth)
+        )
+        #endif
         .overlay {
             if marksCurrentFilm {
                 BoxSetCurrentFilmMarker()
@@ -492,58 +503,31 @@ struct MediaCard: View {
         return marksCurrentFilm ? label + ", " + AppLanguage.string(.shellCardThisFilm, locale: locale) : label
     }
 
-    @ViewBuilder
-    private var titleText: some View {
-        #if os(macOS)
-        // One truncated line, like Home's feed cards. Reserving a second
-        // line left a gap between most titles and their year, and made
-        // these rows taller than Home's.
-        titleLabel(title)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        #else
-        if let rowTitles {
-            // Hidden copies of the row's titles, wrapped at this card's
-            // width, size the title to the row's tallest.
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(rowTitles.enumerated()), id: \.offset) { _, rowTitle in
-                    titleLabel(rowTitle)
-                        .lineLimit(2)
-                        .hidden()
-                }
-                titleLabel(title)
-                    .lineLimit(2)
-            }
-        } else {
-            // Reserve 2 lines of space so single- and multi-line titles
-            // produce the same overall card height — keeps posters in a
-            // row top-aligned when titles wrap.
-            titleLabel(title)
-                .lineLimit(2, reservesSpace: true)
-        }
-        #endif
-    }
+}
 
-    private func titleLabel(_ text: String) -> some View {
-        Text(text)
-            .font(.siloCardTitle)
-            .foregroundColor(.siloOnSurface)
-    }
+#if !os(tvOS)
+/// The shared poster and one-line caption layout. Collections and Requests
+/// supply their own artwork badges and metadata without acquiring a media menu.
+struct PosterCardLayout<Artwork: View, Metadata: View>: View {
+    let title: String
+    let width: CGFloat
+    @ViewBuilder let artwork: () -> Artwork
+    @ViewBuilder let metadata: () -> Metadata
 
-    @ViewBuilder
-    private var yearText: some View {
-        if let secondLine = subtitle ?? year.map({ LocaleFormat.integer($0, locale: locale) }) {
-            Text(secondLine)
-                .font(.siloCardMetadata)
-                .foregroundColor(.siloSecondaryText)
-                // One line, tail-truncated: an episode title must never wrap
-                // and push the row below it.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            artwork()
+            Text(title)
+                .font(.siloCardTitle)
+                .foregroundStyle(Color.siloOnSurface)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .frame(width: cardWidth, alignment: .leading)
+            metadata()
         }
+        .frame(width: width, alignment: .leading)
     }
 }
+#endif
 
 // MARK: - tvOS Focusable wrapper
 

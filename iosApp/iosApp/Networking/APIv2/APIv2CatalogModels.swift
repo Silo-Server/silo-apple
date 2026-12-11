@@ -324,6 +324,21 @@ struct CatalogListPage {
     /// caller replaces its list instead of appending.
     let startsOver: Bool
 
+    /// Both browse grids follow the server's continuation. A missing cursor
+    /// (including a view hydrated from cache) reads from the top.
+    @MainActor
+    static func read(
+        after continuation: APIv2CatalogContinuation?,
+        api: SiloAPI = .shared,
+        firstPage: () async throws -> CatalogListPage
+    ) async throws -> (page: CatalogListPage, replacesItems: Bool) {
+        if let continuation {
+            let page = try await api.nextCatalogPage(continuation)
+            return (page, page.startsOver)
+        }
+        return (try await firstPage(), true)
+    }
+
     init(_ result: APIv2CatalogResult, startsOver: Bool = false) {
         auth = result.auth
         response = CatalogResponse(catalogPage: result.value)

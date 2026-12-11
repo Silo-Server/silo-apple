@@ -563,6 +563,9 @@ struct SearchView: View {
         #endif
     }
 
+    // Filters are also usable before search activates, including in the
+    // results column beside the Duo's preview. Native search scopes attach
+    // to the search field's presentation instead of that results column.
     private var standardScrollBody: some View {
         ScrollView {
             VStack(spacing: SiloTheme.padding) {
@@ -985,6 +988,7 @@ struct SearchView: View {
         }
     }
 
+    #if !os(tvOS)
     private var resultGrid: some View {
         CatalogGrid(
             items: viewModel.results,
@@ -996,6 +1000,8 @@ struct SearchView: View {
             }
         )
     }
+
+    #endif
 
     #if os(iOS)
     /// Asks for the next page of results when it scrolls into view.
@@ -1025,7 +1031,6 @@ struct SearchView: View {
                                 CatalogGridCard(
                                     item: item,
                                     widthOverride: widthOverride,
-                                    rowTitles: nil,
                                     onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) }
                                 )
                                 .frame(width: posterWidth)

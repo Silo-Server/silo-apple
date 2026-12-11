@@ -15,34 +15,34 @@ struct RequestPosterGrid: View {
     @State private var gridWidth: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(AppRouter.self) private var router
 
     private static let gridSpacing: CGFloat = 8
     private static let gridRowSpacing: CGFloat = 12
 
+    #if os(iOS)
+    private var metrics: BrowseGridMetrics {
+        BrowseGridMetrics.resolve(
+            containerWidth: gridWidth,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass,
+            dynamicTypeSize: dynamicTypeSize,
+            posterSize: uiCustomization.cardPresentation.posterSize,
+            forcesThreeColumnsOnPhone: false
+        )
+    }
+    #endif
+
     private var columns: [GridItem] {
-        if let fit = widePhonePosterFit {
-            return fit.columns
-        }
-        return AdaptiveColumns.posters(
+        #if os(iOS)
+        metrics.columns
+        #else
+        AdaptiveColumns.posters(
             for: horizontalSizeClass,
             posterSize: uiCustomization.cardPresentation.posterSize,
             spacing: Self.gridSpacing
         )
-    }
-
-    /// A phone window too wide for the standard counts (the iPhone Duo's
-    /// inner display) adds columns rather than stretching posters.
-    private var widePhonePosterFit: AdaptiveColumns.PosterGridFit? {
-        #if os(iOS)
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return nil }
-        return AdaptiveColumns.widePhonePosterFit(
-            containerWidth: gridWidth,
-            posterSize: uiCustomization.cardPresentation.posterSize,
-            verticalSizeClass: verticalSizeClass
-        )
-        #else
-        return nil
         #endif
     }
 
@@ -60,16 +60,7 @@ struct RequestPosterGrid: View {
             minimumColumns: 1
         )?.cardWidth ?? minimumWidth
         #else
-        // Before the first measurement, a standard poster: the uncapped fit
-        // below would return its infinite maximum.
-        guard gridWidth > 0 else { return SiloTheme.posterCardWidth }
-        if let fit = widePhonePosterFit { return fit.cardWidth }
-        return AdaptiveColumns.fittedPosterWidth(
-            containerWidth: gridWidth,
-            columnCount: columns.count,
-            spacing: Self.gridSpacing,
-            maximumWidth: .greatestFiniteMagnitude
-        )
+        return metrics.cardWidth
         #endif
     }
 

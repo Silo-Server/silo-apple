@@ -35,7 +35,6 @@ struct TVLibraryGridView: View {
     let onTopMenuFocusRequest: (() -> Void)?
 
     @State private var modelSlot = LazyModel<TVLibraryGridViewModel>()
-    @State private var selectedPrefix: String? = nil
     @State private var openPanel: TVBrowsePanel? = nil
     @State private var controlFocusRequest = 0
     @State private var gridFocusRequest = 0
@@ -71,7 +70,6 @@ struct TVLibraryGridView: View {
         self.focusRequest = focusRequest
         self.isTopMenuFocused = isTopMenuFocused
         self.onTopMenuFocusRequest = onTopMenuFocusRequest
-        _selectedPrefix = State(initialValue: initialFilter.namePrefix)
     }
 
     private var viewModel: TVLibraryGridViewModel {
@@ -101,7 +99,10 @@ struct TVLibraryGridView: View {
                     .focusSection()
 
                 if showsAlphabetRail {
-                    TVAlphabetRail(selected: $selectedPrefix) { prefix in
+                    TVAlphabetRail(
+                        selected: viewModel.filter.namePrefix,
+                        availableLetters: viewModel.availableLetters
+                    ) { prefix in
                         Task { await viewModel.jumpToPrefix(prefix) }
                     }
                     .padding(.trailing, 32)
@@ -128,6 +129,10 @@ struct TVLibraryGridView: View {
         .task {
             await viewModel.loadInitial()
             await viewModel.loadFacetsIfNeeded()
+        }
+        .task(id: viewModel.letterIndexQuery) {
+            guard showsAlphabetRail else { return }
+            await viewModel.loadLetterIndex()
         }
         .onDisappear { viewModel.cancelPosterPrefetch() }
     }
@@ -291,7 +296,6 @@ struct TVLibraryGridView: View {
     }
 
     private func clearFilters() {
-        selectedPrefix = nil
         // The reload removes this button, so hand focus to the control row's
         // first pill instead of leaving the focus engine to guess.
         controlFocusRequest += 1
@@ -310,7 +314,7 @@ struct TVLibraryGridView: View {
                 .font(.system(size: 64, weight: .bold))
                 .foregroundColor(.siloOnSurface)
 
-            if let prefix = selectedPrefix {
+            if let prefix = viewModel.filter.namePrefix {
                 // "#" is the rail's number-or-symbol prefix (data).
                 Text(prefix == "#" ? LocalizedStringResource.libraryStartsWithSymbol : .libraryStartsWithLetter(prefix))
                     .font(.siloHeadline)

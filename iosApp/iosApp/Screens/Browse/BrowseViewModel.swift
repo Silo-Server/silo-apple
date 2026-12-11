@@ -167,19 +167,14 @@ class BrowseViewModel {
         error = nil
 
         do {
-            let page: CatalogListPage
-            var startsOver = continuation == nil
-            if let continuation {
-                page = try await SiloAPI.shared.nextCatalogPage(continuation)
-            } else {
-                page = try await readFirstPage(libraryId, filterState, mediaScope)
+            let (page, replacesItems) = try await CatalogListPage.read(after: continuation) {
+                try await readFirstPage(libraryId, filterState, mediaScope)
             }
             // Discard if another reset superseded us while we awaited.
             guard myGeneration == generation else { return }
             guard !Task.isCancelled else { return cancelLoading(for: myGeneration) }
 
-            startsOver = startsOver || page.startsOver
-            if startsOver {
+            if replacesItems {
                 items = page.response.items
                 listTotal = Self.exactTotal(of: page.response)
                 // These titles are fresher than any the pager read before:
@@ -188,13 +183,9 @@ class BrowseViewModel {
                 ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
                 refineMediaType(from: page.response)
                 if items.isEmpty {
-                    var probe = CatalogQueryBuilder.libraryProbe(libraryId: libraryId)
-                    // A Movies/Series view of a mixed library is empty when that
-                    // type is, even if the other type has titles.
-                    probe.type = mediaScope?.rawValue
-                    let reason = await BrowseEmptyReason.classify(filter: filterState) {
-                        try await !SiloAPI.shared.catalogPage(probe).response.items.isEmpty
-                    }
+                    let reason = await BrowseEmptyReason.classify(
+                        filter: filterState, libraryId: libraryId, mediaScope: mediaScope
+                    )
                     guard myGeneration == generation else { return }
                     emptyReason = reason
                 }
@@ -243,22 +234,11 @@ class BrowseViewModel {
     /// Sort menu behavior: tapping the active key flips direction; tapping a
     /// different key selects it at its default order.
     func setSort(_ key: CatalogSortKey) async {
-        var next = filterState
-        if next.sort == key {
-            next.order = next.effectiveOrder.flipped
-        } else {
-            next.sort = key
-            next.order = nil
-        }
-        await apply(next)
+        await apply(filterState.selectingSort(key))
     }
 
-    /// Clear every filter facet, keeping the chosen sort.
     func clearFilters() async {
-        var next = filterState
-        next.resetFilters()
-        next.namePrefix = nil
-        await apply(next)
+        await apply(filterState.clearingFilters())
     }
 
     func removeChip(_ chip: CatalogFilterChip) async {

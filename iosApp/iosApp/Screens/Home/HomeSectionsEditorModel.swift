@@ -539,6 +539,14 @@ final class HomeSectionsEditorModel {
     @discardableResult
     func moveVisible(fromOffsets source: IndexSet, toOffset destination: Int) -> Task<Void, Never> {
         let visible = visibleRows
+        guard !source.isEmpty, source.allSatisfy(visible.indices.contains),
+              (0...visible.count).contains(destination) else { return Task {} }
+        if source.count == 1, let from = source.first {
+            // A native drag moves one row. Queue the row and its target so
+            // replay can't restore the order of a preceding rejected move.
+            let target = destination > from ? destination - 1 : destination
+            return moveVisible(id: visible[from].id, by: target - from)
+        }
         let orderedIds = {
             var reordered = visible
             reordered.move(fromOffsets: source, toOffset: destination)
@@ -556,7 +564,7 @@ final class HomeSectionsEditorModel {
     @discardableResult
     func moveVisible(id: String, by offset: Int) -> Task<Void, Never> {
         let visible = visibleRows
-        guard let index = visible.firstIndex(where: { $0.id == id }),
+        guard offset != 0, let index = visible.firstIndex(where: { $0.id == id }),
               visible.indices.contains(index + offset) else { return Task {} }
         let targetId = visible[index + offset].id
         let movingDown = offset > 0

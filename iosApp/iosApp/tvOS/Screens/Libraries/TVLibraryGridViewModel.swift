@@ -2,20 +2,8 @@
 import Foundation
 import Observation
 
-/// View model backing the tvOS library grid. Purpose-built for 100k-item
-/// libraries; does not share state with the iOS `BrowseViewModel`, but both
-/// now drive the shared `CatalogFilterState` + `CatalogQueryBuilder`.
-///
-/// Key differences from iOS:
-///
-/// - **Pagination** follows the v2 catalog cursor. The server fences the
-///   cursor at the first page, so pages stay coherent even if items are being
-///   ingested mid-scroll.
-/// - **Page size** is 100 (the v2 query cap) instead of 60.
-/// - **Prefetch trigger** fires earlier (more lead rows) and warms posters via
-///   Nuke.
-/// - **Filter state** resets pagination when changed; any in-flight fetch is
-///   superseded by a generation counter.
+/// tvOS library grid state. Shares cursor paging, filter transitions, and
+/// queries with Browse, with tvOS-specific artwork prefetch and page sizing.
 @Observable
 @MainActor
 final class TVLibraryGridViewModel {
@@ -32,6 +20,35 @@ final class TVLibraryGridViewModel {
     private(set) var filter: CatalogFilterState
     /// Live facet vocabulary for the filter panel (loaded lazily).
     private(set) var facets: CatalogFacets?
+    private var indexedLetters: (query: APIv2CatalogQuery, index: APIv2CatalogLetters)?
+    private var letterIndexRead = 0
+
+    /// The rail keeps prefix selection for directional focus. Ask the same
+    /// index as Browse which letters have results, before applying a prefix.
+    var letterIndexQuery: APIv2CatalogQuery? {
+        guard filter.sort == .title else { return nil }
+        var allLetters = filter
+        allLetters.namePrefix = nil
+        return query(for: allLetters, limit: 1)
+    }
+
+    var availableLetters: [String]? {
+        guard let indexedLetters, indexedLetters.query == letterIndexQuery else { return nil }
+        return indexedLetters.index.letters.map(\.letter)
+    }
+
+    func loadLetterIndex() async {
+        guard let query = letterIndexQuery else { return }
+        letterIndexRead += 1
+        let read = letterIndexRead
+        do {
+            let index = try await api.catalogLetters(query)
+            guard read == letterIndexRead, query == letterIndexQuery, !Task.isCancelled else { return }
+            indexedLetters = index.map { (query, $0) }
+        } catch {
+            // Keep a previously loaded index for the same query.
+        }
+    }
 
     // MARK: - Private state
 
@@ -158,23 +175,11 @@ final class TVLibraryGridViewModel {
 
     /// Clears every filter facet and the letter-rail prefix, keeping the sort.
     func clearFilters() async {
-        var next = filter
-        next.resetFilters()
-        next.namePrefix = nil
-        await applyFilter(next)
+        await applyFilter(filter.clearingFilters())
     }
 
-    /// Sort menu behavior: tapping the active key flips direction; tapping a
-    /// different key selects it at its default order.
     func setSort(_ key: CatalogSortKey) async {
-        var next = filter
-        if next.sort == key {
-            next.order = next.effectiveOrder.flipped
-        } else {
-            next.sort = key
-            next.order = nil
-        }
-        await applyFilter(next)
+        await applyFilter(filter.selectingSort(key))
     }
 
     func loadFacetsIfNeeded() async {
@@ -260,16 +265,24 @@ final class TVLibraryGridViewModel {
         await fetchPage(reset: true)
     }
 
+    private func query(for filter: CatalogFilterState, limit: Int) -> APIv2CatalogQuery {
+        CatalogQueryBuilder.build(
+            filter,
+            libraryId: libraryId,
+            mediaType: mediaType,
+            limit: limit,
+            includeType: sendsType,
+            enforcedScope: mediaScope
+        )
+    }
+
     private func fetchPage(reset: Bool) async {
         let myGeneration = generation
         let writeToken = ResponseCache.shared.writeToken
         let nextPage = reset ? nil : continuation
-        let startsOver = nextPage == nil
-        if startsOver, !items.isEmpty {
-            isRefreshing = true
-        } else {
-            isLoading = true
-        }
+        isRefreshing = nextPage == nil && !items.isEmpty
+        isLoading = !isRefreshing
+        error = nil
         defer {
             // A superseded fetch leaves the flags to the one that replaced
             // it; clearing them would show "No titles match" mid-load.
@@ -280,36 +293,22 @@ final class TVLibraryGridViewModel {
         }
 
         do {
-            let page: CatalogListPage
-            if let nextPage {
-                page = try await api.nextCatalogPage(nextPage)
-            } else {
-                page = try await api.catalogPage(CatalogQueryBuilder.build(
-                    filter,
-                    libraryId: libraryId,
-                    mediaType: mediaType,
-                    limit: Self.pageSize,
-                    includeType: sendsType,
-                    enforcedScope: mediaScope
-                ))
+            let (page, replacesItems) = try await CatalogListPage.read(after: nextPage, api: api) {
+                try await api.catalogPage(query(for: filter, limit: Self.pageSize))
             }
 
             // Discard if another reload superseded us while we awaited.
             guard await api.isCurrentOwner(page.auth) else { throw HTTPError.requestIdentityChanged }
             guard myGeneration == generation, !Task.isCancelled else { return }
 
-            if startsOver || page.startsOver {
+            if replacesItems {
                 // Settled before an empty page replaces what is showing:
                 // the view shows the empty state once `items` is empty and
                 // no load is running.
                 if page.response.items.isEmpty {
-                    var probe = CatalogQueryBuilder.libraryProbe(libraryId: libraryId)
-                    // A Movies/Series view of a mixed library is empty when that
-                    // type is, even if the other type has titles.
-                    probe.type = mediaScope?.rawValue
-                    let reason = await BrowseEmptyReason.classify(filter: filter) {
-                        try await !api.catalogPage(probe).response.items.isEmpty
-                    }
+                    let reason = await BrowseEmptyReason.classify(
+                        filter: filter, libraryId: libraryId, mediaScope: mediaScope, api: api
+                    )
                     guard myGeneration == generation else { return }
                     emptyReason = reason
                 }

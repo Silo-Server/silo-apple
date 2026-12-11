@@ -366,9 +366,23 @@ struct LibrariesTabView: View {
         case .recommended:
             LibraryRecommendedView(libraryId: activeLibrary.id, mediaScope: videoScope(for: activeLibrary))
         case .library:
+            #if os(tvOS)
+            TVLibraryGridView(
+                libraryId: activeLibrary.id,
+                libraryName: activeLibrary.name,
+                libraryType: activeLibrary.type,
+                mediaScope: videoScope(for: activeLibrary),
+                showsHeader: false
+            )
+            #else
             BrowseView(libraryId: activeLibrary.id, title: nil, showsSearchShortcut: false, libraryType: activeLibrary.type, mediaScope: videoScope(for: activeLibrary))
+            #endif
         case .collections:
+            #if os(tvOS)
+            TVLibraryCollectionsView(library: activeLibrary, mediaScope: videoScope(for: activeLibrary), onMoveUp: nil)
+            #else
             LibraryCollectionsView(libraryId: activeLibrary.id, mediaScope: videoScope(for: activeLibrary))
+            #endif
         }
     }
 

@@ -153,52 +153,30 @@ struct IOSPersonalMediaSectionPicker: View {
     }
 }
 
-/// Saved titles use a three-column poster grid on iPhone, with more columns in
-/// phone windows too wide for three-up (the iPhone Duo's inner display). iPad
-/// retains the wider Home-like rails that make better use of its additional
-/// width.
+/// Saved titles use a three-column poster grid on iPhone, with width-fitted
+/// adaptive columns on iPad and wide phone windows (iPhone Duo's inner display),
+/// matching `CatalogGrid`.
 struct IOSPersonalMediaPosterLayout: View {
     let items: [BrowseItem]
     let onUserStateChanged: (BrowseItem, MediaItemUserState) -> Void
 
     @Environment(AppRouter.self) private var router
+    @Environment(\.horizontalSizeClass) private var hSize
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
-    @ViewBuilder
     var body: some View {
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            phoneGrid
-        } else {
-            tabletCarouselRows
-        }
-    }
-
-    private var phoneGrid: some View {
         let coverAspect = items.savedListCoverAspect
-        return LazyVGrid(columns: phoneColumns, spacing: 12) {
+        LazyVGrid(columns: metrics.columns, spacing: 12) {
             ForEach(items) { item in
-                MediaCard(
-                    title: item.title,
-                    posterUrl: item.posterUrl ?? "",
-                    thumbhash: item.posterThumbhash,
-                    episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
-                    imageIsEpisodeStill: item.posterIsEpisodeStill,
-                    mediaType: item.type,
-                    year: item.year,
-                    userState: item.userState,
-                    overlayData: OverlayData.from(item),
-                    action: {
-                        router.navigate(to: .itemDetail(contentId: item.contentId))
-                    },
-                    contentId: item.contentId,
-                    detailSeedSource: .browse(item),
-                    aspect: coverAspect,
-                    cardWidthOverride: phoneCardWidthOverride,
-                    onUserStateChanged: { state in
-                        onUserStateChanged(item, state)
-                    }
+                CatalogGridCard(
+                    item: item,
+                    widthOverride: metrics.cardWidth / uiCustomization.cardPresentation.posterSize.scale,
+                    onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
+                    onUserStateChanged: { onUserStateChanged(item, $0) },
+                    aspectOverride: coverAspect
                 )
                 .frame(maxWidth: .infinity)
             }
@@ -211,82 +189,15 @@ struct IOSPersonalMediaPosterLayout: View {
         }
     }
 
-    private var tabletCarouselRows: some View {
-        let coverAspect = items.savedListCoverAspect
-        return LazyVStack(alignment: .leading, spacing: 24) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, rowItems in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: HomeFeedMetrics.cardSpacing) {
-                        ForEach(rowItems) { item in
-                            MediaCard(
-                                title: item.title,
-                                posterUrl: item.posterUrl ?? "",
-                                thumbhash: item.posterThumbhash,
-                                episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
-                                imageIsEpisodeStill: item.posterIsEpisodeStill,
-                                mediaType: item.type,
-                                year: item.year,
-                                userState: item.userState,
-                                overlayData: OverlayData.from(item),
-                                action: {
-                                    router.navigate(to: .itemDetail(contentId: item.contentId))
-                                },
-                                contentId: item.contentId,
-                                detailSeedSource: .browse(item),
-                                aspect: coverAspect,
-                                onUserStateChanged: { state in
-                                    onUserStateChanged(item, state)
-                                }
-                            )
-                            .id(item.contentId)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .mediaRailScrolling()
-                .scrollClipDisabled()
-            }
-        }
-    }
-
-    /// Three-up, or more columns once the phone window is too wide for that
-    /// (the iPhone Duo's inner display).
-    private var phoneColumns: [GridItem] {
-        if let fit = widePhonePosterFit {
-            return fit.columns
-        }
-        return Array(
-            repeating: GridItem(.flexible(), spacing: 8, alignment: .top),
-            count: 3
-        )
-    }
-
-    private var widePhonePosterFit: AdaptiveColumns.PosterGridFit? {
-        AdaptiveColumns.widePhonePosterFit(
+    private var metrics: BrowseGridMetrics {
+        BrowseGridMetrics.resolve(
             containerWidth: gridWidth,
+            horizontalSizeClass: hSize,
+            verticalSizeClass: verticalSizeClass,
+            dynamicTypeSize: dynamicTypeSize,
             posterSize: uiCustomization.cardPresentation.posterSize,
-            verticalSizeClass: verticalSizeClass
+            forcesThreeColumnsOnPhone: true
         )
-    }
-
-    /// MediaCard scales overrides by the selected global preference. Cancel
-    /// that scale, then cap the standard width to the measured grid cell.
-    private var phoneCardWidthOverride: CGFloat {
-        if let fit = widePhonePosterFit {
-            return fit.cardWidth / uiCustomization.cardPresentation.posterSize.scale
-        }
-        return AdaptiveColumns.fittedPosterWidth(
-            containerWidth: gridWidth,
-            columnCount: 3,
-            spacing: 8
-        ) / uiCustomization.cardPresentation.posterSize.scale
-    }
-
-    private var rows: [[BrowseItem]] {
-        stride(from: 0, to: items.count, by: 6).map { start in
-            let end = min(start + 6, items.count)
-            return Array(items[start..<end])
-        }
     }
 }
 #endif
@@ -328,19 +239,14 @@ struct FavoritesView: View {
     }
     #endif
 
+    #if os(macOS)
     private var columns: [GridItem] {
-        #if os(tvOS)
-        return Array(
-            repeating: GridItem(.flexible(), spacing: 40, alignment: .top),
-            count: 8
-        )
-        #else
         AdaptiveColumns.posters(
             for: hSize,
             posterSize: uiCustomization.cardPresentation.posterSize
         )
-        #endif
     }
+    #endif
 
     init(
         showsNavigationTitle: Bool = true,
@@ -481,6 +387,7 @@ struct FavoritesView: View {
         #endif
     }
 
+    #if !os(iOS)
     @ViewBuilder
     private var gridContent: some View {
         #if os(tvOS)
@@ -490,29 +397,15 @@ struct FavoritesView: View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(items) { item in
-                    MediaCard(
-                        title: item.title,
-                        posterUrl: item.posterUrl ?? "",
-                        thumbhash: item.posterThumbhash,
-                        episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
-                        imageIsEpisodeStill: item.posterIsEpisodeStill,
-                        mediaType: item.type,
-                        year: item.year,
-                        userState: item.userState,
-                        overlayData: OverlayData.from(item),
-                        action: {
-                            router.navigate(to: .itemDetail(browseItem: item))
+                    CatalogGridCard(
+                        item: item,
+                        widthOverride: nil,
+                        onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
+                        onUserStateChanged: { update in
+                            guard !update.isFavorite else { return }
+                            withAnimation { items.removeAll { $0.contentId == item.contentId } }
                         },
-                        playAction: playAction(for: item),
-                        contentId: item.contentId,
-                        detailSeedSource: .browse(item),
-                        aspect: coverAspect,
-                        onUserStateChanged: { state in
-                            guard !state.isFavorite else { return }
-                            withAnimation {
-                                items.removeAll { $0.contentId == item.contentId }
-                            }
-                        }
+                        aspectOverride: coverAspect
                     )
                     .frame(maxWidth: .infinity)
                 }
@@ -522,6 +415,7 @@ struct FavoritesView: View {
         .reportsPageChromeScroll()
         #endif
     }
+    #endif
 
     #if os(tvOS)
     private var filteredItems: [BrowseItem] {
@@ -532,7 +426,6 @@ struct FavoritesView: View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 40) {
                 let visibleItems = filteredItems
-                let coverAspect = visibleItems.savedListCoverAspect
                 if usesTVTopMenu {
                     Text(.personalFavoritesTitle)
                         .font(.system(size: 64, weight: .bold))
@@ -544,17 +437,19 @@ struct FavoritesView: View {
                 if visibleItems.isEmpty {
                     selectedSectionEmptyState
                 } else {
-                    LazyVGrid(
-                        columns: columns,
-                        alignment: .leading,
-                        spacing: 60
-                    ) {
-                        ForEach(visibleItems) { item in
-                            favoriteCard(for: item, aspect: coverAspect)
-                                .frame(maxWidth: .infinity)
+                    TVCatalogGrid(
+                        items: visibleItems,
+                        isLoading: false,
+                        hasMore: false,
+                        onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
+                        onNearEnd: { _ in },
+                        columnCount: 8,
+                        cardWidth: SiloTheme.Skyline.densePosterCardWidth,
+                        onUserStateChanged: { item, update in
+                            guard !update.isFavorite else { return }
+                            withAnimation { items.removeAll { $0.contentId == item.contentId } }
                         }
-                    }
-                    .focusSection()
+                    )
                 }
             }
             .padding(.horizontal, SiloTheme.safePadding)
@@ -616,41 +511,6 @@ struct FavoritesView: View {
         .frame(maxWidth: .infinity, minHeight: 430)
     }
 
-    private func favoriteCard(for item: BrowseItem, aspect: MediaCardAspect) -> some View {
-        MediaCard(
-            title: item.title,
-            posterUrl: item.posterUrl ?? "",
-            thumbhash: item.posterThumbhash,
-            episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
-            imageIsEpisodeStill: item.posterIsEpisodeStill,
-            mediaType: item.type,
-            year: item.year,
-            userState: item.userState,
-            overlayData: OverlayData.from(item),
-            action: {
-                router.navigate(to: .itemDetail(browseItem: item))
-            },
-            playAction: playAction(for: item),
-            contentId: item.contentId,
-            detailSeedSource: .browse(item),
-            aspect: aspect,
-            cardWidthOverride: tvCardWidthOverride,
-            onUserStateChanged: { state in
-                guard !state.isFavorite else { return }
-                withAnimation(.easeInOut(duration: SiloTheme.normalDuration)) {
-                    items.removeAll { $0.contentId == item.contentId }
-                }
-            }
-        )
-    }
-
-    /// `MediaCard` applies the global size preference after this override;
-    /// divide it out so the final eight-across grid stays at 176 points.
-    private var tvCardWidthOverride: CGFloat {
-        SiloTheme.Skyline.densePosterCardWidth
-            / uiCustomization.cardPresentation.posterSize.scale
-    }
-
     private func applyFocusRequest(_ request: Int) {
         guard usesTVTopMenu,
               request > 0,
@@ -662,20 +522,6 @@ struct FavoritesView: View {
     }
     #endif
 
-    private func playAction(for item: BrowseItem) -> (() -> Void)? {
-        #if os(tvOS)
-        guard SiloMediaType.isDirectlyPlayable(item.type) else { return nil }
-        return {
-            router.presentPlayer(
-                contentId: item.contentId,
-                posterURL: item.posterUrl,
-                backdropURL: item.backdropUrl
-            )
-        }
-        #else
-        return nil
-        #endif
-    }
 
     private func loadFavorites() async {
         loadGeneration += 1

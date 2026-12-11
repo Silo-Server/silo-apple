@@ -31,23 +31,18 @@ struct WatchlistView: View {
     @Environment(\.locale) private var locale
 
     #if os(tvOS)
-    @FocusState private var focusedContentId: String?
+    @State private var gridFocusRequest = 0
     @State private var lastAppliedFocusRequest = 0
     #endif
 
+    #if os(macOS)
     private var columns: [GridItem] {
-        #if os(tvOS)
-        return Array(
-            repeating: GridItem(.flexible(), spacing: 40, alignment: .top),
-            count: 8
-        )
-        #else
         AdaptiveColumns.posters(
             for: hSize,
             posterSize: uiCustomization.cardPresentation.posterSize
         )
-        #endif
     }
+    #endif
 
     init(
         showsNavigationTitle: Bool = true,
@@ -154,29 +149,15 @@ struct WatchlistView: View {
         ScrollView {
             LazyVGrid(columns: columns, spacing: 16) {
                 ForEach(items) { item in
-                    MediaCard(
-                        title: item.title,
-                        posterUrl: item.posterUrl ?? "",
-                        thumbhash: item.posterThumbhash,
-                        episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
-                        imageIsEpisodeStill: item.posterIsEpisodeStill,
-                        mediaType: item.type,
-                        year: item.year,
-                        userState: item.userState,
-                        overlayData: OverlayData.from(item),
-                        action: {
-                            router.navigate(to: .itemDetail(browseItem: item))
+                    CatalogGridCard(
+                        item: item,
+                        widthOverride: nil,
+                        onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
+                        onUserStateChanged: { update in
+                            guard !update.inWatchlist else { return }
+                            withAnimation { items.removeAll { $0.contentId == item.contentId } }
                         },
-                        playAction: playAction(for: item),
-                        contentId: item.contentId,
-                        detailSeedSource: .browse(item),
-                        aspect: coverAspect,
-                        onUserStateChanged: { state in
-                            guard !state.inWatchlist else { return }
-                            withAnimation {
-                                items.removeAll { $0.contentId == item.contentId }
-                            }
-                        }
+                        aspectOverride: coverAspect
                     )
                     .frame(maxWidth: .infinity)
                 }
@@ -191,50 +172,27 @@ struct WatchlistView: View {
     private var tvGridContent: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 40) {
-                let coverAspect = items.savedListCoverAspect
                 if usesTVTopMenu {
                     Text(.personalWatchlistTitle)
                         .font(.system(size: 64, weight: .bold))
                         .foregroundStyle(Color.siloOnSurface)
                 }
 
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 60) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        MediaCard(
-                            title: item.title,
-                            posterUrl: item.posterUrl ?? "",
-                            thumbhash: item.posterThumbhash,
-                            episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
-                            imageIsEpisodeStill: item.posterIsEpisodeStill,
-                            mediaType: item.type,
-                            year: item.year,
-                            userState: item.userState,
-                            overlayData: OverlayData.from(item),
-                            action: {
-                                router.navigate(to: .itemDetail(contentId: item.contentId))
-                            },
-                            playAction: playAction(for: item),
-                            focusedItemId: $focusedContentId,
-                            contentId: item.contentId,
-                            detailSeedSource: .browse(item),
-                            aspect: coverAspect,
-                            cardWidthOverride: tvCardWidthOverride,
-                            onUserStateChanged: { state in
-                                guard !state.inWatchlist else { return }
-                                withAnimation(.easeInOut(duration: SiloTheme.normalDuration)) {
-                                    items.removeAll { $0.contentId == item.contentId }
-                                }
-                            }
-                        )
-                        .frame(maxWidth: .infinity)
-                        .onMoveCommand { direction in
-                            if direction == .up, index < columns.count {
-                                onTopMenuFocusRequest?()
-                            }
-                        }
-                    }
-                }
-                .focusSection()
+                TVCatalogGrid(
+                    items: items,
+                    isLoading: false,
+                    hasMore: false,
+                    onItemTap: { router.navigate(to: .itemDetail(contentId: $0.contentId)) },
+                    onNearEnd: { _ in },
+                    columnCount: 8,
+                    cardWidth: SiloTheme.Skyline.densePosterCardWidth,
+                    focusRequest: gridFocusRequest,
+                    onUserStateChanged: { item, update in
+                        guard !update.inWatchlist else { return }
+                        withAnimation { items.removeAll { $0.contentId == item.contentId } }
+                    },
+                    onFirstRowMoveUp: onTopMenuFocusRequest
+                )
             }
             .padding(.horizontal, SiloTheme.safePadding)
             .padding(.top, usesTVTopMenu ? TVTopMenuLayout.contentTopInset : SiloTheme.smallPadding)
@@ -243,22 +201,14 @@ struct WatchlistView: View {
         .modifier(TVMenuEntryScroll(request: focusRequest, isTopMenuFocused: isTopMenuFocused, onReady: applyFocusRequest))
     }
 
-    /// Keep the final poster width stable even when the global poster-size
-    /// preference is changed—`MediaCard` applies that scale after overrides.
-    /// Eight 176-point posters plus 40-point gaps fit the tvOS safe width.
-    private var tvCardWidthOverride: CGFloat {
-        SiloTheme.Skyline.densePosterCardWidth
-            / uiCustomization.cardPresentation.posterSize.scale
-    }
-
     private func applyFocusRequest(_ request: Int) {
         guard usesTVTopMenu,
               request > 0,
               request != lastAppliedFocusRequest,
               !isTopMenuFocused,
-              let firstId = items.first?.contentId else { return }
+              !items.isEmpty else { return }
         lastAppliedFocusRequest = request
-        focusedContentId = firstId
+        gridFocusRequest += 1
     }
     #elseif os(iOS)
     private var filteredIOSItems: [BrowseItem] {
@@ -297,20 +247,6 @@ struct WatchlistView: View {
     }
     #endif
 
-    private func playAction(for item: BrowseItem) -> (() -> Void)? {
-        #if os(tvOS)
-        guard SiloMediaType.isDirectlyPlayable(item.type) else { return nil }
-        return {
-            router.presentPlayer(
-                contentId: item.contentId,
-                posterURL: item.posterUrl,
-                backdropURL: item.backdropUrl
-            )
-        }
-        #else
-        return nil
-        #endif
-    }
 
     private func loadWatchlist() async {
         loadGeneration += 1

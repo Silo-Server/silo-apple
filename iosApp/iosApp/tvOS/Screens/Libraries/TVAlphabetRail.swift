@@ -8,11 +8,12 @@ import SwiftUI
 /// The server supports `name_prefix` as a LIKE-pattern match on `sort_title`
 /// (see `Silo/internal/catalog/browse.go`). "#" jumps to titles whose
 /// sort-title begins with a non-alpha character (numeric titles, punctuation).
-/// The server has no letter-count endpoint, so the rail renders every letter
-/// unconditionally — empty letters just yield empty result pages.
+/// On a server with a letter index, the rail shows the letters with titles.
+/// Older servers keep the full alphabet.
 struct TVAlphabetRail: View {
     /// Currently-selected prefix, or nil when no filter is applied.
-    @Binding var selected: String?
+    let selected: String?
+    let availableLetters: [String]?
     let onSelect: (String?) -> Void
 
     /// Tracks which letter (if any) currently has focus. `nil` means
@@ -25,7 +26,7 @@ struct TVAlphabetRail: View {
 
     private var isExpanded: Bool { focusedLetter != nil }
 
-    private static let letters: [String] = {
+    private static let fallbackLetters: [String] = {
         var result: [String] = [TVAlphabetRail.allEntry, "#"]
         result.append(contentsOf: (UnicodeScalar("A").value...UnicodeScalar("Z").value)
             .compactMap { UnicodeScalar($0).map { String($0) } })
@@ -42,15 +43,13 @@ struct TVAlphabetRail: View {
         GeometryReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 4) {
-                    ForEach(Self.letters, id: \.self) { letter in
+                    ForEach(letters, id: \.self) { letter in
                         LetterButton(
                             letter: letter,
                             isSelected: isSelected(letter),
                             isExpanded: isExpanded,
                             action: {
-                                let newValue = Self.prefix(for: letter)
-                                selected = newValue
-                                onSelect(newValue)
+                                onSelect(Self.prefix(for: letter))
                             }
                         )
                         .focused($focusedLetter, equals: letter)
@@ -70,6 +69,16 @@ struct TVAlphabetRail: View {
         // rail width (§4.2 acceptance: no drift animations).
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isExpanded)
         .focusSection()
+    }
+
+    private var letters: [String] {
+        guard let availableLetters else { return Self.fallbackLetters }
+        let available = Set(availableLetters)
+        // Keep a selected prefix and the current focus target mounted across
+        // a refresh so the next native move still has a starting point.
+        return Self.fallbackLetters.filter {
+            $0 == Self.allEntry || $0 == selected || $0 == focusedLetter || available.contains($0)
+        }
     }
 
     private func isSelected(_ letter: String) -> Bool {

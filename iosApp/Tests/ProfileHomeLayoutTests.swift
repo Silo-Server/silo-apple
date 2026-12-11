@@ -795,6 +795,16 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testReplayingCommittedDragDoesNotRestoreRejectedPriorReorder() async throws {
+        try await verifyReplayingDrag(usesListMove: false)
+    }
+
+    @MainActor
+    func testNativeListMoveDoesNotRestoreRejectedPriorReorder() async throws {
+        try await verifyReplayingDrag(usesListMove: true)
+    }
+
+    @MainActor
+    private func verifyReplayingDrag(usesListMove: Bool) async throws {
         let stub = APIv2TestStub()
         let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -839,21 +849,24 @@ final class ProfileHomeLayoutTests: XCTestCase {
         await stub.waitUntilHeld()
         XCTAssertEqual(editor.rows.map(\.id), ["sec-c", "sec-a", "sec-b"])
 
-        // Drag B above A while PUT #1 is pending -> draft [C, B, A].
-        XCTAssertTrue(editor.swapVisibleDuringDrag(id: "sec-b", by: -1))
-        XCTAssertEqual(editor.rows.map(\.id), ["sec-c", "sec-b", "sec-a"])
+        if usesListMove {
+            let moveB = editor.moveVisible(fromOffsets: IndexSet(integer: 2), toOffset: 1)
+            XCTAssertEqual(editor.rows.map(\.id), ["sec-c", "sec-b", "sec-a"])
+            stub.release()
+            await moveC.value
+            await moveB.value
+        } else {
+            // Drag B above A while PUT #1 is pending.
+            XCTAssertTrue(editor.swapVisibleDuringDrag(id: "sec-b", by: -1))
+            XCTAssertEqual(editor.rows.map(\.id), ["sec-c", "sec-b", "sec-a"])
 
-        // When PUT #1 is rejected before drop, the live preview immediately stops
-        // showing C at the top and shows [B, A, C] before commit.
-        stub.release()
-        await moveC.value
-        XCTAssertEqual(editor.rows.map(\.id), ["sec-b", "sec-a", "sec-c"])
+            // The live preview rebases when PUT #1 is rejected before drop.
+            stub.release()
+            await moveC.value
+            XCTAssertEqual(editor.rows.map(\.id), ["sec-b", "sec-a", "sec-c"])
+            await editor.commitDraggedOrder().value
+        }
 
-        let dragB = editor.commitDraggedOrder()
-        await dragB.value
-
-        // Committing the drag yields the exact same order as the live preview
-        // AND sends a second PUT with B, A, C at positions 0, 1, 2.
         XCTAssertEqual(editor.rows.map(\.id), ["sec-b", "sec-a", "sec-c"])
         let putRequests = stub.requests.filter { $0.method == "PUT" && $0.path == "/api/v2/profile/sections" }
         XCTAssertEqual(putRequests.count, 2)

@@ -17,7 +17,7 @@ struct RecommendationsView: View {
     var onTopMenuFocusRequest: (() -> Void)? = nil
 
     @State private var viewModel: RecommendationsViewModel
-    #if !os(tvOS)
+    #if os(macOS)
     @State private var savedListSelection: SavedShortcut = .watchlist
     /// Feeds the shared glass strip behind the pinned header as rows scroll
     /// under it, matching Home and the Library tab.
@@ -25,14 +25,6 @@ struct RecommendationsView: View {
     #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    #if os(iOS)
-    /// iPhone shows recommendations, watchlist and favorites as pages switched
-    /// from the native toolbar menu. iPad and Mac keep the shortcut row.
-    private var usesDockLayout: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone
-    }
-    #endif
-
     init(
         focusRequest: Int = 0,
         detailReturnFocusRequest: Int = 0,
@@ -80,33 +72,13 @@ struct RecommendationsView: View {
     @ViewBuilder
     private var shortcutOrDockLayout: some View {
         #if os(iOS)
-        if usesDockLayout {
-            ForYouDockedView(viewModel: viewModel)
-        } else {
-            shortcutLayout
-        }
-        #else
-        shortcutLayout
-        #endif
-    }
-
-    /// Content scrolls under the pinned header, which sits in a top
-    /// safe-area inset with the shared glass strip behind it (same
-    /// structure as `LibrariesTabView`).
-    private var shortcutLayout: some View {
-        #if os(iOS)
-        pageContent
-            .siloRootLeadingTitle(.forYouRecommendations)
-            .siloToolbarColorSchemeDark()
-            .siloRootToolbar()
+        ForYouDockedView(viewModel: viewModel)
         #else
         pageContent
             .environment(chromeScrollState)
             .safeAreaInset(edge: .top, spacing: 0) {
                 topChrome
-                    .background {
-                        PageChromeGlass(scrollState: chromeScrollState)
-                    }
+                    .background { PageChromeGlass(scrollState: chromeScrollState) }
             }
         #endif
     }
@@ -240,8 +212,8 @@ struct RecommendationsView: View {
     }
     #endif
 
-    #if !os(tvOS)
-    /// iOS/macOS: the Watchlist/Favorites shortcut row renders in every
+    #if os(macOS)
+    /// macOS: the Watchlist/Favorites shortcut row renders in every
     /// state — the user's saved lists are reachable from here even when
     /// there are no recommendations (or they failed to load).
     @ViewBuilder
@@ -341,7 +313,7 @@ struct RecommendationsView: View {
     #endif
 }
 
-#if !os(tvOS)
+#if os(macOS)
 private struct SavedShortcutsRow: View {
     /// Non-nil puts the row in selector mode (inline saved-lists fallback):
     /// the matching capsule renders selected instead of the row navigating.
