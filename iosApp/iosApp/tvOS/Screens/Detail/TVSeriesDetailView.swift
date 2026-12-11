@@ -712,7 +712,8 @@ struct TVSeriesDetailView: View {
     // MARK: - Show / Season modes and episode carousel
 
     private var episodeExperience: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let gapMerge = railGapMerge
+        return VStack(alignment: .leading, spacing: 14) {
             if seasons.isEmpty {
                 HStack(spacing: 12) {
                     ForEach(0..<4) { _ in
@@ -728,7 +729,7 @@ struct TVSeriesDetailView: View {
             } else {
                 modeRow
             }
-            episodeBody
+            episodeBody(gapMerge)
             if let hierarchyError, !episodeWindow.episodes.isEmpty {
                 HStack {
                     Text(hierarchyError)
@@ -741,6 +742,18 @@ struct TVSeriesDetailView: View {
                     .font(.system(size: 18))
                     .foregroundStyle(Color.siloSecondaryText)
             }
+        }
+        // Here rather than on the rail, which a loading, failed or empty
+        // season replaces: the hero never keeps the previous season's card.
+        .onChange(of: gapMerge.entries, initial: true) { _, entries in
+            gapEntries = entries
+        }
+        .onChange(of: selectedSeason?.contentId) { _, _ in
+            // A gap card that selected its own season keeps the header.
+            guard let focusedGapId,
+                  gapEntries[focusedGapId]?.leadingGap.episode.seasonNumber != selectedSeason?.seasonNumber
+            else { return }
+            self.focusedGapId = nil
         }
         .task(id: railGapSeasons) {
             // Every season with episodes in the rail, the selected one
@@ -969,14 +982,19 @@ struct TVSeriesDetailView: View {
 
     /// One lazy native focus row spans the loaded season window. Season
     /// chips scroll this row rather than mounting a second horizontal pager.
-    @ViewBuilder
-    private var episodeBody: some View {
-        let carouselEpisodes = episodeWindow.episodes
-        let gapMerge = episodeGaps.merged(
-            carouselEpisodes,
+    /// The rail's episodes with their gap cards, or a fileless season's
+    /// gap cards alone.
+    private var railGapMerge: EpisodeGapMerge {
+        episodeGaps.merged(
+            episodeWindow.episodes,
             spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
             selectedSeasonId: selectedFilelessSeason?.contentId
         )
+    }
+
+    @ViewBuilder
+    private func episodeBody(_ gapMerge: EpisodeGapMerge) -> some View {
+        let carouselEpisodes = episodeWindow.episodes
         if let hierarchyError, carouselEpisodes.isEmpty {
             VStack(alignment: .leading, spacing: 18) {
                 Text(hierarchyError)
@@ -1039,9 +1057,6 @@ struct TVSeriesDetailView: View {
                     gaps: episodeGaps
                 )
             }
-            .onChange(of: gapMerge.entries, initial: true) { _, entries in
-                gapEntries = entries
-            }
             .episodeGapRequestErrorAlert(episodeGaps)
             .reloadsEpisodeGapRequests(episodeGaps)
             .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
@@ -1050,13 +1065,6 @@ struct TVSeriesDetailView: View {
             }
             .onChange(of: carouselEpisodes.map(\.contentId), initial: true) { _, _ in
                 episodeGaps.listEpisodes(carouselEpisodes)
-            }
-            .onChange(of: selectedSeason?.contentId) { _, _ in
-                // A gap card that selected its own season keeps the header.
-                guard let focusedGapId,
-                      gapEntries[focusedGapId]?.leadingGap.episode.seasonNumber != selectedSeason?.seasonNumber
-                else { return }
-                self.focusedGapId = nil
             }
             .padding(.trailing, -TVDetailLayout.horizontalInset)
         }
