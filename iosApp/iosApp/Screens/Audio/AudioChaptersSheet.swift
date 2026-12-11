@@ -11,16 +11,18 @@ struct AudioChaptersSheet: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
-        let entries = AudioChapterEntry.entries(for: player, locale: locale)
+        let chapters = player.chapters
         let currentID = player.currentChapter?.id
         NavigationStack {
             ScrollViewReader { proxy in
-                List(entries) { entry in
+                List(chapters.indices, id: \.self) { offset in
+                    let chapter = chapters[offset]
+                    let entry = AudioChapterEntry.entry(for: chapter, at: offset, in: player, locale: locale)
                     AudioChapterRow(entry: entry, accent: player.palette.accent) {
-                        player.jumpToChapter(entry.chapter)
+                        player.jumpToChapter(chapter)
                         dismiss()
                     }
-                    .id(entry.id)
+                    .id(chapter.id)
                     .listRowBackground(entry.isCurrent ? player.palette.accent.opacity(0.12) : Color.clear)
                 }
                 .listStyle(.plain)
@@ -69,29 +71,30 @@ struct AudioChapterEntry: Identifiable {
     var id: AudioPlaybackChapter.ID { chapter.id }
 
     @MainActor
-    static func entries(for player: AudioPlayerViewModel, locale: Locale) -> [AudioChapterEntry] {
+    static func entry(
+        for chapter: AudioPlaybackChapter,
+        at offset: Int,
+        in player: AudioPlayerViewModel,
+        locale: Locale
+    ) -> AudioChapterEntry {
         let chapters = player.chapters
-        let currentID = player.currentChapter?.id
-        let currentIndex = player.currentChapterIndex
         let total = player.duration
-        return chapters.enumerated().map { offset, chapter in
-            AudioChapterEntry(
-                chapter: chapter,
-                number: offset + 1,
-                isCurrent: chapter.id == currentID,
-                isCompleted: AudioPlaybackTimeline.isChapterCompleted(
-                    at: offset,
-                    currentChapterIndex: currentIndex,
-                    globalTime: player.currentTime,
-                    in: chapters,
-                    totalDuration: total
-                ),
-                duration: AudioChaptersSheet.chapterDurationLabel(
-                    AudioPlaybackTimeline.chapterDuration(at: offset, in: chapters, totalDuration: total),
-                    locale: locale
-                )
+        return AudioChapterEntry(
+            chapter: chapter,
+            number: offset + 1,
+            isCurrent: chapter.id == player.currentChapter?.id,
+            isCompleted: AudioPlaybackTimeline.isChapterCompleted(
+                at: offset,
+                currentChapterIndex: player.currentChapterIndex,
+                globalTime: player.currentTime,
+                in: chapters,
+                totalDuration: total
+            ),
+            duration: AudioChaptersSheet.chapterDurationLabel(
+                AudioPlaybackTimeline.chapterDuration(at: offset, in: chapters, totalDuration: total),
+                locale: locale
             )
-        }
+        )
     }
 }
 

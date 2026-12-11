@@ -50,17 +50,27 @@ final class DetailPlaybackSelectionTests: XCTestCase {
     }
 
     /// A Version pick records its cut, so Auto stays in it after the pin is
-    /// cleared, and an audio pick the pinned file lacks returns to Auto.
-    func testAVersionPickRecordsItsCutAndKeepsOnlyAudioTheFileHas() {
+    /// cleared, and switching to a different file drops an explicit audio
+    /// ordinal even if the new file also has a track at that index.
+    func testAVersionPickRecordsItsCutAndClearsAudioWhenFileChanges() {
         var selection = DetailPlaybackSelection()
-        selection.audioTrackIndex = 1
         selection.selectVersion(18, in: source, quality: "auto")
-
+        selection.audioTrackIndex = 0
         XCTAssertEqual(selection.editionId, "theatrical")
-        XCTAssertNil(selection.audioTrackIndex, "the Theatrical file has one audio track")
+
+        // File 32 also has an audio track at ordinal 0, but switching files
+        // clears the explicit ordinal so saved audio preferences re-resolve.
+        selection.selectVersion(32, in: source, quality: "auto")
+        XCTAssertEqual(selection.editionId, "director_cut")
+        XCTAssertNil(selection.audioTrackIndex)
+
+        // Keeping the same displayed file preserves a valid audio pick.
+        selection.audioTrackIndex = 1
+        selection.selectVersion(32, in: source, quality: "auto")
+        XCTAssertEqual(selection.audioTrackIndex, 1)
 
         selection.selectVersion(nil, in: source, quality: "auto")
-        XCTAssertEqual(selection.displayVersion(in: source, quality: "auto")?.fileId, 18)
+        XCTAssertEqual(selection.displayVersion(in: source, quality: "auto")?.fileId, 32)
     }
 
     /// Both pages refuse a remembered subtitle the server can't deliver;

@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(tvOS)
+import UIKit
+#endif
 
 /// Slim PlexAmp-style progress bar with chapter tick marks, an
 /// accent-gradient fill, and drag-to-scrub on touch platforms. Time
@@ -13,11 +16,15 @@ struct AudioScrubberSection: View {
     let player: AudioPlayerViewModel
 
     @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scrubTime: Double?
     #if os(tvOS)
     @FocusState private var isFocused: Bool
     /// Commits the preview once the presses stop.
     @State private var commitTask: Task<Void, Never>?
+    /// Deduplicates a touch-surface swipe if `onMoveCommand` also fires in the
+    /// same gesture window.
+    @State private var lastScrubStepAt: ContinuousClock.Instant?
     #endif
 
     private var displayedTime: Double {
@@ -79,6 +86,11 @@ struct AudioScrubberSection: View {
             }
         }
         #if os(tvOS)
+        .background {
+            TVAudioScrubSwipeCapture(isActive: isFocused) { direction in
+                moveScrub(direction)
+            }
+        }
         .focusable(true)
         .focused($isFocused)
         // The bar draws its own focus: it grows and its fill brightens.
@@ -108,6 +120,11 @@ struct AudioScrubberSection: View {
         case .right: sign = 1
         default: return
         }
+        let now = ContinuousClock.now
+        if let last = lastScrubStepAt, now - last < .milliseconds(60) {
+            return
+        }
+        lastScrubStepAt = now
         let start = scrubTime ?? player.currentTime
         scrubTime = min(max(start + sign * scrubStep, 0), player.duration)
         commitTask?.cancel()
@@ -166,7 +183,7 @@ struct AudioScrubberSection: View {
             #endif
         }
         .frame(height: 30)
-        .animation(.easeOut(duration: 0.15), value: trackHeight)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: trackHeight)
     }
 
     /// The first chapter opens the book, so it gets no tick mark.
@@ -207,3 +224,84 @@ struct AudioScrubberSection: View {
     }
     #endif
 }
+
+#if os(tvOS)
+/// Window-level Siri Remote touch-surface horizontal swipe bridge active only
+/// while `AudioScrubberSection` owns focus. `onMoveCommand` ignores touch-surface
+/// swipes when no native horizontal focus destination exists (see
+/// `docs/tvos-focus.md`), so this forwards indirect Left/Right swipes through
+/// the scrubber's preview/commit/cancel flow.
+private struct TVAudioScrubSwipeCapture: UIViewRepresentable {
+    let isActive: Bool
+    let onSwipe: (MoveCommandDirection) -> Void
+
+    func makeUIView(context: Context) -> SwipeCaptureView {
+        let view = SwipeCaptureView()
+        view.isActive = isActive
+        view.onSwipe = onSwipe
+        return view
+    }
+
+    func updateUIView(_ uiView: SwipeCaptureView, context: Context) {
+        uiView.isActive = isActive
+        uiView.onSwipe = onSwipe
+    }
+
+    static func dismantleUIView(_ uiView: SwipeCaptureView, coordinator: ()) {
+        uiView.detach()
+    }
+
+    final class SwipeCaptureView: UIView {
+        var isActive = false {
+            didSet { updateRecognizers() }
+        }
+        var onSwipe: (MoveCommandDirection) -> Void = { _ in }
+
+        private weak var attachedWindow: UIWindow?
+        private lazy var leftSwipe = makeSwipeRecognizer(.left)
+        private lazy var rightSwipe = makeSwipeRecognizer(.right)
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            if let window {
+                attachedWindow = window
+                window.addGestureRecognizer(leftSwipe)
+                window.addGestureRecognizer(rightSwipe)
+                updateRecognizers()
+            }
+        }
+
+        private func makeSwipeRecognizer(_ direction: UISwipeGestureRecognizer.Direction) -> UISwipeGestureRecognizer {
+            let recognizer = UISwipeGestureRecognizer(target: self, action: #selector(handleSwipe(_:)))
+            recognizer.direction = direction
+            recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirect.rawValue)]
+            recognizer.isEnabled = false
+            return recognizer
+        }
+
+        private func updateRecognizers() {
+            let enabled = isActive && attachedWindow != nil
+            leftSwipe.isEnabled = enabled
+            rightSwipe.isEnabled = enabled
+        }
+
+        func detach() {
+            if let window = attachedWindow {
+                window.removeGestureRecognizer(leftSwipe)
+                window.removeGestureRecognizer(rightSwipe)
+                attachedWindow = nil
+            }
+        }
+
+        @objc private func handleSwipe(_ recognizer: UISwipeGestureRecognizer) {
+            guard isActive, recognizer.state == .ended else { return }
+            switch recognizer.direction {
+            case .left: onSwipe(.left)
+            case .right: onSwipe(.right)
+            default: break
+            }
+        }
+    }
+}
+#endif

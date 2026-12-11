@@ -136,19 +136,24 @@ struct BookDetailPresentation {
         Self.totalDurationSeconds(of: detail)
     }
 
-    /// Uses the larger of the server total and the stitched part lengths,
-    /// as `AudiobookPlaybackContext` does, so a stale short total can't make
-    /// a position in the last parts look finished.
+    /// Matches `AudiobookPlaybackContext`'s playable timeline when audio parts
+    /// exist (the larger of `audiobook.totalDurationSeconds` and the stitched
+    /// part total, never extending beyond playable parts with a stale
+    /// `userData.durationSeconds`), falling back to `userData.durationSeconds`
+    /// only when no playable parts are present.
     static func totalDurationSeconds(of detail: ItemDetail) -> Double {
         let partTotal = AudiobookPlaybackContext.audioParts(of: detail)
             .reduce(0) { $0 + AudiobookPlaybackContext.partDuration($1) }
         if let total = detail.audiobook?.totalDurationSeconds, total > 0 {
             return max(Double(total), partTotal)
         }
-        if let duration = detail.userData?.durationSeconds, duration > 0 {
-            return max(duration, partTotal)
+        if partTotal > 0 {
+            return partTotal
         }
-        return partTotal
+        if let duration = detail.userData?.durationSeconds, duration > 0 {
+            return duration
+        }
+        return 0
     }
 
     var positionSeconds: Double {

@@ -79,6 +79,7 @@ struct MacNextUpCard: View {
                             Text(.upNextKeepWatching)
                         }
                         .buttonStyle(.bordered)
+                        .disabled(viewModel.isNextUpTransitioning)
                     } else {
                         Button(action: onClose) {
                             Text(.upNextClose)
@@ -98,6 +99,9 @@ struct MacNextUpCard: View {
         }
         .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
         .environment(\.colorScheme, .dark)
+        // Leaves Space and Return to whichever card button holds keyboard
+        // focus, matching `MacPlayerControls`.
+        .focusedValue(\.macPlayerHUDHasFocus, true)
         .accessibilityElement(children: .contain)
     }
 }

@@ -478,7 +478,7 @@ struct PlayerSettingsSheet: View {
 
                 Toggle(isOn: Binding(
                     get: { viewModel.settings.autoPlayNextEpisode },
-                    set: { viewModel.settings.setAutoPlayNextEpisode($0) }
+                    set: { viewModel.setNextUpAutoPlayEnabled($0) }
                 )) {
                     Text(.settingsControlAutoplay)
                 }

@@ -101,14 +101,21 @@ struct DetailPlaybackSelection: Equatable {
 
     // MARK: - Picks
 
-    /// A Version pick. Nil returns to Auto in the pinned file's cut.
+    /// A Version pick. Nil returns to Auto in the pinned file's cut. When the
+    /// pick changes the displayed file, the explicit audio ordinal belonged to
+    /// the old file's track list and clears so the saved audio preference can
+    /// resolve cleanly against the new file.
     mutating func selectVersion(_ fileId: Int?, in source: DetailPlaybackSource, quality: String) {
         let previous = displayVersion(in: source, quality: quality)
         if let fileId {
             editionId = PlaybackEditions.edition(forFileId: fileId, in: source.selectableVersions)?.id
         }
         versionFileId = fileId
-        audioTrackIndex = sanitizedAudioTrackIndex(audioTrackIndex, in: source, quality: quality)
+        if displayVersion(in: source, quality: quality)?.fileId != previous?.fileId {
+            audioTrackIndex = nil
+        } else {
+            audioTrackIndex = sanitizedAudioTrackIndex(audioTrackIndex, in: source, quality: quality)
+        }
         carrySubtitle(in: source, from: previous, quality: quality)
     }
 

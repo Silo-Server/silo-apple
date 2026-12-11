@@ -149,15 +149,18 @@ struct AudioInspectorChaptersList: View {
     @Environment(\.locale) private var locale
 
     var body: some View {
+        let chapters = player.chapters
         let currentID = player.currentChapter?.id
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: 4) {
-                    ForEach(AudioChapterEntry.entries(for: player, locale: locale)) { entry in
+                    ForEach(chapters.indices, id: \.self) { offset in
+                        let chapter = chapters[offset]
+                        let entry = AudioChapterEntry.entry(for: chapter, at: offset, in: player, locale: locale)
                         AudioChapterRow(entry: entry, accent: player.palette.accent, isCompact: true) {
-                            player.jumpToChapter(entry.chapter)
+                            player.jumpToChapter(chapter)
                         }
-                        .id(entry.id)
+                        .id(chapter.id)
                     }
                 }
                 .padding(12)

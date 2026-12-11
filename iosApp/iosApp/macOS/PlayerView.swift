@@ -1,5 +1,6 @@
 #if os(macOS)
 import AetherEngine
+import AppKit
 import SwiftUI
 
 struct PlayerView: View {
@@ -76,6 +77,9 @@ private struct MacPlayerScreen: View {
     @FocusedValue(\.macPlayerHUDHasFocus) private var hudHasFocus
     /// The control-bar popover that is open, if any.
     @State private var openPanel: MacPlayerPanel?
+    /// True while a native macOS HUD menu (Chapters, Quality, Speed) is open
+    /// and tracking pointer/keyboard input, pinning the HUD visible underneath.
+    @State private var isTrackingMenu = false
     /// How far up from the bottom edge the control bar reaches.
     @State private var controlBarHeight: CGFloat = 0
     /// The loading spinner is up, on its show delay and minimum time.
@@ -186,7 +190,7 @@ private struct MacPlayerScreen: View {
                     .transition(.opacity)
                 }
 
-                MacPlayerKeyMonitor(isEnabled: openPanel == nil, controlHasFocus: hudHasFocus == true) { command in
+                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu, controlHasFocus: hudHasFocus == true) { command in
                     handleCommand(command)
                 }
                 .frame(width: 0, height: 0)
@@ -196,7 +200,7 @@ private struct MacPlayerScreen: View {
             // The picture runs under the title bar, so swipes there count too.
             MacPlayerTrackpadScrubCapture(
                 viewModel: viewModel,
-                isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && openPanel == nil
+                isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && openPanel == nil && !isTrackingMenu
             )
             .ignoresSafeArea()
         }
@@ -231,6 +235,15 @@ private struct MacPlayerScreen: View {
         .onChange(of: openPanel) { _, panel in
             // The bar stays for the usual time after a popover closes.
             if panel == nil { viewModel.revealControls() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            guard shouldShowControls || isPointerOver else { return }
+            isTrackingMenu = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+            guard isTrackingMenu else { return }
+            isTrackingMenu = false
+            viewModel.revealControls()
         }
         .onChange(of: viewModel.remoteDismissToken) { _, newValue in
             guard newValue != nil else { return }
@@ -277,7 +290,7 @@ private struct MacPlayerScreen: View {
     /// they are.
     private var shouldShowControls: Bool {
         guard !viewModel.isStartingPlayback else { return false }
-        return viewModel.showControls || !viewModel.isPlaying || openPanel != nil
+        return viewModel.showControls || !viewModel.isPlaying || openPanel != nil || isTrackingMenu
     }
 
     private var playerSurface: some View {
@@ -344,7 +357,9 @@ private struct MacPlayerScreen: View {
                 viewModel.selectBufferingPrimary()
             } else if viewModel.showNextUpScreen {
                 // Return plays what Up Next offers, as its Play Now button.
-                if viewModel.nextUpEpisode != nil { viewModel.playNextEpisodeNow() }
+                if viewModel.nextUpEpisode != nil, !viewModel.isNextUpTransitioning {
+                    viewModel.playNextEpisodeNow()
+                }
             } else {
                 viewModel.selectIntroSkipPrompt()
             }
