@@ -214,8 +214,9 @@ struct HomeView: View {
         .onReceive(NotificationCenter.default.publisher(for: .homeSectionsShouldRefresh)) { _ in
             scheduleWatchStateRefresh()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .titleMarkedNotInterested)) { note in
-            guard let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String else { return }
+        .onReceive(NotificationCenter.default.publisher(for: .notInterestedMarkChanged)) { note in
+            guard note.userInfo?[NotInterestedSync.markedKey] as? Bool == true,
+                  let contentId = note.userInfo?[NotInterestedSync.contentIdKey] as? String else { return }
             viewModel.removeNotInterested(contentId: contentId)
         }
         // Home stays mounted while the app is away. A load that failed or
@@ -236,7 +237,7 @@ struct HomeView: View {
             // Return to the server even if the socket is unavailable.
             if hasObservedWatchState { scheduleWatchStateRefresh() }
             hasObservedWatchState = true
-            await HomeWatchStateRealtime.observe { scheduleWatchStateRefresh() }
+            await HomeWatchStateRealtime.observe { _ in scheduleWatchStateRefresh() }
         }
         .onDisappear { cancelWatchStateRefresh() }
         .alert(
