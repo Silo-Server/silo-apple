@@ -730,12 +730,15 @@ struct TVSeriesDetailView: View {
                 modeRow(gapMerge)
             }
             episodeBody(gapMerge)
-            if let hierarchyError, !episodeWindow.episodes.isEmpty {
+            // A failed library refresh with the rail still showing: its
+            // episodes, or a fileless season's gap states (as on the phone).
+            if let hierarchyError, !episodeWindow.episodes.isEmpty || selectedFilelessSeason != nil {
                 HStack {
                     Text(hierarchyError)
                     Button(.commonRetry, action: retryHierarchy)
                 }
                 .font(.system(size: 18))
+                .focusSection()
             }
             if carouselLoadFailed {
                 Text(.detailEpisodesLoadMoreFailed)
@@ -780,6 +783,8 @@ struct TVSeriesDetailView: View {
             tabs: episodeGaps.seasonPicker(SeriesEpisodeWindow.orderedSeasons(seasons)).map(seasonTab),
             selectedId: selectedModeId,
             scrollsToSelection: selectedSeason != nil,
+            // A failed library refresh always shows a Retry below the
+            // row (in the rail's place, or under it), which Down reaches.
             handsDownToSupporting: railIsEmpty(gapMerge) && hierarchyError == nil,
             onSelect: { id in
                 userNavigated = true
