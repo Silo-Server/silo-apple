@@ -584,7 +584,6 @@ struct PlayerView: View {
             activeViewModel.playerPresentationDidAppear()
             bindPictureInPicture(to: activeViewModel)
             #endif
-            activeViewModel.applyArtworkURLHints(posterURL: posterURLHint, backdropURL: backdropURLHint)
             activeViewModel.loadAndPlay(
                 contentId: contentId,
                 preferredFileId: preferredFileId,
@@ -595,6 +594,7 @@ struct PlayerView: View {
                 resumePositionOverride: resumePositionOverride,
                 prefersLastUsedVersion: prefersLastUsedVersion,
                 offlineDownloadId: offlineDownloadId,
+                artworkURLHint: NowPlayingController.preferredArtworkURL(poster: posterURLHint, backdrop: backdropURLHint),
                 shuffle: shuffle
             )
             #if os(tvOS)

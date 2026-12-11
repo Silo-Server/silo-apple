@@ -106,10 +106,14 @@ struct BookDetailPresentation {
 
     // MARK: - Timeline
 
-    /// Total book length, preferring the server's authoritative value and
-    /// falling back to the stitched part durations.
-    var totalDurationSeconds: Double {
-        Self.totalDurationSeconds(of: detail)
+    let totalDurationSeconds: Double
+
+    init(detail: ItemDetail, isMarkedFinished: Bool, timelineDuration: Double? = nil) {
+        self.detail = detail
+        self.isMarkedFinished = isMarkedFinished
+        // TV already stitched the parts to display the chapter timeline.
+        totalDurationSeconds = timelineDuration.flatMap { $0 > 0 ? $0 : nil }
+            ?? Self.totalDurationSeconds(of: detail)
     }
 
     /// Matches `AudiobookPlaybackContext`'s playable timeline when audio parts

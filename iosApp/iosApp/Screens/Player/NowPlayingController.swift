@@ -163,7 +163,7 @@ final class NowPlayingController {
     private var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
     private var nowPlayingInfo: [String: Any] = [:]
     private var preferredSkipIntervals = SkipIntervals()
-    private var artworkURL: URL?
+    private(set) var artworkURL: URL?
     private var artworkFetchTask: Task<Void, Never>?
 
     #if os(iOS)
@@ -341,17 +341,53 @@ final class NowPlayingController {
         updateCommandAvailability()
     }
 
+    static func preferredArtworkURL(poster: String?, backdrop: String?) -> URL? {
+        for candidate in [poster, backdrop] {
+            if let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty, let url = URL(string: text) { return url }
+        }
+        return nil
+    }
+
+    static func preferredArtworkURL(for detail: ItemDetail, spoilers: EpisodeSpoilerSettings) -> URL? {
+        guard SiloMediaType.isEpisode(detail.type), spoilers.hidesImages else {
+            return preferredArtworkURL(poster: detail.posterUrl, backdrop: detail.backdropUrl)
+        }
+        // System artwork has no blur treatment. Use safe parent artwork if
+        // both of the episode's own images would be hidden.
+        let state = EpisodeWatchState(detail.userData, playedOverride: detail.userData?.played ?? detail.userState?.played)
+        return preferredArtworkURL(
+            poster: spoilers.hidesImage(for: state, isEpisodeStill: detail.posterIsEpisodeStill) ? nil : detail.posterUrl,
+            backdrop: spoilers.hidesImage(for: state, isEpisodeStill: detail.backdropIsEpisodeStill) ? nil : detail.backdropUrl
+        ) ?? preferredArtworkURL(poster: detail.seriesPosterUrl, backdrop: detail.seriesBackdropUrl)
+    }
+
+    /// A URL alone cannot tell us whether an unwatched episode's image is
+    /// a still. Clear it until the catalog supplies the image provenance.
+    func applyArtworkHint(_ url: URL?, for watch: WatchDetail, spoilers: EpisodeSpoilerSettings) -> Bool {
+        if SiloMediaType.isEpisode(watch.type), spoilers.hidesImage(for: EpisodeWatchState(watch.userData)) {
+            setArtworkURL(nil)
+            return false
+        }
+        guard let url else { return false }
+        setArtworkURL(url)
+        return true
+    }
+
+    func setArtwork(from detail: ItemDetail) {
+        setArtworkURL(Self.preferredArtworkURL(for: detail, spoilers: EpisodeSpoilerPreferences.shared.settings))
+    }
+
     func setArtworkURL(_ url: URL?) {
         guard handlers != nil, artworkURL != url else { return }
         artworkURL = url
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
 
-        guard let url else {
-            nowPlayingInfo[MPMediaItemPropertyArtwork] = nil
+        if nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork) != nil {
             publishNowPlayingInfo()
-            return
         }
+        guard let url else { return }
 
         artworkFetchTask = Task { [weak self] in
             await self?.fetchArtwork(from: url)

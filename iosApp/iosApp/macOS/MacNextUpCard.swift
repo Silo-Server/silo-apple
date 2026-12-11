@@ -15,6 +15,7 @@ struct MacNextUpCard: View {
             if let episode = viewModel.nextUpEpisode, let still = episode.stillUrl {
                 AsyncImageView(url: still, thumbhash: episode.stillThumbhash)
                     .scaledToFill()
+                    .episodeSpoilerBlur(episode.isEpisode && EpisodeSpoilerPreferences.shared.settings.hidesImage(for: episode.watchState))
                     .frame(width: 176, height: 99)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .accessibilityHidden(true)

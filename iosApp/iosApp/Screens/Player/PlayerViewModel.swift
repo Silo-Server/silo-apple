@@ -1078,20 +1078,13 @@ class PlayerViewModel {
     private var endedPrematurely: Bool {
         hasReachedEndOfFile && reachedEndPrematurely
     }
-    let settings = PlayerSettings.shared
+    let settings: PlayerSettings
     /// Profile-wide skip intervals. Read at each skip, so a change made while
     /// the player is open applies to the next press.
     let seekIntervalPreferences = SeekIntervalPreferences.shared
     let sleepTimer = SleepTimer()
     private let nowPlaying = NowPlayingController()
     private var isObservingSeekIntervals = false
-    /// Optional poster / backdrop URLs supplied by the presenter so the
-    /// now-playing widget can publish artwork without re-fetching the
-    /// catalog item just for poster URLs. Populated via
-    /// `applyArtworkURLHints`. Nil falls back to a `/catalog/items/{id}`
-    /// fetch in `pushNowPlayingArtwork`.
-    private var artworkPosterURLHint: String?
-    private var artworkBackdropURLHint: String?
 
     /// Rate-limits Now Playing updates. The OS animates scrubber progress
     /// between updates based on `playbackRate`, so we only need to push an
@@ -1484,7 +1477,7 @@ class PlayerViewModel {
     }
     /// The speed to quote to the viewer. A party plays at 1x, so its momentary
     /// drift corrections never move a displayed finish time.
-    var nominalPlaybackSpeed: Double { isWatchPartyPlayback ? 1 : settings.playbackSpeed }
+    var nominalPlaybackSpeed: Double { isWatchPartyPlayback ? 1 : effectivePlaybackSpeed }
     /// Credits occurrences already skipped in this session, by marker key.
     /// A Keep Watching remount carries them into its session.
     private var autoSkippedCreditsKeys: Set<String> = []
@@ -1539,6 +1532,8 @@ class PlayerViewModel {
         /// prepare through `OfflinePlaybackBuilder` instead of a server
         /// session, so retry after an error stays on the offline path.
         var offlineDownloadId: String? = nil
+        /// A presenter can supply artwork for this title to skip a catalog lookup.
+        var artworkURLHint: URL? = nil
         /// Explicit quality for this load (mid-stream quality-change replan);
         /// wins over `PlayerSettings.preferredQuality` in the bridge.
         var preferredQualityOverride: String? = nil
@@ -1572,6 +1567,7 @@ class PlayerViewModel {
                 preferredSidecarSubtitleTrackId: preferredSidecarSubtitleTrackId,
                 startFromBeginning: false,
                 offlineDownloadId: offlineDownloadId,
+                artworkURLHint: artworkURLHint,
                 preferredQualityOverride: preferredQualityOverride
             )
             request.libraryId = libraryId
@@ -1834,7 +1830,12 @@ class PlayerViewModel {
 
     /// `bufferingQualityClock` drives the buffering controller's timers; tests
     /// pass a manual one.
-    init(libraryId: Int? = nil, bufferingQualityClock: PlayerPromptClock? = nil) {
+    init(
+        libraryId: Int? = nil,
+        bufferingQualityClock: PlayerPromptClock? = nil,
+        settings: PlayerSettings = .shared
+    ) {
+        self.settings = settings
         self.initialLibraryId = libraryId
         let bufferingClock = bufferingQualityClock ?? LivePlayerPromptClock()
         self.bufferingClock = bufferingClock
@@ -4307,7 +4308,7 @@ class PlayerViewModel {
             var remaining = Self.nextUpCountdownDefaultSeconds
             while remaining > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled, !self.isDisposed else { return }
+                guard !Task.isCancelled, !self.isDisposed, self.canContinueNextUpCountdown() else { return }
                 remaining -= 1
                 self.nextUpCountdownSeconds = remaining
             }
@@ -4324,8 +4325,8 @@ class PlayerViewModel {
               !isPickingAnotherShufflePick,
               !nextUpScreenVideoEnded,
               nextUpPresentationSource != .credits,
-              nextUpPickAutoPlays,
               !nextUpAutoplayCancelled,
+              canContinueNextUpCountdown(),
               duration.isFinite,
               duration > 0,
               movieTime.isFinite else {
@@ -4346,6 +4347,14 @@ class PlayerViewModel {
         if remaining <= 0.35 {
             playNextEpisodeNow(unattended: true)
         }
+    }
+
+    /// The Mac Settings window can turn off autoplay without going through
+    /// the player. Recheck before each tick, including the one that advances.
+    private func canContinueNextUpCountdown() -> Bool {
+        if nextUpPickAutoPlays { return true }
+        if nextUpCountdownSeconds != nil { cancelNextUpCountdown() }
+        return false
     }
 
     private func cancelNextUpCountdown() {
@@ -4796,6 +4805,7 @@ class PlayerViewModel {
             startFromBeginning: true
         )
         request.libraryId = libraryId
+        request.artworkURLHint = lastLoadRequest?.artworkURLHint
         // An automatic hand-off like the next pick: bounded by the autoplay
         // timeout, and a failure returns to the up-next screen instead of a
         // full-screen error.
@@ -5839,26 +5849,14 @@ class PlayerViewModel {
         settings.setSubtitleSyncMs(milliseconds)
     }
 
-    /// Pushes the current item's poster into the Now Playing artwork field
-    /// so the lock-screen, Control Center, and Apple TV "What's Playing"
-    /// surface have a thumbnail. The poster URL is derived from the
-    /// content's library catalog entry rather than `WatchDetail`, which
-    /// doesn't expose image fields. The fetch runs in a background task on
-    /// the Aether video Now Playing coordinator and is best-effort: any
-    /// failure leaves the existing artwork (or none) unchanged.
     private func pushNowPlayingArtwork(contentId: String) {
-        guard !contentId.isEmpty else { return }
-        // The presenter (e.g. ItemDetailView) already had the catalog
-        // item loaded — when it routed us through `applyArtworkURLHints`
-        // we can publish artwork without a second `/catalog/items/{id}`
-        // round-trip. Fall through to the fetch only when no hint was
-        // supplied.
-        if let candidate = preferredArtworkCandidate(),
-           let url = URL(string: candidate) {
-            nowPlaying.setArtworkURL(url)
-            return
-        }
-        Task { [weak self, libraryId] in
+        #if canImport(UIKit)
+        guard !contentId.isEmpty, lastLoadRequest?.contentId == contentId,
+              let watch = currentWatchDetail, watch.contentId == contentId else { return }
+        if nowPlaying.applyArtworkHint(
+            lastLoadRequest?.artworkURLHint, for: watch, spoilers: EpisodeSpoilerPreferences.shared.settings
+        ) { return }
+        Task { [weak self, libraryId, freshLoadGeneration] in
             let detail: ItemDetail
             do {
                 detail = try await SiloAPI.shared.itemDetail(contentId: contentId, libraryId: libraryId)
@@ -5868,36 +5866,13 @@ class PlayerViewModel {
                 )
                 return
             }
-            // Prefer poster; fall back to backdrop for items (notably some
-            // episodes) that don't surface a dedicated poster.
-            let posterCandidate = detail.posterUrl?.isEmpty == false ? detail.posterUrl : nil
-            let backdropCandidate = detail.backdropUrl?.isEmpty == false ? detail.backdropUrl : nil
-            guard let candidate = posterCandidate ?? backdropCandidate,
-                  let url = URL(string: candidate) else {
-                return
-            }
             guard let self, !self.isDisposed,
                   self.lastLoadRequest?.contentId == contentId,
+                  self.freshLoadGeneration == freshLoadGeneration,
                   self.currentWatchDetail?.contentId == contentId else { return }
-            self.nowPlaying.setArtworkURL(url)
+            self.nowPlaying.setArtwork(from: detail)
         }
-    }
-
-    private func preferredArtworkCandidate() -> String? {
-        if let poster = artworkPosterURLHint, !poster.isEmpty {
-            return poster
-        }
-        if let backdrop = artworkBackdropURLHint, !backdrop.isEmpty {
-            return backdrop
-        }
-        return nil
-    }
-
-    /// Caller-supplied artwork URLs piped through `PlayerView.onAppear`.
-    /// Used by `pushNowPlayingArtwork` to skip its own catalog item fetch.
-    func applyArtworkURLHints(posterURL: String?, backdropURL: String?) {
-        artworkPosterURLHint = posterURL
-        artworkBackdropURLHint = backdropURL
+        #endif
     }
 
     /// Push Now Playing at most every 2 seconds; the OS animates the
@@ -6599,6 +6574,10 @@ class PlayerViewModel {
         let previousContentId = lastLoadRequest?.contentId
         let isSwitchingContent = previousContentId != nil && previousContentId != request.contentId
         if previousContentId != request.contentId {
+            if let currentURL = nowPlaying.artworkURL,
+               currentURL != request.artworkURLHint || EpisodeSpoilerPreferences.shared.settings.hidesImages {
+                nowPlaying.setArtworkURL(nil)
+            }
             skipPrompts.forEach { $0.reset() }
             resetBufferingQuality()
             autoSkippedRecapKeys = []
@@ -7732,6 +7711,7 @@ class PlayerViewModel {
         resumePositionOverride: Double? = nil,
         prefersLastUsedVersion: Bool = false,
         offlineDownloadId: String? = nil,
+        artworkURLHint: URL? = nil,
         shuffle: APIv2Shuffle? = nil,
         finalizeCurrentSession: Bool = false
     ) {
@@ -7754,7 +7734,8 @@ class PlayerViewModel {
             preferredSubtitleTrackIndex: preferredSubtitleTrackIndex,
             preferredSidecarSubtitleTrackId: nil,
             startFromBeginning: startFromBeginning,
-            offlineDownloadId: offlineDownloadId
+            offlineDownloadId: offlineDownloadId,
+            artworkURLHint: artworkURLHint
         )
         request.libraryId = initialLibraryId
         request.prefersLastUsedVersion = prefersLastUsedVersion
@@ -11924,8 +11905,6 @@ extension PlayerViewModel {
         leaveShuffle()
         title = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         metadata = .empty
-        artworkPosterURLHint = nil
-        artworkBackdropURLHint = nil
         nowPlaying.setArtworkURL(nil)
         loadAndPlay(
             contentId: request.contentId,

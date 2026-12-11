@@ -33,8 +33,11 @@ struct TVAudiobookViewModel {
         self.detail = detail
         let isMarkedFinished = isMarkedFinished ?? (detail.userData?.played ?? false)
         self.isMarkedFinished = isMarkedFinished
-        self.book = BookDetailPresentation(detail: detail, isMarkedFinished: isMarkedFinished)
         let timeline = Timeline.resolve(for: detail)
+        self.book = BookDetailPresentation(
+            detail: detail, isMarkedFinished: isMarkedFinished,
+            timelineDuration: timeline.context?.totalDurationSeconds
+        )
         self.context = timeline.context
         self.parts = timeline.parts
     }
