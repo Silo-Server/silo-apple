@@ -654,7 +654,8 @@ final class EpisodeGapsStore {
         } else {
             await readGaps(season)
         }
-        guard support?.episodes == true, seasons[season.contentId] != nil else { return }
+        // A caller that left keeps the shared read's answer but asks no more.
+        guard !Task.isCancelled, support?.episodes == true, seasons[season.contentId] != nil else { return }
         await retryRequestState(for: season.contentId)
     }
 

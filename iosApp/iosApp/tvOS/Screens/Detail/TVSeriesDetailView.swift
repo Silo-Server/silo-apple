@@ -765,7 +765,12 @@ struct TVSeriesDetailView: View {
             // first: the adjacent seasons' pages load ahead of focus,
             // so their gaps sit in place before the viewer reaches them.
             // A missing or upcoming season has only its gap cards to show.
-            for season in railGapSeasons { await episodeGaps.load(season) }
+            // A superseded window starts no further reads; the one under
+            // way still finishes for a revisit.
+            for season in railGapSeasons {
+                if Task.isCancelled { return }
+                await episodeGaps.load(season)
+            }
         }
         .task(id: detail.contentId) {
             // The series' missing and upcoming seasons, for the season row.

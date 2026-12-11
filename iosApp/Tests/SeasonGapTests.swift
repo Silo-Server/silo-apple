@@ -639,6 +639,46 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(store.merged([], today: Self.today, selectedSeasonId: "missing-2").items.map(\.contentId), ["s2e1", "s2e2"])
     }
 
+    /// A caller that leaves before the gap read answers still lets the read
+    /// cache its answer, but reads no request state for the season it left.
+    func testACallerThatLeavesBeforeTheGapReadAnswersReadsNoRequestState() async {
+        let stateReads = ListCalls()
+        let gate = SeasonReadGate()
+        let aired = (1...2).map { Self.episode("s2e\($0)", season: 2, number: $0, airDate: "2026-01-08") }
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true, missingSeasonsRequestable: true)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: { .all },
+                unavailableEpisodes: { _, _ in
+                    await gate.wait()
+                    return aired
+                },
+                requestState: { id, _ in
+                    stateReads.calls.append(id)
+                    throw CancellationError()
+                },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { _, _, _ in [Self.missing(2, aired: 2)] }
+            ),
+            requests: requests
+        )
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        let left = Task { await load(store, Self.missing(2, aired: 2)) }
+        for _ in 0..<20 { await Task.yield() }
+        left.cancel()
+        await gate.open()
+        await left.value
+        XCTAssertEqual(store.gapRead("missing-2"), .loaded)
+        XCTAssertEqual(stateReads.calls, [])
+
+        // Coming back to the season reads its request state.
+        await load(store, Self.missing(2, aired: 2))
+        XCTAssertEqual(stateReads.calls, ["missing-2"])
+    }
+
     // MARK: Selection
 
     /// Play and the season's actions follow the library's seasons alone: a
