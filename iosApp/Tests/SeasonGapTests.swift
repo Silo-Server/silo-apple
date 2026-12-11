@@ -420,6 +420,25 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3,4", "upcoming-5"])
     }
 
+    /// A season inside a folded run shows as its run's entry, selected;
+    /// unfolded, as its own pill again (as on Android TV and Roku).
+    func testASelectedSeasonInAFoldedRunSelectsTheRunsEntry() async throws {
+        let store = seasonsStore(list: { (2...4).map { Self.missing($0) } + [Self.upcoming(5)] })
+        await store.loadUnavailableSeasons(seriesId: "series-bobs", libraryId: nil, today: Self.today)
+        let folded = store.seasonPicker([Self.have(1)])
+        guard case .run(let run) = folded[1] else { return XCTFail("no run") }
+
+        XCTAssertEqual(EpisodeGapRules.selectedEntryId(in: folded, seasonId: "missing-3"), run.id)
+        XCTAssertEqual(EpisodeGapRules.selectedEntryId(in: folded, seasonId: "have-1"), "have-1")
+        XCTAssertEqual(EpisodeGapRules.selectedEntryId(in: folded, seasonId: "upcoming-5"), "upcoming-5")
+        XCTAssertNil(EpisodeGapRules.selectedEntryId(in: folded, seasonId: "gone-9"))
+        XCTAssertNil(EpisodeGapRules.selectedEntryId(in: folded, seasonId: nil))
+
+        store.toggleSeasonRun(run.id)
+        let unfolded = store.seasonPicker([Self.have(1)])
+        XCTAssertEqual(EpisodeGapRules.selectedEntryId(in: unfolded, seasonId: "missing-3"), "missing-3")
+    }
+
     // MARK: Selecting a missing or upcoming season
 
     private static func episode(_ id: String, season: Int, number: Int, airDate: String) -> EpisodeListItem {

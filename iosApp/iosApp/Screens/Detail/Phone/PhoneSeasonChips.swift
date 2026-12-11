@@ -25,11 +25,21 @@ struct PhoneSeasonChips: View {
     @Environment(\.detailUsesCenteredColumn) private var centersChips
     @State private var visibleWidth: CGFloat = 0
 
+    private var pickerEntries: [SeasonPickerEntry] {
+        entries ?? seasons.map { .season($0) }
+    }
+
+    /// The selected season's entry: its own, or its run's while folded.
+    private var selectedEntryId: String? {
+        EpisodeGapRules.selectedEntryId(in: pickerEntries, seasonId: selected?.id)
+    }
+
     var body: some View {
+        let selectedEntryId = selectedEntryId
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: Self.itemAlignment, spacing: Self.itemSpacing) {
-                    ForEach(entries ?? seasons.map { .season($0) }) { entry in
+                    ForEach(pickerEntries) { entry in
                         switch entry {
                         case .season(let season):
                             #if os(macOS)
@@ -40,7 +50,7 @@ struct PhoneSeasonChips: View {
                                 .id(season.id)
                             #endif
                         default:
-                            gapChip(for: entry, proxy: proxy)
+                            gapChip(for: entry, isSelected: entry.id == selectedEntryId, proxy: proxy)
                                 .id(entry.id)
                         }
                     }
@@ -58,9 +68,9 @@ struct PhoneSeasonChips: View {
                 visibleWidth = width
             }
             .onAppear {
-                scrollToSelection(selected?.id, using: proxy, animated: false)
+                scrollToSelection(selectedEntryId, using: proxy, animated: false)
             }
-            .onChange(of: selected?.id) { _, newId in
+            .onChange(of: selectedEntryId) { _, newId in
                 scrollToSelection(newId, using: proxy, animated: !reduceMotion)
             }
         }
@@ -216,9 +226,8 @@ struct PhoneSeasonChips: View {
     /// A missing or upcoming season, a folded run of missing seasons, or a
     /// Fold entry of an unfolded run.
     @ViewBuilder
-    private func gapChip(for entry: SeasonPickerEntry, proxy: ScrollViewProxy) -> some View {
+    private func gapChip(for entry: SeasonPickerEntry, isSelected: Bool, proxy: ScrollViewProxy) -> some View {
         if let kind = SeasonGapPillKind(entry), let text = entry.gapPillText(locale: locale) {
-            let isSelected = entry.unavailableSeason.map { $0.contentId == selected?.id } ?? false
             Button {
                 activate(entry, proxy: proxy)
             } label: {

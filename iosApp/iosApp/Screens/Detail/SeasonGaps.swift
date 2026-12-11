@@ -160,6 +160,21 @@ extension EpisodeGapRules {
         return entries
     }
 
+    /// The id of the picker entry that shows the season `seasonId` as
+    /// selected: its own, or its run's while the run is folded. Nil when no
+    /// entry holds it. Matches Android TV's `holds` and Roku's `pillOf`.
+    static func selectedEntryId(in entries: [SeasonPickerEntry], seasonId: String?) -> String? {
+        guard let seasonId else { return nil }
+        return entries.first { entry in
+            switch entry {
+            case .season(let season): season.id == seasonId
+            case .unavailable(let season): season.contentId == seasonId
+            case .run(let run): run.seasons.contains { $0.contentId == seasonId }
+            case .fold: false
+            }
+        }?.id
+    }
+
     /// The selected season is not one of the library's seasons, so the page
     /// has nothing to play: no Play, Watch Party, shuffle or Mark Season
     /// Watched. Decided from `library` alone, so it holds while the list of
@@ -246,12 +261,6 @@ extension UnavailableSeasonRun {
 }
 
 extension SeasonPickerEntry {
-    /// The fileless season the entry selects, if it selects one.
-    var unavailableSeason: UnavailableSeason? {
-        if case .unavailable(let season) = self { return season }
-        return nil
-    }
-
     /// What a missing, upcoming, run or Fold pill says, on every platform;
     /// nil for a library season, which each platform labels its own way.
     func gapPillText(locale: Locale) -> (title: String, date: String?, accessibilityLabel: String)? {

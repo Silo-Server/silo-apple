@@ -779,9 +779,11 @@ struct TVSeriesDetailView: View {
     }
 
     private func modeRow(_ gapMerge: EpisodeGapMerge) -> some View {
-        TVSeriesSeasonRow(
-            tabs: episodeGaps.seasonPicker(SeriesEpisodeWindow.orderedSeasons(seasons)).map(seasonTab),
-            selectedId: selectedModeId,
+        let entries = episodeGaps.seasonPicker(SeriesEpisodeWindow.orderedSeasons(seasons))
+        return TVSeriesSeasonRow(
+            tabs: entries.map(seasonTab),
+            // A season inside a folded run shows (and takes focus) as the run.
+            selectedId: EpisodeGapRules.selectedEntryId(in: entries, seasonId: selectedSeason?.id) ?? selectedModeId,
             scrollsToSelection: selectedSeason != nil,
             // A failed library refresh always shows a Retry below the
             // row (in the rail's place, or under it), which Down reaches.
