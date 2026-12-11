@@ -1333,6 +1333,25 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: gap), .requestable)
     }
 
+    /// A focused Fold card offers neither Request nor Notify me in the
+    /// header: like its chip in the rail, it only folds the run back. The
+    /// folded run card still does.
+    func testTheHeaderOffersNothingOnAFoldCard() {
+        let gaps = (2...5).map { number in
+            EpisodeGap(
+                seasonId: "season-1", episode: Self.episode("s1e\(number)", number: number, airDate: "2020-01-01"),
+                kind: .missing, airDate: Date(timeIntervalSince1970: 0), art: .blank
+            )
+        }
+        let stack = EpisodeGapStack(gaps: gaps)
+        for state in [EpisodeGapRequestState.requestable, .notifyMe, .notifying, .notifyPending(following: true)] {
+            XCTAssertNil(EpisodeGapHeroButton(entry: .fold(stack), requestState: state), "\(state)")
+        }
+        XCTAssertEqual(EpisodeGapHeroButton(entry: .stack(stack), requestState: .notifyMe), .notifyMe)
+        XCTAssertEqual(EpisodeGapHeroButton(entry: .stack(stack), requestState: .requestable), .request)
+        XCTAssertEqual(EpisodeGapHeroButton(entry: .gap(gaps[0]), requestState: .notifying), .notifying)
+    }
+
     /// On someone else's request the header's main button reads Notify me or
     /// Notifying and toggles; while the toggle sends it waits.
     func testTheHeaderOffersNotifyOnSomeoneElsesRequest() {

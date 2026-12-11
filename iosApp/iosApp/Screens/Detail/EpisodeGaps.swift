@@ -188,6 +188,13 @@ enum EpisodeGapHeroButton: Equatable {
         }
     }
 
+    /// The button for a focused gap card. A Fold card offers none: like
+    /// its chip in the rail, it only folds the run back.
+    init?(entry: EpisodeGapEntry, requestState: EpisodeGapRequestState) {
+        guard !entry.isFold else { return nil }
+        self.init(kind: entry.leadingGap.kind, requestState: requestState)
+    }
+
     var isEnabled: Bool { self == .request || self == .notifyMe || self == .notifying }
 
     /// Drawn enabled, so focus stays on it. A Notify me toggle that is

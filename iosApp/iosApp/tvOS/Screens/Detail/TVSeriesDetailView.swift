@@ -621,10 +621,11 @@ struct TVSeriesDetailView: View {
 
     /// The main button while a gap card is focused: Request Season N (or its
     /// state) for missing episodes, Notify me / Notifying on someone else's
-    /// request, the air date for an upcoming one.
+    /// request, the air date for an upcoming one. Nothing on a Fold card.
     private var gapPrimaryAction: (title: String, icon: String, button: EpisodeGapHeroButton, gap: EpisodeGap)? {
-        guard let gap = heroGap?.leadingGap,
-              let button = EpisodeGapHeroButton(kind: gap.kind, requestState: episodeGaps.requestState(for: gap))
+        guard let entry = heroGap,
+              case let gap = entry.leadingGap,
+              let button = EpisodeGapHeroButton(entry: entry, requestState: episodeGaps.requestState(for: gap))
         else { return nil }
         let notifyMe = AppLanguage.string(.detailMissingNotifyMe, locale: locale)
         let notifying = AppLanguage.string(.detailMissingNotifying, locale: locale)
