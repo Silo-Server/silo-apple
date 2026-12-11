@@ -1322,10 +1322,11 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(bus.lastTitleState?.request.following, true)
     }
 
-    /// A lost follow confirmed by a sibling season still tells request
-    /// screens that never cached the title (a search row the viewer did not
-    /// open): with the title's full state, not only what a season read knows.
-    func testALostFollowConfirmedByASiblingSeasonTellsRequestScreensThatKnowNothingOfTheTitle() async throws {
+    /// A lost follow confirmed by a sibling season is not sent again: by
+    /// then the title's open request may be another one the viewer never
+    /// chose. Request screens that never cached the title (a search row the
+    /// viewer did not open) hear nothing and catch up on their next load.
+    func testALostFollowConfirmedByASiblingSeasonIsNotSentAgain() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
         defer { bus.reset() }
@@ -1333,23 +1334,20 @@ final class EpisodeGapGroupingTests: XCTestCase {
             "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
         ])
         server.titleState = nil
-        var lost = true
         server.followAction = { on in
             server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
             server.answers["season-2"] = Self.requestedBy(viewer: false, following: on, 2)
             server.failingSeasons = ["season-1"]
-            if lost {
-                lost = false
-                throw HTTPError.network(underlying: URLError(.timedOut))
-            }
+            throw HTTPError.network(underlying: URLError(.timedOut))
         }
         let store = requestsStore(server)
         await load(store, "season-1", "season-2")
         await store.toggleFollow(try gap("s1e2", in: store))
         XCTAssertNil(store.requestError)
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
         XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifying)
-        XCTAssertEqual(bus.lastTitleState?.tmdbId, 42)
-        XCTAssertEqual(bus.lastTitleState?.request, server.followAnswer)
+        XCTAssertEqual(server.follows.map(\.on), [true])
+        XCTAssertNil(bus.lastTitleState)
     }
 
     /// A request change heard from elsewhere while a lost follow is being

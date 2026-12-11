@@ -888,13 +888,10 @@ final class EpisodeGapsStore {
             // the request covers, whether or not their own reads answered.
             setFollowing(follow, forTitle: tmdbId)
             readGeneration += 1
-            // A season read says too little of the title (its request's
-            // status) for the request screens, which replace theirs with
-            // what they are told. A follow is idempotent: sent again, it
-            // answers the title's state, so screens that know nothing of
-            // the title are told too. Unfollows answer nothing.
-            let confirmed = follow ? try? await service.setFollowing(tmdbId, true, read.owner) : nil
-            await publishFollow(follow, tmdbId: tmdbId, answered: confirmed, owner: read.owner)
+            // Not sent again for the title's full state: by now its open
+            // request may be another one the viewer never chose to follow.
+            // Request screens that never cached the title catch up on load.
+            await publishFollow(follow, tmdbId: tmdbId, answered: nil, owner: read.owner)
             return
         }
         // Every season the same request covers changed with it, whether or
