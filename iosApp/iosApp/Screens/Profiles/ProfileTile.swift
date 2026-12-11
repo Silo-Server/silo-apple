@@ -320,10 +320,6 @@ struct AddProfileTile: View {
 
 /// Turns a profile's avatar ref or `avatar_url` into a loadable image URL.
 enum ProfileAvatarResolver {
-    /// Resolve the server-supplied `avatar_url`. Absolute URLs (presigned
-    /// upload URLs, DiceBear) are used verbatim; a server-relative path is
-    /// prefixed with the active server URL. Returns nil when absent or when
-    /// no active server is known for a relative path.
     static func serverResolvedImageURL(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty else {
@@ -332,12 +328,9 @@ enum ProfileAvatarResolver {
 
         let lowercased = trimmed.lowercased()
 
-        // The Nuke pipeline registers no SVG decoder. Legacy presets use an
-        // `.svg` extension, while DiceBear uses an `/svg` format path.
-        // Decline both and let the caller's raw-ref fallback build a PNG URL.
-        // Uploaded avatars are WebP and continue through this path.
-        let pathOnly = lowercased.split(separator: "?", maxSplits: 1)[0]
-        if pathOnly.hasSuffix(".svg") || pathOnly.hasSuffix("/svg") { return nil }
+        // Older servers returned generated SVGs, which this client cannot decode.
+        let path = URL(string: trimmed)?.path.lowercased() ?? ""
+        if path.hasSuffix(".svg") || path.hasSuffix("/svg") { return nil }
 
         if lowercased.hasPrefix("http://")
             || lowercased.hasPrefix("https://")
@@ -356,7 +349,7 @@ enum ProfileAvatarResolver {
 
     static func isImage(_ value: String) -> Bool {
         let lowercased = value.lowercased()
-        return lowercased.hasPrefix("preset:dicebear:")
+        return lowercased.hasPrefix("preset:")
             || lowercased.contains("/")
             || lowercased.contains(".png")
             || lowercased.contains(".jpg")
@@ -368,7 +361,15 @@ enum ProfileAvatarResolver {
     }
 
     static func imageURL(for value: String) -> String? {
-        if let diceBear = diceBearURL(for: value) { return diceBear }
+        if value.hasPrefix("preset:") {
+            for group in ProfileAvatarPresets.categories {
+                if let preset = group.presets.first(where: { $0.ref == value }) {
+                    return serverResolvedImageURL(preset.path)
+                }
+            }
+            return nil
+        }
+        if value.hasPrefix("upload:") { return nil }
 
         let lowercased = value.lowercased()
         if lowercased.hasPrefix("http://")
@@ -388,15 +389,5 @@ enum ProfileAvatarResolver {
             return serverURL + "/" + value.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         }
         return value
-    }
-
-    private static func diceBearURL(for value: String) -> String? {
-        guard value.lowercased().hasPrefix("preset:dicebear:") else { return nil }
-        let parts = value.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
-        guard parts.count == 4 else { return nil }
-        let style = String(parts[2]).trimmingCharacters(in: .whitespacesAndNewlines)
-        let seed = String(parts[3]).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !style.isEmpty, !seed.isEmpty else { return nil }
-        return ProfileAvatarPresets.imageURL(styleId: style, seed: seed)
     }
 }

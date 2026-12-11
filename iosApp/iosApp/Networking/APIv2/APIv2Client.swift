@@ -406,6 +406,7 @@ struct APIv2Client: Sendable {
         guard Set(rows.map(\.id)).count == rows.count else { throw APIv2Error.incompleteCollection }
         return HouseholdProfileList(profiles: rows.map(\.asUserProfile),
             requestsAllowedSupported: collection.requestsAllowedSupported == true,
+            farmAvatarsSupported: collection.farmAvatarsSupported == true,
             maxProfiles: collection.maxProfiles)
     }
 
