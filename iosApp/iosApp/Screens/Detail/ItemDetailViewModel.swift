@@ -532,6 +532,7 @@ class ItemDetailViewModel {
         seriesContentId = nil
         seasons = []
         selectedSeason = nil
+        openingSeasonNumber = nil
         episodes = []
         episodesBySeason = [:]
         loadedSeasonNumber = nil

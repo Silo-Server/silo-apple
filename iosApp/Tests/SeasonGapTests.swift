@@ -634,6 +634,37 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertNil(store.strandedSelectionFallback(library: [], selected: gone, opening: 3))
     }
 
+    /// Another series on the same page model forgets the season the first
+    /// one opened on, so its stranded selection never falls back there.
+    func testAnotherSeriesForgetsTheSeasonTheLastOneOpenedOn() async throws {
+        let first = "series-seasons-opening-a", second = "series-seasons-opening-b"
+        clearCache(first, seasons: [1])
+        defer {
+            clearCache(first, seasons: [1])
+            ResponseCache.shared.remove(CacheKey.itemDetail(first))
+        }
+        let fetched = try JSONDecoder().decode(ItemDetail.self, from: Data(
+            #"{"contentId":"\#(first)","type":"series","title":"First"}"#.utf8
+        ))
+        let library = SeasonsResponse(seasons: [Self.have(1)])
+        let model = ItemDetailViewModel()
+        await model.loadDetail(
+            contentId: first,
+            fetchDetail: { _ in fetched },
+            fetchSeasons: { _ in library },
+            fetchEpisodes: { _, season in Self.page(season, [1]) }
+        )
+        XCTAssertEqual(model.openingSeasonNumber, 1)
+
+        await model.loadDetail(
+            contentId: second,
+            fetchDetail: { _ in throw URLError(.timedOut) },
+            fetchSeasons: { _ in throw URLError(.timedOut) },
+            fetchEpisodes: { _, _ in throw URLError(.timedOut) }
+        )
+        XCTAssertNil(model.openingSeasonNumber)
+    }
+
     private nonisolated static func page(_ season: Int, _ numbers: [Int]) -> EpisodesResponse {
         EpisodesResponse(episodes: numbers.map {
             EpisodeListItem(
