@@ -40,6 +40,16 @@ extension View {
         #endif
     }
 
+    /// A grouped Mac list otherwise truncates a footer after its first
+    /// line, including any warning or error appended below the explanation.
+    func settingsFooterStyle(_ color: Color = .siloSecondaryText) -> some View {
+        foregroundStyle(color)
+            #if os(macOS)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            #endif
+    }
+
     /// Settings pickers open as a menu on macOS and push a choice list on iOS.
     func settingsPickerStyle() -> some View {
         #if os(macOS)
