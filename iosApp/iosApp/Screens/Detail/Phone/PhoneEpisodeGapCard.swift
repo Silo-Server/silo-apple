@@ -30,11 +30,16 @@ struct PhoneEpisodeGapCard: View {
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
+                    // The still has no room for the pill, so its date goes
+                    // here: beside the tag on a missing card, and below the
+                    // tag's relative note on an upcoming one.
+                    let isUpcoming = gap.kind == .upcoming
                     PhoneEpisodeGapCaption(
                         title: title,
-                        isItalic: gap.kind == .upcoming,
+                        isItalic: isUpcoming,
                         kind: gap.kind,
-                        detail: gap.pillText(locale: locale),
+                        detail: isUpcoming ? gap.relativeText(locale: locale) : gap.pillText(locale: locale),
+                        date: isUpcoming ? gap.pillText(locale: locale) : nil,
                         reservesDescription: false
                     )
                     .accessibilityHidden(true)
@@ -264,6 +269,8 @@ private struct PhoneEpisodeGapCaption: View {
     let isItalic: Bool
     let kind: EpisodeGapKind
     let detail: String?
+    /// A list row's air date, on its own line under the tag.
+    var date: String? = nil
     var reservesDescription = true
 
     var body: some View {
@@ -282,6 +289,13 @@ private struct PhoneEpisodeGapCaption: View {
                         .foregroundStyle(Color.siloSecondaryText)
                         .lineLimit(1)
                 }
+            }
+
+            if let date {
+                Text(date)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .lineLimit(1)
             }
 
             if reservesDescription {
