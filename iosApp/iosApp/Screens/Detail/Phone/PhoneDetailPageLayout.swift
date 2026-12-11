@@ -158,7 +158,6 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
         PhoneDetailSplitPage(
             page: page,
             activeVerticalFold: activeFold?.orientation == .vertical ? activeFold : nil,
-            usesNativeVerticalBar: hasVerticalEdgeBar,
             paneArtwork: paneArtwork,
             paneSidebar: paneSidebar,
             paneContent: paneContent
@@ -465,7 +464,6 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
     let page: PageGeometry
     #if os(iOS)
     let activeVerticalFold: ActiveFoldDivision?
-    let usesNativeVerticalBar: Bool
     #endif
     let paneArtwork: () -> PaneArtwork
     let paneSidebar: () -> PaneSidebar
@@ -477,16 +475,6 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
     /// The sidebar panel's height, read only where `centersSidebar`.
     @State private var sidebarHeight: CGFloat = 0
     @Environment(\.detailPageTopSafeArea) private var topSafeArea
-
-    /// Clears the floating Close and Remote buttons inside the top of the
-    /// sidebar when they sit there (iPad). When Duo's native vertical bar
-    /// holds navigation, the sidebar opens cleanly near the top.
-    private var resolvedSidebarTopInset: CGFloat {
-        #if os(iOS)
-        if usesNativeVerticalBar { return 20 }
-        #endif
-        return Self.sidebarTopInset
-    }
 
     /// Clears the floating Close and Remote buttons inside the top of the
     /// sidebar so the title logo never overlaps them on short or scrolled panes.
@@ -554,11 +542,11 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
                     .padding(.horizontal, 18)
                     .frame(
                         minHeight: Self.centersSidebar
-                            ? max(sidebarHeight - resolvedSidebarTopInset - Self.sidebarBottomInset, 0)
+                            ? max(sidebarHeight - Self.sidebarTopInset - Self.sidebarBottomInset, 0)
                             : nil
                     )
-                    // Clears Close + Remote inside the top corners of the sidebar on iPad.
-                    .padding(.top, resolvedSidebarTopInset)
+                    // Clears Close + Remote inside the top corners of the sidebar.
+                    .padding(.top, Self.sidebarTopInset)
                     .padding(.bottom, Self.sidebarBottomInset)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

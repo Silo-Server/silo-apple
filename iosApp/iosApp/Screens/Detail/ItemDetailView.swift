@@ -139,7 +139,7 @@ struct PhoneDetailTopChrome: View {
     /// Replaces the buttons' usual inset (18pt from the sides, 9pt from the
     /// top) with one distance from both, to sit them in a split page's sidebar.
     var cornerInset: CGFloat? = nil
-    /// On a split detail page without a native vertical bar (wide iPad), keeps
+    /// On a split detail page (Open iPhone Duo landscape / wide iPad), keeps
     /// Close and Remote paired inside the top of the leading glass sidebar
     /// instead of stranding Remote across the backdrop on the far trailing edge.
     var pairsTrailingInSplitSidebar: Bool = false
@@ -683,7 +683,6 @@ private struct ItemDetailPhoneContent: View {
     @State private var isDuoLandscapeCanvas = false
     /// Resolved sidebar width for split chrome (accounts for active book folds).
     @State private var splitSidebarWidth: CGFloat?
-    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.locale) private var locale
@@ -730,7 +729,6 @@ private struct ItemDetailPhoneContent: View {
                     #if os(iOS)
                     .environment(\.detailUsesDuoLandscapeCanvas, isDuoLandscapeCanvas)
                     .environment(\.detailDuoRemoteControl, isDuoLandscapeCanvas ? remoteControl : nil)
-                    .onPreferenceChange(DetailUsesDuoLandscapeCanvasKey.self) { isDuoLandscapeCanvas = $0 }
                     #endif
                     #if DEBUG
                     .onAppear { DetailLoadTrace.mark(.contentAppear) }
@@ -739,6 +737,14 @@ private struct ItemDetailPhoneContent: View {
                 Color.clear
             }
         }
+        #if os(iOS)
+        // Read on the Group, so the error and loading states, which have no
+        // page layout, put it back to false.
+        .onPreferenceChange(DetailUsesDuoLandscapeCanvasKey.self) { isDuoLandscapeCanvas = $0 }
+        // A rating draft opened in one layout's control is settled before the
+        // other layout's control replaces it.
+        .onChange(of: isDuoLandscapeCanvas) { _, _ in ratingController.commit() }
+        #endif
         #if os(macOS)
         // The Mac's pages share one charcoal canvas, so a loading detail
         // page must not flash black. The page shows its own title, and the
@@ -999,9 +1005,8 @@ private struct ItemDetailPhoneContent: View {
     private var detailTopControls: some View {
         let showsClose = onClose != nil
         let showsBack = !showsClose && !router.itemDetailPath.isEmpty
-        // The iPhone Duo's vertical bar holds Close and Remote, so a split
-        // page there leaves them in the native toolbar.
-        let pairsInSidebar = isSplitPage && verticalToolbarEdge == nil && statusColumn == nil
+        // The open Duo canvas puts Close and Remote in iOS's vertical toolbar.
+        let pairsInSidebar = isSplitPage && !isDuoLandscapeCanvas
 
         return PhoneDetailTopChrome(
             title: scrollTitle,

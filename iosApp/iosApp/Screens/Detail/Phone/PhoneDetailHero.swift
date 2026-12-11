@@ -9,9 +9,9 @@ import SwiftUI
 final class PhoneDetailScrollState {
     private(set) var offset: CGFloat = 0
     /// Whether the open Duo canvas's inline Play has scrolled off the top,
-    /// so the toolbar rail shows its own Play. The hero's Play measures it
-    /// (`isDuoInlinePlayScrolledPast`), and it changes only when it crosses,
-    /// so scrolling doesn't re-render the toolbar.
+    /// so the toolbar rail shows its own Play. `DuoCanvasPlayRow` measures
+    /// it, and it changes only when it crosses, so scrolling doesn't
+    /// re-render the toolbar.
     private(set) var isHeroScrolledPast = false
 
     /// Takes an offset already folded by `phoneDetailScrollTracking`.
@@ -25,23 +25,16 @@ final class PhoneDetailScrollState {
         isHeroScrolledPast = scrolledPast
     }
 
-    /// Whether the 52pt Play pill at the top of a Duo hero's actions has
-    /// left the scroll view's top edge. Measuring Play itself keeps this
-    /// right as the overview expands or the text size changes above it.
-    static func isDuoInlinePlayScrolledPast(actionsFrame: CGRect) -> Bool {
-        actionsFrame.height > 0 && actionsFrame.minY + 52 <= 12
-    }
-
-    /// Leaves `isHeroScrolledPast` to the hero's measurement, which follows
-    /// the page back from the player at whatever position it kept.
+    /// Leaves `isHeroScrolledPast` to `DuoCanvasPlayRow`'s measurement, which
+    /// follows the page back from the player at whatever position it kept.
     func reset() {
         offset = 0
     }
 }
 
 extension EnvironmentValues {
-    /// The open Duo canvas's scroll state, for the hero's Play to report
-    /// whether it has scrolled off.
+    /// The open Duo canvas's scroll state, for `DuoCanvasPlayRow` to report
+    /// whether its Play has scrolled off.
     @Entry var duoDetailScrollState: PhoneDetailScrollState? = nil
 }
 
@@ -639,7 +632,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @State private var availableWidth: CGFloat = 0
     /// The page's width before the hero has measured its own.
     @Environment(\.detailPageWidthHint) private var pageWidthHint
-    @Environment(\.duoDetailScrollState) private var duoDetailScrollState
     @State private var showFullOverview = false
     #if os(macOS)
     @Environment(\.detailPageVisibleHeight) private var macPageHeight
@@ -919,7 +911,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
 
                 duoCanvasMetadataBlock
 
-                overviewBlock(width: 540, textAlignment: .leading, collapsedLineLimit: 3)
+                overviewBlock(width: 540, textAlignment: .leading)
                     .frame(maxWidth: 540, alignment: .leading)
 
                 creditBlock(alignment: .leading)
@@ -928,7 +920,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 belowOverview()
                     .frame(maxWidth: 540, alignment: .leading)
 
-                duoCanvasActions
+                actions()
                     .padding(.top, 4)
             }
             .frame(maxWidth: 760, alignment: .leading)
@@ -944,19 +936,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 .tracking(1.2)
                 .foregroundStyle(Color.siloOnSurface.opacity(0.72))
         }
-    }
-
-    /// The actions, reporting when their Play scrolls off so the toolbar
-    /// rail can show its own.
-    private var duoCanvasActions: some View {
-        actions()
-            .onGeometryChange(for: Bool.self) { proxy in
-                PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
-                    actionsFrame: proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name))
-                )
-            } action: { scrolledPast in
-                duoDetailScrollState?.setHeroScrolledPast(scrolledPast)
-            }
     }
 
     /// Pairs facts, certification badges, and external scores onto one compact
@@ -1033,10 +1012,10 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                     isCompact: false,
                     includesPersonalRating: false
                 )
-                overviewBlock(width: 480, textAlignment: .leading, collapsedLineLimit: 3)
+                overviewBlock(width: 480, textAlignment: .leading)
                 creditBlock(alignment: .leading)
                 belowOverview()
-                duoCanvasActions
+                actions()
                     .padding(.top, 2)
             }
             .frame(maxWidth: 520, alignment: .leading)
@@ -1636,18 +1615,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// `width` is the overview's width when known before layout; see
     /// `PhoneDetailOverview.init`.
     @ViewBuilder
-    private func overviewBlock(
-        width: CGFloat = 0,
-        textAlignment: TextAlignment = .leading,
-        collapsedLineLimit: Int = 3
-    ) -> some View {
+    private func overviewBlock(width: CGFloat = 0, textAlignment: TextAlignment = .leading) -> some View {
         if let overview, !overview.isEmpty {
             PhoneDetailOverview(
                 text: overview,
                 isExpanded: $showFullOverview,
                 width: width,
-                textAlignment: textAlignment,
-                collapsedLineLimit: collapsedLineLimit
+                textAlignment: textAlignment
             )
         }
     }
@@ -1678,8 +1652,8 @@ private struct PhoneDetailOverview: View {
     /// Centred under a centred title; the clipped last line still runs to
     /// the trailing edge, where the pill sits.
     let textAlignment: TextAlignment
-    let collapsedLineLimit: Int
 
+    private static let collapsedLineLimit = 3
     private static let lineSpacing: CGFloat = 3
     private static let pillGap: CGFloat = 4
 
@@ -1692,21 +1666,14 @@ private struct PhoneDetailOverview: View {
     /// before layout. The sizes are then estimated from it, so the first
     /// layout already places the MORE pill and the fade; the measurements
     /// below only correct an estimate that is off. Zero measures as before.
-    init(
-        text: String,
-        isExpanded: Binding<Bool>,
-        width: CGFloat = 0,
-        textAlignment: TextAlignment = .leading,
-        collapsedLineLimit: Int = 3
-    ) {
+    init(text: String, isExpanded: Binding<Bool>, width: CGFloat = 0, textAlignment: TextAlignment = .leading) {
         self.text = text
         _isExpanded = isExpanded
         self.textAlignment = textAlignment
-        self.collapsedLineLimit = collapsedLineLimit
         let estimate = OverviewMetrics.estimate(
             text: text,
             width: width,
-            lineLimit: collapsedLineLimit,
+            lineLimit: Self.collapsedLineLimit,
             lineSpacing: Self.lineSpacing
         )
         _collapsedHeight = State(initialValue: estimate?.collapsedHeight ?? 0)
@@ -1716,7 +1683,7 @@ private struct PhoneDetailOverview: View {
 
     var body: some View {
         styledText
-            .lineLimit(isExpanded ? nil : collapsedLineLimit)
+            .lineLimit(isExpanded ? nil : Self.collapsedLineLimit)
             .frame(maxWidth: .infinity, alignment: frameAlignment)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 proxy.size.height
@@ -1772,7 +1739,7 @@ private struct PhoneDetailOverview: View {
 
     /// Height of one line of the collapsed text, without the spacing between lines.
     private var lastLineHeight: CGFloat {
-        let lines = CGFloat(collapsedLineLimit)
+        let lines = CGFloat(Self.collapsedLineLimit)
         return max((collapsedHeight - Self.lineSpacing * (lines - 1)) / lines, 0)
     }
 
@@ -1995,16 +1962,9 @@ private struct PhoneDetailTitleLogo: View {
     var body: some View {
         let isKnownMissing = Self.missingURLs.contains(url)
         let showsText = isKnownMissing || failedURL == url
-        let overlayAlignment: Alignment = if bottomAligned {
-            textAlignment == .leading ? .bottomLeading : .bottom
-        } else {
-            textAlignment == .leading ? .topLeading : .top
-        }
-        let imageAlignment: Alignment = if bottomAligned {
-            textAlignment == .leading ? .bottomLeading : .bottom
-        } else {
-            .center
-        }
+        let bottom: Alignment = textAlignment == .leading ? .bottomLeading : .bottom
+        let overlayAlignment: Alignment = bottomAligned ? bottom : (textAlignment == .leading ? .topLeading : .top)
+        let imageAlignment: Alignment = bottomAligned ? bottom : .center
         Group {
             if showsText {
                 PhoneHeroTitle(title: title, textAlignment: textAlignment)

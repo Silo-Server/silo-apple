@@ -209,6 +209,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
             DuoCanvasPlayRow {
                 PhoneVideoPlayButton(title: playTitle, action: handlePlayTap, fullWidth: false)
                     .disabled(isProvisional)
+            } selectors: {
                 if isProvisional || effectiveVersion != nil {
                     PhonePlaybackSelectorPill(
                         versions: availableVersions,

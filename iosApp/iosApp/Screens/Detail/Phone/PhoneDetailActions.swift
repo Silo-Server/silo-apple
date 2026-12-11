@@ -111,25 +111,46 @@ struct PhonePrimaryPillButton: View {
     }
 }
 
-#if os(iOS)
 // MARK: - Open Duo landscape
 
 /// Play with the track droplets beside it on the open iPhone Duo landscape
-/// canvas, stacked under it at accessibility text sizes.
-struct DuoCanvasPlayRow<Content: View>: View {
-    @ViewBuilder let content: () -> Content
+/// canvas, stacked under it at accessibility text sizes. It tells the page's
+/// scroll state when Play has scrolled off the top, so the toolbar rail shows
+/// its own Play.
+struct DuoCanvasPlayRow<Play: View, Selectors: View>: View {
+    @ViewBuilder let play: () -> Play
+    @ViewBuilder let selectors: () -> Selectors
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.duoDetailScrollState) private var scrollState
 
     var body: some View {
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-        layout { content() }
+        layout {
+            play()
+                .onGeometryChange(for: Bool.self) { proxy in
+                    let frame = proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name))
+                    return frame.height > 0 && frame.maxY <= 12
+                } action: { scrolledPast in
+                    scrollState?.setHeroScrolledPast(scrolledPast)
+                }
+            selectors()
+        }
     }
 }
 
+extension DuoCanvasPlayRow where Selectors == EmptyView {
+    init(@ViewBuilder play: @escaping () -> Play) {
+        self.play = play
+        selectors = { EmptyView() }
+    }
+}
+
+#if os(iOS)
 /// A Favorite, Watchlist or Watched toggle in the open Duo's More menu.
+/// Its icon fills when it is on.
 struct DetailDuoMenuToggle {
     let title: LocalizedStringResource
     let systemImage: String

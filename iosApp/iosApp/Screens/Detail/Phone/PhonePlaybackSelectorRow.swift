@@ -615,9 +615,10 @@ struct PhonePlaybackSelectorPill: View {
 
     var body: some View {
         let live = liveSegments
-        // While an episode switch loads, the last tracks stay, dimmed.
-        let isRefreshing = isLoading && live.isEmpty && !cachedSegments.isEmpty
         let shown = live.isEmpty && isLoading ? cachedSegments : live
+        // While an episode switch loads, the shown tracks may be the last
+        // episode's: they stay, dimmed and inert, like the selector card.
+        let isRefreshing = isLoading && !shown.isEmpty
         glassContainer {
             FlowLayout(spacing: 8, clampsSubviewsToWidth: true) {
                 if shown.isEmpty && isLoading {

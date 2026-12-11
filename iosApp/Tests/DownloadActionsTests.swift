@@ -1,3 +1,4 @@
+#if !os(tvOS)
 import Foundation
 import XCTest
 @testable import Silo
@@ -18,13 +19,20 @@ final class DownloadActionsTests: XCTestCase {
         )
     }
 
-    func testConfirmingACancelDeletesOnlyTheSameRunningDownload() {
+    func testConfirmingACancelDeletesOnlyTheSameRunningDownload() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let detail = try decoder.decode(
+            ItemDetail.self,
+            from: Data(#"{"content_id":"movie-1","type":"movie","title":"Title"}"#.utf8)
+        )
+        let target = DownloadTarget(detail: detail, versions: [], selectedVersionFileId: nil, selectedEditionId: nil)
         var current: DownloadRecord? = record(.downloading, id: "dl-1")
         var deleted: [String] = []
         let actions = DownloadActions(lookupRecord: { _ in current }, deleteRecord: { deleted.append($0) })
 
         // It finished while the prompt was up.
-        actions.requestCancel(current!)
+        actions.requestCancel(current!, for: target)
         current = record(.completed, id: "dl-1", bytes: 1_000)
         actions.confirmCancel()
         XCTAssertNil(actions.pendingCancel)
@@ -32,15 +40,16 @@ final class DownloadActionsTests: XCTestCase {
 
         // Another download for the title replaced it.
         current = record(.downloading, id: "dl-1")
-        actions.requestCancel(current!)
+        actions.requestCancel(current!, for: target)
         current = record(.downloading, id: "dl-2")
         actions.confirmCancel()
         XCTAssertEqual(deleted, [])
 
         // Still the same one, paused meanwhile.
-        actions.requestCancel(current!)
+        actions.requestCancel(current!, for: target)
         current = record(.paused, id: "dl-2")
         actions.confirmCancel()
         XCTAssertEqual(deleted, ["dl-2"])
     }
 }
+#endif

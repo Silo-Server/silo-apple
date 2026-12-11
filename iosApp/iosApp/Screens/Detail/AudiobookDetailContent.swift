@@ -117,15 +117,17 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             fallbackPosterUrl: seedArtwork?.poster,
             actions: {
                 if pane == .duoCanvas {
-                    AudiobookPrimaryButton(
-                        contentId: detail.contentId,
-                        presentation: presentation,
-                        isProvisional: isProvisional,
-                        fullWidth: false,
-                        startPlayback: { restart, position in
-                            startPlayback(restart: restart, startPosition: position)
-                        }
-                    )
+                    DuoCanvasPlayRow {
+                        AudiobookPrimaryButton(
+                            contentId: detail.contentId,
+                            presentation: presentation,
+                            isProvisional: isProvisional,
+                            fullWidth: false,
+                            startPlayback: { restart, position in
+                                startPlayback(restart: restart, startPosition: position)
+                            }
+                        )
+                    }
                 } else {
                     actionStack(presentation)
                 }
@@ -138,11 +140,18 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
     @ToolbarContentBuilder
     private var duoToolbarRail: some ToolbarContent {
         let presentation = presentation
+        // Play's label follows the book's live session as the hero's Play
+        // does, short of its time left, which would re-render the page on
+        // every playback tick.
+        let player = audioStore.player
+        let isActiveSession = player.context?.contentId == detail.contentId
         DetailDuoToolbarRail(
             scrollState: scrollState,
-            playTitle: presentation.primaryLabel,
+            playTitle: isActiveSession
+                ? AppLanguage.string(player.isPlaying ? .detailNowPlaying : .detailResume, locale: locale)
+                : presentation.primaryLabel,
             playsOnTV: false,
-            canPlay: !isProvisional,
+            canPlay: isActiveSession || !isProvisional,
             play: {
                 AudiobookPrimaryTapDecision.resolve(
                     contentId: detail.contentId,

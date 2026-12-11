@@ -323,6 +323,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             DuoCanvasPlayRow {
                 PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap, fullWidth: false)
                     .disabled(!canPlay)
+            } selectors: {
                 if isLoadingEpisodes || nextUpEpisode != nil {
                     PhonePlaybackSelectorPill(
                         versions: nextUpVersions,

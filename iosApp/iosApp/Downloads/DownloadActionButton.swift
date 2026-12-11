@@ -134,6 +134,7 @@ struct DownloadTarget {
 @MainActor
 final class DownloadActions {
     /// A cancel waiting on its prompt, pinned to the record it was asked for.
+    /// `contentId` is the page's lookup key, the episode's for an episode.
     struct PendingCancel: Equatable {
         let contentId: String
         let recordId: String
@@ -276,9 +277,9 @@ final class DownloadActions {
         deleteRecord(record.id)
     }
 
-    func requestCancel(_ record: DownloadRecord) {
+    func requestCancel(_ record: DownloadRecord, for target: DownloadTarget) {
         pendingCancel = PendingCancel(
-            contentId: record.contentId,
+            contentId: target.contentId,
             recordId: record.id,
             bytesDownloaded: record.bytesDownloaded
         )
@@ -487,7 +488,7 @@ struct DownloadMenuItems: View {
     }
 
     private func cancelButton(_ record: DownloadRecord) -> some View {
-        Button(role: .destructive) { actions.requestCancel(record) } label: {
+        Button(role: .destructive) { actions.requestCancel(record, for: target) } label: {
             Label(.audiobookDetailCancelDownload, systemImage: "xmark.circle")
         }
     }
