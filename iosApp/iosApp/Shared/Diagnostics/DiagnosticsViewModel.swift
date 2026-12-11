@@ -18,7 +18,7 @@ final class DiagnosticsViewModel {
 
     private var canSendDiagnostics: Bool {
         guard featureState.isUploadAvailable, let profile,
-              selectedDestination.allowsReports(isChild: profile.isChild),
+              selectedDestination.allowsReports(isChild: profile.isChild, explicitChoice: destinationStore.explicitChoice),
               statusSnapshot?.binding.destinationChoice == selectedDestination else { return false }
         return !profile.isChild || consentMode != .never
     }
@@ -175,7 +175,8 @@ final class DiagnosticsViewModel {
                         fingerprint: report.binding.fingerprint,
                         binding: snapshot.binding
                     ),
-                    isChildProfile: profile?.isChild ?? true
+                    isChildProfile: profile?.isChild ?? true,
+                    explicitChoice: destinationStore.explicitChoice
                 )
         }
         guard startingGeneration == generation,
@@ -238,10 +239,11 @@ final class DiagnosticsViewModel {
     }
 
     func setDestination(_ destination: DiagnosticsDestinationChoice) async {
-        guard canManageDiagnostics, destination != selectedDestination else { return }
+        guard canManageDiagnostics else { return }
+        destinationStore.select(destination)
+        guard destination != selectedDestination else { return }
         generation &+= 1
         let refreshGeneration = generation
-        destinationStore.select(destination)
         DiagnosticsCoordinator.diagnosticsDestinationWillChange()
         selectedDestination = destination
         statusSnapshot = nil
@@ -260,7 +262,10 @@ final class DiagnosticsViewModel {
 
     var manualReportToRetry: PendingReport? {
         guard canSendDiagnostics, !canManageDiagnostics else { return nil }
-        return pendingReports.first { $0.binding.type == .manual && !$0.state.isPermanentFailure }
+        return pendingReports.first {
+            $0.binding.type == .manual && !$0.state.isPermanentFailure
+                && $0.manifest.report.captureSessionID == DiagLog.captureSessionID
+        }
     }
 
     func createAndSendManualReport() async {
@@ -375,7 +380,7 @@ final class DiagnosticsViewModel {
     }
 
     private func refreshStatusAndLocalState() async {
-        guard let profile, selectedDestination.allowsReports(isChild: profile.isChild) else { return }
+        guard let profile, selectedDestination.allowsReports(isChild: profile.isChild, explicitChoice: destinationStore.explicitChoice) else { return }
         await refreshStatusAndLocalState(
             destination: selectedDestination,
             expectedGeneration: generation

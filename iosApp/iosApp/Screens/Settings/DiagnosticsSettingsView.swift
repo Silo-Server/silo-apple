@@ -6,7 +6,6 @@ struct DiagnosticsSettingsView: View {
     let profile: UserProfile?
 
     @State private var selectedMode: DiagnosticsConsentChoice = .ask
-    @State private var selectedDestination: DiagnosticsDestinationChoice = .hosted
     @State private var showAlwaysConfirmation = false
     @State private var showNeverConfirmation = false
     @Environment(\.locale) private var locale
@@ -28,13 +27,9 @@ struct DiagnosticsSettingsView: View {
         .task {
             await model.load(profile: profile)
             selectedMode = model.consentMode
-            selectedDestination = model.selectedDestination
         }
         .onChange(of: model.consentMode) { _, mode in
             selectedMode = mode
-        }
-        .onChange(of: model.selectedDestination) { _, destination in
-            selectedDestination = destination
         }
     }
 
@@ -64,13 +59,25 @@ struct DiagnosticsSettingsView: View {
 
     private var preferencesSection: some View {
         Section {
-            Picker(.diagnosticsRowSendReportsTo, selection: $selectedDestination) {
-                Text(.diagnosticsDestinationHosted).tag(DiagnosticsDestinationChoice.hosted)
-                Text(.diagnosticsDestinationMyServer).tag(DiagnosticsDestinationChoice.selfHosted)
-            }
-            .onChange(of: selectedDestination) { oldValue, newValue in
-                guard oldValue != newValue, newValue != model.selectedDestination else { return }
-                Task { await model.setDestination(newValue) }
+            // Re-selecting an inherited destination confirms it for this account.
+            Menu {
+                ForEach(DiagnosticsDestinationChoice.allCases, id: \.self) { destination in
+                    Button {
+                        Task { await model.setDestination(destination) }
+                    } label: {
+                        if destination == model.selectedDestination {
+                            Label(destination.title, systemImage: "checkmark")
+                        } else {
+                            Text(destination.title)
+                        }
+                    }
+                }
+            } label: {
+                LabeledContent {
+                    Text(model.selectedDestination.title)
+                } label: {
+                    Text(.diagnosticsRowSendReportsTo)
+                }
             }
 
             Toggle(.diagnosticsRowDebugLogging, isOn: $model.debugLoggingEnabled)

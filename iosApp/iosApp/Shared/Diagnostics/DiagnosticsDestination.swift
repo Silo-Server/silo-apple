@@ -6,9 +6,9 @@ enum DiagnosticsDestinationChoice: String, Codable, CaseIterable, Sendable {
     case hosted
     case selfHosted = "self_hosted"
 
-    func allowsReports(isChild: Bool?) -> Bool {
+    func allowsReports(isChild: Bool?, explicitChoice: Self?) -> Bool {
         guard let isChild else { return false }
-        return !isChild || self == .selfHosted
+        return !isChild || (self == .selfHosted && explicitChoice == .selfHosted)
     }
 
     var title: LocalizedStringResource {
@@ -44,8 +44,12 @@ final class DiagnosticsDestinationStore: Sendable {
         return "diagnostics.destination.v3.\(scope.serverId).\(scope.localAccountId)"
     }
 
+    var explicitChoice: DiagnosticsDestinationChoice? {
+        key.flatMap { defaults.string(forKey: $0) }.flatMap(DiagnosticsDestinationChoice.init(rawValue:))
+    }
+
     var selectedDestination: DiagnosticsDestinationChoice {
-        let choice = key.flatMap { defaults.string(forKey: $0) }
+        let choice = explicitChoice ?? defaults.string(forKey: "diagnostics.destination.v1")
             .flatMap(DiagnosticsDestinationChoice.init(rawValue:)) ?? .hosted
         selection.withLock { $0 = choice }
         return choice

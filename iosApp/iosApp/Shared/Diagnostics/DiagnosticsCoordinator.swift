@@ -1597,7 +1597,7 @@ actor DiagnosticsCoordinator {
             let isChild = usedLastKnownSnapshot
                 ? cachedActiveProfileIsChild(binding: snapshot.binding)
                 : await activeProfileIsChild(binding: snapshot.binding)
-            guard destination.allowsReports(isChild: isChild) else { return nil }
+            guard destination.allowsReports(isChild: isChild, explicitChoice: destinationStore.explicitChoice) else { return nil }
             if requirePersistentCapture || isChild == true {
                 guard snapshot.status.status == .available, record.mode != .never else { return nil }
             }
@@ -1851,17 +1851,24 @@ actor DiagnosticsCoordinator {
         // The marker was armed only after eligibility resolved for that destination.
         // A legacy marker without an owner cannot establish an adult hosted session.
         guard marker.binding == context.binding, let profileID = marker.profileID else { return true }
+        let isChild: Bool
         switch await profileLookupResult(profileID) {
         case .missing:
             return true
         case .unavailable:
             return false
-        case .child where context.destinationChoice == .hosted:
-            return true
-        case .child, .adult:
-            break
+        case .child:
+            isChild = true
+        case .adult:
+            isChild = false
         }
-        let boundContext = context.overridingProfileID(profileID)
+        return saveAbnormalExit(marker: marker, context: context.overridingProfileID(profileID), isChild: isChild)
+    }
+
+    func saveAbnormalExit(
+        marker: ExitSentinelMarker, context boundContext: DiagnosticsCaptureContext, isChild: Bool
+    ) -> Bool {
+        guard marker.binding == boundContext.binding, marker.profileID == boundContext.profileID else { return true }
         let fingerprint = DiagnosticsSHA256.hex(
             data: Data("exit_sentinel|\(marker.runID)|\(marker.startedAt)".utf8)
         )
@@ -1921,7 +1928,14 @@ actor DiagnosticsCoordinator {
                 manifest: manifest,
                 deviceSnapshot: device,
                 artifacts: artifacts
-            ))
+            )) {
+                Self.canCommitCrashReport(
+                    context: boundContext, isChild: isChild,
+                    destinationStore: destinationStore, consentStore: consentStore
+                )
+            }
+            return true
+        } catch is CancellationError {
             return true
         } catch DiagnosticsStoreError.evictedOnArrival {
             return true
@@ -2829,36 +2843,40 @@ actor DiagnosticsCoordinator {
         DiagLog.ring.clear()
     }
 
+    nonisolated static func canCommitCrashReport(
+        context: DiagnosticsCaptureContext, isChild: Bool?,
+        destinationStore: DiagnosticsDestinationStore, consentStore: DiagnosticsConsentStore
+    ) -> Bool {
+        currentDiagnosticsBinding == context.binding
+            && destinationStore.selectedDestination == context.destinationChoice
+            && context.destinationChoice.allowsReports(isChild: isChild, explicitChoice: destinationStore.explicitChoice)
+            && consentStore.persistentCaptureEnabled(for: context.binding, currentNoticeVersion: context.noticeVersion)
+    }
+
     #if os(iOS)
     nonisolated static func canCommitMetricKitReport(
         context: DiagnosticsCaptureContext, source: MetricKitSession
     ) -> Bool {
-        let binding = context.binding
-        return source.binding == binding
-            && currentDiagnosticsBinding == binding
-            && DiagnosticsDestinationStore.shared.selectedDestination == binding.destinationChoice
+        source.binding == context.binding
             && AuthService.shared.profileId == source.profileID
-            && binding.destinationChoice.allowsReports(isChild: DiagnosticsProfileEligibilityStore.shared.isChild(
-                profileID: source.profileID, binding: binding
-            ))
-            && DiagnosticsConsentStore.shared.persistentCaptureEnabled(
-                for: binding, currentNoticeVersion: context.noticeVersion
+            && canCommitCrashReport(
+                context: context,
+                isChild: DiagnosticsProfileEligibilityStore.shared.isChild(
+                    profileID: source.profileID, binding: context.binding
+                ),
+                destinationStore: .shared, consentStore: .shared
             )
     }
 
-    // Never ends the session but leaves the resolved profile in place. If
-    // resolution is still pending, its normal publication will arm capture.
     func resumeMetricKitCapture(for binding: DiagnosticsBinding) {
-        Self.breadcrumbContextLock.withLock {
-            guard Self.activeProfileBreadcrumbEligible,
-                  let context = Self.breadcrumbConsentContext, context.binding == binding,
-                  context.applies(to: Self.activeLocalAccountID),
-                  destinationStore.selectedDestination == binding.destinationChoice,
-                  let profileID = AuthService.shared.profileId,
-                  binding.destinationChoice.allowsReports(isChild: cachedActiveProfileIsChild(binding: binding)),
-                  Self.breadcrumbCaptureEnabled(for: context, consentStore: consentStore) else { return }
-            MetricKitCapture.shared.beginSession(binding: binding, profileID: profileID)
+        // Reuse the resolved profile so turning capture back on also works offline.
+        let generation = Self.breadcrumbContextLock.withLock {
+            Self.activeProfileBreadcrumbEligible ? Self.activeProfileEligibilityGeneration : nil
         }
+        guard let generation, Self.currentDiagnosticsBinding == binding,
+              destinationStore.selectedDestination == binding.destinationChoice,
+              let isChild = cachedActiveProfileIsChild(binding: binding) else { return }
+        publishEligibility(isChild: isChild, binding: binding, generation: generation)
     }
     #endif
 
@@ -2884,7 +2902,7 @@ actor DiagnosticsCoordinator {
     private func publishEligibility(
         isChild: Bool?, binding: DiagnosticsBinding, generation: UInt64
     ) {
-        let eligible = binding.destinationChoice.allowsReports(isChild: isChild)
+        let eligible = binding.destinationChoice.allowsReports(isChild: isChild, explicitChoice: destinationStore.explicitChoice)
         let resolvedEligibility = isChild.flatMap { isChild in
             AuthService.shared.profileId.map { profileID in
                 (
@@ -2898,7 +2916,8 @@ actor DiagnosticsCoordinator {
         guard Self.publishActiveProfileBreadcrumbEligibility(
             eligible,
             generation: generation,
-            resolvedEligibility: resolvedEligibility
+            resolvedEligibility: resolvedEligibility,
+            consentStore: consentStore
         ) else { return }
         #if os(tvOS)
         ExitSentinel.shared.profileEligibilityDidResolve(
@@ -2951,7 +2970,8 @@ actor DiagnosticsCoordinator {
             isChild: Bool,
             profileID: String,
             binding: DiagnosticsBinding
-        )? = nil
+        )? = nil,
+        consentStore: DiagnosticsConsentStore = .shared
     ) -> Bool {
         breadcrumbContextLock.lock()
         guard generation == activeProfileEligibilityGeneration else {
@@ -2968,7 +2988,7 @@ actor DiagnosticsCoordinator {
         #if os(iOS)
         if eligible, let resolvedEligibility,
            let context = breadcrumbConsentContext, context.binding == resolvedEligibility.binding,
-           breadcrumbCaptureEnabled(for: context) {
+           breadcrumbCaptureEnabled(for: context, consentStore: consentStore) {
             MetricKitCapture.shared.beginSession(
                 binding: resolvedEligibility.binding, profileID: resolvedEligibility.profileID
             )

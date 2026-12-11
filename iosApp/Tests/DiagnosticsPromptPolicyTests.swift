@@ -28,10 +28,10 @@ final class DiagnosticsPromptPolicyTests: XCTestCase {
     }
 
     func testOnlyConfirmedAdultsCanUseHostedDiagnostics() {
-        XCTAssertTrue(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: false))
-        XCTAssertFalse(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: nil))
-        XCTAssertFalse(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: true))
-        XCTAssertTrue(DiagnosticsDestinationChoice.selfHosted.allowsReports(isChild: true))
+        XCTAssertTrue(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: false, explicitChoice: .selfHosted))
+        XCTAssertFalse(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: nil, explicitChoice: .selfHosted))
+        XCTAssertFalse(DiagnosticsDestinationChoice.hosted.allowsReports(isChild: true, explicitChoice: .selfHosted))
+        XCTAssertTrue(DiagnosticsDestinationChoice.selfHosted.allowsReports(isChild: true, explicitChoice: .selfHosted))
     }
 
     func testChildMayOnlyPromptForOwnServer() {
@@ -39,11 +39,11 @@ final class DiagnosticsPromptPolicyTests: XCTestCase {
         let hosted = DiagnosticsBinding.hosted(serverRegistryID: "server-a", accountUserID: "account-a")
         XCTAssertFalse(DiagnosticsPromptPolicy.isEligible(
             reportBinding: hosted, currentBinding: hosted, status: .available,
-            mode: .ask, isSuppressed: false, isChildProfile: true
+            mode: .ask, isSuppressed: false, isChildProfile: true, explicitChoice: .selfHosted
         ))
         XCTAssertFalse(DiagnosticsPromptPolicy.isEligible(
             reportBinding: current, currentBinding: hosted, status: .available,
-            mode: .ask, isSuppressed: false, isChildProfile: false
+            mode: .ask, isSuppressed: false, isChildProfile: false, explicitChoice: nil
         ))
     }
 
@@ -60,7 +60,7 @@ final class DiagnosticsPromptPolicyTests: XCTestCase {
             status: status,
             mode: mode,
             isSuppressed: isSuppressed,
-            isChildProfile: isChildProfile
+            isChildProfile: isChildProfile, explicitChoice: .selfHosted
         )
     }
 }

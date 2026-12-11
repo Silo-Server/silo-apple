@@ -25,15 +25,73 @@ final class DiagnosticsViewModelTests: XCTestCase {
         defaults.set(try JSONEncoder().encode(first), forKey: SharedStorage.activeAccountKey)
         defaults.set("self_hosted", forKey: "diagnostics.destination.v1")
         defaults.set("self_hosted", forKey: "diagnostics.destination.v2.home.\(first.localAccountId)")
-        XCTAssertEqual(store.selectedDestination, .hosted)
+        XCTAssertEqual(store.selectedDestination, .selfHosted)
+        XCTAssertNil(store.explicitChoice)
         store.select(.selfHosted)
         defaults.set("kid", forKey: SharedStorage.profileIdKey)
         XCTAssertEqual(store.selectedDestination, .selfHosted)
         defaults.set(try JSONEncoder().encode(second), forKey: SharedStorage.activeAccountKey)
-        XCTAssertEqual(store.selectedDestination, .hosted)
-        defaults.set(try JSONEncoder().encode(first), forKey: SharedStorage.activeAccountKey)
         XCTAssertEqual(store.selectedDestination, .selfHosted)
+        XCTAssertNil(store.explicitChoice)
+        defaults.set(try JSONEncoder().encode(first), forKey: SharedStorage.activeAccountKey)
+        XCTAssertEqual(store.explicitChoice, .selfHosted)
+        store.select(.hosted)
+        XCTAssertEqual(store.selectedDestination, .hosted)
     }
+
+    func testUpgradeKeepsAdultConsentAndQueueUntilExplicitChoiceEnablesChild() async throws {
+        let fixture = try makeServerModel()
+        let model = fixture.model
+        let binding = fixture.snapshot.binding
+        let adult = UserProfile(id: "adult", name: "Adult", avatarEmoji: nil, hasPin: false, isChild: false)
+        let child = UserProfile(id: "kid", name: "Kid", avatarEmoji: nil, hasPin: false, isChild: true)
+        let report = try fixture.pending.save(manualCapture(binding: binding, profileID: adult.id))
+        fixture.consent.setMode(.always, for: binding, noticeVersion: 1)
+        await model.load(profile: adult)
+        XCTAssertEqual(model.selectedDestination, .selfHosted)
+        XCTAssertEqual(model.consentMode, .always)
+        XCTAssertEqual(model.pendingReports.map(\.id), [report.id])
+        await model.load(profile: child)
+        XCTAssertFalse(model.shouldShowSettings)
+        await model.load(profile: adult)
+        await model.setDestination(.selfHosted)
+        await model.load(profile: child)
+        XCTAssertTrue(model.shouldShowSettings)
+    }
+
+    #if os(tvOS)
+    func testDelayedAbnormalExitSaveRechecksConsentAndChildChoice() async throws {
+        let fixture = try makeServerModel()
+        let binding = fixture.snapshot.binding
+        DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(.init(binding: binding, noticeVersion: 1))
+        defer { DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil) }
+        let context = DiagnosticsCaptureContext(
+            binding: binding, profileID: "kid", consentMode: .prompt, noticeVersion: 1,
+            appVersion: "1", appBuild: "1", platform: .tvos, osVersion: "26.0"
+        )
+        let coordinator = DiagnosticsCoordinator(
+            consentStore: fixture.consent, destinationStore: fixture.destinations, pendingStore: fixture.pending
+        )
+        func finishCapture() async {
+            let marker = ExitSentinelMarker(
+                runID: UUID().uuidString, startedAt: DiagnosticsTimestamp.string(from: Date()),
+                binding: binding, profileID: "kid"
+            )
+            let handled = await coordinator.saveAbnormalExit(marker: marker, context: context, isChild: true)
+            XCTAssertTrue(handled)
+        }
+        await finishCapture()
+        XCTAssertTrue(fixture.pending.listReports().isEmpty)
+        fixture.destinations.select(.selfHosted)
+        await finishCapture()
+        XCTAssertEqual(fixture.pending.listReports().count, 1)
+        fixture.consent.setMode(.never, for: binding, noticeVersion: 1)
+        let erased = await coordinator.turnOffAndDelete(binding: binding)
+        XCTAssertTrue(erased)
+        await finishCapture()
+        XCTAssertTrue(fixture.pending.listReports().isEmpty)
+    }
+    #endif
 
     func testChildFollowsAdultDestinationAndConsent() async throws {
         let fixture = try makeServerModel()
@@ -47,6 +105,9 @@ final class DiagnosticsViewModelTests: XCTestCase {
         XCTAssertFalse(model.canManageDiagnostics)
         XCTAssertFalse(model.allowsAlwaysSend)
         let other = try fixture.pending.save(manualCapture(binding: fixture.snapshot.binding, profileID: "other"))
+        _ = try fixture.pending.save(manualCapture(binding: fixture.snapshot.binding, profileID: child.id, runID: "previous"))
+        await model.load(profile: child)
+        XCTAssertNil(model.manualReportToRetry)
         let own = try fixture.pending.save(manualCapture(binding: fixture.snapshot.binding, profileID: child.id))
         await model.load(profile: child)
         XCTAssertEqual(model.manualReportToRetry?.id, own.id)
@@ -246,7 +307,7 @@ final class DiagnosticsViewModelTests: XCTestCase {
         return (model, snapshot, destinations, consent, pending, eligibility)
     }
 
-    private func manualCapture(binding: DiagnosticsBinding, profileID: String) -> PendingReportCapture {
+    private func manualCapture(binding: DiagnosticsBinding, profileID: String, runID: String = DiagLog.captureSessionID) -> PendingReportCapture {
         let context = DiagnosticsCaptureContext(
             binding: binding, profileID: profileID, consentMode: .manual, noticeVersion: 1,
             appVersion: "1", appBuild: "1", platform: .ios, osVersion: "26.0"
@@ -254,10 +315,10 @@ final class DiagnosticsViewModelTests: XCTestCase {
         let device = DeviceSnapshotBuilder.live.build(provenance: .preFailure)
         let now = Date()
         return PendingReportCapture(
-            binding: binding, profileID: profileID, type: .manual, fingerprint: profileID, capturedAt: now,
+            binding: binding, profileID: profileID, type: .manual, fingerprint: profileID + runID, capturedAt: now,
             manifest: context.makeManifestDraft(
                 type: .manual, capturedAt: now, crash: nil,
-                deviceSummary: DeviceSnapshotBuilder.live.deviceSummary(from: device), playbackSessionIDs: []
+                deviceSummary: DeviceSnapshotBuilder.live.deviceSummary(from: device), playbackSessionIDs: [], captureSessionID: runID
             ),
             deviceSnapshot: device, artifacts: []
         )
