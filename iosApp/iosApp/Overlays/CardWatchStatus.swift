@@ -14,8 +14,8 @@ struct CardWatchStatus: View {
     /// row stops short of it so a badge never runs under the indicator.
     static let size: CGFloat = 22
 
-    /// Tailwind's `emerald-500`, the web check's fill.
-    private static let watchedFill = Color(.sRGB, red: 0, green: 0.737, blue: 0.49)
+    /// Canonical emerald watched fill shared across Apple, Web, and Android.
+    private static let watchedFill = Color.siloWatchedBadge
 
     /// Whether the card shows the title as watched.
     let played: Bool

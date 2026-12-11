@@ -584,10 +584,10 @@ struct DownloadActionButton: View {
         if let startNotice = actions.startNotice {
             Text(startNotice)
                 .font(.siloCaption)
-                .foregroundColor(.siloOnSurface)
+                .foregroundStyle(Color.siloOnSurface)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .background(.ultraThinMaterial, in: Capsule())
+                .siloGlass(in: Capsule())
                 .fixedSize()
                 .offset(y: -36)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))

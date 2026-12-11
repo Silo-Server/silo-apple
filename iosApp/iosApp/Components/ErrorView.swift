@@ -18,13 +18,10 @@ struct ErrorView: View {
     @Environment(AppRouter.self) private var router
 
     var body: some View {
+        #if os(tvOS)
         VStack(spacing: SiloTheme.padding) {
             Image(systemName: "exclamationmark.triangle.fill")
-                #if os(tvOS)
                 .font(.system(size: 72))
-                #else
-                .font(.system(size: 48))
-                #endif
                 .foregroundStyle(Color.siloError)
 
             Text(Self.headlineResource(for: state))
@@ -38,31 +35,52 @@ struct ErrorView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, SiloTheme.largePadding)
 
-            VStack(spacing: SiloTheme.smallPadding) {
-                if let primary = primaryAction {
-                    Button(primary.title, action: primary.run)
-                        .siloPrimaryButton()
-                        #if os(tvOS)
-                        .fixedSize()
-                        #else
-                        .frame(minWidth: 200)
-                        #endif
-                }
-                ForEach(Array(secondaryActions.enumerated()), id: \.offset) { _, action in
-                    Button(action.title, action: action.run)
-                        #if os(tvOS)
-                        .buttonStyle(.siloFlat)
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .font(.siloBody)
-                        .padding(.top, 4)
-                }
-            }
-            .padding(.top, SiloTheme.smallPadding)
+            actionCluster
+                .padding(.top, SiloTheme.smallPadding)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #else
+        ContentUnavailableView {
+            Label {
+                Text(Self.headlineResource(for: state))
+                    .foregroundStyle(Color.siloOnSurface)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.siloError)
+            }
+        } description: {
+            Text(state.message)
+                .foregroundStyle(Color.siloSecondaryText)
+        } actions: {
+            actionCluster
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #endif
+    }
+
+    private var actionCluster: some View {
+        VStack(spacing: SiloTheme.smallPadding) {
+            if let primary = primaryAction {
+                Button(primary.title, action: primary.run)
+                    .siloPrimaryButton()
+                    #if os(tvOS)
+                    .fixedSize()
+                    #else
+                    .frame(minWidth: 200)
+                    #endif
+            }
+            ForEach(Array(secondaryActions.enumerated()), id: \.offset) { _, action in
+                Button(action.title, action: action.run)
+                    #if os(tvOS)
+                    .buttonStyle(.siloFlat)
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .font(.siloBody)
+                    .padding(.top, 4)
+            }
+        }
     }
 
     nonisolated static func headline(for state: ErrorState) -> String {

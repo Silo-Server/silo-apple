@@ -575,14 +575,12 @@ private struct MacPlayerGlassDiscStyle: ButtonStyle {
                 .font(.system(size: 22, weight: .medium))
                 .foregroundStyle(MacPlayerHUDStyle.paper)
                 .frame(width: 48, height: 48)
-                .background {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .overlay {
-                            Circle().fill(isHovering ? MacPlayerHUDStyle.glassHover : MacPlayerHUDStyle.glass)
-                        }
-                        .overlay { Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1) }
-                }
+                .siloPlayerGlass(
+                    in: Circle(),
+                    tint: isHovering ? MacPlayerHUDStyle.glassHover : MacPlayerHUDStyle.glass,
+                    interactive: true
+                )
+                .overlay { Circle().strokeBorder(Color.white.opacity(0.12), lineWidth: 1) }
                 .contentShape(Circle())
                 .scaleEffect(configuration.isPressed ? 0.95 : 1)
                 .onHover { isHovering = $0 }

@@ -85,7 +85,12 @@ struct TVLibraryBrowseView: View {
         .overlay(alignment: .bottom) {
             if scopeIncomplete {
                 Text(.libraryErrorSomeShelvesOpenBrowse)
-                    .font(.caption).padding().background(.ultraThinMaterial)
+                    .font(.siloCaption)
+                    .foregroundStyle(Color.siloOnSurface)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
+                    .siloGlass(in: Capsule())
+                    .padding(.bottom, 24)
             }
         }
         .environment(\.browseLibraryId, library.id)

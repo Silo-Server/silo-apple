@@ -154,7 +154,7 @@ private struct TVRatingPillSurface: View {
     @State private var isExpanded = false
 
     private static let height: CGFloat = 76
-    private static let ink = Color(hex: "#0B0D12")
+    private static let ink = Color.siloDarkInk
 
     private var isEditing: Bool { draft != nil }
     /// Focused or editing: the white surface with dark content.

@@ -2,6 +2,13 @@
 import SwiftUI
 
 #if os(macOS)
+private enum MacSettingsMetrics {
+    /// Widest a settings page's column grows in a Mac window.
+    static let columnWidth: CGFloat = 860
+    /// Size of the monochrome switch on the Mac's settings pages.
+    static let switchSize = CGSize(width: 34, height: 18)
+}
+
 /// A settings switch with its label on the leading side and the switch on
 /// the trailing side, the same shape as a pop-up row. The Mac's default
 /// checkbox made toggle rows shorter than the rows around them.
@@ -37,7 +44,7 @@ private struct MacSettingsSwitch: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let size = SiloTheme.macSettingsSwitchSize
+        let size = MacSettingsMetrics.switchSize
         let knob = size.height - 4
         Capsule()
             .fill(isOn ? Color.siloPrimary : Color.white.opacity(0.16))
@@ -91,7 +98,7 @@ extension View {
             .toggleStyle(MacSettingsToggleStyle())
             .menuStyle(MacSettingsMenuStyle())
             .siloScrollContentBackgroundHidden()
-            .frame(maxWidth: SiloTheme.macSettingsColumnWidth)
+            .frame(maxWidth: MacSettingsMetrics.columnWidth)
             .frame(maxWidth: .infinity)
             .background(SettingsBackdrop())
         #else

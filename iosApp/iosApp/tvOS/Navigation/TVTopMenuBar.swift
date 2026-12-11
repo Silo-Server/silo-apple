@@ -944,19 +944,7 @@ struct TVSkylinePanelChrome: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return content
-            .background(shape.fill(.regularMaterial))
-            .background(
-                shape.fill(
-                    LinearGradient(
-                        colors: [
-                            Color(hex: "#23252C").opacity(0.92),
-                            Color(hex: "#141519").opacity(0.95),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            )
+            .siloGlass(in: shape, tint: Color.siloGlassStrong)
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(

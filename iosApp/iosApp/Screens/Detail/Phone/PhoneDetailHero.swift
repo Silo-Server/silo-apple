@@ -128,7 +128,7 @@ private struct PhoneDetailPageBackdrop: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private static let defaultTint = Color(red: 0.04, green: 0.12, blue: 0.14)
+    private static let defaultTint = Color.siloDefaultHeroTint
 
     init(url: String?, thumbhash: String?, enablesArtworkGlass: Bool, fallbackUrl: String?) {
         self.url = url
@@ -566,6 +566,29 @@ enum PhoneDetailHeroLayout {
     /// Side inset of the title logo in the compact composition.
     static let compactTitleInset: CGFloat = 28
 }
+
+#if os(macOS)
+private enum MacDetailMetrics {
+    /// Width of the poster beside a detail page's title and facts.
+    static let posterWidth: CGFloat = 230
+    /// Widest the detail page's title, facts and synopsis column may grow.
+    static let textWidth: CGFloat = 620
+    /// Space above the detail header's poster, clearing the window's title bar.
+    static let topInset: CGFloat = 72
+    /// Where a detail page's details column would like to start, as a
+    /// fraction of the page's height, when the title has a backdrop. The
+    /// poster stays at `topInset`.
+    static let columnTopFraction: CGFloat = 0.2
+    /// The lowest the details column starts, for very tall windows.
+    static let columnMaxTop: CGFloat = 240
+    /// Room the details column leaves below the header on the first screen:
+    /// a series' season posters, its episode heading, and the top of the
+    /// episode row.
+    static let belowHeaderReserve: CGFloat = 370
+    /// How much slower than the page the detail backdrop scrolls away.
+    static let backdropParallax: CGFloat = 0.3
+}
+#endif
 
 /// Artwork-led mobile detail header used inside the bottom-presented detail
 /// card. Compact widths use the approved portrait composition: sharp artwork,
@@ -1237,14 +1260,14 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         return macContent(detailsOffset: offset)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(alignment: .top) {
-                macBackdrop(detailsTop: SiloTheme.macDetailTopInset + offset)
+                macBackdrop(detailsTop: MacDetailMetrics.topInset + offset)
             }
     }
 
     /// How much lower than the poster the details column starts. With a
     /// backdrop, enough to put the column's top about a fifth of the way down
     /// the page (capped for very tall windows), but never so much that the
-    /// column and `macDetailBelowHeaderReserve` below it (a series' seasons
+    /// column and `belowHeaderReserve` below it (a series' seasons
     /// and the top of its episode row) stop fitting on the first screen.
     /// Box sets, which want their movies on the first screen, and titles
     /// without a backdrop keep the column level with the poster.
@@ -1253,13 +1276,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
               case .backdrop = artworkStyle,
               nonEmpty(backdropUrl) != nil,
               macPageHeight > 0 else { return 0 }
-        let inset = SiloTheme.macDetailTopInset
+        let inset = MacDetailMetrics.topInset
         let preferredTop = min(
-            macPageHeight * SiloTheme.macDetailColumnTopFraction,
-            SiloTheme.macDetailColumnMaxTop
+            macPageHeight * MacDetailMetrics.columnTopFraction,
+            MacDetailMetrics.columnMaxTop
         )
         let roomBelow = macPageHeight - inset - macDetailsHeight
-            - SiloTheme.padding - SiloTheme.macDetailBelowHeaderReserve
+            - SiloTheme.padding - MacDetailMetrics.belowHeaderReserve
         return max(0, min(preferredTop - inset, roomBelow))
     }
 
@@ -1282,7 +1305,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 belowOverview()
                 actions()
             }
-            .frame(maxWidth: SiloTheme.macDetailTextWidth, alignment: .leading)
+            .frame(maxWidth: MacDetailMetrics.textWidth, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 guard abs(height - macDetailsHeight) > 1 else { return }
                 macDetailsHeight = height
@@ -1291,7 +1314,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         }
         // Same gutter as the rows below, so the poster lines up with them.
         .padding(.horizontal, SiloTheme.padding)
-        .padding(.top, SiloTheme.macDetailTopInset)
+        .padding(.top, MacDetailMetrics.topInset)
         .padding(.bottom, SiloTheme.padding)
     }
 
@@ -1304,7 +1327,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @ViewBuilder
     private func macBackdrop(detailsTop: CGFloat) -> some View {
         if case .backdrop = artworkStyle, let url = nonEmpty(backdropUrl) {
-            let parallax = reduceMotion ? 0 : SiloTheme.macDetailBackdropParallax
+            let parallax = reduceMotion ? 0 : MacDetailMetrics.backdropParallax
             GeometryReader { proxy in
                 // Where the details column starts, as a fraction of the backdrop.
                 let detailsStart = min(max(detailsTop / max(proxy.size.height, 1), 0), 0.8)
@@ -1339,8 +1362,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// The details column's trailing edge, measured from the header's
     /// leading edge, when the column is at its widest.
     private var macDetailsTrailingEdge: CGFloat {
-        SiloTheme.padding + SiloTheme.macDetailPosterWidth + SiloTheme.largePadding
-            + SiloTheme.macDetailTextWidth
+        SiloTheme.padding + MacDetailMetrics.posterWidth + SiloTheme.largePadding
+            + MacDetailMetrics.textWidth
     }
 
     /// A light shade at the very top for the toolbar's back button, nothing
@@ -1404,7 +1427,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var macPosterSize: CGSize {
-        let width = SiloTheme.macDetailPosterWidth
+        let width = MacDetailMetrics.posterWidth
         if case .cover(let aspectRatio, _) = artworkStyle, aspectRatio > 0 {
             return CGSize(width: width, height: width / aspectRatio)
         }

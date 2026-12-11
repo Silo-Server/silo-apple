@@ -49,14 +49,26 @@ extension Color {
     /// Muted/secondary text — primary at 60% opacity (#99EDEDED)
     static let siloSecondaryText = Color(hex: "#99EDEDED")
 
-    /// Error red (#B00020)
+    /// Quietest label/caption ink — primary at 45% opacity.
+    static let siloTertiaryText = siloOnSurface.opacity(0.45)
+
+    /// Destructive/error container fill (#B00020)
     static let siloError = Color(hex: "#B00020")
+
+    /// Focused destructive fill on Apple TV (#D22F3F)
+    static let siloErrorFocused = Color(hex: "#D22F3F")
 
     /// Success green
     static let siloSuccess = Color.green
 
+    /// Canonical emerald watched checkmark badge shared across all card types.
+    static let siloWatchedBadge = Color(.sRGB, red: 0, green: 0.737, blue: 0.49)
+
     /// Warning amber (ratings stars)
     static let siloWarning = Color(hex: "#FFC107")
+
+    /// Informational status tint (subtitle sync, notices).
+    static let siloInfoInk = requestSky
 
     // MARK: - Skyline chrome (guide §4)
 
@@ -125,6 +137,15 @@ extension Color {
 
     /// Unfilled stars in a rating track.
     static let siloRatingStarOutline = Color(hex: "#8B8F99")
+
+    /// Dark glyph ink placed over bright pills (rating Done, focused buttons).
+    static let siloDarkInk = Color(hex: "#0B0D12")
+
+    /// Fallback hero backdrop tint when artwork has not loaded yet.
+    static let siloDefaultHeroTint = Color(red: 0.04, green: 0.12, blue: 0.14)
+
+    /// Base dark charcoal behind missing-artwork placeholders.
+    static let siloArtworkPlaceholder = Color(hex: "#16171C")
 
     #if os(macOS)
     /// Mac page canvas: one flat charcoal behind every signed-in page.

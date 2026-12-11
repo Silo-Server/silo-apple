@@ -2142,7 +2142,7 @@ private struct SubtitlesPane: View {
     /// The line under the timing rows: the last action's error, the last
     /// result, or what "Sync to Audio" does.
     private func timingNote(_ entry: SubtitleSyncModel.Entry, canSync: Bool) -> (text: String, color: Color)? {
-        if let error = entry.error { return (error, Color(red: 1, green: 0.55, blue: 0.55)) }
+        if let error = entry.error { return (error, Color.siloErrorInk) }
         if let result = entry.result {
             return (result.text, result.isWarning ? Color.siloWarning.opacity(0.9) : .white.opacity(0.55))
         }

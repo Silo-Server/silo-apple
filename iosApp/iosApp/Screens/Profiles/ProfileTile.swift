@@ -190,7 +190,7 @@ struct ProfileTile: View {
             .font(.system(size: lockSize * 0.42, weight: .semibold))
             .foregroundStyle(Color.siloOnSurface.opacity(0.75))
             .frame(width: lockSize, height: lockSize)
-            .background(Circle().fill(Color(hex: "#1C1C1E")))
+            .background(Circle().fill(Color.siloGroupedCell))
             .overlay(Circle().strokeBorder(Color.black, lineWidth: lockSize * 0.07))
             .offset(x: lockSize * 0.08, y: lockSize * 0.08)
             .accessibilityHidden(true)

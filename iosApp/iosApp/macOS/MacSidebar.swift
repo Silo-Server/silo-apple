@@ -10,6 +10,9 @@ struct MacSidebar: View {
     let onSelect: (MainTabDestinationID) -> Void
 
     @Environment(AppRouter.self) private var router
+    /// Width of the Silo logo pinned above the sidebar rows.
+    private static let wordmarkWidth: CGFloat = 84
+
     /// Shared session cache, so the avatar never flashes its fallback.
     private let profileStore = CurrentProfileStore.shared
 
@@ -51,7 +54,7 @@ struct MacSidebar: View {
         .scrollContentBackground(.hidden)
         .background(Color.siloSidebarCanvas)
         .safeAreaInset(edge: .top, spacing: 0) {
-            SiloWordmarkView(width: SiloTheme.macSidebarWordmarkWidth)
+            SiloWordmarkView(width: Self.wordmarkWidth)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, SiloTheme.padding)
                 .padding(.vertical, SiloTheme.spacing)
