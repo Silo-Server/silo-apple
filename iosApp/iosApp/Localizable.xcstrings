@@ -124652,7 +124652,7 @@
       }
     },
     "detail.missing.holdToRequest" : {
-      "comment" : "TV: chip on a focused card standing for several missing episodes, where pressing unfolds the run and a long press requests the season (Apple tvOS; Android TV; Roku). {season}: the season number.",
+      "comment" : "TV: chip on a focused card standing for several missing episodes, where pressing unfolds the run and a long press requests the season (Apple tvOS; Android TV). {season}: the season number.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -124892,7 +124892,7 @@
       }
     },
     "detail.missing.holdToStopNotifying" : {
-      "comment" : "TV: chip on a focused card standing for several missing episodes after the viewer asked to be notified about its season; a long press stops the notification (Apple tvOS; Android TV).",
+      "comment" : "TV: chip on a focused card standing for several missing episodes after the viewer asked to be notified about someone else's request; a long press turns off the notification for the whole request, which can cover several seasons (Apple tvOS; Android TV).",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -125132,241 +125132,241 @@
       }
     },
     "detail.missing.notifyHint" : {
-      "comment" : "Screen reader hint of the Notify me button on a missing episode's card (Apple; Android; Roku). {season}: the season number.",
+      "comment" : "Screen reader hint of the Notify me button on a missing episode's card; the viewer is notified when someone else's whole request is complete, which can cover several seasons (Apple; Android; Roku). {season}: the season number, which only names the card's season.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Season %1$lld is already requested. Notifies you when it’s available"
+            "value" : "Season %1$lld is already requested. Notifies you when the request is complete"
           }
         }
       }
@@ -125612,7 +125612,7 @@
       }
     },
     "detail.missing.notifying" : {
-      "comment" : "Button on a missing episode's card once the viewer asked to be notified about someone else's request for its season; selecting it again stops the notification (Apple; Android; Roku).",
+      "comment" : "Button on a missing episode's card once the viewer asked to be notified about someone else's request for its season; selecting it again stops the notification (Apple; Android; Roku). On TV it is also the detail page's main button while that card has focus.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -128366,241 +128366,241 @@
       }
     },
     "detail.missing.stopNotifyHint" : {
-      "comment" : "Screen reader hint of the Notifying button on a missing episode's card (Apple; Android; Roku). {season}: the season number.",
+      "comment" : "Screen reader hint of the Notifying button on a missing episode's card: selecting it turns off the notification the viewer gets when someone else's request is complete; the request can cover several seasons and is not cancelled (Apple; Android; Roku). {season}: the season number, which only names the card's season.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stops notifying you when Season %1$lld is available"
+            "value" : "Season %1$lld is already requested. Turns off notifications for the whole request"
           }
         }
       }
