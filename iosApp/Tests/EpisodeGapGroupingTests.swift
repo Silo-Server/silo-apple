@@ -1428,6 +1428,57 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: gap), .none)
     }
 
+    /// A follow toggled on another screen while this page's own follow
+    /// settles is read once it settles too. Here the follow fails outright
+    /// (it reads nothing itself) while another window follows the title.
+    func testAFollowToggledElsewhereWhileAFollowFailsIsReadOnceItSettles() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        let elsewhere = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
+        server.followAction = { _ in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+            await store.applyTitleState(elsewhere)
+            throw HTTPError.http(statusCode: 503, body: nil)
+        }
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(server.reads, ["season-1", "season-1"])
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+    }
+
+    /// The same when the follow lands and Season 1 is already read again
+    /// when another window unfollows: without the held read, it kept
+    /// showing Notifying.
+    func testAFollowToggledElsewhereAfterAFollowsOwnReadIsReadOnceItSettles() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        let reading = Gate()
+        server.followAction = { on in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+            server.answers["season-2"] = Self.requestedBy(viewer: false, following: on, 2)
+            server.heldReads["season-2"] = reading
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let tapped = try gap("s1e2", in: store)
+        async let toggle: Void = store.toggleFollow(tapped)
+        await server.untilRead("season-1", count: 2)
+        await server.untilRead("season-2", count: 2)
+        while server.inFlight > 1 { await Task.yield() }
+        for _ in 0..<10 { await Task.yield() }
+        server.answers["season-1"] = Self.requestedBy(viewer: false, 1)
+        server.answers["season-2"] = Self.requestedBy(viewer: false, 2)
+        var off = server.followAnswer
+        off.following = false
+        await store.applyTitleState(RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: off))
+        reading.open()
+        await toggle
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifyMe)
+        XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifyMe)
+    }
+
     /// A season whose request was withdrawn or declined: nothing to follow.
     private static func withdrawn(_ number: Int) -> String {
         #"{"state":"none","season_number":\#(number),"following":false}"#

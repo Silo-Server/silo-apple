@@ -924,12 +924,17 @@ final class EpisodeGapsStore {
 
     /// A follow toggled on another screen (the request page): the seasons
     /// its request covers show it at once, then every loaded season is read
-    /// again. Skipped while this page's own request or follow sends (its
-    /// reads follow) and after a profile change cut one off.
+    /// again. Skipped while this page's own request sends (its reads follow)
+    /// and after a profile change cut one off; held while a follow sends,
+    /// like any request change, until the follow settles.
     func applyTitleState(_ update: RequestTitleStateUpdate) async {
         guard update.mediaType == .series, let seriesTmdbId, update.tmdbId == seriesTmdbId,
-              update != publishedTitleState, !isFollowSending, !isSending, !isUnconfirmedForGood
-        else { return }
+              update != publishedTitleState else { return }
+        if isFollowSending {
+            isReloadHeldForFollow = true
+            return
+        }
+        guard !isSending, !isUnconfirmedForGood else { return }
         if let following = update.request.following {
             setFollowing(following, forTitle: update.tmdbId)
         }
