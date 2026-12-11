@@ -275,12 +275,17 @@ enum EpisodeGapRules {
         if !hidesStills, let still = episode.stillUrl, !still.isEmpty, episode.stillIsEpisodeStill != false {
             return .image(url: still, thumbhash: episode.stillThumbhash)
         }
-        for poster in [seasonPoster, seriesPoster] {
-            if let url = poster.url, !url.isEmpty {
-                return .image(url: url, thumbhash: poster.thumbhash)
-            }
+        return artCandidates([seasonPoster, seriesPoster]).first ?? .blank
+    }
+
+    /// The posters with a URL, in order, each URL once: what a card can
+    /// fall back through when one fails to load.
+    static func artCandidates(_ posters: [EpisodeGapImage]) -> [EpisodeGapArt] {
+        var seen = Set<String>()
+        return posters.compactMap { poster in
+            guard let url = poster.url, !url.isEmpty, seen.insert(url).inserted else { return nil }
+            return .image(url: url, thumbhash: poster.thumbhash)
         }
-        return .blank
     }
 
     /// Groups missing episodes into the cards the season shows: a run of more

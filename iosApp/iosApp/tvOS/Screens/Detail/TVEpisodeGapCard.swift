@@ -308,11 +308,14 @@ private struct TVSeasonGapMarkerLabel: View {
     let title: String
     let cardWidth: CGFloat
     let stillHeight: CGFloat
+    /// How many of the marker's art candidates failed to load.
+    @State private var failedArt = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: TVEpisodeCardCaptionMetrics.gap - 2 * TVEpisodeGapMetrics.edgeHeight) {
             VStack(spacing: 0) {
                 still
+                    .onChange(of: marker.artCandidates) { failedArt = 0 }
                     .tvFocusRing(isFocused: isFocused, cornerRadius: TVEpisodeGapMetrics.cornerRadius)
 
                 EpisodeGapStackEdges(
@@ -332,15 +335,20 @@ private struct TVSeasonGapMarkerLabel: View {
     }
 
     /// The first skipped season's art greyed out behind the pill, as the
-    /// missing stack shows its still; the plain card without art.
+    /// missing stack shows its still. Art that fails to load gives way to
+    /// the next candidate, and the plain card follows the last.
     @ViewBuilder
     private var still: some View {
-        if case .image = marker.art {
+        let index = failedArt
+        if index < marker.artCandidates.count {
             EpisodeGapStill(
-                gap: marker.card,
+                gap: marker.card(art: marker.artCandidates[index]),
                 width: cardWidth, height: stillHeight,
                 cornerRadius: TVEpisodeGapMetrics.cornerRadius, scale: TVEpisodeGapMetrics.scale,
-                pillText: title, showsOutline: !isFocused
+                pillText: title, showsOutline: !isFocused,
+                // Once per candidate: a retry's failure of the same art does
+                // not skip the next one.
+                onArtLoadFailed: { if failedArt == index { failedArt = index + 1 } }
             ) { EmptyView() }
         } else {
             plainStill

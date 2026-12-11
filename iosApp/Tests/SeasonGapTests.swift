@@ -1119,8 +1119,10 @@ final class SeasonGapTests: XCTestCase {
     }
 
     /// A marker shows its first skipped season's poster greyed out, as a
-    /// missing card shows its art; without one the series poster, and
-    /// without either the plain card.
+    /// missing card shows its art; when that is missing or fails to load,
+    /// the series poster, and without either the plain card. Blank URLs
+    /// drop out and a series poster with the season poster's URL is not
+    /// tried twice.
     func testARailMarkerShowsItsFirstSkippedSeasonsPoster() async throws {
         let seriesPoster = EpisodeGapImage(url: "https://img/series.jpg", thumbhash: "s")
         func marker(_ seasons: [UnavailableSeason], seriesPoster: EpisodeGapImage) async throws -> SeasonGapMarker {
@@ -1141,14 +1143,22 @@ final class SeasonGapTests: XCTestCase {
             }
         }
 
+        let season2 = EpisodeGapArt.image(url: "https://img/s2.jpg", thumbhash: "t2")
+        let series = EpisodeGapArt.image(url: "https://img/series.jpg", thumbhash: "s")
         let run = try await marker(posters(["https://img/s2.jpg", "https://img/s3.jpg"]), seriesPoster: seriesPoster)
-        XCTAssertEqual(run.art, .image(url: "https://img/s2.jpg", thumbhash: "t2"))
+        XCTAssertEqual(run.artCandidates, [season2, series])
         let single = try await marker(posters(["https://img/s2.jpg"]), seriesPoster: seriesPoster)
-        XCTAssertEqual(single.art, .image(url: "https://img/s2.jpg", thumbhash: "t2"))
+        XCTAssertEqual(single.artCandidates, [season2, series])
         let noSeasonPoster = try await marker(posters([nil, "https://img/s3.jpg"]), seriesPoster: seriesPoster)
-        XCTAssertEqual(noSeasonPoster.art, .image(url: "https://img/series.jpg", thumbhash: "s"))
-        let none = try await marker(posters([nil]), seriesPoster: EpisodeGapImage())
-        XCTAssertEqual(none.art, .blank)
+        XCTAssertEqual(noSeasonPoster.artCandidates, [series])
+        let blankSeasonPoster = try await marker(posters([""]), seriesPoster: seriesPoster)
+        XCTAssertEqual(blankSeasonPoster.artCandidates, [series])
+        let samePoster = try await marker(
+            posters(["https://img/s2.jpg"]), seriesPoster: EpisodeGapImage(url: "https://img/s2.jpg", thumbhash: "s")
+        )
+        XCTAssertEqual(samePoster.artCandidates, [season2])
+        let none = try await marker(posters([nil]), seriesPoster: EpisodeGapImage(url: ""))
+        XCTAssertEqual(none.artCandidates, [])
     }
 
     // MARK: Pills and labels

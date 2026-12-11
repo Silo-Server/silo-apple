@@ -285,9 +285,11 @@ extension SeasonPickerEntry {
 struct SeasonGapMarker: Hashable {
     /// A missing season's entry, or a folded run's.
     let entry: SeasonPickerEntry
-    /// What the card shows greyed out behind its pill: the first skipped
-    /// season's poster, else the series poster, else nothing.
-    var art: EpisodeGapArt = .blank
+    /// What the card can show greyed out behind its pill, in order: the
+    /// first skipped season's poster, then the series poster, each URL
+    /// once. The card steps to the next when one fails to load and shows
+    /// the plain card after the last.
+    var artCandidates: [EpisodeGapArt] = []
 
     /// What Select on a marker did: the pill that takes focus, and whether
     /// the page must select that pill's season.
@@ -328,8 +330,8 @@ struct SeasonGapMarker: Hashable {
         )
     }
 
-    /// The missing card the marker is drawn as, carrying its art.
-    var card: EpisodeGap {
+    /// The missing card the marker is drawn as, showing `art`.
+    func card(art: EpisodeGapArt) -> EpisodeGap {
         EpisodeGap(
             seasonId: pillId, episode: Self.railItem(id: id, seasonNumber: seasonNumber),
             kind: .missing, airDate: .distantPast, art: art
@@ -351,9 +353,7 @@ extension EpisodeGapsStore {
         let entries = EpisodeGapRules.seasonPickerEntries(seasons: library, unavailable: unavailableSeasons)
         func marker(_ entry: SeasonPickerEntry, first: UnavailableSeason) -> SeasonGapMarker {
             let poster = EpisodeGapImage(url: first.posterUrl, thumbhash: first.posterThumbhash)
-            let art = EpisodeGapRules.art(for: SeasonGapMarker.railItem(id: entry.id, seasonNumber: first.seasonNumber),
-                                          seasonPoster: poster, seriesPoster: seriesPoster)
-            return SeasonGapMarker(entry: entry, art: art)
+            return SeasonGapMarker(entry: entry, artCandidates: EpisodeGapRules.artCandidates([poster, seriesPoster]))
         }
         let markers: [SeasonGapMarker] = entries.compactMap { entry in
             switch entry {

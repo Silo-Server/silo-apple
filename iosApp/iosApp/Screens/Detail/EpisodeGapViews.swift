@@ -71,6 +71,8 @@ struct EpisodeGapStill<Accessory: View>: View {
     /// accessory (a Request chip) stays its own element, so its action can
     /// be reached.
     var accessibilityLabel: String? = nil
+    /// Called when the art's image fails to load.
+    var onArtLoadFailed: (() -> Void)? = nil
     @ViewBuilder var accessory: () -> Accessory
     @State private var pillSize: CGSize = .zero
     @State private var chipSize: CGSize = .zero
@@ -119,7 +121,8 @@ struct EpisodeGapStill<Accessory: View>: View {
                     targetSize: CGSize(width: width, height: height),
                     contentMode: .fill,
                     placeholderStyle: .artwork,
-                    placeholderSymbol: nil
+                    placeholderSymbol: nil,
+                    onLoadFailed: onArtLoadFailed.map { failed in { (_: Error) in failed() } }
                 )
                 .frame(width: width, height: height)
                 .grayscale(1)
