@@ -273,7 +273,8 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(probes.calls.count, 1, "both reads asked the server on their own")
         XCTAssertEqual(store.gapRead("missing-2"), .loaded)
 
-        // The cancelled list reads again on the next visit, from the kept answer.
+        // The list read outlived the caller that left: the next visit
+        // finds it settled from the kept answer.
         await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
         XCTAssertEqual(probes.calls.count, 1)
         XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
@@ -302,6 +303,47 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(failingProbes.calls.count, 2)
         XCTAssertEqual(failing.gapRead("missing-2"), .loaded)
         XCTAssertEqual(Self.describe(failing.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
+    }
+
+    /// The page owns its seasons list read: a view that leaves while the
+    /// read waits on the capability probe and comes back for the same
+    /// series joins that read, which still settles the list once.
+    func testAViewThatLeavesAndComesBackJoinsThePagesSeasonsListRead() async {
+        let probes = ListCalls()
+        let calls = ListCalls()
+        let gate = SeasonReadGate()
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: true, missingSeasonsRequestable: false)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: {
+                    probes.calls.append("probe")
+                    await gate.wait()
+                    return .all
+                },
+                unavailableEpisodes: { _, _ in [] },
+                requestState: { _, _ in throw CancellationError() },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { series, _, _ in
+                    calls.calls.append(series)
+                    return Self.pittUnavailable
+                }
+            ),
+            requests: requests
+        )
+        let first = Task { await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today) }
+        while probes.calls.isEmpty { await Task.yield() }
+        first.cancel()
+        let second = Task { await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today) }
+        for _ in 0..<20 { await Task.yield() }
+        await gate.open()
+        await first.value
+        await second.value
+        XCTAssertTrue(store.unavailableSeasonsSettled)
+        XCTAssertEqual(calls.calls, ["series"])
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
     }
 
     /// A store read again for another series starts its seasons list over:

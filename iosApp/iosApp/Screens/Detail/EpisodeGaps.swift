@@ -524,6 +524,10 @@ final class EpisodeGapsStore {
     private var failedSeasons: Set<String> = []
     /// The series whose unavailable seasons were read on this page.
     private var unavailableSeasonsSeries: String?
+    /// The page's read of that series' unavailable seasons while it is
+    /// under way. Every caller for the series waits for it; a caller
+    /// leaving does not cancel it.
+    private var unavailableSeasonsRead: Task<Void, Never>?
     /// This page's read of the unavailable seasons has answered, with the
     /// list or a failure (none then). Until it has, a selected season it
     /// does not hold yet may still be on it.
@@ -725,27 +729,33 @@ final class EpisodeGapsStore {
 
     /// Reads the series' missing and upcoming seasons for the season picker,
     /// as of the device's local date, once per page: back from another
-    /// page, it asks nothing again. A server without the list, or a failed
-    /// read, leaves the picker with the library's seasons.
+    /// page, it asks nothing again, and a view that comes back while the
+    /// read is under way waits for that read. A server without the list,
+    /// or a failed read, leaves the picker with the library's seasons.
     func loadUnavailableSeasons(seriesId: String, libraryId: Int?, today: Date = Date()) async {
-        guard unavailableSeasonsSeries != seriesId else { return }
+        guard unavailableSeasonsSeries != seriesId else {
+            await unavailableSeasonsRead?.value
+            return
+        }
         // Nothing of another title's list carries over.
+        unavailableSeasonsRead?.cancel()
         unavailableSeasons = []
         unavailableSeasonsSettled = false
         unfoldedSeasonRuns = []
         unavailableSeasonsSeries = seriesId
-        var seasons: [UnavailableSeason] = []
-        if await probeSupport()?.seasons == true {
-            seasons = (try? await service.unavailableSeasons(seriesId, libraryId, Self.calendarDate(today))) ?? []
+        let read = Task { [service] in
+            var seasons: [UnavailableSeason] = []
+            if await probeSupport()?.seasons == true {
+                seasons = (try? await service.unavailableSeasons(seriesId, libraryId, Self.calendarDate(today))) ?? []
+            }
+            // Another series replaced this read (and cancelled it).
+            guard !Task.isCancelled, unavailableSeasonsSeries == seriesId else { return }
+            unavailableSeasons = seasons
+            unavailableSeasonsSettled = true
+            unavailableSeasonsRead = nil
         }
-        guard unavailableSeasonsSeries == seriesId else { return }
-        if Task.isCancelled {
-            // The page left before the read answered; its next visit reads.
-            unavailableSeasonsSeries = nil
-            return
-        }
-        unavailableSeasons = seasons
-        unavailableSeasonsSettled = true
+        unavailableSeasonsRead = read
+        await read.value
     }
 
     /// `today` as the wire's `YYYY-MM-DD` in the device's time zone. The
