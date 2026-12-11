@@ -44,30 +44,16 @@ struct TVEpisodeGapCard: View {
 
 extension View {
     /// What VoiceOver says a gap's request control does, on the rail's card
-    /// and on the header's main button alike: a Notify me control reads as
-    /// a toggle, on while it shows Notifying.
+    /// and on the header's main button alike.
     func accessibilityEpisodeGapAction(_ state: EpisodeGapRequestState, season: Int, locale: Locale) -> some View {
-        accessibilityHint(TVEpisodeGapAccessibility.hint(for: state, season: season, locale: locale))
-            .accessibilityAddTraits(TVEpisodeGapAccessibility.traits(for: state))
-    }
-}
-
-private enum TVEpisodeGapAccessibility {
-    static func hint(for state: EpisodeGapRequestState, season: Int, locale: Locale) -> String {
-        switch state {
-        case .requestable: return AppLanguage.string(.detailMissingRequestHint(season), locale: locale)
-        case .notifyMe: return AppLanguage.string(.detailMissingNotifyHint(season), locale: locale)
-        case .notifying: return AppLanguage.string(.detailMissingStopNotifyHint(season), locale: locale)
-        case .none, .pending, .requested, .notifyPending: return ""
+        // A sending follow keeps the traits of the state it started from.
+        let traits: EpisodeGapRequestState = switch state.showsFollowing {
+        case true?: .notifying
+        case false?: .notifyMe
+        case nil: state
         }
-    }
-
-    static func traits(for state: EpisodeGapRequestState) -> AccessibilityTraits {
-        switch state.showsFollowing {
-        case true?: [.isToggle, .isSelected]
-        case false?: .isToggle
-        case nil: []
-        }
+        return accessibilityHint(EpisodeGapAccessibility.hint(for: state, season: season, locale: locale))
+            .accessibilityAddTraits(EpisodeGapAccessibility.traits(for: traits))
     }
 }
 

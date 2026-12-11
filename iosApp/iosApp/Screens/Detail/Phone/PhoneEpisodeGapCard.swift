@@ -91,6 +91,8 @@ struct PhoneEpisodeGapRequestControl: View {
             EmptyView()
         case .notifyMe, .notifying, .notifyPending:
             let following = state.showsFollowing == true
+            // Sending, it reads as the state it started from, dimmed.
+            let settled: EpisodeGapRequestState = following ? .notifying : .notifyMe
             let season = gap.episode.seasonNumber
             Button {
                 Task { await store.toggleFollow(gap) }
@@ -103,10 +105,8 @@ struct PhoneEpisodeGapRequestControl: View {
             }
             .buttonStyle(.plain)
             .disabled(state == .notifyPending(following: following))
-            .accessibilityHint(AppLanguage.string(
-                following ? .detailMissingStopNotifyHint(season) : .detailMissingNotifyHint(season), locale: locale
-            ))
-            .accessibilityAddTraits(following ? [.isToggle, .isSelected] : .isToggle)
+            .accessibilityHint(EpisodeGapAccessibility.hint(for: settled, season: season, locale: locale))
+            .accessibilityAddTraits(EpisodeGapAccessibility.traits(for: settled))
         case .requestable:
             Button {
                 Task { await store.request(gap) }
@@ -114,7 +114,9 @@ struct PhoneEpisodeGapRequestControl: View {
                 EpisodeGapChipLabel(systemImage: "plus", text: .detailMissingRequest)
             }
             .buttonStyle(.plain)
-            .accessibilityHint(AppLanguage.string(.detailMissingRequestHint(gap.episode.seasonNumber), locale: locale))
+            .accessibilityHint(EpisodeGapAccessibility.hint(
+                for: state, season: gap.episode.seasonNumber, locale: locale
+            ))
         case .pending, .requested:
             if let label = state.statusLabel {
                 EpisodeGapChipLabel(

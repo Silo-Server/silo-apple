@@ -13,6 +13,28 @@ enum EpisodeGapStyle {
     }
 }
 
+/// What VoiceOver says a gap's settled request control does, on every
+/// platform: a Notify me control reads as a toggle, on while it shows
+/// Notifying. Callers choose how a control that is sending reads.
+enum EpisodeGapAccessibility {
+    static func hint(for state: EpisodeGapRequestState, season: Int, locale: Locale) -> String {
+        switch state {
+        case .requestable: AppLanguage.string(.detailMissingRequestHint(season), locale: locale)
+        case .notifyMe: AppLanguage.string(.detailMissingNotifyHint(season), locale: locale)
+        case .notifying: AppLanguage.string(.detailMissingStopNotifyHint(season), locale: locale)
+        case .none, .pending, .requested, .notifyPending: ""
+        }
+    }
+
+    static func traits(for state: EpisodeGapRequestState) -> AccessibilityTraits {
+        switch state {
+        case .notifyMe: .isToggle
+        case .notifying: [.isToggle, .isSelected]
+        case .none, .requestable, .pending, .requested, .notifyPending: []
+        }
+    }
+}
+
 /// The gap card's artwork: faded grayscale art (hatched for upcoming), the
 /// air-date pill, and the kind's outline.
 struct EpisodeGapStill<Accessory: View>: View {
