@@ -270,7 +270,7 @@ enum SiloMediaType {
         type.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    private static let movies: Set<String> = ["movie", "movies"]
+    private static let movies: Set<String> = ["movie", "movies", "film"]
     private static let series: Set<String> = ["series", "show", "shows", "tv", "tvshows"]
     private static let episodes: Set<String> = ["episode", "episodes"]
     private static let audiobookLibraries: Set<String> = ["audiobook", "audiobooks"]

@@ -25,10 +25,9 @@ extension View {
     /// previous page underneath. On the card's first page the whole card
     /// follows the finger and closes.
     ///
-    /// When `allowsFullScreenCover` is true (non-zoom full-screen covers on
-    /// iOS 27.1+), sideways swipe interactively dismisses the cover; pass
-    /// `allowsVerticalPull: true` (the default for full-screen covers) to also
-    /// allow top pull-down dismissal.
+    /// Non-zoom catalog covers use the sideways swipe only. The full-screen
+    /// TV remote also accepts a pull down from the top. UIKit handles sheet
+    /// dismissal and zoom transitions.
     ///
     /// Apply to the card's root page, inside its navigation stack.
     func detailSwipeBack(
@@ -53,8 +52,6 @@ enum DetailSwipeBackAxis: Equatable {
 
 enum DetailSwipeBackPolicy {
     /// Decides whether a root-page drag should dismiss sideways or downward.
-    /// Sheets let UIKit own pull-down (`allowsVerticalPull == false`);
-    /// non-zoom full-screen covers handle both sideways swipe and pull-down.
     static func beginAxis(
         velocity: CGPoint,
         direction: CGFloat,

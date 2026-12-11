@@ -813,7 +813,7 @@ private struct LibrarySelectorButton: View {
         if library.isAudiobookLibrary { return .libraryKindAudiobooks }
         if library.isMixedLibrary { return .libraryKindMixed }
         if library.isSeriesLibrary { return .libraryKindSeries }
-        if library.type == "movies" { return .libraryKindMovies }
+        if library.isMovieLibrary { return .libraryKindMovies }
         if library.type == "music" { return .libraryKindMusic }
         return .libraryTypeGeneric
     }

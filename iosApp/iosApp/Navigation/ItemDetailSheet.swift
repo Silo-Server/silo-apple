@@ -32,11 +32,8 @@ struct ItemDetailPresentationModifier: ViewModifier {
             }
     }
 
-    /// The open detail, routed to its presentation. Catalog details cover the
-    /// full window on both iPhone and iPad, so the system's zoom transition
-    /// owns the drag that closes the detail and iPad portrait never leaves the
-    /// underlying poster grid peeking around a centered card. Request details
-    /// keep the sheet: their one-column page would stretch across wide displays.
+    /// Catalog details cover the window on iPhone and iPad. Request details
+    /// stay in a sheet so their single column fits on wide displays.
     private func itemDetailBinding(coversWindow: Bool) -> Binding<AppRouter.ItemDetailPresentation?> {
         func belongsHere(_ presentation: AppRouter.ItemDetailPresentation) -> Bool {
             (presentation.request == nil) == coversWindow
@@ -126,8 +123,8 @@ private struct ItemDetailSheet: View {
         // stays in view behind the card as it is pulled away.
         .presentationSizing(ItemDetailSheetSizing(fillsWindow: presentation.fillsWindow))
         .presentationDetents([.large])
-        // Nested pages handle a top pull as Back. The sheet's native dismiss
-        // remains available only at the root, preserving the source page.
+        // Only the root can dismiss the sheet. Nested pages use the system
+        // back swipe and leave downward pulls available for refresh.
         .interactiveDismissDisabled(!router.itemDetailPath.isEmpty)
         .modifier(PlayerPresentationModifier(router: router, detailPresentationID: presentation.id))
         .modifier(AudioPlayerPresentationModifier(router: router, detailPresentationID: presentation.id))

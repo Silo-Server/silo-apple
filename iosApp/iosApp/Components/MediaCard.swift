@@ -313,7 +313,7 @@ struct MediaCard: View {
         if case .section(let item)? = detailSeedSource, item.isEpisodeItem {
             seriesId = item.seriesId
         } else {
-            seriesId = nil
+            seriesId = seriesContext?.seriesContentId
         }
         return personalState.menuItems(
             contentId: contentId,
@@ -456,6 +456,8 @@ struct PosterCardLayout<Artwork: View, Metadata: View>: View {
             metadata()
         }
         .frame(width: width, alignment: .leading)
+        // Placeholder artwork ignores hits. Keep the whole card tappable.
+        .contentShape(Rectangle())
     }
 }
 #endif
