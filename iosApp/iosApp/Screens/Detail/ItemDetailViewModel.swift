@@ -1125,7 +1125,8 @@ class ItemDetailViewModel {
             ResponseCache.shared.set(response, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
             let leftLibrary = seasons.contains { $0.seasonNumber == selectedSeason?.seasonNumber }
                 && !response.seasons.contains { $0.seasonNumber == selectedSeason?.seasonNumber }
-            let gainedSeason = EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+            let selectedFileless = EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+            let gainedSeason = selectedFileless
                 ? response.seasons.first { $0.seasonNumber == selectedSeason?.seasonNumber }
                 : nil
             seasons = response.seasons.sortedForDisplay()
@@ -1140,6 +1141,9 @@ class ItemDetailViewModel {
                 // it now has episodes to show.
                 selectedSeason = gainedSeason
             }
+            // A selection made while this read was under way still gets the
+            // gained season's episodes; a newer selection supersedes them.
+            let gainedGeneration = episodeLoadGeneration
             if seasons.isEmpty, selectionGeneration == episodeLoadGeneration,
                autoSelectInitial || detail?.type == "series" {
                 episodeLoadGeneration += 1
@@ -1171,7 +1175,7 @@ class ItemDetailViewModel {
                     initialResumeSeasonNumber = nil
                 }
             }
-            if let gainedSeason, selectionGeneration == episodeLoadGeneration,
+            if let gainedSeason, gainedGeneration == episodeLoadGeneration,
                selectedSeason?.seasonNumber == gainedSeason.seasonNumber {
                 await loadEpisodes(
                     seriesId: seriesId,

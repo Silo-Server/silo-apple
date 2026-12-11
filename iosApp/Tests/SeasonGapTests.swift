@@ -574,6 +574,39 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(model.episodes.map(\.contentId), ["s2e1", "s2e2"])
     }
 
+    /// A missing season picked while a refresh of the library's seasons is
+    /// under way, which then finds the season's new file, shows its episodes.
+    func testAFilelessSeasonPickedDuringARefreshThatGivesItAFileShowsItsEpisodes() async {
+        let seriesId = "series-seasons-joins-mid-refresh"
+        clearCache(seriesId, seasons: [1, 2])
+        defer { clearCache(seriesId, seasons: [1, 2]) }
+        let model = ItemDetailViewModel()
+        let one = SeasonsResponse(seasons: [Self.have(1)])
+        let both = SeasonsResponse(seasons: [Self.have(1), Self.have(2)])
+        await model.loadSeasons(seriesId: seriesId, fetchSeasons: { _ in one }, fetchEpisodes: { _, season in Self.page(season, [1]) })
+
+        let gate = SeasonReadGate()
+        let started = expectation(description: "seasons requested")
+        let refresh = Task {
+            await model.loadSeasons(
+                seriesId: seriesId, autoSelectInitial: false,
+                fetchSeasons: { _ in
+                    started.fulfill()
+                    await gate.wait()
+                    return both
+                },
+                fetchEpisodes: { _, season in Self.page(season, [1, 2]) }
+            )
+        }
+        await fulfillment(of: [started], timeout: 2)
+        await model.selectSeason(Season(unavailable: Self.missing(2)))
+        await gate.open()
+        await refresh.value
+
+        XCTAssertEqual(model.selectedSeason?.contentId, "have-2")
+        XCTAssertEqual(model.episodes.map(\.contentId), ["s2e1", "s2e2"])
+    }
+
     // MARK: Pills and labels
 
     /// An upcoming season's pill shows its premiere date; no other entry does.
