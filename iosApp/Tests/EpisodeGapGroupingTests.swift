@@ -1037,6 +1037,27 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(server.followOwners.map(\.profileId), ["profile-a"])
     }
 
+    /// A follow whose profile was switched away while it sent tells the
+    /// request screens nothing, and no season is read for the new profile.
+    func testAFollowAnsweredAfterTheProfileChangedIsNotPublishedOrReadAgain() async throws {
+        let bus = RequestsEventBus.shared
+        for fails in [false, true] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+            server.followAction = { on in
+                server.currentOwner = Self.owner("profile-b")
+                server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+                if fails { throw HTTPError.network(underlying: URLError(.timedOut)) }
+            }
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            await store.toggleFollow(try gap("s1e2", in: store))
+            XCTAssertNil(bus.lastTitleState, "fails: \(fails)")
+            XCTAssertEqual(server.reads, ["season-1"], "fails: \(fails)")
+        }
+    }
+
     /// The request screens (My Requests, the request page) hear a follow
     /// or unfollow made from a missing card, with the title's new state. An
     /// unfollow, which answers nothing, is told only when the app knows the

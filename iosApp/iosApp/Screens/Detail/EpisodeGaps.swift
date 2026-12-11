@@ -426,8 +426,10 @@ struct EpisodeGapsService {
             try await SiloAPI.shared.unfollowRequestMedia(mediaType: .series, tmdbId: tmdbId, owner: owner)
             return nil
         },
-        titleState: { tmdbId, _ in
-            await RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: tmdbId)
+        titleState: { tmdbId, owner in
+            // The cache holds the current profile's titles only.
+            guard await SiloAPI.shared.isCurrentOwner(owner) else { return nil }
+            return await RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: tmdbId)
         }
     )
 
@@ -810,6 +812,7 @@ final class EpisodeGapsStore {
             // the server answered with a problem (the request may have
             // changed meanwhile), is settled by reading again. A read for
             // another profile says nothing about it.
+            guard await service.isCurrentOwner(read.owner) else { return }
             if RequestMutationFailure.isUncertain(error) {
                 guard !RequestMutationFailure.isOwnerChanged(error) else { return }
                 readGeneration += 1
@@ -830,6 +833,9 @@ final class EpisodeGapsStore {
         // answer from the state before, so they are not applied.
         setFollowing(follow, forTitle: tmdbId)
         readGeneration += 1
+        // Another profile acts now: the request screens and the reads
+        // would be its own.
+        guard await service.isCurrentOwner(read.owner) else { return }
         await publishFollow(follow, tmdbId: tmdbId, answered: answered, owner: read.owner)
         await readRequestStates()
     }
@@ -864,6 +870,7 @@ final class EpisodeGapsStore {
     private func publishFollow(
         _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth
     ) async {
+        guard await service.isCurrentOwner(owner) else { return }
         var known = answered
         if known == nil { known = await service.titleState(tmdbId, owner) }
         guard var state = known else { return }
