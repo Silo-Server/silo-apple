@@ -735,12 +735,8 @@ struct TVSeriesDetailView: View {
             // A fileless season with no cards shows it in the rail's place.
             if let hierarchyError, !showsFilelessGapState(gapMerge),
                !episodeWindow.episodes.isEmpty || selectedFilelessSeason != nil {
-                HStack {
-                    Text(hierarchyError)
-                    Button(.commonRetry, action: retryHierarchy)
-                }
-                .font(.system(size: 18))
-                .focusSection()
+                hierarchyErrorRow(hierarchyError)
+                    .focusSection()
             }
             if carouselLoadFailed {
                 Text(.detailEpisodesLoadMoreFailed)
@@ -907,6 +903,15 @@ struct TVSeriesDetailView: View {
         selectedSeason?.id ?? noSeasonModeId
     }
 
+    /// A failed library refresh's message and its Retry.
+    private func hierarchyErrorRow(_ message: String) -> some View {
+        HStack {
+            Text(message)
+            Button(.commonRetry, action: retryHierarchy)
+        }
+        .font(.system(size: 18))
+    }
+
     private func retryHierarchy() {
         userNavigated = true
         hierarchyRetryTask?.cancel()
@@ -1027,11 +1032,7 @@ struct TVSeriesDetailView: View {
             // sit under the screen's edge, and Down lands here instead.
             VStack(alignment: .leading, spacing: 18) {
                 if let hierarchyError {
-                    HStack {
-                        Text(hierarchyError)
-                        Button(.commonRetry, action: retryHierarchy)
-                    }
-                    .font(.system(size: 18))
+                    hierarchyErrorRow(hierarchyError)
                 }
                 if filelessGapRead == .failed {
                     // The season's episodes could not be read: nothing was
