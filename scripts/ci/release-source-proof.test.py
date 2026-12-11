@@ -303,10 +303,32 @@ class SourceProofTests(unittest.TestCase):
                 self.assertFalse(proof.execute("record", dict(self.env, **{field: value}),
                                                self.root, self.api())["created"])
 
-    def test_identity_covers_all_17_pins_and_immutable_packaging_inputs(self):
-        self.assertEqual(len(self.source["graph"]), 17)
-        self.assertEqual([item["kind"] for item in self.source["graph"]],
-                         ["package"] * 10 + ["builder"] + ["native"] * 6)
+    def test_identity_rejects_missing_duplicate_or_substituted_sources(self):
+        for path, group, field in ((proof.RESOLVED, "pins", "identity"), (proof.PINS, "libraries", "name")):
+            original = self.inputs[path]
+            for change in ("missing", "duplicate", "substituted"):
+                with self.subTest(group=group, change=change):
+                    data = json.loads(original)
+                    entries = data[group]
+                    if change == "missing":
+                        entries.pop(0)
+                    elif change == "duplicate":
+                        entries.append(entries[0])
+                    else:
+                        entries[0][field] = "unexpected"
+                    self.inputs[path] = json.dumps(data).encode()
+                    (self.root / path).write_bytes(self.inputs[path])
+                    with self.assertRaises(proof.Rejected):
+                        proof.identity(self.env)
+            self.inputs[path] = original
+            (self.root / path).write_bytes(original)
+
+    def test_identity_covers_every_pin_and_immutable_packaging_inputs(self):
+        packages = json.loads(self.inputs[proof.RESOLVED])["pins"]
+        libraries = json.loads(self.inputs[proof.PINS])["libraries"]
+        expected = ([("package", pin["identity"]) for pin in packages] + [("builder", "ffmpeg-kit")]
+                    + [("native", lib["name"]) for lib in libraries])
+        self.assertEqual([(item["kind"], item["name"]) for item in self.source["graph"]], expected)
         path = "scripts/ci/package-release-source.py"
         (self.root / path).write_bytes(self.inputs[path] + b"\n# changed after checkout\n")
         with self.assertRaises(proof.Rejected):

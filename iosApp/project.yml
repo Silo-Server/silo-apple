@@ -72,9 +72,6 @@ packages:
   AetherEngine:
     url: https://github.com/Silo-Server/AetherEngine
     revision: 8b8d7c5f5ade0ad7a5c7d84849add447de1bd473
-  SwiftAssRenderer:
-    url: https://github.com/mihai8804858/swift-ass-renderer
-    exactVersion: 1.3.1
   SwiftLibass:
     url: https://github.com/mihai8804858/swift-libass
     exactVersion: 1.4.0
@@ -133,8 +130,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
@@ -192,8 +187,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
@@ -246,8 +239,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
