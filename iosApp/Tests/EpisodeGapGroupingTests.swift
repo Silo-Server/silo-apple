@@ -1096,6 +1096,33 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(server.reads.count, reads)
     }
 
+    /// Only the page's own toggle heard back is skipped: a follow here, then
+    /// an unfollow and a follow again on the request page, shows each one.
+    func testAFollowRepeatedElsewhereAfterThePagesOwnShowsOnTheCards() async throws {
+        let bus = RequestsEventBus.shared
+        for hearsEcho in [true, false] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            let gap = try gap("s1e2", in: store)
+
+            await store.toggleFollow(gap)
+            let followed = try XCTUnwrap(bus.lastTitleState)
+            if hearsEcho { await store.applyTitleState(followed) }
+            server.readsFail = true
+            var off = followed.request
+            off.following = false
+            await store.applyTitleState(RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: off))
+            XCTAssertEqual(store.requestState(for: gap), .notifyMe, "echo heard: \(hearsEcho)")
+            await store.applyTitleState(
+                RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: followed.request)
+            )
+            XCTAssertEqual(store.requestState(for: gap), .notifying, "echo heard: \(hearsEcho)")
+        }
+    }
+
     /// A follow whose answer was lost may have landed: the seasons are read
     /// again, and a follow the server took shows without an error.
     func testAFollowWhoseAnswerWasLostIsSettledByReadingAgain() async throws {
