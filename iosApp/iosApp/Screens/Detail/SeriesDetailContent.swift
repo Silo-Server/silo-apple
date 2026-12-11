@@ -375,17 +375,20 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             toggles: [
                 DetailDuoMenuToggle(
                     title: .detailFavorite,
-                    systemImage: isFavorite ? "heart.fill" : "heart",
+                    systemImage: "heart",
+                    isOn: isFavorite,
                     action: onToggleFavorite
                 ),
                 DetailDuoMenuToggle(
                     title: .detailWatchlist,
-                    systemImage: inWatchlist ? "bookmark.fill" : "bookmark",
+                    systemImage: "bookmark",
+                    isOn: inWatchlist,
                     action: onToggleWatchlist
                 ),
                 DetailDuoMenuToggle(
                     title: .detailWatched,
-                    systemImage: isNextUpEpisodeWatched ? "checkmark.circle.fill" : "checkmark.circle",
+                    systemImage: "checkmark.circle",
+                    isOn: isNextUpEpisodeWatched,
                     isDisabled: isUpdatingWatched || nextUpEpisode == nil,
                     action: toggleNextUpEpisodeWatched
                 ),

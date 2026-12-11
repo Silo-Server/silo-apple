@@ -150,10 +150,12 @@ extension DuoCanvasPlayRow where Selectors == EmptyView {
 
 #if os(iOS)
 /// A Favorite, Watchlist or Watched toggle in the open Duo's More menu.
-/// Its icon fills when it is on.
+/// Its icon fills when it is on, and VoiceOver reads it as on or off.
 struct DetailDuoMenuToggle {
     let title: LocalizedStringResource
+    /// The outline symbol; its `.fill` variant shows while the toggle is on.
     let systemImage: String
+    let isOn: Bool
     var isDisabled = false
     let action: () -> Void
 }
@@ -233,11 +235,14 @@ private struct DetailDuoMoreMenu<DownloadItems: View, OverflowItems: View>: View
             ControlGroup {
                 ForEach(toggles.indices, id: \.self) { index in
                     let toggle = toggles[index]
-                    Button {
+                    Toggle(isOn: Binding(get: { toggle.isOn }, set: { _ in
                         toggleCount += 1
                         toggle.action()
-                    } label: {
-                        Label(toggle.title, systemImage: toggle.systemImage)
+                    })) {
+                        Label(
+                            toggle.title,
+                            systemImage: toggle.isOn ? "\(toggle.systemImage).fill" : toggle.systemImage
+                        )
                     }
                     .disabled(toggle.isDisabled)
                 }

@@ -258,17 +258,20 @@ struct MovieDetailContent<BelowOverview: View>: View {
             toggles: [
                 DetailDuoMenuToggle(
                     title: .detailFavorite,
-                    systemImage: isFavorite ? "heart.fill" : "heart",
+                    systemImage: "heart",
+                    isOn: isFavorite,
                     action: onToggleFavorite
                 ),
                 DetailDuoMenuToggle(
                     title: .detailWatchlist,
-                    systemImage: inWatchlist ? "bookmark.fill" : "bookmark",
+                    systemImage: "bookmark",
+                    isOn: inWatchlist,
                     action: onToggleWatchlist
                 ),
                 DetailDuoMenuToggle(
                     title: .detailWatched,
-                    systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle",
+                    systemImage: "checkmark.circle",
+                    isOn: isWatched,
                     action: onToggleWatched
                 ),
             ],

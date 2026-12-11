@@ -160,17 +160,20 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             toggles: [
                 DetailDuoMenuToggle(
                     title: .detailFavorite,
-                    systemImage: isFavorite ? "heart.fill" : "heart",
+                    systemImage: "heart",
+                    isOn: isFavorite,
                     action: onToggleFavorite
                 ),
                 DetailDuoMenuToggle(
                     title: kind.queueLabel,
-                    systemImage: inWatchlist ? "bookmark.fill" : "bookmark",
+                    systemImage: "bookmark",
+                    isOn: inWatchlist,
                     action: onToggleWatchlist
                 ),
                 DetailDuoMenuToggle(
                     title: kind.finishedLabel,
-                    systemImage: isWatched ? "checkmark.circle.fill" : "checkmark.circle",
+                    systemImage: "checkmark.circle",
+                    isOn: isWatched,
                     action: onToggleWatched
                 ),
             ],
