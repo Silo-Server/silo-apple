@@ -440,6 +440,23 @@ final class PlayerTabletopLayoutTests: XCTestCase {
                 )
                 XCTAssertLessThanOrEqual(metrics.cinemaCoverSide, metrics.leadingWidth)
                 XCTAssertLessThanOrEqual(metrics.splitCoverSide, metrics.leadingWidth)
+
+                let inspectorDensity = AudioTransportControls.density(
+                    forPaneWidth: metrics.leadingWidth,
+                    preferCompactBelow: 460
+                )
+                XCTAssertLessThanOrEqual(
+                    AudioTransportControls.minimumWidth(for: inspectorDensity),
+                    metrics.leadingWidth
+                )
+                let cinemaDensity = AudioTransportControls.density(
+                    forPaneWidth: metrics.trailingWidth,
+                    preferCompactBelow: AudioTransportControls.regularMinimumWidth
+                )
+                XCTAssertLessThanOrEqual(
+                    AudioTransportControls.minimumWidth(for: cinemaDensity),
+                    metrics.trailingWidth
+                )
             }
         }
     }

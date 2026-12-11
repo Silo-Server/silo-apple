@@ -52,6 +52,10 @@ final class AudioPlayerViewModel {
     /// automatic part advance) releases the target only if no newer seek
     /// has claimed it.
     private var seekSequence = 0
+    /// Engine epoch whose `.ended` transition was deferred while an explicit
+    /// seek was in flight. If the seek fails or cancels without replacing that
+    /// epoch, the deferred track-end advance/completion retries immediately.
+    @ObservationIgnored private var deferredTrackEndEpoch: AetherAudioPlaybackController.LoadEpoch?
     /// Active seek-settle filter window: drops queued pre-seek clock ticks
     /// nearer `origin` than `target` right after an explicit seek commits.
     @ObservationIgnored private var seekFilterWindow: AudioPlayheadTickFilter.SeekWindow?
@@ -232,6 +236,7 @@ final class AudioPlayerViewModel {
         loadingPreview = preview?.contentId == contentId ? preview : nil
         error = nil
         pendingSeekTarget = nil
+        deferredTrackEndEpoch = nil
         defer {
             if generation == startGeneration {
                 isLoading = false
@@ -448,6 +453,9 @@ final class AudioPlayerViewModel {
         seekSequence += 1
         let sequence = seekSequence
         pendingSeekTarget = target
+        if engineState == .ended, let activeEngineEpoch {
+            deferredTrackEndEpoch = activeEngineEpoch
+        }
         Task {
             do {
                 try await loadTrack(at: target, isExplicitSeek: true)
@@ -462,6 +470,9 @@ final class AudioPlayerViewModel {
                     refreshEndOfChapterSleepRemaining(at: currentTime)
                 }
                 releasePendingSeek(sequence)
+                if seekSequence == sequence {
+                    await retryDeferredTrackEndIfNeeded()
+                }
                 return
             } catch {
                 if seekSequence == sequence {
@@ -469,6 +480,9 @@ final class AudioPlayerViewModel {
                 }
                 releasePendingSeek(sequence)
                 handlePlaybackError(error)
+                if seekSequence == sequence {
+                    await retryDeferredTrackEndIfNeeded()
+                }
             }
         }
     }
@@ -690,6 +704,7 @@ final class AudioPlayerViewModel {
         loadGeneration += 1
         requestedPlayback = false
         pendingSeekTarget = nil
+        deferredTrackEndEpoch = nil
         loadingEngineEpoch = nil
         activeEngineEpoch = nil
         engine.stop()
@@ -864,6 +879,7 @@ final class AudioPlayerViewModel {
         }
 
         try requireCurrentLoad(generation)
+        deferredTrackEndEpoch = nil
         let previousGlobalTime = currentTime
         let clampedTarget = clampGlobal(resolvedGlobalTime)
         applyCommittedPlayhead(clampedTarget, isExplicitSeek: isExplicitSeek)
@@ -1072,9 +1088,13 @@ final class AudioPlayerViewModel {
             let reachedEnd = isActiveEpoch && state == .ended && engineState != .ended
             engineState = state
             if reachedEnd {
-                let generation = loadGeneration
-                Task { [weak self] in
-                    await self?.advanceAfterTrackEnd(expectedGeneration: generation)
+                if pendingSeekTarget != nil {
+                    deferredTrackEndEpoch = activeEngineEpoch
+                } else {
+                    let generation = loadGeneration
+                    Task { [weak self] in
+                        await self?.advanceAfterTrackEnd(expectedGeneration: generation)
+                    }
                 }
             }
             pushNowPlaying()
@@ -1164,10 +1184,50 @@ final class AudioPlayerViewModel {
         }
     }
 
+    static func shouldRetryDeferredTrackEnd<Epoch: Equatable>(
+        pendingSeekTarget: Double?,
+        deferredTrackEndEpoch: Epoch?,
+        activeEngineEpoch: Epoch?,
+        isEnded: Bool
+    ) -> Bool {
+        guard pendingSeekTarget == nil,
+              let deferredTrackEndEpoch,
+              let activeEngineEpoch,
+              deferredTrackEndEpoch == activeEngineEpoch else {
+            return false
+        }
+        return isEnded
+    }
+
+    private func retryDeferredTrackEndIfNeeded() async {
+        guard Self.shouldRetryDeferredTrackEnd(
+            pendingSeekTarget: pendingSeekTarget,
+            deferredTrackEndEpoch: deferredTrackEndEpoch,
+            activeEngineEpoch: activeEngineEpoch,
+            isEnded: engineState == .ended
+        ) else {
+            if deferredTrackEndEpoch != nil, deferredTrackEndEpoch != activeEngineEpoch {
+                deferredTrackEndEpoch = nil
+            }
+            return
+        }
+        deferredTrackEndEpoch = nil
+        await advanceAfterTrackEnd(expectedGeneration: loadGeneration)
+    }
+
     private func advanceAfterTrackEnd(expectedGeneration: Int) async {
         // Yield to an in-flight explicit seek so EOF on the departing track
         // cannot cancel the user's seek or fire End-of-Chapter against it.
-        guard expectedGeneration == loadGeneration, pendingSeekTarget == nil else { return }
+        // Record the ended epoch so a failed/canceled seek retries EOF if the
+        // ended track is still installed.
+        guard expectedGeneration == loadGeneration else { return }
+        if pendingSeekTarget != nil {
+            if let activeEngineEpoch {
+                deferredTrackEndEpoch = activeEngineEpoch
+            }
+            return
+        }
+        deferredTrackEndEpoch = nil
         guard let context,
               let activeTrackIndex,
               let current = context.tracks.first(where: { $0.index == activeTrackIndex }) else { return }
@@ -1195,6 +1255,7 @@ final class AudioPlayerViewModel {
            nextStart < duration {
             do {
                 try await loadTrack(at: nextStart)
+                self.error = nil
                 if didTriggerEndOfChapterSleep {
                     await syncNow()
                 }

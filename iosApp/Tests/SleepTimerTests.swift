@@ -395,6 +395,43 @@ final class SleepTimerTests: XCTestCase {
         )
         XCTAssertEqual(compact, "2:00")
     }
+
+    func testDeferredTrackEndRetryPolicy() {
+        // Failed/canceled seek left the same ended track installed -> retry EOF.
+        XCTAssertTrue(AudioPlayerViewModel.shouldRetryDeferredTrackEnd(
+            pendingSeekTarget: nil,
+            deferredTrackEndEpoch: 1,
+            activeEngineEpoch: 1,
+            isEnded: true
+        ))
+        // Still waiting on a newer in-flight seek -> keep deferring.
+        XCTAssertFalse(AudioPlayerViewModel.shouldRetryDeferredTrackEnd(
+            pendingSeekTarget: 900,
+            deferredTrackEndEpoch: 1,
+            activeEngineEpoch: 1,
+            isEnded: true
+        ))
+        // Engine track was replaced or torn down -> do not retry stale EOF.
+        XCTAssertFalse(AudioPlayerViewModel.shouldRetryDeferredTrackEnd(
+            pendingSeekTarget: nil,
+            deferredTrackEndEpoch: 1,
+            activeEngineEpoch: 2,
+            isEnded: true
+        ))
+        XCTAssertFalse(AudioPlayerViewModel.shouldRetryDeferredTrackEnd(
+            pendingSeekTarget: nil,
+            deferredTrackEndEpoch: 1,
+            activeEngineEpoch: nil,
+            isEnded: true
+        ))
+        // Track is no longer ended (e.g. resumed/repositioned) -> do not retry.
+        XCTAssertFalse(AudioPlayerViewModel.shouldRetryDeferredTrackEnd(
+            pendingSeekTarget: nil,
+            deferredTrackEndEpoch: 1,
+            activeEngineEpoch: 1,
+            isEnded: false
+        ))
+    }
 }
 
 /// What the player does when the sleep timer runs out.
