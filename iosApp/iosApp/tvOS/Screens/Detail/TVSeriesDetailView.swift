@@ -810,7 +810,9 @@ struct TVSeriesDetailView: View {
                 canSetWatched: !isUpdatingWatched && season.episodeCount != 0
             )
         case .unavailable, .run, .fold:
-            let text = entry.gapPillText(locale: locale)
+            guard let text = entry.gapPillText(locale: locale) else {
+                preconditionFailure("A missing, upcoming, run or Fold entry always has pill text")
+            }
             var focusAfterSelect: String?
             if case .fold(let run, atEnd: true) = entry {
                 // The end Fold entry goes away with the run: focus returns
@@ -818,9 +820,9 @@ struct TVSeriesDetailView: View {
                 focusAfterSelect = run.id
             }
             return TVSeriesSeasonRow.Tab(
-                id: entry.id, title: text?.title ?? "", isWatched: false, canSetWatched: false,
-                gapKind: SeasonGapPillKind(entry), accessibilityLabel: text?.accessibilityLabel,
-                date: text?.date, focusAfterSelect: focusAfterSelect
+                id: entry.id, title: text.title, isWatched: false, canSetWatched: false,
+                gapKind: SeasonGapPillKind(entry), accessibilityLabel: text.accessibilityLabel,
+                date: text.date, focusAfterSelect: focusAfterSelect
             )
         }
     }
