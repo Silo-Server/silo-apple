@@ -679,6 +679,35 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(listCalls, 1)
     }
 
+    /// The season list is read once, but its cards follow the artwork the
+    /// page passes now: a season poster that arrives with a later season
+    /// read replaces the series fallback without reading the list again.
+    func testALaterSeasonPosterReplacesTheFallbackWithoutReadingTheListAgain() async {
+        var listCalls = 0
+        let store = EpisodeGapsStore(service: EpisodeGapsService(
+            isAvailable: { true },
+            unavailableEpisodes: { _, _ in listCalls += 1; return [Self.episode("e2", number: 2, airDate: "2001-01-01")] },
+            requestState: { _, _ in throw CancellationError() },
+            createRequest: { _, _ in throw CancellationError() },
+            isCurrentOwner: { _ in true }
+        ))
+        func art() -> EpisodeGapArt? {
+            guard case .gap(let gap) = store.merged(realEpisodes).entries["e2"] else { return nil }
+            return gap.art
+        }
+        let series = EpisodeGapImage(url: "/series.webp")
+        await store.load(EpisodeGapsSeason(
+            contentId: "season-1", poster: EpisodeGapImage(), seriesPoster: series, seriesTmdbId: nil
+        ))
+        XCTAssertEqual(art(), .image(url: "/series.webp", thumbhash: nil))
+        await store.load(EpisodeGapsSeason(
+            contentId: "season-1", poster: EpisodeGapImage(url: "/season.webp", thumbhash: "s"), seriesPoster: series,
+            seriesTmdbId: nil
+        ))
+        XCTAssertEqual(art(), .image(url: "/season.webp", thumbhash: "s"))
+        XCTAssertEqual(listCalls, 1)
+    }
+
     /// Only a server without the route (404) or one that answers "not
     /// available" counts as a definite no.
     func testOnlyAMissingRouteCountsAsNotOffered() {

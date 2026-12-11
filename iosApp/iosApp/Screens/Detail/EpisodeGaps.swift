@@ -594,7 +594,8 @@ final class EpisodeGapsStore {
         pendingFoldTarget = nil
     }
 
-    /// Loads `season`'s gaps once for the page's life, then its request
+    /// Loads `season`'s gaps once for the page's life (their art follows
+    /// each call's posters), then its request
     /// state when a missing card could offer a request. Any failure leaves
     /// the season without gap cards; the real episodes are never affected.
     func load(_ season: EpisodeGapsSeason) async {
@@ -604,7 +605,13 @@ final class EpisodeGapsStore {
             isAvailable = try? await service.isAvailable()
         }
         guard isAvailable == true else { return }
-        if seasons[season.contentId] == nil {
+        if let loaded = seasons[season.contentId] {
+            // The list stays; the art follows what the page passes now (a
+            // season poster can arrive with a later read of the seasons).
+            if loaded.poster != season.poster || loaded.seriesPoster != season.seriesPoster {
+                seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
+            }
+        } else {
             guard let episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId) else { return }
             seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
         }
