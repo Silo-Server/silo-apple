@@ -63,7 +63,9 @@ final class DetailScrollAnchor {
         guard let anchorTop, let geometry else { return }
         heldViewportTop = anchorTop - geometry.offset
         heldUntil = now() + Self.holdDuration
-        requestedOffset = nil
+        // Where the page is now counts as reached, so a scroll report alone
+        // (the viewer's scroll, before its phase arrives) asks for nothing.
+        requestedOffset = min(max(geometry.offset, geometry.minOffset), geometry.maxOffset)
         ownScroll = nil
     }
 
