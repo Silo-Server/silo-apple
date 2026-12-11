@@ -679,6 +679,41 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(stateReads.calls, ["missing-2"])
     }
 
+    /// A caller that leaves while the Requests status is still being asked
+    /// keeps the gap read's answer but starts no request-state read once
+    /// the status answers.
+    func testACallerThatLeavesDuringTheRequestsProbeReadsNoRequestState() async {
+        let stateReads = ListCalls()
+        let gate = SeasonReadGate()
+        let aired = (1...2).map { Self.episode("s2e\($0)", season: 2, number: $0, airDate: "2026-01-08") }
+        let requests = RequestsFeatureStore(probe: {
+            await gate.wait()
+            return RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true, missingSeasonsRequestable: true)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: { .all },
+                unavailableEpisodes: { _, _ in aired },
+                requestState: { id, _ in
+                    stateReads.calls.append(id)
+                    throw CancellationError()
+                },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { _, _, _ in [Self.missing(2, aired: 2)] }
+            ),
+            requests: requests
+        )
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        let left = Task { await load(store, Self.missing(2, aired: 2)) }
+        while await gate.waiterCount == 0 { await Task.yield() }
+        left.cancel()
+        await gate.open()
+        await left.value
+        XCTAssertEqual(store.gapRead("missing-2"), .loaded)
+        XCTAssertEqual(stateReads.calls, [])
+    }
+
     /// A load that joins a pending gap read with newer artwork keeps it:
     /// the read is shared, the artwork is the latest caller's.
     func testALoadThatJoinsAPendingGapReadKeepsItsNewerArtwork() async {
@@ -1010,6 +1045,8 @@ final class SeasonGapTests: XCTestCase {
 private actor SeasonReadGate {
     private var isOpen = false
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    /// Reads held at the gate, so a test acts once one is waiting.
+    var waiterCount: Int { waiters.count }
 
     func wait() async {
         if isOpen { return }

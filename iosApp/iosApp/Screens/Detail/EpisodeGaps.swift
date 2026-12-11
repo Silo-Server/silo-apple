@@ -1254,7 +1254,8 @@ final class EpisodeGapsStore {
         guard !ids.isEmpty else { return }
         // The requests probe may still be running when the page opens.
         if !requests.isResolved { await requests.refresh() }
-        guard requests.missingSeasonsRequestable else { return }
+        // A caller that left while it was asked starts no reads.
+        guard !Task.isCancelled, requests.missingSeasonsRequestable else { return }
         var queue = ids.sorted()
         if let first, let index = queue.firstIndex(of: first) {
             queue.remove(at: index)
