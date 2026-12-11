@@ -729,6 +729,10 @@ final class EpisodeGapsStore {
     /// read, leaves the picker with the library's seasons.
     func loadUnavailableSeasons(seriesId: String, libraryId: Int?, today: Date = Date()) async {
         guard unavailableSeasonsSeries != seriesId else { return }
+        // Nothing of another title's list carries over.
+        unavailableSeasons = []
+        unavailableSeasonsSettled = false
+        unfoldedSeasonRuns = []
         unavailableSeasonsSeries = seriesId
         var seasons: [UnavailableSeason] = []
         if await probeSupport()?.seasons == true {

@@ -304,6 +304,47 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(Self.describe(failing.seasonPicker([Self.have(1)])), ["have-1", "missing-2", "upcoming-3"])
     }
 
+    /// A store read again for another series starts its seasons list over:
+    /// the previous series' seasons, settled read and unfolded runs do not
+    /// carry over, even while the new list is being read.
+    func testAnotherSeriesStartsTheSeasonsListOver() async {
+        let calls = ListCalls()
+        let gate = SeasonReadGate()
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: true, missingSeasonsRequestable: false)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: { .all },
+                unavailableEpisodes: { _, _ in [] },
+                requestState: { _, _ in throw CancellationError() },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { series, _, _ in
+                    calls.calls.append(series)
+                    if series == "series-b" { await gate.wait() }
+                    return (2...4).map { Self.missing($0) }
+                }
+            ),
+            requests: requests
+        )
+        await store.loadUnavailableSeasons(seriesId: "series-a", libraryId: nil, today: Self.today)
+        guard case .run(let run) = store.seasonPicker([Self.have(1)])[1] else { return XCTFail("no run") }
+        store.toggleSeasonRun(run.id)
+        XCTAssertEqual(store.seasonPicker([Self.have(1)]).count, 6)
+
+        let other = Task { await store.loadUnavailableSeasons(seriesId: "series-b", libraryId: nil, today: Self.today) }
+        while !calls.calls.contains("series-b") { await Task.yield() }
+        XCTAssertEqual(store.unavailableSeasons, [])
+        XCTAssertFalse(store.unavailableSeasonsSettled)
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1"])
+
+        await gate.open()
+        await other.value
+        XCTAssertTrue(store.unavailableSeasonsSettled)
+        XCTAssertEqual(Self.describe(store.seasonPicker([Self.have(1)])), ["have-1", "run:2,3,4"])
+    }
+
     // MARK: Unfolding
 
     /// Selecting a run unfolds it in place: a Fold entry in its slot (the
