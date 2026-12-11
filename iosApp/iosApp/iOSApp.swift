@@ -5,6 +5,7 @@ struct SiloApp: App {
     #if os(iOS)
     @UIApplicationDelegateAdaptor(SiloAppDelegate.self) private var appDelegate
     #elseif os(macOS)
+    static let macMainWindowID = "main"
     @NSApplicationDelegateAdaptor(SiloMacAppDelegate.self) private var appDelegate
     @State private var macRouter = AppRouter()
     #endif
@@ -62,6 +63,39 @@ struct SiloApp: App {
     }
 
     var body: some Scene {
+        #if os(macOS)
+        // Single main window: macOS restores at most one instance, preventing
+        // duplicate shells from sharing `macRouter` and `MacWindowPlacement`.
+        Window("Silo", id: Self.macMainWindowID) {
+            rootContent
+                .onOpenURL { url in
+                    // The browser sign-in's app redirect is never a deep
+                    // link: it goes to the flow in progress, or nowhere.
+                    if NativeSignIn.isCallback(url) {
+                        SystemWebAuthenticationRunner.shared.receiveExternalCallback(url)
+                        return
+                    }
+                    SiloDeepLinkCoordinator.shared.receive(url)
+                }
+                // Deliver URLs to this window instead of opening a new one.
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+                .background(MacWindowPlacement())
+                // Tall enough for the sign-in screens without scrolling.
+                .frame(minWidth: 900, minHeight: 640)
+                .modifier(AppLanguageEnvironment())
+        }
+        // First launch only; after that MacWindowPlacement restores the
+        // last frame.
+        .defaultSize(width: 1280, height: 800)
+        .commands { MacAppCommands() }
+
+        Settings {
+            MacSettingsSceneView()
+                .environment(macRouter)
+                .modifier(AppLanguageEnvironment())
+                .preferredColorScheme(.dark)
+        }
+        #else
         WindowGroup {
             rootContent
                 .onOpenURL { url in
@@ -75,31 +109,10 @@ struct SiloApp: App {
                     }
                     SiloDeepLinkCoordinator.shared.receive(url)
                 }
-                #if os(macOS)
-                // Deliver URLs to this window instead of opening a new one.
-                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-                .background(MacWindowPlacement())
-                // Tall enough for the sign-in screens without scrolling.
-                .frame(minWidth: 900, minHeight: 640)
-                #endif
                 #if os(iOS)
                 .modifier(DuoTentOrientationModifier())
                 #endif
                 .modifier(AppLanguageEnvironment())
-        }
-        #if os(macOS)
-        // First launch only; after that MacWindowPlacement restores the
-        // last frame.
-        .defaultSize(width: 1280, height: 800)
-        .commands { MacAppCommands() }
-        #endif
-
-        #if os(macOS)
-        Settings {
-            MacSettingsSceneView()
-                .environment(macRouter)
-                .modifier(AppLanguageEnvironment())
-                .preferredColorScheme(.dark)
         }
         #endif
     }

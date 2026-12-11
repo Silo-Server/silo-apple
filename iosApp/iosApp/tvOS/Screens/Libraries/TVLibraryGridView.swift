@@ -299,9 +299,7 @@ struct TVLibraryGridView: View {
     }
 
     private var emptyGridIcon: String {
-        if SiloMediaType.isSeries(libraryType) { return "tv" }
-        if SiloMediaType.isAudiobook(libraryType) { return "book.closed" }
-        return "film.stack"
+        LibraryIcon.forMediaType(libraryType)
     }
 
     // MARK: - Header

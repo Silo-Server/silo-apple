@@ -94,6 +94,51 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         router.goBack()
         XCTAssertEqual(router.visiblePushedRoutes, [.settings])
 
+        // Widening back restores Home's original prefix and moves pushed
+        // sub-routes back onto the sidebar tab.
+        let roundTripRouter = AppRouter()
+        roundTripRouter.authState = .authenticated
+        roundTripRouter.activeDestinationID = .app(.home)
+        roundTripRouter.navigate(to: .settings)
+        roundTripRouter.activeDestinationID = .app(.requests)
+        roundTripRouter.navigate(to: .myRequests)
+        roundTripRouter.transferStack(
+            from: .app(.requests),
+            to: .app(.home),
+            prepending: .requestsHub,
+            preservingDestination: true
+        )
+        roundTripRouter.activeDestinationID = .app(.home)
+        XCTAssertTrue(roundTripRouter.restoreTransferredStack(
+            from: .app(.home),
+            to: .app(.requests),
+            separatorRoute: .requestsHub,
+            prefixCount: 1
+        ))
+        XCTAssertEqual(roundTripRouter.visiblePushedRoutes(for: .app(.home)), [.settings])
+        XCTAssertEqual(roundTripRouter.visiblePushedRoutes(for: .app(.requests)), [.myRequests])
+
+        // Popping past the separator while compact skips restoration on widen.
+        let poppedRouter = AppRouter()
+        poppedRouter.authState = .authenticated
+        poppedRouter.activeDestinationID = .app(.home)
+        poppedRouter.navigate(to: .settings)
+        poppedRouter.transferStack(
+            from: .app(.search),
+            to: .app(.home),
+            prepending: .search,
+            preservingDestination: true
+        )
+        poppedRouter.activeDestinationID = .app(.home)
+        poppedRouter.goBack()
+        XCTAssertFalse(poppedRouter.restoreTransferredStack(
+            from: .app(.home),
+            to: .app(.search),
+            separatorRoute: .search,
+            prefixCount: 1
+        ))
+        XCTAssertEqual(poppedRouter.visiblePushedRoutes(for: .app(.home)), [.settings])
+
         // Empty Home still pops cleanly from sub-route -> Search -> Home.
         let freshRouter = AppRouter()
         freshRouter.authState = .authenticated

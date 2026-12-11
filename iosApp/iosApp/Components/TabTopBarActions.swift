@@ -19,17 +19,6 @@ enum SiloRootToolbarLayout {
     static func remoteVisibilityPriority(isRemoteEngaged: Bool) -> SiloToolbarVisibilityPriority {
         isRemoteEngaged ? .standard : .low
     }
-
-    /// Every iPhone (regular and iPhone Duo) places Libraries and For You
-    /// section menus in the native toolbar, keeping a single bottom tab bar.
-    static func usesDuoToolbarMenus(
-        isPhoneIdiom: Bool,
-        verticalToolbarEdge: HorizontalEdge?,
-        horizontalSizeClass: UserInterfaceSizeClass?,
-        verticalSizeClass: UserInterfaceSizeClass?
-    ) -> Bool {
-        isPhoneIdiom
-    }
 }
 
 extension View {
@@ -348,6 +337,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
 
     private func openSearch() {
         if usesSidebarTabs {
+            router.popToRoot(for: .app(.search))
             router.activeDestinationID = .app(.search)
         } else {
             router.navigate(to: .search)
@@ -356,6 +346,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
 
     private func openRequests() {
         if usesSidebarTabs {
+            router.popToRoot(for: .app(.requests))
             router.activeDestinationID = .app(.requests)
         } else {
             router.navigate(to: .requestsHub)

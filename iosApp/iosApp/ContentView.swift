@@ -60,6 +60,14 @@ struct ContentView: View {
     /// nothing here draws from it, and observing it re-ran this whole body on
     /// every publish.
     private let overlayPrefs = OverlayPrefsStore.shared
+
+    private var presentsSharedAccountAlerts: Bool {
+        #if os(macOS)
+        !router.macSettingsWindowOwnsAlerts
+        #else
+        true
+        #endif
+    }
     /// Server-synced navigation and card presentation for this client family.
     /// The store paints its offline cache first, then reconciles whenever the
     /// authenticated server/profile boundary changes.
@@ -138,14 +146,14 @@ struct ContentView: View {
         .environmentObject(overlayPrefs)
         .preferredColorScheme(.dark)
         .alert(.accountAlertTitle, isPresented: Binding(
-            get: { router.accountActionError != nil },
-            set: { if !$0 { router.accountActionError = nil } }
+            get: { presentsSharedAccountAlerts && router.accountActionError != nil },
+            set: { if !$0, presentsSharedAccountAlerts { router.accountActionError = nil } }
         )) {
             Button(.shellNoticeOk, role: .cancel) { router.accountActionError = nil }
         } message: {
             Text(router.accountActionError ?? "")
         }
-        .modifier(AccountRemovalConfirmationModifier(router: router))
+        .modifier(AccountRemovalConfirmationModifier(router: router, isActive: presentsSharedAccountAlerts))
         .modifier(AddProfileFromMenuModifier(router: router))
         #if !os(tvOS)
         .alert(LegacyDownloadStorage.noticeMessage, isPresented: Binding(

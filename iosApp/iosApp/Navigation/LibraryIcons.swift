@@ -11,6 +11,22 @@ enum LibraryIcon {
     static let books = "books.vertical"
     static let mixed = "square.stack.3d.up"
     static let generic = "rectangle.stack"
+
+    /// Resolves the canonical SF Symbol from a raw server library `type` string
+    /// (used both by `Library.navigationIcon` and views that only carry a
+    /// `libraryType` string such as `TVLibraryGridView`).
+    static func forMediaType(_ rawType: String) -> String {
+        let kind = rawType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if SiloMediaType.isMixedLibrary(kind) { return mixed }
+        if SiloMediaType.isAudiobookLibrary(kind) { return audiobooks }
+        if SiloMediaType.isSeries(kind) { return series }
+        if SiloMediaType.isMovieLibrary(kind) { return movies }
+        if kind == "music" { return music }
+        switch kind {
+        case "book", "books", "ebook", "ebooks": return books
+        default: return generic
+        }
+    }
 }
 
 extension Library {
@@ -32,13 +48,7 @@ extension Library {
     /// The library's media-type symbol. Mixed libraries match both the
     /// movie and series types, so they are checked first.
     var navigationIcon: String {
-        if isMixedLibrary { return LibraryIcon.mixed }
-        if isAudiobookLibrary { return LibraryIcon.audiobooks }
-        if isSeriesLibrary { return LibraryIcon.series }
-        if isMovieLibrary { return LibraryIcon.movies }
-        if isMusicLibrary { return LibraryIcon.music }
-        if isBookLibrary { return LibraryIcon.books }
-        return LibraryIcon.generic
+        LibraryIcon.forMediaType(type)
     }
 
     /// The symbol for a selected sidebar row. Only the stacked symbols

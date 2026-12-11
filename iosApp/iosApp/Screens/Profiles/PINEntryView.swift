@@ -19,6 +19,9 @@ struct PINEntryView: View {
 
     @State private var pin: String = ""
     @FocusState private var focusedPadKey: String?
+    #if os(macOS)
+    @FocusState private var isMacKeySinkFocused: Bool
+    #endif
     @Environment(\.dismiss) private var dismiss
 
     private let maxDigits = ProfilePIN.length
@@ -65,7 +68,12 @@ struct PINEntryView: View {
         #if os(macOS)
         .focusable()
         .focusEffectDisabled()
-        .onKeyPress { press in
+        .focused($isMacKeySinkFocused)
+        .task {
+            await Task.yield()
+            isMacKeySinkFocused = true
+        }
+        .onKeyPress(phases: .down) { press in
             if press.key == .escape {
                 cancel()
                 return .handled
@@ -81,7 +89,12 @@ struct PINEntryView: View {
             return .ignored
         }
         #endif
-        .onChange(of: errorCount) { _, _ in pin = "" }
+        .onChange(of: errorCount) { _, _ in
+            pin = ""
+            #if os(macOS)
+            isMacKeySinkFocused = true
+            #endif
+        }
     }
 
     #if !os(tvOS)

@@ -12,14 +12,17 @@ import SwiftUI
 /// sign-out on a TV.
 struct AccountRemovalConfirmationModifier: ViewModifier {
     let router: AppRouter
+    /// Only one scene presents a shared confirmation at a time (on macOS,
+    /// either the Settings scene or the main window).
+    var isActive: Bool = true
 
     func body(content: Content) -> some View {
         #if os(tvOS)
         content
             // Focus stays in the dialog while it is up.
-            .disabled(router.pendingRemoval != nil)
+            .disabled(isActive && router.pendingRemoval != nil)
             .overlay {
-                if let request = router.pendingRemoval {
+                if isActive, let request = router.pendingRemoval {
                     TVSettingsConfirmationOverlay(
                         // AppRouter writes this text in English for now.
                         title: .verbatim(request.title),
@@ -52,8 +55,8 @@ struct AccountRemovalConfirmationModifier: ViewModifier {
     #if !os(tvOS)
     private var isPresented: Binding<Bool> {
         Binding(
-            get: { router.pendingRemoval != nil },
-            set: { if !$0 { cancel() } }
+            get: { isActive && router.pendingRemoval != nil },
+            set: { if !$0, isActive { cancel() } }
         )
     }
     #endif

@@ -164,6 +164,12 @@ final class AppRouter {
     /// A sign-out, server removal, or replacement waiting for the person to
     /// confirm it (`AccountRemovalConfirmationModifier`).
     var pendingRemoval: AccountRemovalRequest?
+    #if os(macOS)
+    /// True while the macOS Settings scene owns shared account confirmation
+    /// and error alerts, so prompts present on the originating window instead
+    /// of behind it in the main window.
+    var macSettingsWindowOwnsAlerts = false
+    #endif
     /// Add Profile was chosen in the profile menu and its new-profile form
     /// is up (`AddProfileFromMenuModifier`).
     var addProfileRequest: AddProfileRequest?
@@ -322,6 +328,37 @@ final class AppRouter {
         combined.append(contentsOf: sourceRoutes)
         tabPushedRoutes[destination] = combined
         tabPaths[destination] = NavigationPath(combined.map(\.route))
+    }
+
+    /// Reverses a compact-mode `transferStack(..., prepending: separatorRoute,
+    /// preservingDestination: true)` when an iPad window widens back to regular
+    /// width. If `separatorRoute` is still sitting at `prefixCount` on `source`
+    /// (typically `.app(.home)`), restores `source`'s original prefix and moves
+    /// any routes pushed above `separatorRoute` back onto `destination`.
+    /// Returns `true` when the stack was restored.
+    @discardableResult
+    func restoreTransferredStack(
+        from source: MainTabDestinationID,
+        to destination: MainTabDestinationID,
+        separatorRoute: Route,
+        prefixCount: Int
+    ) -> Bool {
+        guard source != destination, prefixCount >= 0 else { return false }
+        let sourcePath = tabPaths[source] ?? NavigationPath()
+        let visible = Array((tabPushedRoutes[source] ?? []).prefix(sourcePath.count))
+        guard visible.indices.contains(prefixCount),
+              visible[prefixCount].route == separatorRoute else {
+            return false
+        }
+
+        let restoredPrefix = Array(visible.prefix(prefixCount))
+        let restoredTail = Array(visible.dropFirst(prefixCount + 1))
+
+        tabPushedRoutes[source] = restoredPrefix
+        tabPaths[source] = NavigationPath(restoredPrefix.map(\.route))
+        tabPushedRoutes[destination] = restoredTail
+        tabPaths[destination] = NavigationPath(restoredTail.map(\.route))
+        return true
     }
     #endif
 

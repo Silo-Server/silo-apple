@@ -133,63 +133,6 @@ final class StatusColumnLayoutTests: XCTestCase {
         // an actively engaged TV session promotes to standard priority.
         XCTAssertEqual(SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: false), .low)
         XCTAssertEqual(SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: true), .standard)
-
-        // Every iPhone (regular and every iPhone Duo pose) places Libraries and
-        // For You section menus in the native toolbar instead of a bottom dock.
-        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: true,
-            verticalToolbarEdge: nil,
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular
-        ))
-        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: true,
-            verticalToolbarEdge: nil,
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .compact
-        ))
-        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: true,
-            verticalToolbarEdge: nil,
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .compact
-        ))
-
-        // Every iPhone Duo pose uses the native dynamic toolbar menus:
-        // Folded Duo (trailing/leading vertical edge), Open Duo Portrait
-        // (regular x regular), and Open Duo Landscape (regular x regular + vertical edge).
-        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: true,
-            verticalToolbarEdge: .trailing,
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular
-        ))
-        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: true,
-            verticalToolbarEdge: .leading,
-            horizontalSizeClass: .compact,
-            verticalSizeClass: .regular
-        ))
-        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: true,
-            verticalToolbarEdge: nil,
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular
-        ))
-        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: true,
-            verticalToolbarEdge: .trailing,
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular
-        ))
-
-        // iPad keeps its own top-tab/shortcut layout, not phone toolbar menus.
-        XCTAssertFalse(SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: false,
-            verticalToolbarEdge: nil,
-            horizontalSizeClass: .regular,
-            verticalSizeClass: .regular
-        ))
     }
 
     func testMarqueeDisplayCenteringOnOpenDuoLandscapeAndCompactPoses() {
