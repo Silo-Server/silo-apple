@@ -57,6 +57,9 @@ struct UpstreamReadMeter {
     /// (``resetRecovery()``).
     private var cleanReceivedBytes: Int64 = 0
     private var cleanReceivingMs = 0
+    /// The window restarted after the last tick, so the next tick's bytes
+    /// may have arrived before it: they stay out of the clean books.
+    private var cleanRestartedSinceTick = false
     /// The same books with the ticks another reader may have shared.
     private var arrivedBytes: Int64 = 0
     private var arrivingMs = 0
@@ -87,6 +90,8 @@ struct UpstreamReadMeter {
         deviceBytes: Int64? = nil
     ) -> Bool {
         if networkKey != nil, key != networkKey { networkChanged = true }
+        let crossesCleanRestart = cleanRestartedSinceTick
+        cleanRestartedSinceTick = false
         guard let totalBytes else {
             last = nil
             lastDataAtMs = nil
@@ -110,8 +115,10 @@ struct UpstreamReadMeter {
             if !shared, !previous.shared {
                 receivedBytes += delta
                 receivingMs += charged
-                cleanReceivedBytes += delta
-                cleanReceivingMs += charged
+                if !crossesCleanRestart {
+                    cleanReceivedBytes += delta
+                    cleanReceivingMs += charged
+                }
             } else if let deviceBytes, let before = previous.deviceBytes {
                 sharedDeviceBytes += deviceBytes - before
                 sharedReaderBytes += delta
@@ -138,10 +145,12 @@ struct UpstreamReadMeter {
 
     /// The clean window restarted
     /// (``BufferingQualityController/onCleanWindowRestart``): nothing from
-    /// before it counts toward headroom.
+    /// before it counts toward headroom, including the next tick, whose
+    /// bytes may have arrived before the restart.
     mutating func resetRecovery() {
         cleanReceivedBytes = 0
         cleanReceivingMs = 0
+        cleanRestartedSinceTick = true
     }
 
     /// The reader has received nothing for `OUTAGE_NO_DATA_MS`. False where
@@ -288,6 +297,10 @@ struct RelayPlanThroughput {
     private var cleanSegmentBytes: Int64 = 0
     private var cleanSegmentReceivingMs: Int64 = 0
     private var cleanSegmentCount: Int64 = 0
+    /// The window restarted after the last counted tick, so the next one's
+    /// totals may include what arrived before it: they stay out of the clean
+    /// books.
+    private var cleanRestartedSinceTick = false
     private var networkKey: String?
     private var networkChanged = false
 
@@ -318,6 +331,10 @@ struct RelayPlanThroughput {
         let deltaMs = totals.receivingMs - (base?.receivingMs ?? 0)
         bytes += deltaBytes
         receivingMs += deltaMs
+        guard !cleanRestartedSinceTick else {
+            cleanRestartedSinceTick = false
+            return
+        }
         cleanBytes += deltaBytes
         cleanReceivingMs += deltaMs
         cleanSegmentBytes += totals.segmentBytes - (base?.segmentBytes ?? 0)
@@ -340,13 +357,15 @@ struct RelayPlanThroughput {
 
     /// The clean window restarted
     /// (``BufferingQualityController/onCleanWindowRestart``): nothing from
-    /// before it counts toward headroom.
+    /// before it counts toward headroom, including the next counted tick,
+    /// whose totals may include what arrived before the restart.
     mutating func resetRecovery() {
         cleanBytes = 0
         cleanReceivingMs = 0
         cleanSegmentBytes = 0
         cleanSegmentReceivingMs = 0
         cleanSegmentCount = 0
+        cleanRestartedSinceTick = true
     }
 
     /// The plan's segments' rate while they arrived, once the relay timed

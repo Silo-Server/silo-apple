@@ -326,9 +326,15 @@ final class BufferingSignalMapperTests: XCTestCase {
         // Counted stall clears recovery totals while leaving full-plan throughput intact.
         relay.resetRecovery()
         XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 120_000))
+        // The first tick after the restart may hold what arrived before it.
+        relay.note(
+            Totals(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 4_000_000, segmentReceivingMs: 320, segmentCount: 12),
+            networkKey: "wifi"
+        )
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 120_000), "the tick that crosses the restart stays out")
         // 8 new post-stall segments at 20 Mbps raw -> 8_000 kbps discounted.
         relay.note(
-            Totals(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 6_000_000, segmentReceivingMs: 1_440, segmentCount: 16),
+            Totals(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 7_000_000, segmentReceivingMs: 1_520, segmentCount: 20),
             networkKey: "wifi"
         )
         XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: 120_000), 8_000)
@@ -338,9 +344,33 @@ final class BufferingSignalMapperTests: XCTestCase {
         upstream.note(totalBytes: 0, atMs: 0, networkKey: "wifi")
         upstream.note(totalBytes: 10_000_000, atMs: 1_000, networkKey: "wifi") // 80 Mbps pre-stall
         upstream.resetRecovery()
-        upstream.note(totalBytes: 11_000_000, atMs: 2_000, networkKey: "wifi") // 8 Mbps post-stall
-        XCTAssertEqual(upstream.throughputKbps, 44_000)
+        upstream.note(totalBytes: 11_000_000, atMs: 2_000, networkKey: "wifi") // crosses the restart
+        upstream.note(totalBytes: 12_000_000, atMs: 3_000, networkKey: "wifi") // 8 Mbps post-stall
+        XCTAssertEqual(upstream.throughputKbps, 32_000)
         XCTAssertEqual(upstream.headroomKbps(cleanPlayedMs: 120_000), 8_000)
+    }
+
+    /// The tick after a restart of the clean window may carry bytes that
+    /// arrived before it, such as a burst just before a pause: they stay out
+    /// of headroom and in the plan's own rate.
+    func testTheTickThatCrossesACleanRestartStaysOutOfHeadroom() {
+        var upstream = UpstreamReadMeter()
+        upstream.planAdopted(networkKey: "wifi")
+        upstream.note(totalBytes: 0, atMs: 0, networkKey: "wifi")
+        upstream.resetRecovery() // a pause at 500 ms, after 10 MB arrived
+        upstream.note(totalBytes: 10_000_000, atMs: 1_000, networkKey: "wifi")
+        XCTAssertEqual(upstream.throughputKbps, 80_000)
+        XCTAssertNil(upstream.headroomKbps(cleanPlayedMs: 120_000))
+
+        var relay = RelayPlanThroughput()
+        relay.planAdopted(networkKey: "wifi")
+        relay.note(.init(load: 1, bytes: 0, receivingMs: 0), networkKey: "wifi")
+        relay.resetRecovery()
+        relay.note(
+            .init(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 2_000_000, segmentReceivingMs: 400, segmentCount: 8),
+            networkKey: "wifi"
+        )
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 120_000))
     }
 
     /// Reaching the end of the media stops playback as a pause does, but the
