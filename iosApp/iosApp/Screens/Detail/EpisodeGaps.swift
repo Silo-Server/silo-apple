@@ -537,9 +537,10 @@ final class EpisodeGapsStore {
     private(set) var pendingFoldTarget: String?
     /// Why the last request failed, until it is dismissed or retried.
     private(set) var requestError: String?
-    /// The content ids of the real episodes the page lists now: a fileless
-    /// episode among them got a file and has no card.
-    @ObservationIgnored private var listedEpisodes: Set<String> = []
+    /// The content ids of the real episodes the page last listed, per
+    /// season number: a fileless episode among them got a file and has no
+    /// card. A season the page no longer lists keeps what it listed last.
+    @ObservationIgnored private var listedEpisodes: [Int: Set<String>] = [:]
 
     init(service: EpisodeGapsService = .live, requests: RequestsFeatureStore? = nil) {
         self.service = service
@@ -567,9 +568,15 @@ final class EpisodeGapsStore {
     }
 
     /// The real episodes the page lists now, as it passes them to `merged`.
-    /// A season whose missing episodes all got files since is not read.
+    /// A season whose missing episodes all got files since is not read,
+    /// even after the page moved on to another season. Only seasons this
+    /// page loaded gaps for, or lists now, are kept.
     func listEpisodes(_ episodes: [EpisodeListItem]) {
-        listedEpisodes = Set(episodes.map(\.contentId))
+        let listed = Dictionary(grouping: episodes, by: \.seasonNumber).mapValues { Set($0.map(\.contentId)) }
+        let loaded = Set(seasons.values.compactMap { $0.episodes.first?.seasonNumber })
+        listedEpisodes = listedEpisodes
+            .filter { loaded.contains($0.key) }
+            .merging(listed) { $1 }
     }
 
     /// Folds every run again: the viewer picked another season (on iPhone,
@@ -985,7 +992,8 @@ final class EpisodeGapsStore {
     private func readRequestStates(only seasonId: String? = nil, first: String? = nil) async {
         let ids = seasons.compactMap { id, season -> String? in
             guard seasonId == nil || id == seasonId,
-                  !EpisodeGapRules.split(season.episodes, listed: listedEpisodes).missing.isEmpty
+                  let number = season.episodes.first?.seasonNumber,
+                  !EpisodeGapRules.split(season.episodes, listed: listedEpisodes[number] ?? []).missing.isEmpty
             else { return nil }
             return id
         }

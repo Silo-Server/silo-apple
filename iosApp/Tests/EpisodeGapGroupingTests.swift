@@ -432,6 +432,23 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(server.reads.sorted(), ["season-1", "season-2", "season-2"])
     }
 
+    /// A season the viewer left keeps the episodes it listed: after its
+    /// last missing episode got a file, it is not read again on a later
+    /// refresh while another season is on screen.
+    func testASeasonTheViewerLeftKeepsItsListedEpisodes() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requestable(2)])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        store.listEpisodes([
+            Self.episode("s1e1", season: 1, number: 1), Self.episode("s1e2", season: 1, number: 2),
+            Self.episode("s1e3", season: 1, number: 3),
+        ])
+        store.listEpisodes([Self.episode("s2e1", season: 2, number: 1), Self.episode("s2e3", season: 2, number: 3)])
+        await store.reloadRequestStates()
+        XCTAssertEqual(server.reads.filter { $0 == "season-1" }.count, 1)
+        XCTAssertEqual(server.reads.filter { $0 == "season-2" }.count, 2)
+    }
+
     /// While one season's request is sending, every Request chip of the
     /// title waits: the server allows one active request per title.
     func testWhileARequestSendsEveryChipOfTheTitleWaits() async throws {
