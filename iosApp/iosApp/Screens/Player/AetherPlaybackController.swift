@@ -1386,7 +1386,14 @@ final class AetherPlaybackController {
                 upstreamBytesFetched = hasReader ? telemetry?.demuxerBytesFetched : nil
                 if serverHLS, let load = activeLoadEpoch, let bytes = telemetry?.relayMediaReceivedBytes,
                    let receivingMs = telemetry?.relayMediaReceivingMs {
-                    relayMediaTransfer = .init(load: load.rawValue, bytes: bytes, receivingMs: receivingMs)
+                    relayMediaTransfer = .init(
+                        load: load.rawValue,
+                        bytes: bytes,
+                        receivingMs: receivingMs,
+                        segmentBytes: telemetry?.relayMediaSegmentBytes ?? 0,
+                        segmentReceivingMs: telemetry?.relayMediaSegmentReceivingMs ?? 0,
+                        segmentCount: telemetry?.relayMediaSegmentCount ?? 0
+                    )
                 } else {
                     relayMediaTransfer = nil
                 }

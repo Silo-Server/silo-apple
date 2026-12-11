@@ -96,6 +96,8 @@ struct BandwidthMeasurement: Equatable, Sendable {
 struct BandwidthStoredReadings: Equatable, Sendable {
     var probe: BandwidthReading?
     var playbackSample: BandwidthReading?
+    var learnedLimitPresent: Bool = false
+    var retestAfter: Date? = nil
 
     static let none = BandwidthStoredReadings()
 }
@@ -186,7 +188,9 @@ struct LiveBandwidthProbeServer: BandwidthProbeServer {
             },
             playbackSample: connection.playbackSample.map {
                 BandwidthReading(kbps: $0.kbps, lowerBound: true, measuredAt: $0.measuredAt, source: .playbackSample)
-            }
+            },
+            learnedLimitPresent: connection.learnedLimit != nil,
+            retestAfter: connection.retestAfter
         )
     }
 
@@ -355,6 +359,11 @@ final class BandwidthProbeScheduler {
     @ObservationIgnored var isMediaActive: @MainActor () -> Bool = { false }
     /// The server whose local route requests take now, if any.
     @ObservationIgnored var localRouteServerId: @MainActor () -> String? = { LocalRoute.active?.serverID }
+    /// Waits for the plan summaries on their way before each connection read:
+    /// one that carries playback headroom changes what the server answers.
+    @ObservationIgnored var planSummariesSent: @MainActor () async -> Void = {
+        await PlanSummaryJournal.shared.waitForSends()
+    }
 
     /// One test, and the outcome it ends with when something cancels it.
     private final class Run {
@@ -391,6 +400,9 @@ final class BandwidthProbeScheduler {
     /// then, on any network.
     @ObservationIgnored private var rateLimits: [String: Date] = [:]
     @ObservationIgnored private var timer: PlayerPromptTimer?
+    @ObservationIgnored private var retestTimer: PlayerPromptTimer?
+    @ObservationIgnored private var retestAfter: Date?
+    @ObservationIgnored private var constrained = false
     @ObservationIgnored private var inFlight: Run?
     @ObservationIgnored private var isLooking = false
     /// A look came while an earlier look or test was finishing.
@@ -458,6 +470,62 @@ final class BandwidthProbeScheduler {
     /// The video `player` stopped for good.
     func playbackEnded(by player: AnyObject) {
         videoPlayers.remove(player)
+        if constrained, videoPlayers.allObjects.isEmpty, !isMediaActive() {
+            check()
+        }
+    }
+
+    /// Snapshot of the active session and connection when a plan was adopted, so
+    /// outgoing playback headroom only replaces a reading of that same session,
+    /// network, and route.
+    struct RecoveryScope: Equatable, Sendable {
+        fileprivate let session: BandwidthProbeSession
+        fileprivate let connection: String
+        fileprivate let connectionRevision: UInt64
+    }
+
+    /// Captures the active session and connection (pass `overLocalRoute: false`
+    /// when a plan plays over the saved remote address, such as Watch Party).
+    func recoveryScope(overLocalRoute: Bool? = nil) -> RecoveryScope? {
+        guard let session else { return nil }
+        return RecoveryScope(
+            session: session,
+            connection: connection(local: overLocalRoute ?? routeIsLocal),
+            connectionRevision: connectionRevision
+        )
+    }
+
+    /// Marks the active connection constrained (e.g. a plan carrying `bandwidth_limit`).
+    func noteConstrainedPlayback() {
+        constrained = true
+    }
+
+    /// A plan's summary reported `headroomKbps` after `cleanPlayedMs` of
+    /// clean playback. A settled probe it outgrew is replaced with the
+    /// headroom as a lower bound measured now, as the server replaces its
+    /// copy when the summary reaches it, so the next start sends no stale
+    /// slow estimate. Outgrown means measured before the clean window began,
+    /// below the speed test's target where one is known, and with the
+    /// headroom at least 1.25 times it, rounded up.
+    func notePlaybackRecovery(
+        headroomKbps: Int,
+        cleanPlayedMs: Int,
+        scope: RecoveryScope? = nil
+    ) {
+        if let scope {
+            guard scope.session == session,
+                  scope.connectionRevision == connectionRevision,
+                  scope.connection == currentConnection else { return }
+        }
+        guard cleanPlayedMs >= UpstreamReadMeter.minHeadroomCleanPlayedMs,
+              (BufferingQualityController.minEstimateKbps...1_000_000).contains(headroomKbps),
+              let probe = probeReading,
+              !probe.lowerBound else { return }
+        let now = clock.now
+        guard probe.measuredAt <= now.addingTimeInterval(-TimeInterval(cleanPlayedMs) / 1000) else { return }
+        if let target = lastTarget?.targetKbps, probe.kbps >= target { return }
+        guard headroomKbps >= (probe.kbps * 5 + 3) / 4 else { return }
+        probeReading = BandwidthReading(kbps: headroomKbps, lowerBound: true, measuredAt: now, source: probe.source)
     }
 
     // MARK: - Settings
@@ -521,6 +589,8 @@ final class BandwidthProbeScheduler {
         } else {
             timer?.cancel()
             timer = nil
+            retestTimer?.cancel()
+            retestTimer = nil
         }
     }
 
@@ -576,6 +646,8 @@ final class BandwidthProbeScheduler {
         } else {
             timer?.cancel()
             timer = nil
+            retestTimer?.cancel()
+            retestTimer = nil
             cancelInFlight(.interrupted)
         }
     }
@@ -585,6 +657,10 @@ final class BandwidthProbeScheduler {
         probeReading = nil
         playbackSample = nil
         lastTarget = nil
+        retestAfter = nil
+        constrained = false
+        retestTimer?.cancel()
+        retestTimer = nil
         checkRead?.cancel()
         checkRead = nil
     }
@@ -602,11 +678,61 @@ final class BandwidthProbeScheduler {
 
     /// A current settled reading proves the link; a current lower bound only
     /// while it reaches the target. With no target there is nothing to prove.
+    /// When the server supplies `retest_after`, it governs both ways: do not
+    /// probe early before the deadline, and treat the link as due once reached.
     private var linkIsProven: Bool {
-        currentReadings.contains { reading in
+        if let retestAfter {
+            return clock.now < retestAfter
+        }
+        return currentReadings.contains { reading in
             guard reading.lowerBound, let target = lastTarget?.targetKbps else { return true }
             return reading.kbps >= target
         }
+    }
+
+    private func armRetestTimer(after delay: TimeInterval) {
+        retestTimer?.cancel()
+        retestTimer = nil
+        guard delay > 0 else { return }
+        retestTimer = clock.schedule(after: delay) { [weak self] in
+            guard let self else { return }
+            self.retestTimer = nil
+            if self.videoPlayers.allObjects.isEmpty && !self.isMediaActive() {
+                self.check()
+            }
+        }
+    }
+
+    private func scheduleRetestWakeup() {
+        retestTimer?.cancel()
+        retestTimer = nil
+        guard isActive, lastTarget?.automatic == true, let deadline = retestAfter else { return }
+        let now = clock.now
+        guard deadline > now else { return }
+        var wakeAt = deadline
+        if videoPlayers.allObjects.isEmpty, !isMediaActive(), let lastPlaybackStart {
+            let quietEnds = lastPlaybackStart.addingTimeInterval(Self.playbackQuietPeriod)
+            if quietEnds > wakeAt {
+                wakeAt = quietEnds
+            }
+        }
+        armRetestTimer(after: wakeAt.timeIntervalSince(now))
+    }
+
+    /// When a recovery probe is otherwise due and blocked solely by
+    /// `playbackQuietPeriod` while no media is active, schedules `retestTimer`
+    /// for the remaining quiet period so recovery runs once the quiet window ends.
+    private func scheduleQuietPeriodWakeupIfDue(for session: BandwidthProbeSession) {
+        guard isActive,
+              let target = lastTarget, target.automatic,
+              !linkIsProven,
+              network.isConnected, !network.isMetered,
+              videoPlayers.allObjects.isEmpty, !isMediaActive() else { return }
+        if let until = rateLimits[session.serverId], clock.now < until { return }
+        guard let lastPlaybackStart else { return }
+        let remaining = lastPlaybackStart.addingTimeInterval(Self.playbackQuietPeriod).timeIntervalSince(clock.now)
+        guard remaining > 0 else { return }
+        armRetestTimer(after: max(remaining, 0.001))
     }
 
     /// Keeps the newer probe, the server's or this device's own, and the
@@ -618,6 +744,9 @@ final class BandwidthProbeScheduler {
             probeReading = probe
         }
         playbackSample = stored.playbackSample
+        retestAfter = stored.retestAfter
+        constrained = stored.learnedLimitPresent || stored.retestAfter != nil
+        scheduleRetestWakeup()
     }
 
     private func cancelInFlight(_ reason: Outcome) {
@@ -665,6 +794,7 @@ final class BandwidthProbeScheduler {
                 return false
             }
             target = advertised
+            await planSummariesSent()
             stored = try await server.storedReadings()
         } catch {
             Self.logger.notice("connection read failed: \(String(describing: type(of: error)), privacy: .public)")
@@ -694,10 +824,28 @@ final class BandwidthProbeScheduler {
             lookAgainIfAsked()
         }
         guard await checkRead?.value == true, self.session == session else { return }
-        guard testIsDue(for: session) else { return }
+        guard testIsDue(for: session) else {
+            scheduleQuietPeriodWakeupIfDue(for: session)
+            return
+        }
         // The stored readings may have changed since the check.
-        guard await read(for: session), self.session == session, testIsDue(for: session) else { return }
-        _ = await probeOnce(testSpeed: false)
+        guard await read(for: session), self.session == session else { return }
+        guard testIsDue(for: session) else {
+            scheduleQuietPeriodWakeupIfDue(for: session)
+            return
+        }
+        let probedRevision = connectionRevision
+        let outcome = await probeOnce(testSpeed: false)
+        if case .measured(let measurement) = outcome,
+           self.session == session,
+           connectionRevision == probedRevision {
+            let subTarget = lastTarget?.targetKbps.map { measurement.kbps < $0 } ?? false
+            // The server dates its next retest from this probe. A read that
+            // fails leaves the next check to fetch it; the limit expires anyway.
+            if constrained || retestAfter != nil || subTarget {
+                await read(for: session)
+            }
+        }
     }
 
     private func testIsDue(for session: BandwidthProbeSession) -> Bool {
