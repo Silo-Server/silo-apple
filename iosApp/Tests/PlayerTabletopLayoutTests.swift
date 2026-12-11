@@ -63,8 +63,20 @@ final class PlayerTabletopLayoutTests: XCTestCase {
             ),
             .foldedStatusColumn
         )
+        // Tent Mode (cover display propped in landscape) takes the StandBy
+        // nightstand stage even when a side status column is reported.
+        XCTAssertEqual(
+            AudioFullPlayerLayout.mode(
+                size: CGSize(width: 678, height: 466),
+                horizontalSizeClass: .regular,
+                verticalSizeClass: .compact,
+                hasStatusColumn: true,
+                hasTabletop: false
+            ),
+            .tentLandscape
+        )
         // Open Duo landscape reports a trailing status column on iOS 27.2 as
-        // well, yet must still pick the two-pane split player over folded mode.
+        // well, yet must still pick the split landscape player over folded mode.
         XCTAssertEqual(
             AudioFullPlayerLayout.mode(
                 size: CGSize(width: 951, height: 669),
@@ -75,6 +87,7 @@ final class PlayerTabletopLayoutTests: XCTestCase {
             ),
             .splitLandscape
         )
+        // Open Duo portrait and iPad portrait use the Big-Art Stage + dock.
         XCTAssertEqual(
             AudioFullPlayerLayout.mode(
                 size: CGSize(width: 669, height: 951),
@@ -83,8 +96,278 @@ final class PlayerTabletopLayoutTests: XCTestCase {
                 hasStatusColumn: false,
                 hasTabletop: false
             ),
+            .expandedPortrait
+        )
+        XCTAssertEqual(
+            AudioFullPlayerLayout.mode(
+                size: CGSize(width: 834, height: 1194),
+                horizontalSizeClass: .regular,
+                verticalSizeClass: .regular,
+                hasStatusColumn: false,
+                hasTabletop: false
+            ),
+            .expandedPortrait
+        )
+        XCTAssertEqual(
+            AudioFullPlayerLayout.mode(
+                size: CGSize(width: 1376, height: 1032),
+                horizontalSizeClass: .regular,
+                verticalSizeClass: .regular,
+                hasStatusColumn: false,
+                hasTabletop: false
+            ),
+            .splitLandscape
+        )
+        // Standard iPhone and narrow iPad Split View keep compact portrait.
+        XCTAssertEqual(
+            AudioFullPlayerLayout.mode(
+                size: CGSize(width: 393, height: 852),
+                horizontalSizeClass: .compact,
+                verticalSizeClass: .regular,
+                hasStatusColumn: false,
+                hasTabletop: false
+            ),
             .portrait
         )
+        XCTAssertEqual(
+            AudioFullPlayerLayout.mode(
+                size: CGSize(width: 375, height: 1024),
+                horizontalSizeClass: .compact,
+                verticalSizeClass: .regular,
+                hasStatusColumn: false,
+                hasTabletop: false
+            ),
+            .portrait
+        )
+    }
+
+    @MainActor
+    func testAudioTentLandscapeUnlockAndOrientationCoordinator() {
+        // Cover screen propped open (partially open, no inner division fold) unlocks Tent landscape.
+        XCTAssertTrue(AudioFullPlayerLayout.allowsTentLandscape(
+            isPhoneIdiom: true,
+            isHingePartiallyOpen: true,
+            hasActiveDivisionFold: false,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        // Stays unlocked once rotated into Tent landscape (compact height).
+        XCTAssertTrue(AudioFullPlayerLayout.allowsTentLandscape(
+            isPhoneIdiom: true,
+            isHingePartiallyOpen: true,
+            hasActiveDivisionFold: false,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .compact
+        ))
+        // Flat Closed Duo stays portrait-locked.
+        XCTAssertFalse(AudioFullPlayerLayout.allowsTentLandscape(
+            isPhoneIdiom: true,
+            isHingePartiallyOpen: false,
+            hasActiveDivisionFold: false,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        // Inner unfolded bent posture (Laptop / Book) never triggers Tent unlock.
+        XCTAssertFalse(AudioFullPlayerLayout.allowsTentLandscape(
+            isPhoneIdiom: true,
+            isHingePartiallyOpen: true,
+            hasActiveDivisionFold: true,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        ))
+        XCTAssertFalse(AudioFullPlayerLayout.allowsTentLandscape(
+            isPhoneIdiom: false,
+            isHingePartiallyOpen: true,
+            hasActiveDivisionFold: false,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+
+        // Coordinator unlocks landscape for Tent posture on iPhone, relocks when off,
+        // and always gives an active video player priority.
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.orientationMask(
+                isPlayerActive: false,
+                allowsTentLandscape: false,
+                browsingOrientations: .portrait
+            ),
+            .portrait
+        )
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.orientationMask(
+                isPlayerActive: false,
+                allowsTentLandscape: true,
+                browsingOrientations: .portrait
+            ),
+            .allButUpsideDown
+        )
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.geometryMask(
+                isPlayerActive: false,
+                preferredOrientation: .landscapeRight,
+                allowsTentLandscape: true,
+                browsingOrientations: .portrait
+            ),
+            .landscapeRight
+        )
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.orientationMask(
+                isPlayerActive: true,
+                lockedOrientation: .landscapeLeft,
+                allowsTentLandscape: true,
+                browsingOrientations: .portrait
+            ),
+            .landscapeLeft
+        )
+    }
+
+    func testAudioPlayerPresentationCoversWindowAndLatchesAcrossTransitions() {
+        // Standard iPhone stays a native pull-down sheet.
+        XCTAssertFalse(AudioPlayerPresentation.coversWindow(
+            isPhoneIdiom: true,
+            presentsDetailFullWindow: false,
+            hasStatusColumn: false,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        // Closed Duo, Open Duo, and iPad cover the full window.
+        XCTAssertTrue(AudioPlayerPresentation.coversWindow(
+            isPhoneIdiom: true,
+            presentsDetailFullWindow: false,
+            hasStatusColumn: true,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        XCTAssertTrue(AudioPlayerPresentation.coversWindow(
+            isPhoneIdiom: true,
+            presentsDetailFullWindow: false,
+            hasStatusColumn: false,
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        ))
+        XCTAssertTrue(AudioPlayerPresentation.coversWindow(
+            isPhoneIdiom: false,
+            presentsDetailFullWindow: false,
+            hasStatusColumn: false,
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        // Latched presentation stays stable while visible even if traits fluctuate mid-fold.
+        XCTAssertTrue(AudioPlayerPresentation.effectiveCoversWindow(
+            isPresented: true,
+            liveCoversWindow: false,
+            latchedCoversWindow: true
+        ))
+        XCTAssertFalse(AudioPlayerPresentation.effectiveCoversWindow(
+            isPresented: false,
+            liveCoversWindow: false,
+            latchedCoversWindow: true
+        ))
+    }
+
+    func testAudioBookSplitGeometryClearsVerticalFoldAndCapsIPadInspector() throws {
+        // Book Mode on Open Duo Landscape (951 x 669) with vertical crease at x = 470..481.
+        let bookSize = CGSize(width: 951, height: 669)
+        let foldFrame = CGRect(x: 470, y: 0, width: 11, height: 669)
+        let bookFold = try XCTUnwrap(ActiveFoldDivision(containerSize: bookSize, foldFrame: foldFrame, isActive: true))
+
+        for showsInspector in [false, true] {
+            let metrics = AudioBookSplitGeometry.resolve(
+                containerSize: bookSize,
+                activeVerticalFold: bookFold,
+                showsInspector: showsInspector
+            )
+            let leadingMaxX = AudioBookSplitGeometry.horizontalMargin + metrics.leadingWidth
+            let trailingMinX = leadingMaxX + metrics.gapWidth
+            XCTAssertLessThanOrEqual(leadingMaxX, foldFrame.minX - ActiveFoldDivision.clearance)
+            XCTAssertGreaterThanOrEqual(trailingMinX, foldFrame.maxX + ActiveFoldDivision.clearance)
+            XCTAssertLessThanOrEqual(
+                AudioBookSplitGeometry.horizontalMargin * 2 + metrics.leadingWidth + metrics.gapWidth + metrics.trailingWidth,
+                bookSize.width
+            )
+        }
+
+        // Open Duo landscape with a 64pt status column leaves 887pt safe width:
+        // neither cinema nor inspector mode may overflow the available width.
+        let duoSafeSize = CGSize(width: 887, height: 669)
+        for showsInspector in [false, true] {
+            let metrics = AudioBookSplitGeometry.resolve(
+                containerSize: duoSafeSize,
+                activeVerticalFold: nil,
+                showsInspector: showsInspector
+            )
+            XCTAssertLessThanOrEqual(
+                AudioBookSplitGeometry.horizontalMargin * 2 + metrics.leadingWidth + metrics.gapWidth + metrics.trailingWidth,
+                duoSafeSize.width
+            )
+        }
+
+        // 13" iPad Landscape caps the inspector width instead of expanding to half the display.
+        let ipadMetrics = AudioBookSplitGeometry.resolve(
+            containerSize: CGSize(width: 1376, height: 1032),
+            activeVerticalFold: nil,
+            showsInspector: true
+        )
+        XCTAssertLessThanOrEqual(ipadMetrics.trailingWidth, AudioBookSplitGeometry.inspectorMaxWidth)
+        XCTAssertGreaterThan(ipadMetrics.leadingWidth, ipadMetrics.trailingWidth)
+        XCTAssertGreaterThanOrEqual(ipadMetrics.cinemaCoverSide, 320)
+    }
+
+    func testAudioTabletopDeckAndMiniPlayerAdaptiveRules() {
+        XCTAssertEqual(
+            AudioFullPlayerLayout.availableTabletopDeckTabs(hasChapters: true),
+            [.playback, .chapters, .sleep, .speed]
+        )
+        XCTAssertEqual(
+            AudioFullPlayerLayout.availableTabletopDeckTabs(hasChapters: false),
+            [.playback, .sleep, .speed]
+        )
+        XCTAssertEqual(
+            AudioFullPlayerLayout.resolvedTabletopDeckTab(.chapters, hasChapters: false),
+            .playback
+        )
+        XCTAssertEqual(
+            AudioFullPlayerLayout.resolvedTabletopDeckTab(.sleep, hasChapters: false),
+            .sleep
+        )
+
+        XCTAssertTrue(AudioMiniPlayerLayout.showsExpandedControls(isRegularWidth: true, isInline: false))
+        XCTAssertFalse(AudioMiniPlayerLayout.showsExpandedControls(isRegularWidth: true, isInline: true))
+        XCTAssertFalse(AudioMiniPlayerLayout.showsExpandedControls(isRegularWidth: false, isInline: false))
+
+        // Open Duo Landscape moves top bar actions into the native vertical side toolbar.
+        XCTAssertTrue(AudioFullPlayerLayout.usesSplitSideToolbar(
+            mode: .splitLandscape,
+            verticalToolbarEdge: .trailing,
+            hasStatusColumn: true
+        ))
+        XCTAssertTrue(AudioFullPlayerLayout.usesSplitSideToolbar(
+            mode: .splitLandscape,
+            verticalToolbarEdge: nil,
+            hasStatusColumn: true
+        ))
+        // iPad Landscape (no vertical side bar or status column) keeps its top bar.
+        XCTAssertFalse(AudioFullPlayerLayout.usesSplitSideToolbar(
+            mode: .splitLandscape,
+            verticalToolbarEdge: nil,
+            hasStatusColumn: false
+        ))
+        // Other Duo poses keep their own dedicated controls.
+        XCTAssertFalse(AudioFullPlayerLayout.usesSplitSideToolbar(
+            mode: .foldedStatusColumn,
+            verticalToolbarEdge: .trailing,
+            hasStatusColumn: true
+        ))
+        XCTAssertFalse(AudioFullPlayerLayout.usesSplitSideToolbar(
+            mode: .expandedPortrait,
+            verticalToolbarEdge: nil,
+            hasStatusColumn: false
+        ))
+        XCTAssertFalse(AudioFullPlayerLayout.usesSplitSideToolbar(
+            mode: .tabletop,
+            verticalToolbarEdge: nil,
+            hasStatusColumn: false
+        ))
     }
 
     func testVideoPlayerInspectorDrawerSelection() {
@@ -302,6 +585,72 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         XCTAssertNil(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: olderLocal))
         item.positionSeconds = .nan
         XCTAssertNil(SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: olderLocal))
+    }
+
+    @MainActor
+    func testAudioFullPlayerRapidFoldUnfoldAndRotationLayoutCompletesCleanly() async throws {
+        let store = AudioPlaybackStore()
+        let chaptersJSON = (0..<30).map { idx in
+            "{\"index\":\(idx),\"title\":\"Chapter \(idx + 1)\",\"start_seconds\":\(idx * 600),\"end_seconds\":\((idx + 1) * 600)}"
+        }.joined(separator: ",")
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let manifest = try decoder.decode(OfflineManifest.self, from: Data("""
+        {"download_id":"stress-1","content_id":"stress-book","type":"audiobook","title":"Long-Form Rotation Stress Test","quality":"original","media_file_id":"1",
+         "chapters":[\(chaptersJSON)]}
+        """.utf8))
+        let record = DownloadRecord(
+            id: "stress-1", contentId: "stress-book", episodeId: nil, batchId: nil, mediaFileId: "1",
+            format: "original", serverStatus: "ready", localStatus: .completed, fileSize: 1, bytesDownloaded: 1,
+            mediaFilename: "media.m4a", manifestFilename: "manifest.json", posterFilename: nil,
+            backdropFilename: nil, logoFilename: nil, subtitleFilenames: [:], title: "Long-Form Rotation Stress Test",
+            subtitle: "Test Author", type: "audiobook", seriesId: nil, posterThumbhash: nil,
+            container: "mp4", stableIdentity: nil, registeredAt: Date(), downloadedAt: nil, lastError: nil,
+            retryCount: 0, taskIdentifier: nil
+        )
+        let context = try XCTUnwrap(AudiobookPlaybackContext(
+            download: record, manifest: manifest, posterUrl: nil, resumePositionSeconds: 15_300
+        ))
+        store.player.installPreviewSession(context: context, currentTime: 15_300, isPlaying: true)
+
+        let host = UIHostingController(
+            rootView: AudioFullPlayerView()
+                .environment(store)
+                .modifier(DuoTentOrientationModifier())
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 466, height: 678))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let poses: [(CGSize, UIUserInterfaceSizeClass, UIUserInterfaceSizeClass, UIEdgeInsets)] = [
+            (CGSize(width: 466, height: 678), .compact, .regular, UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 64)),
+            (CGSize(width: 678, height: 466), .compact, .compact, .zero),
+            (CGSize(width: 669, height: 951), .regular, .regular, .zero),
+            (CGSize(width: 951, height: 669), .regular, .regular, UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 64)),
+            (CGSize(width: 466, height: 678), .compact, .regular, UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 64)),
+            (CGSize(width: 951, height: 669), .regular, .regular, UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 64)),
+            (CGSize(width: 669, height: 951), .regular, .regular, .zero),
+            (CGSize(width: 1194, height: 834), .regular, .regular, .zero),
+        ]
+
+        let start = ContinuousClock.now
+        for (size, hClass, vClass, insets) in poses {
+            host.traitOverrides.horizontalSizeClass = hClass
+            host.traitOverrides.verticalSizeClass = vClass
+            host.additionalSafeAreaInsets = insets
+            window.frame = CGRect(origin: .zero, size: size)
+            host.view.frame = window.bounds
+            window.setNeedsLayout()
+            window.layoutIfNeeded()
+            await Task.yield()
+        }
+        let elapsed = ContinuousClock.now - start
+        XCTAssertLessThan(elapsed, .seconds(5), "Rapid fold/unfold/rotation layout transitions must not stall AttributeGraph")
+        XCTAssertEqual(store.player.currentChapterIndex, 25)
     }
 }
 #endif

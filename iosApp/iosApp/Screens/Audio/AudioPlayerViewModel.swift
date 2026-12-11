@@ -52,6 +52,11 @@ final class AudioPlayerViewModel {
     /// automatic part advance) releases the target only if no newer seek
     /// has claimed it.
     private var seekSequence = 0
+    /// Active seek-settle filter window: drops queued pre-seek clock ticks
+    /// nearer `origin` than `target` right after an explicit seek commits.
+    @ObservationIgnored private var seekFilterWindow: AudioPlayheadTickFilter.SeekWindow?
+    @ObservationIgnored private var seekFilterTimeoutTask: Task<Void, Never>?
+    private static let seekFilterTimeout: Duration = .seconds(3)
     /// Profile-wide audiobook skip intervals, read at each press so a change
     /// applies without restarting the book.
     let seekIntervalPreferences = SeekIntervalPreferences.shared
@@ -118,6 +123,9 @@ final class AudioPlayerViewModel {
 
     var playbackRate: Double = 1.0
     let sleepTimer = SleepTimer()
+    /// Chapter targeted by `.endOfChapter` sleep mode; re-anchored on explicit
+    /// user seeks and cleared once the chapter ends or the timer is cancelled.
+    @ObservationIgnored private var sleepEndOfChapterID: String?
 
     var hasActiveSession: Bool { context != nil }
     /// True while an asynchronous `closePlayback()` teardown (final progress
@@ -147,6 +155,39 @@ final class AudioPlayerViewModel {
     var posterUrl: String? { context?.posterUrl ?? loadingPreview?.posterUrl }
     /// Sorted by start time; `AudiobookPlaybackContext` sorts them once.
     var chapters: [AudioPlaybackChapter] { context?.chapters ?? [] }
+
+    /// Zero-based index of `currentChapter` within `chapters`, if any.
+    var currentChapterIndex: Int? {
+        guard let currentChapter else { return nil }
+        return chapters.firstIndex(where: { $0.id == currentChapter.id })
+    }
+
+    /// Completion fraction (`0...1`) inside the active chapter, if any.
+    var currentChapterProgress: Double? {
+        AudioPlaybackTimeline.chapterProgress(at: currentTime, in: chapters, totalDuration: duration)
+    }
+
+    /// Raw audio seconds left in the active chapter.
+    var currentChapterRemainingSeconds: Double? {
+        AudioPlaybackTimeline.chapterRemaining(at: currentTime, in: chapters, totalDuration: duration)
+    }
+
+    /// Wall-clock seconds left in the active chapter adjusted for `playbackRate`.
+    var effectiveChapterRemainingSeconds: Double? {
+        currentChapterRemainingSeconds.map {
+            AudioPlaybackTimeline.speedAdjustedDuration($0, rate: playbackRate)
+        }
+    }
+
+    /// Wall-clock seconds left in the entire book adjusted for `playbackRate`.
+    var effectiveBookRemainingSeconds: Double {
+        AudioPlaybackTimeline.speedAdjustedDuration(max(0, duration - currentTime), rate: playbackRate)
+    }
+
+    /// True when the active book has chapters and the playhead is inside one.
+    var canSleepEndOfChapter: Bool {
+        currentChapter != nil
+    }
 
     /// The intervals the audiobook controls use right now.
     var skipIntervals: SeekIntervalPair {
@@ -400,6 +441,9 @@ final class AudioPlayerViewModel {
     func seek(to globalTime: Double) {
         guard context != nil else { return }
         let target = clampGlobal(globalTime)
+        if sleepTimer.isEndOfChapter {
+            reanchorEndOfChapterSleep(at: target)
+        }
         let isMidLoad = isLoading || loadingEngineEpoch != nil || pendingSeekTarget != nil
         if !isMidLoad {
             requestedPlayback = isPlaying
@@ -471,7 +515,83 @@ final class AudioPlayerViewModel {
     func setPlaybackRate(_ rate: Double) {
         playbackRate = min(max(rate, 0.5), 3.0)
         engine.setRate(playbackRate, shouldResume: isPlaying)
+        refreshEndOfChapterSleepRemaining(at: currentTime)
         pushNowPlaying()
+    }
+
+    func startSleepTimer(minutes: Int) {
+        sleepEndOfChapterID = nil
+        sleepTimer.start(minutes: minutes)
+    }
+
+    func startSleepEndOfChapter() {
+        guard let chapter = currentChapter else { return }
+        sleepEndOfChapterID = chapter.id
+        let remaining = Int(ceil(effectiveChapterRemainingSeconds ?? 0))
+        sleepTimer.startEndOfChapter(remainingSeconds: remaining)
+    }
+
+    func cancelSleepTimer() {
+        sleepEndOfChapterID = nil
+        sleepTimer.cancel()
+    }
+
+    #if DEBUG
+    func installPreviewSession(
+        context: AudiobookPlaybackContext,
+        currentTime: Double,
+        isPlaying: Bool = true,
+        playbackRate: Double = 1.0,
+        palette: AudioCoverPalette = .fallback
+    ) {
+        self.context = context
+        self.duration = context.totalDurationSeconds
+        self.currentTime = min(max(0, currentTime), context.totalDurationSeconds)
+        self.currentChapter = AudioPlaybackTimeline.chapter(at: self.currentTime, in: context.chapters)
+        self.engineState = isPlaying ? .playing : .paused
+        self.playbackRate = playbackRate
+        self.palette = palette
+        self.isLoading = false
+        self.error = nil
+    }
+    #endif
+
+    private func reanchorEndOfChapterSleep(at globalTime: Double) {
+        guard let chapter = AudioPlaybackTimeline.chapter(at: globalTime, in: chapters) else {
+            cancelSleepTimer()
+            return
+        }
+        sleepEndOfChapterID = chapter.id
+        refreshEndOfChapterSleepRemaining(at: globalTime)
+    }
+
+    private func refreshEndOfChapterSleepRemaining(at globalTime: Double) {
+        guard sleepTimer.isEndOfChapter,
+              let targetID = sleepEndOfChapterID,
+              let targetIndex = chapters.firstIndex(where: { $0.id == targetID }) else { return }
+        let chapterEnd = AudioPlaybackTimeline.chapterEnd(at: targetIndex, in: chapters, totalDuration: duration)
+        let remaining = AudioPlaybackTimeline.speedAdjustedDuration(max(0, chapterEnd - globalTime), rate: playbackRate)
+        sleepTimer.updateEndOfChapterRemaining(Int(ceil(remaining)))
+    }
+
+    private func evaluateEndOfChapterSleepBoundary() {
+        guard sleepTimer.isEndOfChapter, let targetID = sleepEndOfChapterID else { return }
+        switch AudioEndOfChapterSleepPolicy.evaluate(
+            currentTime: currentTime,
+            currentChapterID: currentChapter?.id,
+            targetChapterID: targetID,
+            chapters: chapters,
+            totalDuration: duration,
+            playbackRate: playbackRate
+        ) {
+        case .fire:
+            sleepEndOfChapterID = nil
+            sleepTimer.triggerEndOfChapter()
+        case .remaining(let seconds):
+            sleepTimer.updateEndOfChapterRemaining(seconds)
+        case .cancel:
+            cancelSleepTimer()
+        }
     }
 
     func close() async {
@@ -541,6 +661,7 @@ final class AudioPlayerViewModel {
     private func resetSessionState() {
         syncTask?.cancel()
         syncTask = nil
+        clearSeekFilter()
         loadGeneration += 1
         requestedPlayback = false
         pendingSeekTarget = nil
@@ -548,6 +669,7 @@ final class AudioPlayerViewModel {
         activeEngineEpoch = nil
         engine.stop()
         nowPlaying.detach()
+        sleepEndOfChapterID = nil
         sleepTimer.cancel()
         context = nil
         isOfflineSession = false
@@ -717,7 +839,14 @@ final class AudioPlayerViewModel {
         }
 
         try requireCurrentLoad(generation)
-        setPlayhead(clampGlobal(resolvedGlobalTime))
+        let previousGlobalTime = currentTime
+        let clampedTarget = clampGlobal(resolvedGlobalTime)
+        setPlayhead(clampedTarget)
+        if abs(clampedTarget - previousGlobalTime) > AudioPlayheadTickFilter.backwardJitterTolerance {
+            armSeekFilter(origin: previousGlobalTime, target: clampedTarget)
+        } else {
+            clearSeekFilter()
+        }
         if didLoadNewTrack {
             attachNowPlaying()
         }
@@ -955,16 +1084,47 @@ final class AudioPlayerViewModel {
               let activeTrackIndex,
               let activeTimeline,
               let track = context.tracks.first(where: { $0.index == activeTrackIndex }) else { return }
-        setPlayhead(clampGlobal(
+        let candidate = clampGlobal(
             AudioPlaybackTimeline.globalTime(
                 for: activeTimeline.sourcePosition(forPlayerTime: localTime),
                 in: track
             )
-        ))
+        )
+        switch AudioPlayheadTickFilter.evaluate(
+            candidate: candidate,
+            currentTime: currentTime,
+            seekWindow: seekFilterWindow
+        ) {
+        case .ignore:
+            return
+        case .accept(let clearsSeekWindow):
+            if clearsSeekWindow {
+                clearSeekFilter()
+            }
+        }
+        setPlayhead(candidate)
+        evaluateEndOfChapterSleepBoundary()
         // A tick only advances the playhead, which the system extrapolates
         // from the published rate, so the coordinator republishes it at most
         // every couple of seconds. Transport changes still publish at once.
         nowPlaying.updatePlayhead(position: currentTime)
+    }
+
+    private func armSeekFilter(origin: Double, target: Double) {
+        seekFilterTimeoutTask?.cancel()
+        let window = AudioPlayheadTickFilter.SeekWindow(origin: origin, target: target)
+        seekFilterWindow = window
+        seekFilterTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.seekFilterTimeout)
+            guard !Task.isCancelled, let self, self.seekFilterWindow == window else { return }
+            self.clearSeekFilter()
+        }
+    }
+
+    private func clearSeekFilter() {
+        seekFilterWindow = nil
+        seekFilterTimeoutTask?.cancel()
+        seekFilterTimeoutTask = nil
     }
 
     /// Moves the playhead, replacing `currentChapter` only when the playhead
@@ -998,6 +1158,9 @@ final class AudioPlayerViewModel {
                 handlePlaybackError(error)
             }
         } else {
+            if sleepTimer.isEndOfChapter {
+                cancelSleepTimer()
+            }
             setPlayhead(duration)
             pushNowPlaying()
             await syncNow()
