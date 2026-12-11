@@ -680,6 +680,7 @@ private struct PhoneDetailDuoLandscapePage<PaneArtwork: View, Content: View>: Vi
                 .padding(.top, contentTop)
                 .padding(.leading, Self.leadingGutter)
         }
+        .environment(\.duoDetailScrollState, scrollState)
         .onPreferenceChange(SplitSidebarOwnsCoverKey.self) { sidebarOwnsCover = $0 }
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
             geometry.contentOffset.y + geometry.contentInsets.top
@@ -689,10 +690,8 @@ private struct PhoneDetailDuoLandscapePage<PaneArtwork: View, Content: View>: Vi
         .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
         .scrollClipDisabled()
         .detailScrollDismissal()
-        .phoneDetailScrollTracking(
-            scrollState,
-            heroScrolledPastThreshold: sidebarOwnsCover ? 200 : 420
-        )
+        .phoneDetailScrollTracking(scrollState, updatesHeroScrolledPast: false)
+        .onDisappear { scrollState.setHeroScrolledPast(false) }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Rails keep clear of the leading edge while bleeding softly underneath
         // the translucent trailing vertical bar.

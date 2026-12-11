@@ -156,12 +156,22 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
 
     @ToolbarContentBuilder
     private var duoLandscapeToolbarActions: some ToolbarContent {
+        let presentation = self.presentation
         DuoScrollPlayToolbarItem(
             scrollState: scrollState,
             title: AppLanguage.string(.commonPlay, locale: locale),
             usesTVRemoteGlyph: false,
             isEnabled: !isProvisional,
-            action: { startPlayback(restart: false) }
+            action: {
+                AudiobookPrimaryButton.triggerPrimaryAction(
+                    contentId: detail.contentId,
+                    presentation: presentation,
+                    audioStore: audioStore,
+                    startPlayback: { restart, position in
+                        startPlayback(restart: restart, startPosition: position)
+                    }
+                )
+            }
         )
 
         if let duoRemoteControl {
@@ -214,23 +224,31 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 }
 
                 if audiobookDownloadTarget != nil,
-                   let status = downloadMenuController.record(for: detail.contentId)?.localStatus {
-                    switch status {
+                   let record = downloadMenuController.record(for: detail.contentId) {
+                    switch record.localStatus {
                     case .downloading, .paused, .registering, .preparing, .queued, .fetchingAssets:
                         Button(role: .destructive) {
-                            downloadMenuController.confirmingCancel = true
+                            downloadMenuController.requestConfirmation(for: record, action: .cancelInProgress)
                         } label: {
                             Label(.audiobookDetailCancelDownload, systemImage: "xmark.circle")
                         }
                     case .completed, .revoked:
                         Button(role: .destructive) {
-                            downloadMenuController.delete(contentId: detail.contentId)
+                            downloadMenuController.deleteIfEligible(
+                                contentId: record.contentId,
+                                recordId: record.id,
+                                action: .deleteFinished
+                            )
                         } label: {
                             Label(.downloadsActionDelete, systemImage: "trash")
                         }
                     case .failed:
                         Button(role: .destructive) {
-                            downloadMenuController.delete(contentId: detail.contentId)
+                            downloadMenuController.deleteIfEligible(
+                                contentId: record.contentId,
+                                recordId: record.id,
+                                action: .removeFailed
+                            )
                         } label: {
                             Label(.downloadsActionRemove, systemImage: "trash")
                         }
@@ -807,6 +825,69 @@ private struct AudiobookPrimaryButton: View {
             startPlayback(true, nil)
         case .play:
             startPlayback(false, nil)
+        }
+    }
+
+    /// Runs the same active-session / fallback play action as `AudiobookPrimaryButton`
+    /// without forcing callers to read `audioStore.player` during `body` evaluation.
+    @MainActor
+    static func triggerPrimaryAction(
+        contentId: String,
+        presentation: BookDetailPresentation,
+        audioStore: AudioPlaybackStore,
+        startPlayback: (_ restart: Bool, _ startPosition: Double?) -> Void
+    ) {
+        let player = audioStore.player
+        switch AudiobookPrimaryTapDecision.resolve(
+            contentId: contentId,
+            activeContentId: player.context?.contentId,
+            isActivePlaying: player.isPlaying,
+            activeCurrentTime: player.currentTime,
+            activeDuration: player.duration,
+            fallbackAction: presentation.primaryAction
+        ) {
+        case .showFullPlayer:
+            audioStore.showFullPlayer()
+        case .resumeAndShowFullPlayer:
+            player.play()
+            audioStore.showFullPlayer()
+        case .startPlayback(let restart):
+            startPlayback(restart, nil)
+        }
+    }
+}
+
+enum AudiobookPrimaryTapDecision: Equatable {
+    case showFullPlayer
+    case resumeAndShowFullPlayer
+    case startPlayback(restart: Bool)
+
+    static func resolve(
+        contentId: String,
+        activeContentId: String?,
+        isActivePlaying: Bool,
+        activeCurrentTime: Double,
+        activeDuration: Double,
+        fallbackAction: BookDetailPresentation.PrimaryAction
+    ) -> Self {
+        if activeContentId == contentId {
+            if isActivePlaying {
+                return .showFullPlayer
+            } else if AudiobookProgress.isFinished(
+                played: false,
+                position: activeCurrentTime,
+                totalDuration: activeDuration
+            ) {
+                return .startPlayback(restart: true)
+            } else {
+                return .resumeAndShowFullPlayer
+            }
+        }
+        switch fallbackAction {
+        case .resume, .play:
+            return .startPlayback(restart: false)
+        case .playAgain:
+            return .startPlayback(restart: true)
         }
     }
 }

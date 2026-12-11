@@ -570,11 +570,54 @@ struct DownloadActionButton: View {
 @Observable
 @MainActor
 final class DownloadMenuController {
-    var confirmingCancel = false
+    enum DestructiveAction: Equatable {
+        /// Cancelling an active transfer; never deletes a download that finished
+        /// before confirmation completed.
+        case cancelInProgress
+        /// Deleting a completed or revoked offline copy.
+        case deleteFinished
+        /// Removing a failed download record.
+        case removeFailed
+
+        func allows(_ status: LocalDownloadStatus) -> Bool {
+            switch self {
+            case .cancelInProgress:
+                return status.isActive
+            case .deleteFinished:
+                return status == .completed || status == .revoked
+            case .removeFailed:
+                return status == .failed
+            }
+        }
+    }
+
+    struct PendingDeletion: Equatable {
+        let contentId: String
+        let recordId: String
+        let action: DestructiveAction
+        let bytesDownloaded: Int64
+    }
+
+    var pendingDeletion: PendingDeletion?
     var largeDownloadWarning: String?
     var warnedFileId: Int?
+    var isShowingStartFailureAlert = false
     var startFeedbackCount = 0
     var failFeedbackCount = 0
+
+    @ObservationIgnored private let lookupRecord: (String) -> DownloadRecord?
+    @ObservationIgnored private let isRegisteringCheck: (String) -> Bool
+    @ObservationIgnored private let performDelete: (String) -> Void
+
+    init(
+        lookupRecord: ((String) -> DownloadRecord?)? = nil,
+        isRegisteringCheck: ((String) -> Bool)? = nil,
+        performDelete: ((String) -> Void)? = nil
+    ) {
+        self.lookupRecord = lookupRecord ?? { DownloadManager.shared.record(forContentId: $0) }
+        self.isRegisteringCheck = isRegisteringCheck ?? { DownloadManager.shared.isRegistering(contentId: $0) }
+        self.performDelete = performDelete ?? { DownloadManager.shared.deleteDownload(id: $0) }
+    }
 
     struct Target {
         enum Kind {
@@ -663,11 +706,11 @@ final class DownloadMenuController {
     private var manager: DownloadManager { DownloadManager.shared }
 
     func record(for contentId: String) -> DownloadRecord? {
-        manager.record(forContentId: contentId)
+        lookupRecord(contentId)
     }
 
     func isRegistrationPending(for contentId: String) -> Bool {
-        manager.isRegistering(contentId: contentId)
+        isRegisteringCheck(contentId)
     }
 
     func primaryControlLabel(for contentId: String) -> (title: LocalizedStringResource, systemImage: String) {
@@ -712,8 +755,14 @@ final class DownloadMenuController {
             if let id = record?.id { manager.pauseDownload(id: id) }
         case .paused:
             if let id = record?.id { manager.resumeDownload(id: id) }
-        case .registering, .preparing, .queued, .fetchingAssets, .completed, .revoked:
-            confirmingCancel = true
+        case .registering, .preparing, .queued, .fetchingAssets:
+            if let record {
+                requestConfirmation(for: record, action: .cancelInProgress)
+            }
+        case .completed, .revoked:
+            if let record {
+                requestConfirmation(for: record, action: .deleteFinished)
+            }
         case .failed:
             if target.offersOptions {
                 openOptions()
@@ -764,21 +813,82 @@ final class DownloadMenuController {
                 // Original request owns preparing state.
             } catch {
                 failFeedbackCount += 1
+                isShowingStartFailureAlert = true
             }
         }
     }
 
-    func delete(contentId: String) {
-        if let id = record(for: contentId)?.id {
-            manager.deleteDownload(id: id)
+    /// Captures the target record's identity and eligibility before opening a
+    /// destructive confirmation dialog so a completed or replacement download
+    /// cannot be deleted if state changes while confirmation is open.
+    func requestConfirmation(for capturedRecord: DownloadRecord, action: DestructiveAction) {
+        guard let current = record(for: capturedRecord.contentId),
+              current.id == capturedRecord.id,
+              action.allows(current.localStatus) else {
+            return
+        }
+        pendingDeletion = PendingDeletion(
+            contentId: current.contentId,
+            recordId: current.id,
+            action: action,
+            bytesDownloaded: current.bytesDownloaded
+        )
+    }
+
+    /// Confirms the pending deletion only if the current record still matches
+    /// the captured identity and remains eligible for the requested action.
+    @discardableResult
+    func confirmPendingDeletion() -> Bool {
+        guard let pending = pendingDeletion else { return false }
+        pendingDeletion = nil
+        return deleteIfEligible(
+            contentId: pending.contentId,
+            recordId: pending.recordId,
+            action: pending.action
+        )
+    }
+
+    /// Deletes the record only when the live registry still holds `recordId`
+    /// for `contentId` in a status eligible for `action`.
+    @discardableResult
+    func deleteIfEligible(
+        contentId: String,
+        recordId: String,
+        action: DestructiveAction
+    ) -> Bool {
+        guard let current = record(for: contentId),
+              current.id == recordId,
+              action.allows(current.localStatus) else {
+            return false
+        }
+        performDelete(current.id)
+        return true
+    }
+
+    var confirmationTitle: LocalizedStringResource {
+        guard let pending = pendingDeletion else { return .downloadsCancelPrompt }
+        switch pending.action {
+        case .cancelInProgress:
+            if pending.bytesDownloaded > 0 {
+                return .downloadsCancelPromptDiscard(DownloadFormatting.bytes(pending.bytesDownloaded))
+            }
+            return .downloadsCancelPrompt
+        case .deleteFinished:
+            return .downloadsActionDelete
+        case .removeFailed:
+            return .downloadsActionRemove
         }
     }
 
-    func cancelPrompt(for contentId: String) -> LocalizedStringResource {
-        if let bytes = record(for: contentId)?.bytesDownloaded, bytes > 0 {
-            return .downloadsCancelPromptDiscard(DownloadFormatting.bytes(bytes))
+    func confirmationDestructiveLabel(for pending: PendingDeletion) -> LocalizedStringResource {
+        switch pending.action {
+        case .cancelInProgress:
+            return .downloadsActionDiscard
+        case .deleteFinished:
+            return .downloadsActionDelete
+        case .removeFailed:
+            return .downloadsActionRemove
         }
-        return .downloadsCancelPrompt
     }
 }
 
@@ -804,11 +914,23 @@ private struct DownloadMenuHostModifier: ViewModifier {
     let target: DownloadMenuController.Target?
     @Binding var showOptions: Bool
 
+    @Environment(AppRouter.self) private var router: AppRouter?
+    @State private var hasDeferredRefitForOptionsSheet = false
+
     func body(content: Content) -> some View {
         content
             .sensoryFeedback(.success, trigger: controller.startFeedbackCount)
             .sensoryFeedback(.error, trigger: controller.failFeedbackCount)
-            .sheet(isPresented: $showOptions) {
+            .onChange(of: showOptions) { _, presented in
+                guard presented, let target, target.offersOptions else { return }
+                deferRefitForOptionsSheet()
+            }
+            .onDisappear {
+                releaseOptionsSheetRefitDeferral(refit: !showOptions)
+            }
+            .sheet(isPresented: $showOptions, onDismiss: {
+                releaseOptionsSheetRefitDeferral(refit: true)
+            }) {
                 if let target, target.offersOptions {
                     DownloadOptionsSheet(
                         title: target.displayTitle,
@@ -824,16 +946,21 @@ private struct DownloadMenuHostModifier: ViewModifier {
                 }
             }
             .confirmationDialog(
-                Text(target.map { controller.cancelPrompt(for: $0.contentId) } ?? .downloadsCancelPrompt),
-                isPresented: $controller.confirmingCancel,
+                Text(controller.confirmationTitle),
+                isPresented: Binding(
+                    get: { controller.pendingDeletion != nil },
+                    set: { if !$0 { controller.pendingDeletion = nil } }
+                ),
                 titleVisibility: .visible
             ) {
-                if let target {
-                    Button(.downloadsActionDiscard, role: .destructive) {
-                        controller.delete(contentId: target.contentId)
+                if let pending = controller.pendingDeletion {
+                    Button(controller.confirmationDestructiveLabel(for: pending), role: .destructive) {
+                        controller.confirmPendingDeletion()
                     }
                 }
-                Button(.downloadsActionKeep, role: .cancel) {}
+                Button(.downloadsActionKeep, role: .cancel) {
+                    controller.pendingDeletion = nil
+                }
             }
             .alert(
                 Text(.downloadsLargeTitle),
@@ -847,7 +974,10 @@ private struct DownloadMenuHostModifier: ViewModifier {
                         controller.startWithDefaults(target: target, fileId: controller.warnedFileId)
                     }
                     if target.offersOptions {
-                        Button(.downloadsLargeChooseOptions) { showOptions = true }
+                        Button(.downloadsLargeChooseOptions) {
+                            deferRefitForOptionsSheet()
+                            showOptions = true
+                        }
                     }
                 }
                 Button(.commonCancel, role: .cancel) {}
@@ -858,6 +988,30 @@ private struct DownloadMenuHostModifier: ViewModifier {
                     Text(.downloadsLargeMessageDefault)
                 }
             }
+            .alert(
+                Text(.downloadsActionStartFailed),
+                isPresented: $controller.isShowingStartFailureAlert
+            ) {
+                Button(.shellNoticeOk, role: .cancel) {}
+            }
+    }
+
+    private func deferRefitForOptionsSheet() {
+        guard !hasDeferredRefitForOptionsSheet else { return }
+        hasDeferredRefitForOptionsSheet = true
+        router?.itemDetailDeferredRefitCount += 1
+    }
+
+    private func releaseOptionsSheetRefitDeferral(refit: Bool) {
+        if hasDeferredRefitForOptionsSheet {
+            hasDeferredRefitForOptionsSheet = false
+            if let router {
+                router.itemDetailDeferredRefitCount = max(0, router.itemDetailDeferredRefitCount - 1)
+            }
+        }
+        if refit {
+            router?.refitItemDetail()
+        }
     }
 }
 #endif

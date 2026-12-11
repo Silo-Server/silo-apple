@@ -16,8 +16,12 @@ final class PhoneDetailScrollState {
     static let defaultHeroScrolledPastThreshold: CGFloat = 220
 
     /// Takes an offset already folded by `phoneDetailScrollTracking`.
-    func update(_ offset: CGFloat, heroScrolledPastThreshold: CGFloat = defaultHeroScrolledPastThreshold) {
-        let scrolledPast = offset >= heroScrolledPastThreshold
+    func update(
+        _ offset: CGFloat,
+        heroScrolledPastThreshold: CGFloat = defaultHeroScrolledPastThreshold,
+        updatesHeroScrolledPast: Bool = true
+    ) {
+        let scrolledPast = updatesHeroScrolledPast ? (offset >= heroScrolledPastThreshold) : isHeroScrolledPast
         guard abs(offset - self.offset) >= 0.5 || isHeroScrolledPast != scrolledPast else { return }
         self.offset = offset
         if isHeroScrolledPast != scrolledPast {
@@ -25,10 +29,33 @@ final class PhoneDetailScrollState {
         }
     }
 
+    /// Updates `isHeroScrolledPast` directly from the inline hero Play control's
+    /// rendered visibility so expanding synopses or Dynamic Type never desync
+    /// toolbar Play visibility.
+    func setHeroScrolledPast(_ scrolledPast: Bool) {
+        guard isHeroScrolledPast != scrolledPast else { return }
+        isHeroScrolledPast = scrolledPast
+    }
+
+    /// Whether the inline Play pill at the top of a Duo hero's `actions()` block
+    /// has scrolled past the top edge of the scroll viewport. Using `minY` + the
+    /// 52pt Play pill height ignores any wrapped droplets or banners below Play
+    /// while moving accurately with expanded synopses and Dynamic Type above it.
+    static func isDuoInlinePlayScrolledPast(actionsFrame: CGRect) -> Bool {
+        actionsFrame.height > 0 && actionsFrame.minY + 52 <= 12
+    }
+
     func reset() {
         offset = 0
         isHeroScrolledPast = false
     }
+}
+
+extension EnvironmentValues {
+    /// Scroll state shared from `PhoneDetailDuoLandscapePage` down into
+    /// `PhoneDetailHero` so the inline Play action's actual rendered bounds
+    /// drive toolbar Play visibility.
+    @Entry var duoDetailScrollState: PhoneDetailScrollState? = nil
 }
 
 extension View {
@@ -38,14 +65,19 @@ extension View {
     /// while their rendered output is static.
     func phoneDetailScrollTracking(
         _ state: PhoneDetailScrollState,
-        heroScrolledPastThreshold: CGFloat = PhoneDetailScrollState.defaultHeroScrolledPastThreshold
+        heroScrolledPastThreshold: CGFloat = PhoneDetailScrollState.defaultHeroScrolledPastThreshold,
+        updatesHeroScrolledPast: Bool = true
     ) -> some View {
         let upperCap = max(480, heroScrolledPastThreshold + 80)
         return onScrollGeometryChange(for: CGFloat.self) { geometry in
             let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
             return offset <= 150 ? 0 : min(offset, upperCap)
         } action: { _, offset in
-            state.update(offset, heroScrolledPastThreshold: heroScrolledPastThreshold)
+            state.update(
+                offset,
+                heroScrolledPastThreshold: heroScrolledPastThreshold,
+                updatesHeroScrolledPast: updatesHeroScrolledPast
+            )
         }
     }
 }
@@ -629,6 +661,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @State private var availableWidth: CGFloat = 0
     /// The page's width before the hero has measured its own.
     @Environment(\.detailPageWidthHint) private var pageWidthHint
+    @Environment(\.duoDetailScrollState) private var duoDetailScrollState
     @State private var showFullOverview = false
     #if os(macOS)
     @Environment(\.detailPageVisibleHeight) private var macPageHeight
@@ -926,6 +959,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
 
                 actions()
                     .padding(.top, 4)
+                    .onGeometryChange(for: Bool.self) { proxy in
+                        PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
+                            actionsFrame: proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name))
+                        )
+                    } action: { scrolledPast in
+                        duoDetailScrollState?.setHeroScrolledPast(scrolledPast)
+                    }
             }
             .frame(maxWidth: 760, alignment: .leading)
             .preference(key: SplitSidebarOwnsCoverKey.self, value: false)
@@ -1016,6 +1056,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 belowOverview()
                 actions()
                     .padding(.top, 2)
+                    .onGeometryChange(for: Bool.self) { proxy in
+                        PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
+                            actionsFrame: proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name))
+                        )
+                    } action: { scrolledPast in
+                        duoDetailScrollState?.setHeroScrolledPast(scrolledPast)
+                    }
             }
             .frame(maxWidth: 520, alignment: .leading)
         }
@@ -1496,7 +1543,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 url: logoUrl,
                 title: title,
                 textAlignment: textAlignment,
-                logoHeight: logoHeight
+                logoHeight: logoHeight,
+                bottomAligned: pane == .duoCanvas
             )
         } else {
             PhoneHeroTitle(title: title, textAlignment: textAlignment)
@@ -1954,6 +2002,9 @@ private struct PhoneDetailTitleLogo: View {
     let title: String
     let textAlignment: TextAlignment
     let logoHeight: CGFloat
+    /// Bottom-aligns the logo inside its slot only on the Open Duo landscape
+    /// cinema stage so non-Duo layouts keep their existing top/center alignment.
+    var bottomAligned: Bool = false
 
     /// The logo URL whose last load failed with nothing on screen.
     @State private var failedURL: String?
@@ -1969,6 +2020,16 @@ private struct PhoneDetailTitleLogo: View {
     var body: some View {
         let isKnownMissing = Self.missingURLs.contains(url)
         let showsText = isKnownMissing || failedURL == url
+        let overlayAlignment: Alignment = if bottomAligned {
+            textAlignment == .leading ? .bottomLeading : .bottom
+        } else {
+            textAlignment == .leading ? .topLeading : .top
+        }
+        let imageAlignment: Alignment = if bottomAligned {
+            textAlignment == .leading ? .bottomLeading : .bottom
+        } else {
+            .center
+        }
         Group {
             if showsText {
                 PhoneHeroTitle(title: title, textAlignment: textAlignment)
@@ -1988,12 +2049,12 @@ private struct PhoneDetailTitleLogo: View {
                     .accessibilityLabel(title)
             }
         }
-        .overlay(alignment: textAlignment == .leading ? .bottomLeading : .bottom) {
+        .overlay(alignment: overlayAlignment) {
             if !isKnownMissing {
                 AsyncImageView(
                     url: url,
                     contentMode: .fit,
-                    contentAlignment: textAlignment == .leading ? .bottomLeading : .bottom,
+                    contentAlignment: imageAlignment,
                     placeholderStyle: .clear,
                     onImageLoaded: {
                         shownURL = url

@@ -47,6 +47,35 @@ struct ItemDetailView: View {
 }
 
 #if os(iOS)
+extension ItemDetailView {
+    /// Whether the loaded detail screen renders its own grouped Open Duo
+    /// landscape toolbar rail (including Remote), replacing `PhoneDetailTopChrome`'s
+    /// standalone trailing Remote button. Season and episode payloads redirect
+    /// through `SeriesDetailResolutionView`, which has no rail of its own.
+    static func hostsDuoLandscapeToolbarRail(isAudiobook: Bool, type: String) -> Bool {
+        if isAudiobook { return true }
+        return !SiloMediaType.isSeason(type) && !SiloMediaType.isEpisode(type)
+    }
+
+    /// Whether `PhoneRatingToolbarButton` is mounted in the Open Duo landscape
+    /// trailing rail for the current detail page. Gates the window-level
+    /// press-and-slide gesture bridge so pages without a toolbar star (such as
+    /// audiobooks or non-Duo layouts) never intercept unrelated controls.
+    static func showsDuoToolbarRatingButton(
+        isDuoLandscapeCanvas: Bool,
+        canRate: Bool,
+        isAudiobook: Bool,
+        type: String
+    ) -> Bool {
+        isDuoLandscapeCanvas
+            && canRate
+            && !isAudiobook
+            && hostsDuoLandscapeToolbarRail(isAudiobook: isAudiobook, type: type)
+    }
+}
+#endif
+
+#if os(iOS)
 /// Identifiable box so a one-shot `SiloControlPlaybackRequest` can drive a
 /// `.sheet(item:)`. `id` keys off `contentId` so re-presenting for the
 /// same item is idempotent.
@@ -761,7 +790,11 @@ private struct ItemDetailPhoneContent: View {
         .siloNavigationTitleDisplayMode(.inline)
         .siloNavigationBarBackgroundHidden()
         .descriptionTranslation(viewModel)
-        .phoneRatingPage(ratingController, savedScore: RatingScore(server: viewModel.userRating)) { score in
+        .phoneRatingPage(
+            ratingController,
+            savedScore: RatingScore(server: viewModel.userRating),
+            hasToolbarRatingButton: showsDuoToolbarRatingButton
+        ) { score in
             Task { await viewModel.setRating(score) }
         }
         .onChange(of: viewModel.detail?.contentId) { _, _ in
@@ -806,7 +839,9 @@ private struct ItemDetailPhoneContent: View {
                 selectedSeriesEpisodeId = resumeContext?.episodeContentId
                 viewModel.initialResumeSeasonNumber = resumeContext?.seasonNumber
             }
-            detailScrollState.reset()
+            if !isReturning {
+                detailScrollState.reset()
+            }
             // Seed from the painted detail so the selector doesn't show
             // "Auto" while the page reloads, then again from the fresh one.
             seedSubtitleOverrideIfNeeded()
@@ -1038,7 +1073,9 @@ private struct ItemDetailPhoneContent: View {
             trailingEngagedMenu: engagedRemoteMenu,
             cornerInset: pairsInSidebar ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
             pairsTrailingInSplitSidebar: pairsInSidebar,
-            omitsTrailingToolbarItem: isDuoLandscapeCanvas && viewModel.detail != nil && viewModel.detail?.type != "season" && viewModel.detail?.type != "episode",
+            omitsTrailingToolbarItem: isDuoLandscapeCanvas && viewModel.detail.map {
+                ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: $0.isAudiobook, type: $0.type)
+            } ?? false,
             splitSidebarWidth: splitSidebarWidth
         )
     }
@@ -1139,6 +1176,20 @@ private struct ItemDetailPhoneContent: View {
     }
     #endif
 
+    private var showsDuoToolbarRatingButton: Bool {
+        #if os(iOS)
+        guard let detail = viewModel.detail else { return false }
+        return ItemDetailView.showsDuoToolbarRatingButton(
+            isDuoLandscapeCanvas: isDuoLandscapeCanvas,
+            canRate: viewModel.canRate,
+            isAudiobook: detail.isAudiobook,
+            type: detail.type
+        )
+        #else
+        return false
+        #endif
+    }
+
     /// The rating control for a loaded movie or series page.
     private var ratingSlot: PhoneRatingSlot? {
         guard viewModel.canRate else { return nil }
@@ -1168,7 +1219,7 @@ private struct ItemDetailPhoneContent: View {
                 seedArtwork: viewModel.seedArtwork,
                 belowOverview: { translationView(for: detail) }
             )
-        } else if detail.type == "season" || detail.type == "episode" {
+        } else if SiloMediaType.isSeason(detail.type) || SiloMediaType.isEpisode(detail.type) {
             SeriesDetailResolutionView(detail: detail, onResolve: onResolveSeries) {
                 Task { await viewModel.loadDetail(contentId: contentId) }
             }

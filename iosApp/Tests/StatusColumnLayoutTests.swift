@@ -541,6 +541,228 @@ final class StatusColumnLayoutTests: XCTestCase {
         state.reset()
         XCTAssertFalse(state.isHeroScrolledPast)
         XCTAssertEqual(state.offset, 0)
+
+        // Boundary-driven Duo hero tracking follows inline Play's rendered top edge,
+        // even if banners or wrapped droplets extend below Play or synopsis expands above it.
+        XCTAssertFalse(PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
+            actionsFrame: CGRect(x: 0, y: 140, width: 520, height: 120)
+        ))
+        XCTAssertFalse(PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
+            actionsFrame: CGRect(x: 0, y: -20, width: 520, height: 120)
+        ))
+        XCTAssertTrue(PhoneDetailScrollState.isDuoInlinePlayScrolledPast(
+            actionsFrame: CGRect(x: 0, y: -44, width: 520, height: 120)
+        ))
+        state.setHeroScrolledPast(true)
+        XCTAssertTrue(state.isHeroScrolledPast)
+        state.update(480, updatesHeroScrolledPast: false)
+        XCTAssertTrue(state.isHeroScrolledPast)
+        state.setHeroScrolledPast(false)
+        XCTAssertFalse(state.isHeroScrolledPast)
+    }
+
+    func testHostsDuoLandscapeToolbarRailHandlesEpisodeAndSeasonAliases() {
+        XCTAssertTrue(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: false, type: "movie"))
+        XCTAssertTrue(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: false, type: "series"))
+        XCTAssertTrue(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: true, type: "audiobook"))
+
+        XCTAssertFalse(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: false, type: "episode"))
+        XCTAssertFalse(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: false, type: "episodes"))
+        XCTAssertFalse(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: false, type: " Episode "))
+        XCTAssertFalse(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: false, type: "season"))
+        XCTAssertFalse(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: false, type: "seasons"))
+        XCTAssertFalse(ItemDetailView.hostsDuoLandscapeToolbarRail(isAudiobook: false, type: "SEASONS"))
+    }
+
+    func testAudiobookPrimaryTapDecisionPreservesActiveSession() {
+        XCTAssertEqual(
+            AudiobookPrimaryTapDecision.resolve(
+                contentId: "book-1",
+                activeContentId: "book-1",
+                isActivePlaying: true,
+                activeCurrentTime: 120,
+                activeDuration: 3_600,
+                fallbackAction: .resume(at: 120)
+            ),
+            .showFullPlayer
+        )
+
+        XCTAssertEqual(
+            AudiobookPrimaryTapDecision.resolve(
+                contentId: "book-1",
+                activeContentId: "book-1",
+                isActivePlaying: false,
+                activeCurrentTime: 120,
+                activeDuration: 3_600,
+                fallbackAction: .resume(at: 120)
+            ),
+            .resumeAndShowFullPlayer
+        )
+
+        XCTAssertEqual(
+            AudiobookPrimaryTapDecision.resolve(
+                contentId: "book-1",
+                activeContentId: "book-1",
+                isActivePlaying: false,
+                activeCurrentTime: 3_599,
+                activeDuration: 3_600,
+                fallbackAction: .resume(at: 120)
+            ),
+            .startPlayback(restart: true)
+        )
+
+        XCTAssertEqual(
+            AudiobookPrimaryTapDecision.resolve(
+                contentId: "book-1",
+                activeContentId: "book-2",
+                isActivePlaying: true,
+                activeCurrentTime: 60,
+                activeDuration: 3_600,
+                fallbackAction: .playAgain
+            ),
+            .startPlayback(restart: true)
+        )
+
+        XCTAssertEqual(
+            AudiobookPrimaryTapDecision.resolve(
+                contentId: "book-1",
+                activeContentId: nil,
+                isActivePlaying: false,
+                activeCurrentTime: 0,
+                activeDuration: 0,
+                fallbackAction: .resume(at: 120)
+            ),
+            .startPlayback(restart: false)
+        )
+    }
+
+    func testSelectorDropletFlowLayoutWrapsAndClampsWithinAvailableWidth() {
+        // Short labels stay compact on one row.
+        let compact = SelectorDropletFlowLayout.computeFrames(
+            itemSizes: [
+                CGSize(width: 90, height: 52),
+                CGSize(width: 110, height: 52),
+                CGSize(width: 100, height: 52),
+            ],
+            maxWidth: 500,
+            spacing: 8
+        )
+        XCTAssertEqual(compact.frames.map(\.minY), [0, 0, 0])
+        XCTAssertEqual(compact.size.width, 90 + 8 + 110 + 8 + 100, accuracy: 0.5)
+        XCTAssertEqual(compact.size.height, 52, accuracy: 0.5)
+
+        // Long edition + 3 other droplets wrap cleanly onto a second row instead of overflowing.
+        let wrapped = SelectorDropletFlowLayout.computeFrames(
+            itemSizes: [
+                CGSize(width: 240, height: 52),
+                CGSize(width: 120, height: 52),
+                CGSize(width: 120, height: 52),
+                CGSize(width: 100, height: 52),
+            ],
+            maxWidth: 420,
+            spacing: 8
+        )
+        XCTAssertEqual(wrapped.frames[0].minY, 0)
+        XCTAssertEqual(wrapped.frames[1].minY, 0)
+        XCTAssertEqual(wrapped.frames[2].minY, 60)
+        XCTAssertEqual(wrapped.frames[3].minY, 60)
+        XCTAssertLessThanOrEqual(wrapped.size.width, 420)
+        XCTAssertEqual(wrapped.size.height, 112, accuracy: 0.5)
+
+        // Single oversized droplet clamps to maxWidth so its text truncates instead of clipping offscreen.
+        let clamped = SelectorDropletFlowLayout.computeFrames(
+            itemSizes: [CGSize(width: 600, height: 52)],
+            maxWidth: 320,
+            spacing: 8
+        )
+        XCTAssertEqual(clamped.frames[0].width, 320, accuracy: 0.5)
+        XCTAssertEqual(clamped.size.width, 320, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testDownloadMenuControllerRevalidatesIdentityAndStatusBeforeDeleting() {
+        func makeRecord(id: String, status: LocalDownloadStatus, bytes: Int64 = 512) -> DownloadRecord {
+            DownloadRecord(
+                id: id,
+                contentId: "movie-1",
+                episodeId: nil,
+                batchId: nil,
+                mediaFileId: "101",
+                format: "original",
+                serverStatus: "ready",
+                localStatus: status,
+                fileSize: 1_000,
+                bytesDownloaded: bytes,
+                mediaFilename: nil,
+                manifestFilename: nil,
+                posterFilename: nil,
+                backdropFilename: nil,
+                logoFilename: nil,
+                subtitleFilenames: [:],
+                title: "Test Movie",
+                subtitle: "2026",
+                type: "movie",
+                seriesId: nil,
+                seriesTitle: nil,
+                seasonNumber: nil,
+                episodeNumber: nil,
+                posterThumbhash: nil,
+                container: "mp4",
+                stableIdentity: nil,
+                registeredAt: Date(timeIntervalSince1970: 1_700_000_000),
+                downloadedAt: nil,
+                lastError: nil,
+                retryCount: 0,
+                taskIdentifier: nil
+            )
+        }
+
+        var currentRecord: DownloadRecord? = makeRecord(id: "dl-1", status: .downloading)
+        var deletedIds: [String] = []
+        let controller = DownloadMenuController(
+            lookupRecord: { _ in currentRecord },
+            isRegisteringCheck: { _ in false },
+            performDelete: { deletedIds.append($0) }
+        )
+
+        // 1. Download completes while in-progress cancel confirmation is open -> must NOT delete.
+        controller.requestConfirmation(for: currentRecord!, action: .cancelInProgress)
+        XCTAssertNotNil(controller.pendingDeletion)
+        currentRecord = makeRecord(id: "dl-1", status: .completed, bytes: 1_000)
+        XCTAssertFalse(controller.confirmPendingDeletion())
+        XCTAssertNil(controller.pendingDeletion)
+        XCTAssertTrue(deletedIds.isEmpty)
+
+        // 2. Replacement record starts for the same content while confirmation is open -> must NOT delete.
+        let activeFirst = makeRecord(id: "dl-1", status: .downloading)
+        currentRecord = activeFirst
+        controller.requestConfirmation(for: activeFirst, action: .cancelInProgress)
+        currentRecord = makeRecord(id: "dl-2", status: .downloading)
+        XCTAssertFalse(controller.confirmPendingDeletion())
+        XCTAssertTrue(deletedIds.isEmpty)
+
+        // 3. Stale menu button (captured active record already completed) -> confirmation does not open.
+        currentRecord = makeRecord(id: "dl-2", status: .completed)
+        controller.requestConfirmation(for: makeRecord(id: "dl-2", status: .downloading), action: .cancelInProgress)
+        XCTAssertNil(controller.pendingDeletion)
+
+        // 4. Same record still active -> cancel confirmation deletes it.
+        let activeSecond = makeRecord(id: "dl-2", status: .paused)
+        currentRecord = activeSecond
+        controller.requestConfirmation(for: activeSecond, action: .cancelInProgress)
+        XCTAssertTrue(controller.confirmPendingDeletion())
+        XCTAssertEqual(deletedIds, ["dl-2"])
+
+        // 5. Direct destructive actions reject mismatched record ID or ineligible status.
+        currentRecord = makeRecord(id: "dl-3", status: .downloading)
+        XCTAssertFalse(controller.deleteIfEligible(contentId: "movie-1", recordId: "dl-3", action: .deleteFinished))
+        XCTAssertFalse(controller.deleteIfEligible(contentId: "movie-1", recordId: "dl-3", action: .removeFailed))
+        XCTAssertEqual(deletedIds, ["dl-2"])
+
+        currentRecord = makeRecord(id: "dl-3", status: .completed)
+        XCTAssertFalse(controller.deleteIfEligible(contentId: "movie-1", recordId: "dl-2", action: .deleteFinished))
+        XCTAssertTrue(controller.deleteIfEligible(contentId: "movie-1", recordId: "dl-3", action: .deleteFinished))
+        XCTAssertEqual(deletedIds, ["dl-2", "dl-3"])
     }
 }
 #endif

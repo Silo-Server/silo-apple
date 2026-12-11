@@ -19,15 +19,22 @@ extension View {
     func phoneRatingPage(
         _ controller: PhoneRatingController,
         savedScore: RatingScore,
+        hasToolbarRatingButton: Bool = false,
         write: @escaping (Int?) -> Void
     ) -> some View {
-        modifier(PhoneRatingPageHost(controller: controller, savedScore: savedScore, write: write))
+        modifier(PhoneRatingPageHost(
+            controller: controller,
+            savedScore: savedScore,
+            hasToolbarRatingButton: hasToolbarRatingButton,
+            write: write
+        ))
     }
 }
 
 private struct PhoneRatingPageHost: ViewModifier {
     let controller: PhoneRatingController
     let savedScore: RatingScore
+    let hasToolbarRatingButton: Bool
     let write: (Int?) -> Void
 
     @Environment(\.locale) private var locale
@@ -45,12 +52,21 @@ private struct PhoneRatingPageHost: ViewModifier {
                     controller: controller,
                     savedScore: savedScore,
                     isRightToLeft: layoutDirection == .rightToLeft,
-                    isActive: isPageVisible
+                    isActive: isPageVisible && hasToolbarRatingButton
                 )
                 .allowsHitTesting(false)
             }
             .overlay {
                 DuoToolbarRatingOverlay(controller: controller)
+            }
+            .onChange(of: hasToolbarRatingButton) { _, hasButton in
+                guard !hasButton else { return }
+                controller.toolbarAnchorGlobalFrame = .null
+                if controller.isToolbarDragging {
+                    controller.cancelToolbarDrag()
+                } else if controller.isToolbarOverlayOpen {
+                    controller.commit()
+                }
             }
             #endif
             .simultaneousGesture(
@@ -287,8 +303,10 @@ struct DuoToolbarRatingGestureBridge: UIViewRepresentable {
         context.coordinator.isActive = isActive
         context.coordinator.locale = locale
         context.coordinator.bridgeView = uiView
-        if let window = uiView.window {
+        if isActive, let window = uiView.window {
             context.coordinator.attach(to: window)
+        } else {
+            context.coordinator.detach()
         }
     }
 
@@ -567,7 +585,7 @@ struct DuoToolbarRatingGestureBridge: UIViewRepresentable {
         }
 
         func attach(to window: UIWindow?) {
-            guard let window else {
+            guard isActive, let window else {
                 detach()
                 return
             }
@@ -606,6 +624,13 @@ struct DuoToolbarRatingGestureBridge: UIViewRepresentable {
 
         @objc private func handleSlide(_ recognizer: ToolbarStarSlideRecognizer) {
             let shown = controller.editor.shown(saved: savedScore)
+            let anchorFrame = recognizer.capturedAnchorFrame ?? controller.toolbarAnchorGlobalFrame
+            let windowMidX = (recognizer.view as? UIWindow ?? recognizer.view?.window ?? attachedWindow)?.bounds.midX
+            let anchorOnPhysicalRight: Bool? = if !anchorFrame.isNull, let windowMidX {
+                anchorFrame.midX >= windowMidX
+            } else {
+                nil
+            }
             switch recognizer.state {
             case .began:
                 if let frame = recognizer.capturedAnchorFrame {
@@ -614,14 +639,21 @@ struct DuoToolbarRatingGestureBridge: UIViewRepresentable {
                 controller.beginToolbarDrag(saved: shown)
                 controller.updateToolbarDrag(
                     globalX: recognizer.latestGlobalPoint.x,
-                    isRightToLeft: isRightToLeft
+                    isRightToLeft: isRightToLeft,
+                    anchorOnPhysicalRight: anchorOnPhysicalRight
                 )
             case .changed:
                 controller.updateToolbarDrag(
                     globalX: recognizer.latestGlobalPoint.x,
-                    isRightToLeft: isRightToLeft
+                    isRightToLeft: isRightToLeft,
+                    anchorOnPhysicalRight: anchorOnPhysicalRight
                 )
             case .ended:
+                controller.updateToolbarDrag(
+                    globalX: recognizer.latestGlobalPoint.x,
+                    isRightToLeft: isRightToLeft,
+                    anchorOnPhysicalRight: anchorOnPhysicalRight
+                )
                 controller.endToolbarDrag()
             case .cancelled:
                 controller.cancelToolbarDrag()
@@ -745,6 +777,57 @@ struct DuoToolbarRatingGestureBridge: UIViewRepresentable {
     }
 }
 
+/// Logical layout parameters for `DuoToolbarRatingOverlay`, converting the
+/// toolbar star's physical window edge into SwiftUI's directional alignment,
+/// padding, scale anchor, and `HStack` order so the floating capsule always
+/// tucks directly beside the vertical rail in both LTR and RTL locales.
+struct DuoToolbarRatingPlacement: Equatable {
+    /// True when the rail sits on SwiftUI's logical trailing side (physical
+    /// right in LTR, physical left in RTL).
+    let anchorOnLogicalTrailing: Bool
+    let leadingPadding: CGFloat
+    let trailingPadding: CGFloat
+    let topPadding: CGFloat
+
+    var alignment: Alignment {
+        anchorOnLogicalTrailing ? .topTrailing : .topLeading
+    }
+
+    var scaleAnchor: UnitPoint {
+        anchorOnLogicalTrailing ? .trailing : .leading
+    }
+
+    static func resolve(
+        anchor: CGRect,
+        overlayFrame: CGRect,
+        isRightToLeft: Bool,
+        anchorCenterToCapsuleEdge: CGFloat = DuoToolbarRatingOverlay.anchorCenterToCapsuleEdge,
+        capsuleHeight: CGFloat = DuoToolbarRatingOverlay.capsuleHeight
+    ) -> Self {
+        let anchorOnPhysicalRight = anchor.midX >= overlayFrame.midX
+        // SwiftUI mirrors `.leading`/`.trailing` in RTL, so converting physical
+        // side via XOR keeps the capsule anchored to the same physical rail.
+        let anchorOnLogicalTrailing = anchorOnPhysicalRight != isRightToLeft
+
+        let halfHeight = capsuleHeight / 2
+        let localMidY = min(
+            max(anchor.midY - overlayFrame.minY, halfHeight + 12),
+            max(overlayFrame.height - halfHeight - 12, halfHeight + 12)
+        )
+        let physicalEdgeInset: CGFloat = if anchorOnPhysicalRight {
+            max(-24, overlayFrame.maxX - (anchor.midX - anchorCenterToCapsuleEdge))
+        } else {
+            max(-24, (anchor.midX + anchorCenterToCapsuleEdge) - overlayFrame.minX)
+        }
+        return Self(
+            anchorOnLogicalTrailing: anchorOnLogicalTrailing,
+            leadingPadding: anchorOnLogicalTrailing ? 12 : physicalEdgeInset,
+            trailingPadding: anchorOnLogicalTrailing ? physicalEdgeInset : 12,
+            topPadding: max(12, localMidY - halfHeight)
+        )
+    }
+}
+
 /// Floating Liquid Glass rating capsule anchored directly beside iPhone Duo's
 /// trailing vertical star button. Hosted inside `PhoneRatingPageHost` rather
 /// than a UIKit popover so a continuous long-press-and-slide starting on the
@@ -758,7 +841,7 @@ private struct DuoToolbarRatingOverlay: View {
     /// Half-width of iOS 27's 48pt vertical Liquid Glass pill plus an 8pt gap
     /// so the floating rating capsule tucks right beside the star button.
     static let anchorCenterToCapsuleEdge: CGFloat = 32
-    private static let capsuleHeight: CGFloat = 56
+    static let capsuleHeight: CGFloat = 56
 
     private var isOpen: Bool {
         controller.isToolbarOverlayOpen
@@ -786,29 +869,24 @@ private struct DuoToolbarRatingOverlay: View {
             let overlayFrame = proxy.frame(in: .global)
             if isOpen, overlayFrame.width > 0 {
                 let anchor = resolvedAnchorFrame(in: overlayFrame)
-                let anchorOnRight = anchor.midX >= overlayFrame.midX
-                let halfHeight = Self.capsuleHeight / 2
-                let localMidY = min(
-                    max(anchor.midY - overlayFrame.minY, halfHeight + 12),
-                    max(overlayFrame.height - halfHeight - 12, halfHeight + 12)
+                let placement = DuoToolbarRatingPlacement.resolve(
+                    anchor: anchor,
+                    overlayFrame: overlayFrame,
+                    isRightToLeft: layoutDirection == .rightToLeft
                 )
-                let desiredTrailingGlobalX = anchor.midX - Self.anchorCenterToCapsuleEdge
-                let desiredLeadingGlobalX = anchor.midX + Self.anchorCenterToCapsuleEdge
-                let trailingPadding = max(-24, overlayFrame.maxX - desiredTrailingGlobalX)
-                let leadingPadding = max(-24, desiredLeadingGlobalX - overlayFrame.minX)
 
                 DuoFloatingRatingBar(
                     controller: controller,
-                    anchorOnRight: anchorOnRight
+                    anchorOnLogicalTrailing: placement.anchorOnLogicalTrailing
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: anchorOnRight ? .topTrailing : .topLeading)
-                .padding(.trailing, anchorOnRight ? trailingPadding : 12)
-                .padding(.leading, anchorOnRight ? 12 : leadingPadding)
-                .padding(.top, max(12, localMidY - halfHeight))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: placement.alignment)
+                .padding(.trailing, placement.trailingPadding)
+                .padding(.leading, placement.leadingPadding)
+                .padding(.top, placement.topPadding)
                 .transition(
                     reduceMotion
                         ? .opacity
-                        : .scale(scale: 0.72, anchor: anchorOnRight ? .trailing : .leading)
+                        : .scale(scale: 0.72, anchor: placement.scaleAnchor)
                             .combined(with: .opacity)
                 )
             }
@@ -822,10 +900,10 @@ private struct DuoToolbarRatingOverlay: View {
 
 /// The floating Liquid Glass star bar beside the Duo right rail. Keeps the
 /// numeric readout on the side away from the rail so the viewer's thumb never
-/// covers the live score while sliding left across the 5 stars.
+/// covers the live score while sliding across the 5 stars.
 private struct DuoFloatingRatingBar: View {
     let controller: PhoneRatingController
-    let anchorOnRight: Bool
+    let anchorOnLogicalTrailing: Bool
 
     @Environment(\.locale) private var locale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -836,7 +914,7 @@ private struct DuoFloatingRatingBar: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            if anchorOnRight {
+            if anchorOnLogicalTrailing {
                 if !isDragging, draft.isRated {
                     clearButton
                 }

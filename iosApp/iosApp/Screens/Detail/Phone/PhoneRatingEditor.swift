@@ -169,8 +169,10 @@ final class PhoneRatingController {
     }
 
     func beginToolbarDrag(saved: RatingScore) {
-        open(saved: saved)
-        toolbarTrackGlobalFrame = .null
+        if !isToolbarOverlayOpen {
+            open(saved: saved)
+            toolbarTrackGlobalFrame = .null
+        }
         isToolbarOverlayOpen = true
         isToolbarDragging = true
         hasToolbarDragScrubbed = false
@@ -179,39 +181,44 @@ final class PhoneRatingController {
 
     /// Maps a global window X coordinate from a continuous press-and-slide
     /// starting on the Duo toolbar star onto the floating 5-star track.
-    func updateToolbarDrag(globalX: CGFloat, isRightToLeft: Bool) {
+    /// `anchorOnPhysicalRight` tells which physical side of the window holds
+    /// the vertical rail (independent of `isRightToLeft` when the rail stays
+    /// on the physical right or mirrors to the physical left).
+    func updateToolbarDrag(
+        globalX: CGFloat,
+        isRightToLeft: Bool,
+        anchorOnPhysicalRight: Bool? = nil
+    ) {
         guard isToolbarOverlayOpen, isToolbarDragging else { return }
 
         let anchor = toolbarAnchorGlobalFrame
+        let isAnchorOnPhysicalRight = anchorOnPhysicalRight ?? !isRightToLeft
         let expectedTrackWidth = PhoneRatingRowFit.fullCell * CGFloat(RatingScore.starCount)
         let trackFrame: CGRect
         // Use the measured track once it finishes scaling in; during the first
         // spring frames its scaled width is narrower, so fall back to the exact
         // resting geometry (48pt glass pill half-width 24 + 8pt gap + 14pt bar
-        // padding = 46pt from star center to star #5's trailing edge).
+        // padding = 46pt from star center to the rail-side edge of the track).
         if !toolbarTrackGlobalFrame.isNull, toolbarTrackGlobalFrame.width >= expectedTrackWidth - 2 {
             trackFrame = toolbarTrackGlobalFrame
         } else if !anchor.isNull {
             let centerToTrackEdge: CGFloat = 46
-            let minX = isRightToLeft
-                ? anchor.midX + centerToTrackEdge
-                : anchor.midX - centerToTrackEdge - expectedTrackWidth
+            let minX = isAnchorOnPhysicalRight
+                ? anchor.midX - centerToTrackEdge - expectedTrackWidth
+                : anchor.midX + centerToTrackEdge
             trackFrame = CGRect(x: minX, y: anchor.minY, width: expectedTrackWidth, height: anchor.height)
         } else {
             return
         }
 
-        // Wait until the thumb actually leaves the vertical glass pill toward
-        // the stars before overwriting the initial rating, so a hold or tiny
-        // jitter doesn't snap an unrated title to 5 stars.
-        if !hasToolbarDragScrubbed, !anchor.isNull {
-            let glassPillHalfWidth: CGFloat = 24
-            let enteredBar = isRightToLeft
-                ? globalX >= anchor.midX + glassPillHalfWidth
-                : globalX <= anchor.midX - glassPillHalfWidth
-            guard enteredBar else { return }
-            hasToolbarDragScrubbed = true
-        } else {
+        // Wait until the thumb actually crosses the rail-side edge of the 5-star
+        // track before overwriting the draft, so a hold or stopping in the gap
+        // between the rail and the floating capsule never saves 5 stars.
+        if !hasToolbarDragScrubbed {
+            let enteredTrack = isAnchorOnPhysicalRight
+                ? globalX <= trackFrame.maxX
+                : globalX >= trackFrame.minX
+            guard enteredTrack else { return }
             hasToolbarDragScrubbed = true
         }
 

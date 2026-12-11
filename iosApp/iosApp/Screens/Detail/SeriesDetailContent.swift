@@ -111,6 +111,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @State private var isShowingAddToCollection = false
     #if os(iOS)
     @State private var hasDeferredRefitForCollectionSheet = false
+    @State private var hasDeferredRefitForDownloadSheet = false
     #endif
     /// The Play tap's in-flight watch-state read. A second tap replaces it.
     @State private var resumeLookupTask: Task<Void, Never>?
@@ -156,7 +157,13 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: toolbarToggleCount)
-        .sheet(isPresented: $isShowingSeriesDownloadSheet) {
+        .sheet(isPresented: $isShowingSeriesDownloadSheet, onDismiss: {
+            if hasDeferredRefitForDownloadSheet {
+                hasDeferredRefitForDownloadSheet = false
+                router.itemDetailDeferredRefitCount = max(0, router.itemDetailDeferredRefitCount - 1)
+            }
+            router.refitItemDetail()
+        }) {
             SeriesDownloadSheet(
                 seriesId: detail.seriesId ?? detail.contentId,
                 seriesTitle: detail.title,
@@ -214,6 +221,14 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 }
             }
             isShowingAddToCollection = false
+            if hasDeferredRefitForDownloadSheet {
+                hasDeferredRefitForDownloadSheet = false
+                router.itemDetailDeferredRefitCount = max(0, router.itemDetailDeferredRefitCount - 1)
+                if !isShowingSeriesDownloadSheet {
+                    router.refitItemDetail()
+                }
+            }
+            isShowingSeriesDownloadSheet = false
             #endif
         }
         .sheet(isPresented: $isShowingAddToCollection, onDismiss: {
@@ -444,6 +459,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
 
                     if DownloadManager.shared.downloadsEnabled {
                         Button {
+                            if !hasDeferredRefitForDownloadSheet {
+                                hasDeferredRefitForDownloadSheet = true
+                                router.itemDetailDeferredRefitCount += 1
+                            }
                             isShowingSeriesDownloadSheet = true
                         } label: {
                             Label(

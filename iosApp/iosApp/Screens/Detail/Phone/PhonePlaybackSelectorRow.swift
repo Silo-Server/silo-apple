@@ -669,7 +669,7 @@ struct PhonePlaybackSelectorPill: View {
     var body: some View {
         let _ = locale
         glassContainer {
-            HStack(spacing: 8) {
+            SelectorDropletFlowLayout(spacing: 8) {
                 if showsInitialLoadingDroplet {
                     loadingDroplet
                 } else {
@@ -760,7 +760,6 @@ struct PhonePlaybackSelectorPill: View {
                 .foregroundStyle(Color.white.opacity(interactive ? 0.94 : 0.78))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .fixedSize(horizontal: true, vertical: false)
                 .contentTransition(.opacity)
 
             if interactive {
@@ -787,6 +786,69 @@ private struct LiquidDropletIdentity<ID: Hashable & Sendable>: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Wrapping horizontal flow for Duo track droplets: keeps short droplets compact
+/// on one row, wraps additional droplets onto a second row when space runs out,
+/// and caps any single long droplet to the available width so its label truncates
+/// cleanly instead of overflowing the hero canvas.
+struct SelectorDropletFlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let sizes = subviews.map { subview in
+            subview.sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
+        }
+        return Self.computeFrames(itemSizes: sizes, maxWidth: maxWidth, spacing: spacing).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
+        let sizes = subviews.map { subview in
+            subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        }
+        let layout = Self.computeFrames(itemSizes: sizes, maxWidth: maxWidth, spacing: spacing)
+        for (index, frame) in layout.frames.enumerated() {
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(width: frame.width, height: frame.height)
+            )
+        }
+    }
+
+    struct FlowResult: Equatable {
+        let size: CGSize
+        let frames: [CGRect]
+    }
+
+    static func computeFrames(itemSizes: [CGSize], maxWidth: CGFloat, spacing: CGFloat) -> FlowResult {
+        var frames: [CGRect] = []
+        frames.reserveCapacity(itemSizes.count)
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+
+        for rawSize in itemSizes {
+            let width = maxWidth.isFinite ? min(rawSize.width, maxWidth) : rawSize.width
+            let height = rawSize.height
+            if maxWidth.isFinite, x > 0, x + width > maxWidth {
+                maxRowWidth = max(maxRowWidth, x - spacing)
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(x: x, y: y, width: width, height: height))
+            rowHeight = max(rowHeight, height)
+            x += width + spacing
+        }
+        if x > 0 {
+            maxRowWidth = max(maxRowWidth, x - spacing)
+        }
+        let totalWidth = maxWidth.isFinite ? min(maxRowWidth, maxWidth) : maxRowWidth
+        return FlowResult(size: CGSize(width: max(0, totalWidth), height: y + rowHeight), frames: frames)
     }
 }
 #endif

@@ -353,23 +353,31 @@ struct MovieDetailContent<BelowOverview: View>: View {
                 }
 
                 if showsDownloadButton,
-                   let status = downloadMenuController.record(for: detail.contentId)?.localStatus {
-                    switch status {
+                   let record = downloadMenuController.record(for: detail.contentId) {
+                    switch record.localStatus {
                     case .downloading, .paused, .registering, .preparing, .queued, .fetchingAssets:
                         Button(role: .destructive) {
-                            downloadMenuController.confirmingCancel = true
+                            downloadMenuController.requestConfirmation(for: record, action: .cancelInProgress)
                         } label: {
                             Label(.audiobookDetailCancelDownload, systemImage: "xmark.circle")
                         }
                     case .completed, .revoked:
                         Button(role: .destructive) {
-                            downloadMenuController.delete(contentId: detail.contentId)
+                            downloadMenuController.deleteIfEligible(
+                                contentId: record.contentId,
+                                recordId: record.id,
+                                action: .deleteFinished
+                            )
                         } label: {
                             Label(.downloadsActionDelete, systemImage: "trash")
                         }
                     case .failed:
                         Button(role: .destructive) {
-                            downloadMenuController.delete(contentId: detail.contentId)
+                            downloadMenuController.deleteIfEligible(
+                                contentId: record.contentId,
+                                recordId: record.id,
+                                action: .removeFailed
+                            )
                         } label: {
                             Label(.downloadsActionRemove, systemImage: "trash")
                         }
