@@ -225,7 +225,10 @@ extension APIv2PersonalListKind {
     var cacheKey: String { self == .favorites ? CacheKey.favorites : CacheKey.watchlist }
 
     @MainActor
-    func fetchItems(api: SiloAPI = .shared, retryIfInvalidated: Bool = false) async throws -> CatalogResponse {
+    func fetchItems(
+        api: SiloAPI = .shared, retryIfInvalidated: Bool = false,
+        publish: (CatalogResponse) -> Void
+    ) async throws {
         let owner = HTTPRequestIdentity.activeProfile()
         // A card action can invalidate the list without starting another load.
         // Keep the edited grid, or retry once if there was no grid to show.
@@ -241,7 +244,9 @@ extension APIv2PersonalListKind {
             }
             guard !Task.isCancelled, HTTPRequestIdentity.activeProfile() == owner else { throw CancellationError() }
             if !ResponseCache.shared.wasInvalidated(cacheKey, after: token) {
-                return try result.get()
+                // Publish in the same main-actor turn as the last validity check.
+                publish(try result.get())
+                return
             }
         }
         throw CancellationError()
@@ -575,18 +580,18 @@ struct SavedListView: View {
             isLoading = true
         }
         error = nil
+        defer { if generation == loadGeneration { isLoading = false } }
         do {
-            let response = try await kind.fetchItems(retryIfInvalidated: items.isEmpty)
-            guard generation == loadGeneration else { return }
-            ResponseCache.shared.set(response, for: cacheKey)
-            items = response.items
+            try await kind.fetchItems(retryIfInvalidated: items.isEmpty) { response in
+                guard generation == loadGeneration else { return }
+                ResponseCache.shared.set(response, for: cacheKey)
+                items = response.items
+            }
         } catch let err {
-            guard generation == loadGeneration else { return }
-            if items.isEmpty, !(err is CancellationError) {
+            if generation == loadGeneration, items.isEmpty, !(err is CancellationError) {
                 self.error = ErrorState(err)
             }
         }
-        isLoading = false
     }
 }
 

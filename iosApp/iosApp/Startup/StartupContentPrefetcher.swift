@@ -334,13 +334,14 @@ enum StartupContentPrefetcher {
 
     static func prefetchRecommendations() {
         Task {
-            _ = try? await fetchRecommendations { try await SiloAPI.shared.recommendationsDiscover() }
+            try? await fetchRecommendations(using: { try await SiloAPI.shared.recommendationsDiscover() })
         }
     }
 
     static func fetchRecommendations(
-        using read: @escaping @MainActor () async throws -> SectionsResponse
-    ) async throws -> SectionsResponse {
+        using read: @escaping @MainActor () async throws -> SectionsResponse,
+        publish: (SectionsResponse) -> Void = { _ in }
+    ) async throws {
         let generation = profileScopedGeneration
         let cache = ResponseCache.shared
         let key = CacheKey.recommendations
@@ -360,14 +361,19 @@ enum StartupContentPrefetcher {
                     prefetchRecommendationLogos(for: response)
                     #endif
                 }
-                return response
+                if !Task.isCancelled { publish(response) }
+                return
             } catch {
                 prefetch.finish(error: error)
                 try validateProfileScopedGeneration(generation)
                 // A personal-state change can cancel the fetch or race a completed
                 // response. Use the newer rows if available, otherwise rejoin once.
                 guard cache.wasInvalidated(key, after: prefetch.writeToken) else { throw error }
-                if let fresh: SectionsResponse = cache.get(key) { return fresh }
+                try Task.checkCancellation()
+                if let fresh: SectionsResponse = cache.get(key) {
+                    publish(fresh)
+                    return
+                }
             }
         }
         throw CancellationError()

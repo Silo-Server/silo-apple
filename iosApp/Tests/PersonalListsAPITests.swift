@@ -95,7 +95,10 @@ final class PersonalListsAPITests: XCTestCase {
         for kind in [APIv2PersonalListKind.favorites, .watchlist] {
             stub.reply(200, page(["movie:removed", "movie:kept"], next: nil))
             stub.hold()
-            let read = Task { try await kind.fetchItems(api: api) }
+            var published: [String] = []
+            let read = Task {
+                try await kind.fetchItems(api: api) { published = $0.items.map(\.contentId) }
+            }
             await stub.waitUntilHeld()
             // A successful card action invalidates the list while the view
             // removes the card. The pending refresh still has the old page.
@@ -103,13 +106,14 @@ final class PersonalListsAPITests: XCTestCase {
             stub.release()
 
             do {
-                let stale = try await read.value
-                XCTFail("\(kind) returned \(stale.items.map(\.contentId)) after removal")
+                try await read.value
+                XCTFail("Expected the invalidated read to be cancelled")
             } catch is CancellationError {}
+            XCTAssertTrue(published.isEmpty)
 
             stub.reply(200, page(["movie:kept"], next: nil))
-            let current = try await kind.fetchItems(api: api)
-            XCTAssertEqual(current.items.map(\.contentId), ["movie:kept"])
+            try await kind.fetchItems(api: api) { published = $0.items.map(\.contentId) }
+            XCTAssertEqual(published, ["movie:kept"])
         }
     }
 
@@ -119,15 +123,18 @@ final class PersonalListsAPITests: XCTestCase {
         let (api, _) = try await client(stub: stub)
         stub.sequence([.json(200, page(["movie:old"], next: nil)), .json(200, page(["movie:new"], next: nil))])
         stub.hold()
+        var published: [[String]] = []
         let read = Task {
-            try await APIv2PersonalListKind.favorites.fetchItems(api: api, retryIfInvalidated: true)
+            try await APIv2PersonalListKind.favorites.fetchItems(api: api, retryIfInvalidated: true) {
+                published.append($0.items.map(\.contentId))
+            }
         }
         await stub.waitUntilHeld()
         ResponseCache.shared.remove(CacheKey.favorites)
         stub.release()
 
-        let response = try await read.value
-        XCTAssertEqual(response.items.map(\.contentId), ["movie:new"])
+        try await read.value
+        XCTAssertEqual(published, [["movie:new"]])
         XCTAssertEqual(stub.requests.count, 2)
     }
 

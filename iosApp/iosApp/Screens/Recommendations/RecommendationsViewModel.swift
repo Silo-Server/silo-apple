@@ -92,17 +92,16 @@ class RecommendationsViewModel {
             loadsInFlight -= 1
             if loadsInFlight == 0 { markedDuringLoad.removeAll() }
         }
-        let response: SectionsResponse
         do {
-            response = try await StartupContentPrefetcher.fetchRecommendations(using: fetchRecommendations)
+            try await StartupContentPrefetcher.fetchRecommendations(using: fetchRecommendations) { response in
+                let unmarked = markedDuringLoad.reduce(response.sections) { sections, contentId in
+                    HomeSectionsMutation.removingNotInterestedFromRecommendations(contentId: contentId, from: sections)
+                }
+                sections = sortedNonEmptySections(from: unmarked)
+            }
         } catch where Task.isCancelled || error is CancellationError {
             return
         }
-        guard !Task.isCancelled else { return }
-        let unmarked = markedDuringLoad.reduce(response.sections) { sections, contentId in
-            HomeSectionsMutation.removingNotInterestedFromRecommendations(contentId: contentId, from: sections)
-        }
-        sections = sortedNonEmptySections(from: unmarked)
     }
 
     private func sortedNonEmptySections(from raw: [ResolvedSection]) -> [ResolvedSection] {
