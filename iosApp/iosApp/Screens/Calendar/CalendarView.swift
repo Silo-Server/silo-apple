@@ -429,21 +429,13 @@ struct CalendarView: View {
         }
     }
 
-    private var emptyButtonWidth: CGFloat {
-        #if os(tvOS)
-        return 300
-        #else
-        return 150
-        #endif
-    }
-
-    private var shelfBottomPadding: CGFloat {
-        #if os(tvOS)
-        return 6
-        #else
-        return SiloTheme.padding
-        #endif
-    }
+    #if os(tvOS)
+    private var emptyButtonWidth: CGFloat { 300 }
+    private var shelfBottomPadding: CGFloat { 6 }
+    #else
+    private var emptyButtonWidth: CGFloat { 150 }
+    private var shelfBottomPadding: CGFloat { SiloTheme.padding }
+    #endif
 
     // MARK: - Helpers
 

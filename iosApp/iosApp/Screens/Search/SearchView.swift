@@ -414,16 +414,7 @@ struct SearchView: View {
             presenting: offlinePlayChoice
         ) { choice in
             Button(choice.downloadedLabel) {
-                let localProgress = DownloadManager.shared.localProgress(forMediaItemId: choice.leafContentId)
-                router.presentOfflinePlayer(
-                    downloadId: choice.downloadId,
-                    contentId: choice.leafContentId,
-                    startFromBeginning: false,
-                    resumePosition: SearchMasterDetailLayout.offlineResumePosition(
-                        for: choice.item,
-                        localProgress: localProgress
-                    )
-                )
+                playDownload(for: choice.item, downloadId: choice.downloadId, leafContentId: choice.leafContentId)
             }
             Button(.detailOfflineChoiceStream) {
                 presentQuickPlayStream(for: choice.item)
@@ -618,62 +609,56 @@ struct SearchView: View {
     /// (Tabletop) folds without overlapping the hinge.
     @ViewBuilder
     private var masterDetailBody: some View {
+        // Resolve the selected title once for the preview and every visible row.
+        let preview = activePreviewItem
         #if canImport(SwiftUICore, _version: 8.0.85)
         if #available(iOS 27.1, *) {
             ArrangementView {
-                masterResultsColumn
+                masterResultsColumn(selectedID: preview?.id)
             } secondary: {
-                if let previewItem = activePreviewItem {
-                    SearchSplitPreviewWrapper(
-                        item: previewItem,
-                        locale: locale,
-                        onPlay: {
-                            isSearchFieldFocused = false
-                            presentQuickPlay(for: previewItem)
-                        },
-                        onOpenDetails: {
-                            isSearchFieldFocused = false
-                            router.navigate(to: .itemDetail(browseItem: previewItem))
-                        }
-                    )
+                if let preview {
+                    SearchSplitPreviewWrapper(preview: quickPreview(for: preview))
                 }
             }
             .arrangementViewStyle(.split)
             .padding(.horizontal, SiloTheme.padding)
         } else {
-            legacyMasterDetailBody
+            legacyMasterDetailBody(preview: preview)
         }
         #else
-        legacyMasterDetailBody
+        legacyMasterDetailBody(preview: preview)
         #endif
     }
 
-    private var legacyMasterDetailBody: some View {
+    private func legacyMasterDetailBody(preview: BrowseItem?) -> some View {
         HStack(alignment: .top, spacing: 16) {
-            masterResultsColumn
-
-            if let previewItem = activePreviewItem {
-                SearchQuickPreviewPane(
-                    item: previewItem,
-                    locale: locale,
-                    onPlay: {
-                        isSearchFieldFocused = false
-                        presentQuickPlay(for: previewItem)
-                    },
-                    onOpenDetails: {
-                        isSearchFieldFocused = false
-                        router.navigate(to: .itemDetail(browseItem: previewItem))
-                    }
-                )
-                .frame(width: 360)
-                .padding(.top, SiloTheme.smallPadding)
-                .padding(.bottom, SiloTheme.padding)
+            masterResultsColumn(selectedID: preview?.id)
+            if let preview {
+                quickPreview(for: preview)
+                    .frame(width: 360)
+                    .padding(.top, SiloTheme.smallPadding)
+                    .padding(.bottom, SiloTheme.padding)
             }
         }
         .padding(.horizontal, SiloTheme.padding)
     }
 
-    private var masterResultsColumn: some View {
+    private func quickPreview(for item: BrowseItem) -> SearchQuickPreviewPane {
+        SearchQuickPreviewPane(
+            item: item,
+            locale: locale,
+            onPlay: {
+                isSearchFieldFocused = false
+                presentQuickPlay(for: item)
+            },
+            onOpenDetails: {
+                isSearchFieldFocused = false
+                router.navigate(to: .itemDetail(browseItem: item))
+            }
+        )
+    }
+
+    private func masterResultsColumn(selectedID: String?) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: SiloTheme.padding) {
                 if shouldShowFilters {
@@ -695,7 +680,7 @@ struct SearchView: View {
 
                     LazyVStack(spacing: 6) {
                         ForEach(viewModel.results) { item in
-                            let isSelected = activePreviewItem?.id == item.id
+                            let isSelected = selectedID == item.id
                             SearchMasterResultRow(
                                 item: item,
                                 isSelected: isSelected,
@@ -741,16 +726,7 @@ struct SearchView: View {
         if let record = DownloadManager.shared.record(forContentId: item.contentId),
            record.isPlayableOffline {
             guard ConnectionMonitor.shared.isServerReachable else {
-                let localProgress = DownloadManager.shared.localProgress(forMediaItemId: record.leafMediaItemId)
-                router.presentOfflinePlayer(
-                    downloadId: record.id,
-                    contentId: record.leafMediaItemId,
-                    startFromBeginning: false,
-                    resumePosition: SearchMasterDetailLayout.offlineResumePosition(
-                        for: item,
-                        localProgress: localProgress
-                    )
-                )
+                playDownload(for: item, downloadId: record.id, leafContentId: record.leafMediaItemId)
                 return
             }
             offlinePlayChoice = QuickPlayOfflineChoice(
@@ -768,6 +744,16 @@ struct SearchView: View {
         }
 
         presentQuickPlayStream(for: item)
+    }
+
+    private func playDownload(for item: BrowseItem, downloadId: String, leafContentId: String) {
+        let localProgress = DownloadManager.shared.localProgress(forMediaItemId: leafContentId)
+        router.presentOfflinePlayer(
+            downloadId: downloadId,
+            contentId: leafContentId,
+            startFromBeginning: false,
+            resumePosition: SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: localProgress)
+        )
     }
 
     private func presentQuickPlayStream(for item: BrowseItem) {
@@ -1178,24 +1164,15 @@ private extension CastMember {
 #if canImport(SwiftUICore, _version: 8.0.85)
 @available(iOS 27.1, *)
 private struct SearchSplitPreviewWrapper: View {
-    let item: BrowseItem
-    let locale: Locale
-    let onPlay: () -> Void
-    let onOpenDetails: () -> Void
-
+    let preview: SearchQuickPreviewPane
     @Environment(\.splitArrangementAxis) private var splitAxis
 
     var body: some View {
-        SearchQuickPreviewPane(
-            item: item,
-            locale: locale,
-            onPlay: onPlay,
-            onOpenDetails: onOpenDetails
-        )
-        .padding(.top, SiloTheme.smallPadding)
-        .padding(.bottom, SiloTheme.padding)
-        .padding(.leading, splitAxis == .horizontal ? 12 : 0)
-        .splitArrangementLayoutSize(minWidth: 300, idealWidth: 360, maxWidth: 440)
+        preview
+            .padding(.top, SiloTheme.smallPadding)
+            .padding(.bottom, SiloTheme.padding)
+            .padding(.leading, splitAxis == .horizontal ? 12 : 0)
+            .splitArrangementLayoutSize(minWidth: 300, idealWidth: 360, maxWidth: 440)
     }
 }
 #endif

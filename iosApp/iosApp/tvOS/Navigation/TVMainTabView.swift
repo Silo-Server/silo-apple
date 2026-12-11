@@ -899,10 +899,11 @@ struct TVMainTabView: View {
     }
 
     private func cascadePanel(for type: TVLibraryTabType, isActive: Bool) -> some View {
-        TVCascadeSelector(
+        let available = libraries(of: type)
+        return TVCascadeSelector(
             type: type,
-            libraries: libraries(of: type),
-            currentScopeId: activeLibrary(for: type)?.id,
+            libraries: available,
+            currentScopeId: activeLibrary(for: type, in: available)?.id,
             entersPanel: isActive && panelEntersFocus,
             acceptsFocus: isActive,
             focusEntryGeneration: panelFocusEntryGeneration,
@@ -1333,10 +1334,6 @@ struct TVMainTabView: View {
         )
     }
 
-    private func tabType(for library: Library) -> TVLibraryTabType? {
-        TVLibraryTabType.allCases.first(where: { $0.matches(library) })
-    }
-
     private func libraries(of type: TVLibraryTabType) -> [Library] {
         libraries
             .filter { type.matches($0) }
@@ -1350,7 +1347,10 @@ struct TVMainTabView: View {
     /// first library by sort order (cold start). Returns `nil` only when the
     /// type has no visible libraries.
     private func activeLibrary(for type: TVLibraryTabType) -> Library? {
-        let available = libraries(of: type)
+        activeLibrary(for: type, in: libraries(of: type))
+    }
+
+    private func activeLibrary(for type: TVLibraryTabType, in available: [Library]) -> Library? {
         if let selectedId = scopeSelections[type],
            let match = available.first(where: { $0.id == selectedId }) {
             return match

@@ -90,7 +90,15 @@ struct TVMediaCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Self.captionSpacing) {
             posterButton
-                .mediaStateContextMenu(hasPersonalActions ? stateMenu : nil)
+                .mediaCardMenu(hasStateActions: contentId != nil && userState != nil) {
+                    personalState.menuItems(
+                        contentId: contentId,
+                        userState: userState,
+                        mediaType: mediaType,
+                        allowsWatched: aspect != .square,
+                        onApplied: onUserStateChanged
+                    )
+                }
                 // Outside the button, which clips its label to the poster;
                 // scaled with the focus lift so they stay above the poster.
                 .background {
@@ -114,57 +122,12 @@ struct TVMediaCard: View {
         }
     }
 
-    // MARK: - Favorite / watchlist context actions
-
-    private var hasPersonalActions: Bool {
-        contentId != nil && userState != nil
-    }
-
-    private var isFavorite: Bool { personalState.isFavorite(userState) }
-
-    private var isInWatchlist: Bool { personalState.inWatchlist(userState) }
-
     private var isPlayed: Bool { personalState.isPlayed(userState) }
 
     private var hidesEpisodeStill: Bool {
         guard var state = episodeWatchState else { return false }
         state.played = isPlayed
         return EpisodeSpoilerPreferences.shared.settings.hidesImage(for: state, isEpisodeStill: imageIsEpisodeStill)
-    }
-
-    private var stateMenu: MediaStateMenuItems {
-        MediaStateMenuItems(
-            isWatched: isPlayed,
-            isFavorite: isFavorite,
-            inWatchlist: isInWatchlist,
-            isNotInterested: personalState.isNotInterested(userState),
-            isUpdating: personalState.feedback.isUpdating,
-            onToggleWatched: aspect != .square ? toggleWatched : nil,
-            onToggleFavorite: togglePersonalFavorite,
-            onToggleWatchlist: togglePersonalWatchlist,
-            onToggleNotInterested: MediaCardPersonalState.offersNotInterested(type: mediaType, userState)
-                ? toggleNotInterested : nil
-        )
-    }
-
-    private func toggleWatched() {
-        guard let contentId else { return }
-        personalState.toggleWatched(from: userState, via: .catalog(contentId: contentId), onApplied: onUserStateChanged)
-    }
-
-    private func togglePersonalFavorite() {
-        guard let contentId else { return }
-        personalState.toggleFavorite(contentId: contentId, from: userState, onApplied: onUserStateChanged)
-    }
-
-    private func togglePersonalWatchlist() {
-        guard let contentId else { return }
-        personalState.toggleWatchlist(contentId: contentId, from: userState, onApplied: onUserStateChanged)
-    }
-
-    private func toggleNotInterested() {
-        guard let contentId else { return }
-        personalState.toggleNotInterested(contentId: contentId, from: userState, onApplied: onUserStateChanged)
     }
 
     @ViewBuilder
@@ -197,7 +160,7 @@ struct TVMediaCard: View {
             .focused($isFocused)
             .applyDefaultFocusIfNeeded(prefersDefaultFocus, namespace: defaultFocusNamespace)
             .tvFocused(focusBinding, equals: focusContentId)
-            .applyTVCardPlayPauseAction(playAction)
+            .applyPlayPauseAction(playAction)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityDescription)
     }
@@ -256,9 +219,10 @@ struct TVMediaCard: View {
         .frame(width: resolvedCardWidth, height: cardHeight)
     }
 
-    // Plex-style: centered title with year directly underneath in a
-    // lighter weight + dimmer color. Single-line truncation keeps the
-    // caption a uniform two-row block across the whole grid.
+    private var secondLine: String? {
+        subtitle ?? year.map { LocaleFormat.integer($0, locale: locale) }
+    }
+
     private var caption: some View {
         VStack(spacing: 4) {
             Text(title)
@@ -268,7 +232,7 @@ struct TVMediaCard: View {
                 .tvCardTitleFocus(isFocused: isFocused)
                 .frame(width: resolvedCardWidth, alignment: .center)
 
-            if let secondLine = subtitle ?? year.map({ LocaleFormat.integer($0, locale: locale) }) {
+            if let secondLine {
                 Text(secondLine)
                     .font(.siloPosterMetadata)
                     .tvCardSubtitleFocus(isFocused: isFocused)
@@ -284,7 +248,6 @@ struct TVMediaCard: View {
 
     private var accessibilityDescription: String {
         if let boxSet { return boxSet.accessibilityLabel }
-        let secondLine = subtitle ?? year.map { LocaleFormat.integer($0, locale: locale) }
         var components = [title]
         if let secondLine {
             components.append(secondLine)
@@ -296,17 +259,6 @@ struct TVMediaCard: View {
             components.append(AppLanguage.string(.shellCardThisFilm))
         }
         return components.joined(separator: ", ")
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func applyTVCardPlayPauseAction(_ action: (() -> Void)?) -> some View {
-        if let action {
-            self.onPlayPauseCommand(perform: action)
-        } else {
-            self
-        }
     }
 }
 #endif

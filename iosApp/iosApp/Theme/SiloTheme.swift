@@ -37,9 +37,6 @@ enum SiloTheme {
     /// The glyph stays small; the frame keeps a comfortable 44pt hit area and
     /// sets the rhythm for the evenly spaced top-right cluster.
     static let topBarIconHitSize: CGFloat = 44
-    /// Gap between top-bar action items (cast / search / profile).
-    static let topBarIconSpacing: CGFloat = 2
-
     #if os(macOS)
     // MARK: - Shared macOS chrome tokens
 

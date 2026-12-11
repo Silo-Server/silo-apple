@@ -227,7 +227,7 @@ struct MediaCard: View {
             contextDetailTitle: contextDetailTitle,
             onOpenContextDetail: onOpenContextDetail,
             onRemoveFromContinueWatching: onRemoveFromContinueWatching,
-            stateMenu: hasStateActions ? stateMenu : nil
+            stateMenu: stateMenu
         ) {
             posterImage
         }
@@ -235,15 +235,11 @@ struct MediaCard: View {
             personalState.reset()
         }
         #else
-        Group {
-            if hasIOSContextActions {
-                iosCardButton.contextMenu {
-                    iosContextActions
-                }
-            } else {
-                iosCardButton
-            }
-        }
+        iosCardButton.mediaCardMenu(
+            hasStateActions: hasStateActions,
+            removalTitle: removalTitle,
+            remove: onRemoveFromContinueWatching
+        ) { stateMenu }
         .onChange(of: userState) { _, _ in
             personalState.reset()
         }
@@ -286,114 +282,49 @@ struct MediaCard: View {
         .accessibilityLabel(accessibilityDescription)
     }
 
-    private var hasIOSContextActions: Bool {
-        hasStateActions || onRemoveFromContinueWatching != nil
-    }
-
-    /// Same action set (and ordering) as the tvOS `FocusableMediaCard` menu:
-    /// watched toggle, favorite/watchlist, then the destructive remove.
-    @ViewBuilder
-    private var iosContextActions: some View {
-        stateMenu
-
-        if let onRemoveFromContinueWatching {
-            Button(role: .destructive) {
-                onRemoveFromContinueWatching()
-            } label: {
-                Label(removalTitle, systemImage: "xmark.circle")
-            }
-        }
-    }
     private var removalTitle: LocalizedStringResource {
         if case .section(let item)? = detailSeedSource { return HomeDismissal.menuTitle(for: item) }
         return .cardMenuRemoveContinueWatching
     }
     #endif
 
-    // MARK: - Favorite / watchlist context actions
-
-    /// Only cards backed by a catalog item (a `contentId` plus server
-    /// user state) get the favorite/watchlist menu — thumbnails without
-    /// user state (people, collections, discover results) don't.
-    private var hasPersonalActions: Bool {
-        contentId != nil && userState != nil
+    private var hasStateActions: Bool {
+        onSetWatched != nil || (contentId != nil && userState != nil)
     }
 
-    private var isFavorite: Bool { personalState.isFavorite(userState) }
-
-    private var isInWatchlist: Bool { personalState.inWatchlist(userState) }
-
-    private var offersNotInterested: Bool {
-        hasPersonalActions && MediaCardPersonalState.offersNotInterested(type: mediaType, userState)
-    }
-
-    private var canSetWatched: Bool {
-        onSetWatched != nil || (hasPersonalActions && aspect != .square)
-    }
-
-    private var hasStateActions: Bool { hasPersonalActions || canSetWatched }
-
+    #if !os(tvOS)
     private var addToCollectionTargetId: String? {
-        guard hasPersonalActions else { return nil }
+        guard contentId != nil, userState != nil else { return nil }
         if let mediaType, SiloMediaType.isEpisode(mediaType) {
             if case .section(let item)? = detailSeedSource { return item.seriesId }
             return seriesContext?.seriesContentId
         }
         return seriesContext?.seriesContentId ?? contentId
     }
+    #endif
 
-    private var stateMenu: MediaStateMenuItems {
+    private var stateMenu: MediaStateMenuItems? {
         #if !os(tvOS)
-        let addToCollectionAction: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
+        let add: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
         #else
-        let addToCollectionAction: (() -> Void)? = nil
+        let add: (() -> Void)? = nil
         #endif
-        return MediaStateMenuItems(
-            isWatched: isPlayed,
-            isFavorite: isFavorite,
-            inWatchlist: isInWatchlist,
-            isNotInterested: personalState.isNotInterested(userState),
-            isUpdating: personalState.feedback.isUpdating,
-            onToggleWatched: canSetWatched ? toggleWatched : nil,
-            onToggleFavorite: hasPersonalActions ? togglePersonalFavorite : nil,
-            onToggleWatchlist: hasPersonalActions ? togglePersonalWatchlist : nil,
-            onToggleNotInterested: offersNotInterested ? toggleNotInterested : nil,
-            onAddToCollection: addToCollectionAction
-        )
-    }
-
-    private func toggleWatched() {
-        let write: MediaCardPersonalState.WatchedWrite
-        if let onSetWatched {
-            // Home's injected handler owns its page-level failure alert.
-            write = .host(onSetWatched)
-        } else if let contentId {
-            let seriesId: String?
-            if case .section(let item)? = detailSeedSource, item.isEpisodeItem {
-                seriesId = item.seriesId
-            } else {
-                seriesId = nil
-            }
-            write = .catalog(contentId: contentId, seriesId: seriesId)
+        let seriesId: String?
+        if case .section(let item)? = detailSeedSource, item.isEpisodeItem {
+            seriesId = item.seriesId
         } else {
-            return
+            seriesId = nil
         }
-        personalState.toggleWatched(from: userState, via: write, onApplied: onUserStateChanged)
-    }
-
-    private func togglePersonalFavorite() {
-        guard let contentId else { return }
-        personalState.toggleFavorite(contentId: contentId, from: userState, onApplied: onUserStateChanged)
-    }
-
-    private func togglePersonalWatchlist() {
-        guard let contentId else { return }
-        personalState.toggleWatchlist(contentId: contentId, from: userState, onApplied: onUserStateChanged)
-    }
-
-    private func toggleNotInterested() {
-        guard let contentId else { return }
-        personalState.toggleNotInterested(contentId: contentId, from: userState, onApplied: onUserStateChanged)
+        return personalState.menuItems(
+            contentId: contentId,
+            userState: userState,
+            mediaType: mediaType,
+            allowsWatched: aspect != .square,
+            seriesId: seriesId,
+            onSetWatched: onSetWatched,
+            onAddToCollection: add,
+            onApplied: onUserStateChanged
+        )
     }
 
     #if !os(tvOS)
@@ -589,7 +520,8 @@ private struct FocusableMediaCard<Content: View>: View {
                 cardHeight: cardHeight,
                 focusedItemId: focusedItemId,
                 itemId: itemId,
-                standaloneFocused: standaloneFocused
+                standaloneFocused: standaloneFocused,
+                spacing: tvMediaCardCaptionSpacing
             )
         }
         .frame(width: cardWidth)
@@ -614,25 +546,14 @@ private struct FocusableMediaCard<Content: View>: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
 
-        mediaButtonWithContext(button)
-    }
-
-    @ViewBuilder
-    private func mediaButtonWithContext<ButtonContent: View>(_ button: ButtonContent) -> some View {
-        if hasContextActions {
-            button.contextMenu {
-                contextActions
-            }
-        } else {
-            button
-        }
-    }
-
-    private var hasContextActions: Bool {
-        (contextPlayTitle != nil && playAction != nil)
-            || onOpenContextDetail != nil
-            || onRemoveFromContinueWatching != nil
-            || stateMenu != nil
+        button.mediaCardMenu(
+            hasStateActions: stateMenu != nil,
+            playTitle: contextPlayTitle,
+            play: playAction,
+            detailTitle: contextDetailTitle,
+            openDetail: onOpenContextDetail,
+            remove: onRemoveFromContinueWatching
+        ) { stateMenu }
     }
 
     private var accessibilityDescription: String {
@@ -646,30 +567,6 @@ private struct FocusableMediaCard<Content: View>: View {
         )
     }
 
-    @ViewBuilder
-    private var contextActions: some View {
-        if let contextPlayTitle, let playAction {
-            Button(action: playAction) {
-                Label(contextPlayTitle, systemImage: "play.fill")
-            }
-        }
-
-        if let contextDetailTitle, let onOpenContextDetail {
-            Button(action: onOpenContextDetail) {
-                Label(contextDetailTitle, systemImage: "info.circle")
-            }
-        }
-
-        if let stateMenu { stateMenu }
-
-        if let onRemoveFromContinueWatching {
-            Button(role: .destructive) {
-                onRemoveFromContinueWatching()
-            } label: {
-                Label(.cardMenuRemoveContinueWatching, systemImage: "xmark.circle")
-            }
-        }
-    }
 }
 
 private let tvMediaCardCaptionSpacing: CGFloat = 22
@@ -688,7 +585,7 @@ private struct TVStandaloneCardFocus<Content: View>: View {
 
 /// Only the caption reads focus. The card button owns its lift and
 /// outline without rebuilding its artwork and menu when a caption highlights.
-private struct TVMediaCardCaption: View {
+struct TVMediaCardCaption: View {
     let title: String
     let secondLine: String?
     let cardWidth: CGFloat
@@ -696,6 +593,7 @@ private struct TVMediaCardCaption: View {
     let focusedItemId: FocusState<String?>.Binding?
     let itemId: String?
     let standaloneFocused: FocusState<Bool>.Binding?
+    let spacing: CGFloat
 
     private var isFocused: Bool {
         guard let focusedItemId, let itemId else { return standaloneFocused?.wrappedValue ?? false }
@@ -725,12 +623,12 @@ private struct TVMediaCardCaption: View {
         .tvCardCaptionFocus(
             isFocused: isFocused,
             posterOverhang: TVCardOutlineButtonStyle.focusedOverhang(forHeight: cardHeight),
-            spacing: tvMediaCardCaptionSpacing
+            spacing: spacing
         )
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder
     func applyPlayPauseAction(_ action: (() -> Void)?) -> some View {
         if let action {

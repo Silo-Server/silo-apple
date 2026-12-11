@@ -303,11 +303,6 @@ final class AppRouter {
         return routes.prefix(currentPath.count).map(\.route)
     }
 
-    /// Whether any authenticated tab currently has `route` on its stack.
-    func anyTabContains(_ route: Route) -> Bool {
-        tabPaths.keys.contains { visiblePushedRoutes(for: $0).contains(route) }
-    }
-
     /// Pops a specific tab's navigation stack back to its root.
     func popToRoot(for destinationID: MainTabDestinationID) {
         tabPaths[destinationID] = NavigationPath()

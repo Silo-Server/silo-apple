@@ -35,10 +35,9 @@ extension View {
             showsSearch: showsSearch,
             isEnabled: isEnabled,
             minimizesNavigationBar: minimizesNavigationBar,
-            hasLeadingAction: false
-        ) {
-            EmptyView()
-        })
+            hasLeadingAction: false,
+            leadingAction: EmptyView()
+        ))
     }
 
     /// Attaches Silo's global toolbar actions with an optional page-specific
@@ -56,7 +55,7 @@ extension View {
             isEnabled: isEnabled,
             minimizesNavigationBar: minimizesNavigationBar,
             hasLeadingAction: showsLeadingAction,
-            leadingAction: leadingAction
+            leadingAction: leadingAction()
         ))
     }
 
@@ -69,39 +68,14 @@ extension View {
         _ title: String,
         subtitle: LocalizedStringResource? = nil
     ) -> some View {
-        siloRootLeadingTitle(text: Text(title), subtitle: subtitle)
+        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: false) { EmptyView() }
     }
 
     func siloRootLeadingTitle(
         _ title: LocalizedStringResource,
         subtitle: LocalizedStringResource? = nil
     ) -> some View {
-        siloRootLeadingTitle(text: Text(title), subtitle: subtitle)
-    }
-
-    private func siloRootLeadingTitle(
-        text: Text,
-        subtitle: LocalizedStringResource?
-    ) -> some View {
-        self
-            .navigationTitle(text)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    SiloRootLeadingTitleLabel(
-                        title: text,
-                        subtitle: subtitle,
-                        showsChevron: false
-                    )
-                }
-                .siloHorizontalOnlyAxis()
-                .siloHiddenToolbarBackground()
-                ToolbarItem(placement: .principal) {
-                    Color.clear.frame(width: 1, height: 1)
-                        .accessibilityHidden(true)
-                }
-                .siloHorizontalOnlyAxis()
-            }
+        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: false) { EmptyView() }
     }
 
     /// Single-row leading root title wrapped in a native switcher `Menu` when
@@ -113,29 +87,28 @@ extension View {
         isMenuEnabled: Bool,
         @ViewBuilder menuContent: () -> MenuContent
     ) -> some View {
-        self
-            .navigationTitle(title)
+        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: isMenuEnabled, menuContent: menuContent)
+    }
+
+    private func siloRootLeadingTitle<MenuContent: View>(
+        _ title: Text,
+        subtitle: LocalizedStringResource?,
+        isMenuEnabled: Bool,
+        @ViewBuilder menuContent: () -> MenuContent
+    ) -> some View {
+        navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
+                    let label = SiloRootLeadingTitleLabel(
+                        title: title, subtitle: subtitle, showsChevron: isMenuEnabled
+                    )
                     if isMenuEnabled {
-                        Menu {
-                            menuContent()
-                        } label: {
-                            SiloRootLeadingTitleLabel(
-                                title: Text(title),
-                                subtitle: subtitle,
-                                showsChevron: true
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .menuOrder(.fixed)
+                        Menu { menuContent() } label: { label }
+                            .buttonStyle(.plain)
+                            .menuOrder(.fixed)
                     } else {
-                        SiloRootLeadingTitleLabel(
-                            title: Text(title),
-                            subtitle: subtitle,
-                            showsChevron: false
-                        )
+                        label
                     }
                 }
                 .siloHorizontalOnlyAxis()
@@ -253,20 +226,6 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
     @State private var isShowingControlPicker = false
     private let profileStore = CurrentProfileStore.shared
 
-    init(
-        showsSearch: Bool,
-        isEnabled: Bool,
-        minimizesNavigationBar: Bool,
-        hasLeadingAction: Bool,
-        @ViewBuilder leadingAction: () -> LeadingAction
-    ) {
-        self.showsSearch = showsSearch
-        self.isEnabled = isEnabled
-        self.minimizesNavigationBar = minimizesNavigationBar
-        self.hasLeadingAction = hasLeadingAction
-        self.leadingAction = leadingAction()
-    }
-
     func body(content: Content) -> some View {
         let separatesProfile = SiloRootToolbarLayout.separatesProfileWithSpacer(
             verticalToolbarEdge: verticalToolbarEdge
@@ -287,7 +246,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                     if showsSearch {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
-                                openSearch()
+                                open(.search, route: .search)
                             } label: {
                                 Label(.topBarSearch, systemImage: "magnifyingglass")
                             }
@@ -309,7 +268,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                             profile: profileStore.profile,
                             usesToolbarLabel: true,
                             onOpenSettings: { router.navigate(to: .settings) },
-                            onOpenRequests: { openRequests() },
+                            onOpenRequests: { open(.requests, route: .requestsHub) },
                             onSwitchProfile: { router.switchProfile() },
                             onSignOut: { router.signOutAndReset() }
                         )
@@ -331,25 +290,12 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             .task { await profileStore.refresh() }
     }
 
-    private var usesSidebarTabs: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
-    }
-
-    private func openSearch() {
-        if usesSidebarTabs {
-            router.popToRoot(for: .app(.search))
-            router.activeDestinationID = .app(.search)
+    private func open(_ tab: AppTab, route: Route) {
+        if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular {
+            router.popToRoot(for: .app(tab))
+            router.activeDestinationID = .app(tab)
         } else {
-            router.navigate(to: .search)
-        }
-    }
-
-    private func openRequests() {
-        if usesSidebarTabs {
-            router.popToRoot(for: .app(.requests))
-            router.activeDestinationID = .app(.requests)
-        } else {
-            router.navigate(to: .requestsHub)
+            router.navigate(to: route)
         }
     }
 

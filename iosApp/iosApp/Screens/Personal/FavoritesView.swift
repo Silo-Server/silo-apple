@@ -84,10 +84,6 @@ enum PersonalMediaFilter: String, CaseIterable, Identifiable {
         section?.includes(type: type) ?? true
     }
 
-    func includes(_ item: BrowseItem) -> Bool {
-        includes(type: item.type)
-    }
-
     /// The filters offered: Audiobooks only while audiobooks are turned on.
     static func available(showAudiobooks: Bool) -> [PersonalMediaFilter] {
         allCases.filter { showAudiobooks || $0 != .audiobooks }
@@ -169,11 +165,13 @@ struct IOSPersonalMediaPosterLayout: View {
 
     var body: some View {
         let coverAspect = items.savedListCoverAspect
+        let metrics = metrics
+        let cardWidth = metrics.cardWidth / uiCustomization.cardPresentation.posterSize.scale
         LazyVGrid(columns: metrics.columns, spacing: 12) {
             ForEach(items) { item in
                 CatalogGridCard(
                     item: item,
-                    widthOverride: metrics.cardWidth / uiCustomization.cardPresentation.posterSize.scale,
+                    widthOverride: cardWidth,
                     onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
                     onUserStateChanged: { onUserStateChanged(item, $0) },
                     aspectOverride: coverAspect
@@ -202,34 +200,56 @@ struct IOSPersonalMediaPosterLayout: View {
 }
 #endif
 
-/// Grid of the user's favorited items.
 struct FavoritesView: View {
+    var showsNavigationTitle = true
+    var usesTVTopMenu = false
+    var focusRequest = 0
+    var isTopMenuFocused = false
+    var onTopMenuFocusRequest: (() -> Void)?
+    var dockPage: PersonalListDockPage?
+
+    var body: some View {
+        SavedListView(
+            kind: .favorites,
+            showsNavigationTitle: showsNavigationTitle,
+            usesTVTopMenu: usesTVTopMenu,
+            focusRequest: focusRequest,
+            isTopMenuFocused: isTopMenuFocused,
+            onTopMenuFocusRequest: onTopMenuFocusRequest,
+            dockPage: dockPage
+        )
+    }
+}
+
+/// The two entry points keep separate state when switching For You pages.
+struct SavedListView: View {
+    let kind: APIv2PersonalListKind
     let showsNavigationTitle: Bool
     let usesTVTopMenu: Bool
-    var focusRequest: Int
-    var isTopMenuFocused: Bool
-    var onTopMenuFocusRequest: (() -> Void)?
-    /// Set when the list is a page of the iPhone For You tab.
-    var dockPage: PersonalListDockPage?
+    let focusRequest: Int
+    let isTopMenuFocused: Bool
+    let onTopMenuFocusRequest: (() -> Void)?
+    let dockPage: PersonalListDockPage?
+
+    private var isFavorites: Bool { kind == .favorites }
+    private var title: LocalizedStringResource { isFavorites ? .personalFavoritesTitle : .personalWatchlistTitle }
+    private var emptyTitle: LocalizedStringResource { isFavorites ? .personalFavoritesEmpty : .personalWatchlistEmpty }
 
     @State private var items: [BrowseItem] = []
     @State private var isLoading = false
     @State private var error: ErrorState?
     /// Counts loads, so a reply overtaken by a later load is dropped.
     @State private var loadGeneration = 0
-    @State private var uiCustomization = UICustomizationPreferences.shared
+    @Environment(AppRouter.self) private var router
+    @Environment(\.locale) private var locale
+
     #if os(tvOS)
-    @State private var selectedSection: PersonalMediaSection = .movies
     @FocusState private var focusedSection: PersonalMediaSection?
     @State private var lastAppliedFocusRequest = 0
-    #endif
-    @Environment(AppRouter.self) private var router
-    @Environment(\.horizontalSizeClass) private var hSize
-    @Environment(\.locale) private var locale
-    #if os(iOS)
-    @State private var selectedSection: PersonalMediaSection = .movies
+    @State private var gridFocusRequest = 0
     #endif
     #if !os(macOS)
+    @State private var selectedSection: PersonalMediaSection = .movies
     @State private var navPrefs = AppNavPreferences.shared
 
     /// The picked section, falling back to Movies if audiobooks were turned
@@ -240,6 +260,9 @@ struct FavoritesView: View {
     #endif
 
     #if os(macOS)
+    @State private var uiCustomization = UICustomizationPreferences.shared
+    @Environment(\.horizontalSizeClass) private var hSize
+
     private var columns: [GridItem] {
         AdaptiveColumns.posters(
             for: hSize,
@@ -248,27 +271,16 @@ struct FavoritesView: View {
     }
     #endif
 
-    init(
-        showsNavigationTitle: Bool = true,
-        usesTVTopMenu: Bool = false,
-        focusRequest: Int = 0,
-        isTopMenuFocused: Bool = false,
-        onTopMenuFocusRequest: (() -> Void)? = nil,
-        dockPage: PersonalListDockPage? = nil
-    ) {
-        self.dockPage = dockPage
-        self.showsNavigationTitle = showsNavigationTitle
-        self.usesTVTopMenu = usesTVTopMenu
-        self.focusRequest = focusRequest
-        self.isTopMenuFocused = isTopMenuFocused
-        self.onTopMenuFocusRequest = onTopMenuFocusRequest
+    private func updateMembership(_ item: BrowseItem, _ state: MediaItemUserState) {
+        let isSaved = isFavorites ? state.isFavorite : state.inWatchlist
+        guard !isSaved else { return }
+        withAnimation { items.removeAll { $0.contentId == item.contentId } }
     }
 
     #if os(iOS)
-    private var iosGridContent: some View {
+    private func iosGridContent(_ visibleItems: [BrowseItem]) -> some View {
         ScrollView {
             VStack(spacing: 16) {
-                let visibleItems = filteredIOSItems
                 if dockPage == nil {
                     IOSPersonalMediaSectionPicker(
                         selection: Binding(get: { activeSection }, set: { selectedSection = $0 }),
@@ -279,12 +291,7 @@ struct FavoritesView: View {
                 if visibleItems.isEmpty {
                     iosSelectedSectionEmptyState
                 } else {
-                    IOSPersonalMediaPosterLayout(items: visibleItems) { item, state in
-                        guard !state.isFavorite else { return }
-                        withAnimation {
-                            items.removeAll { $0.contentId == item.contentId }
-                        }
-                    }
+                    IOSPersonalMediaPosterLayout(items: visibleItems, onUserStateChanged: updateMembership)
                 }
             }
             .padding(SiloTheme.padding)
@@ -294,7 +301,10 @@ struct FavoritesView: View {
     }
 
     private var filteredIOSItems: [BrowseItem] {
-        if let dockPage { return items.filter(dockPage.filter.includes) }
+        if let dockPage {
+            guard let section = dockPage.filter.section else { return items }
+            return items.filter(section.includes)
+        }
         return items.filter(activeSection.includes)
     }
 
@@ -305,40 +315,38 @@ struct FavoritesView: View {
         return dockPage.filter.section ?? .movies
     }
 
-    /// The count for the For You tab's header; nil until the list loads.
-    private var dockCount: Int? {
-        guard dockPage != nil, !items.isEmpty || (!isLoading && error == nil) else { return nil }
-        return filteredIOSItems.count
-    }
-
     private var iosSelectedSectionEmptyState: some View {
         ContentUnavailableView {
             Label(iosEmptyTitle, systemImage: iosEmptySection.systemImage)
         } description: {
-            Text(.personalFavoritesEmptyBody)
+            Text(isFavorites ? .personalFavoritesEmptyBody : .personalWatchlistEmptyBody)
         }
         .frame(maxWidth: .infinity, minHeight: 360)
     }
 
     private var iosEmptyTitle: LocalizedStringResource {
         switch iosEmptySection {
-        case .movies: .personalFavoritesEmptyMoviesTitle
-        case .tvShows: .personalFavoritesEmptyTvShowsTitle
-        case .audiobooks: .personalFavoritesEmptyAudiobooksTitle
+        case .movies: isFavorites ? .personalFavoritesEmptyMoviesTitle : .personalWatchlistEmptyMoviesTitle
+        case .tvShows: isFavorites ? .personalFavoritesEmptyTvShowsTitle : .personalWatchlistEmptyTvShowsTitle
+        case .audiobooks: isFavorites ? .personalFavoritesEmptyAudiobooksTitle : .personalWatchlistEmptyAudiobooksTitle
         }
     }
     #endif
 
     var body: some View {
+        #if os(iOS)
+        let visibleItems = filteredIOSItems
+        let dockCount = dockPage != nil && (!items.isEmpty || (!isLoading && error == nil)) ? visibleItems.count : nil
+        #endif
         Group {
             if !items.isEmpty {
                 #if os(iOS)
-                iosGridContent
+                iosGridContent(visibleItems)
                 #else
                 gridContent
                 #endif
             } else if let error {
-                ErrorView(state: error, onRetry: { Task { await loadFavorites() } })
+                ErrorView(state: error, onRetry: { Task { await loadItems() } })
             } else if isLoading {
                 Color.clear
                 #if os(tvOS)
@@ -346,37 +354,37 @@ struct FavoritesView: View {
                     .tvPageFocusOwner(
                         focusRequest: focusRequest,
                         isTopMenuFocused: isTopMenuFocused,
-                        accessibilityLabel: AppLanguage.string(.personalFavoritesLoading, locale: locale),
+                        accessibilityLabel: AppLanguage.string(isFavorites ? .personalFavoritesLoading : .personalWatchlistLoading, locale: locale),
                         onMoveUp: onTopMenuFocusRequest
                     )
                 #endif
             } else {
                 EmptyStateView(
-                    icon: "heart",
-                    title: AppLanguage.string(.personalFavoritesEmpty, locale: locale),
-                    subtitle: AppLanguage.string(.personalFavoritesEmptyTapHint, locale: locale)
+                    icon: isFavorites ? "heart" : "bookmark",
+                    title: AppLanguage.string(emptyTitle, locale: locale),
+                    subtitle: AppLanguage.string(isFavorites ? .personalFavoritesEmptyTapHint : .personalWatchlistEmptyTapHint, locale: locale)
                 )
                 #if os(tvOS)
                 .tvPageFocusOwner(
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
-                    accessibilityLabel: AppLanguage.string(.personalFavoritesEmpty, locale: locale),
+                    accessibilityLabel: AppLanguage.string(emptyTitle, locale: locale),
                     onMoveUp: onTopMenuFocusRequest
                 )
                 #endif
             }
         }
         .siloPageBackground()
-        .modifier(PersonalListNavigationChrome(title: showsNavigationTitle ? .personalFavoritesTitle : nil))
+        .modifier(PersonalListNavigationChrome(title: showsNavigationTitle ? title : nil))
         .task {
-            await loadFavorites()
+            await loadItems()
         }
         .refreshable {
-            await loadFavorites()
+            await loadItems()
         }
         #if os(iOS)
         .onChange(of: dockPage?.reloadRequest) {
-            Task { await loadFavorites() }
+            Task { await loadItems() }
         }
         .onChange(of: dockCount, initial: true) {
             dockPage?.onCount(dockCount)
@@ -401,10 +409,7 @@ struct FavoritesView: View {
                         item: item,
                         widthOverride: nil,
                         onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
-                        onUserStateChanged: { update in
-                            guard !update.isFavorite else { return }
-                            withAnimation { items.removeAll { $0.contentId == item.contentId } }
-                        },
+                        onUserStateChanged: { updateMembership(item, $0) },
                         aspectOverride: coverAspect
                     )
                     .frame(maxWidth: .infinity)
@@ -418,21 +423,17 @@ struct FavoritesView: View {
     #endif
 
     #if os(tvOS)
-    private var filteredItems: [BrowseItem] {
-        items.filter(activeSection.includes)
-    }
-
     private var tvGridContent: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 40) {
-                let visibleItems = filteredItems
+                let visibleItems = isFavorites ? items.filter(activeSection.includes) : items
                 if usesTVTopMenu {
-                    Text(.personalFavoritesTitle)
+                    Text(title)
                         .font(.system(size: 64, weight: .bold))
                         .foregroundStyle(Color.siloOnSurface)
                 }
 
-                sectionSelector
+                if isFavorites { sectionSelector }
 
                 if visibleItems.isEmpty {
                     selectedSectionEmptyState
@@ -441,20 +442,23 @@ struct FavoritesView: View {
                         items: visibleItems,
                         isLoading: false,
                         hasMore: false,
-                        onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
+                        onItemTap: { item in
+                            router.navigate(to: isFavorites
+                                ? .itemDetail(browseItem: item)
+                                : .itemDetail(contentId: item.contentId))
+                        },
                         onNearEnd: { _ in },
                         columnCount: 8,
                         cardWidth: SiloTheme.Skyline.densePosterCardWidth,
                         aspectOverride: visibleItems.savedListCoverAspect,
-                        onUserStateChanged: { item, update in
-                            guard !update.isFavorite else { return }
-                            withAnimation { items.removeAll { $0.contentId == item.contentId } }
-                        }
+                        focusRequest: gridFocusRequest,
+                        onUserStateChanged: updateMembership,
+                        onFirstRowMoveUp: isFavorites ? nil : onTopMenuFocusRequest
                     )
                 }
             }
             .padding(.horizontal, SiloTheme.safePadding)
-            .padding(.top, usesTVTopMenu ? TVTopMenuLayout.contentTopInset : 20)
+            .padding(.top, usesTVTopMenu ? TVTopMenuLayout.contentTopInset : (isFavorites ? 20 : SiloTheme.smallPadding))
             .padding(.bottom, SiloTheme.safePadding)
         }
         .modifier(TVMenuEntryScroll(request: focusRequest, isTopMenuFocused: isTopMenuFocused, onReady: applyFocusRequest))
@@ -519,16 +523,20 @@ struct FavoritesView: View {
               !isTopMenuFocused,
               !items.isEmpty else { return }
         lastAppliedFocusRequest = request
-        focusedSection = activeSection
+        if isFavorites {
+            focusedSection = activeSection
+        } else {
+            gridFocusRequest += 1
+        }
     }
     #endif
 
-
-    private func loadFavorites() async {
+    private func loadItems() async {
         loadGeneration += 1
         let generation = loadGeneration
+        let cacheKey = isFavorites ? CacheKey.favorites : CacheKey.watchlist
         if items.isEmpty,
-           let cached: CatalogResponse = ResponseCache.shared.get(CacheKey.favorites) {
+           let cached: CatalogResponse = ResponseCache.shared.get(cacheKey) {
             items = cached.items
         }
         if items.isEmpty {
@@ -536,9 +544,9 @@ struct FavoritesView: View {
         }
         error = nil
         do {
-            let response = try await SiloAPI.shared.favorites()
+            let response = try await (isFavorites ? SiloAPI.shared.favorites() : SiloAPI.shared.watchlist())
             guard generation == loadGeneration else { return }
-            ResponseCache.shared.set(response, for: CacheKey.favorites)
+            ResponseCache.shared.set(response, for: cacheKey)
             items = response.items
         } catch let err {
             guard generation == loadGeneration else { return }

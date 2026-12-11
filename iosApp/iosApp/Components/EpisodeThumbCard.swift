@@ -90,28 +90,14 @@ struct EpisodeThumbCard: View {
         VStack(alignment: .leading, spacing: Self.captionSpacing) {
             thumbnailButton
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(displayTitle)
-                    .font(.siloPosterTitle)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .tvCardTitleFocus(isFocused: isFocused)
-                    .frame(width: cardWidth, alignment: .leading)
-
-                if let subtitle = subtitleLine {
-                    Text(subtitle)
-                        .font(.siloPosterMetadata)
-                        .tvCardSubtitleFocus(isFocused: isFocused)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(width: cardWidth, alignment: .leading)
-                        .clipped()
-                }
-            }
-            .frame(width: cardWidth, alignment: .leading)
-            .tvCardCaptionFocus(
-                isFocused: isFocused,
-                posterOverhang: TVCardOutlineButtonStyle.focusedOverhang(forHeight: cardHeight),
+            TVMediaCardCaption(
+                title: displayTitle,
+                secondLine: subtitleLine,
+                cardWidth: cardWidth,
+                cardHeight: cardHeight,
+                focusedItemId: focusedItemId,
+                itemId: item.contentId,
+                standaloneFocused: $standaloneFocused,
                 spacing: Self.captionSpacing
             )
         }
@@ -125,15 +111,7 @@ struct EpisodeThumbCard: View {
             _ = await continueWatchingMetadata.load(item: item, libraryId: browseLibraryId)
         }
         #else
-        Group {
-            if hasContextActions {
-                iosButton.contextMenu {
-                    contextActions
-                }
-            } else {
-                iosButton
-            }
-        }
+        withMenu(iosButton)
         .onChange(of: item.userState) { _, _ in
             personalState.reset()
         }
@@ -252,7 +230,7 @@ struct EpisodeThumbCard: View {
     }
 
     private var addToCollectionTargetId: String? {
-        guard hasPersonalActions else { return nil }
+        guard item.userState != nil else { return nil }
         return item.isEpisodeItem ? item.seriesId : item.contentId
     }
     #endif
@@ -268,10 +246,12 @@ struct EpisodeThumbCard: View {
 
     private var thumbnail: some View {
         let shape = RoundedRectangle(cornerRadius: SiloTheme.stillCornerRadius, style: .continuous)
+        let artwork = Self.artwork(for: item)
+        let barProgress = showProgress ? item.cardProgress : nil
         return ZStack(alignment: .bottomLeading) {
             AsyncImageView(
-                url: imageUrl,
-                thumbhash: Self.artwork(for: item).thumbhash,
+                url: artwork.url,
+                thumbhash: artwork.thumbhash,
                 targetSize: CGSize(width: cardWidth, height: cardHeight),
                 contentMode: .fill,
                 placeholderStyle: .artwork,
@@ -307,7 +287,7 @@ struct EpisodeThumbCard: View {
             }
 
             // Progress bar (resume)
-            if let p = barProgress {
+            if let p = barProgress, p > 0 {
                 ProgressBar(value: p)
                     .frame(width: cardWidth, height: cardHeight)
             }
@@ -320,7 +300,7 @@ struct EpisodeThumbCard: View {
             )
 
             #if !os(tvOS)
-            DownloadedBadgeOverlay(contentId: item.contentId, padding: badgeInset, clearsProgressBar: barProgress != nil)
+            DownloadedBadgeOverlay(contentId: item.contentId, padding: 6, clearsProgressBar: (barProgress ?? 0) > 0)
             #endif
         }
         .frame(width: cardWidth, height: cardHeight)
@@ -347,9 +327,6 @@ struct EpisodeThumbCard: View {
     }
 
     // MARK: - Derived data
-
-    /// Prefer backdrop/still artwork; fall back to poster.
-    private var imageUrl: String { Self.imageURL(for: item) }
 
     /// The still a card shows: the backdrop, else the poster.
     static func imageURL(for item: SectionItem) -> String { artwork(for: item).url }
@@ -403,32 +380,6 @@ struct EpisodeThumbCard: View {
         EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
     }
 
-    /// The progress the card draws a bar for, if any.
-    private var barProgress: Double? {
-        guard showProgress, let p = progressValue, p > 0 else { return nil }
-        return p
-    }
-
-    private var progressValue: Double? {
-        // Watched items store position 0 server-side (the watched latch and
-        // the resume point are independent), so a nonzero position is always
-        // a live resume point — including a rewatch of a played item.
-        guard let pos = item.positionSeconds,
-              let dur = item.durationSeconds,
-              dur > 0, pos > 0 else { return nil }
-        return pos / dur
-    }
-
-    // MARK: - Metrics
-
-    private var badgeInset: CGFloat {
-        #if os(tvOS)
-        return 14
-        #else
-        return 6
-        #endif
-    }
-
     #if os(tvOS)
     @ViewBuilder
     private var thumbnailButton: some View {
@@ -436,7 +387,7 @@ struct EpisodeThumbCard: View {
             thumbnail
         }
         .buttonStyle(TVCardOutlineButtonStyle())
-        .applyEpisodeFocus(
+        .applyCardFocus(
             focusedItemId,
             itemId: item.contentId,
             standaloneBinding: $standaloneFocused
@@ -447,124 +398,41 @@ struct EpisodeThumbCard: View {
             y: isFocused ? 10 : 4
         )
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
-        .applyEpisodePlayPauseAction(playAction)
+        .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
 
-        thumbnailButtonWithContext(button)
-    }
-
-    @ViewBuilder
-    private func thumbnailButtonWithContext<ButtonContent: View>(_ button: ButtonContent) -> some View {
-        if hasContextActions {
-            button.contextMenu {
-                contextActions
-            }
-        } else {
-            button
-        }
+        withMenu(button)
     }
     #endif
 
-    private var hasContextActions: Bool {
-        (contextPlayTitle != nil && playAction != nil)
-            || onOpenContextDetail != nil
-            || canSetWatched
-            || hasPersonalActions
-            || onRemoveFromContinueWatching != nil
-    }
-
-    @ViewBuilder
-    private var contextActions: some View {
-        if let contextPlayTitle, let playAction {
-            Button(action: playAction) {
-                Label(contextPlayTitle, systemImage: "play.fill")
-            }
-        }
-
-        if let contextDetailTitle, let onOpenContextDetail {
-            Button(action: onOpenContextDetail) {
-                Label(contextDetailTitle, systemImage: "info.circle")
-            }
-        }
-
-        #if !os(tvOS)
-        let onAddToCollection: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
-        let offersNotInterested = hasPersonalActions && MediaCardPersonalState.offersNotInterested(type: item.type, item.userState)
-        let onToggleNotInterested: (() -> Void)? = offersNotInterested
-            ? { personalState.toggleNotInterested(contentId: item.contentId, from: item.userState) } : nil
-        #else
-        let onAddToCollection: (() -> Void)? = nil
-        let onToggleNotInterested: (() -> Void)? = nil
-        #endif
-        MediaStateMenuItems(
-            isWatched: isPlayed,
-            isFavorite: isFavorite,
-            inWatchlist: inWatchlist,
-            isNotInterested: personalState.isNotInterested(item.userState),
-            isUpdating: personalState.feedback.isUpdating,
-            onToggleWatched: canSetWatched ? toggleWatched : nil,
-            onToggleFavorite: hasPersonalActions ? toggleFavorite : nil,
-            onToggleWatchlist: hasPersonalActions ? toggleWatchlist : nil,
-            onToggleNotInterested: onToggleNotInterested,
-            onAddToCollection: onAddToCollection
-        )
-
-        if let onRemoveFromContinueWatching {
-            Button(role: .destructive) {
-                onRemoveFromContinueWatching()
-            } label: {
-                Label(HomeDismissal.menuTitle(for: item), systemImage: "xmark.circle")
-            }
-        }
-    }
-    private var hasPersonalActions: Bool { item.userState != nil }
-    private var isFavorite: Bool { personalState.isFavorite(item.userState) }
-    private var inWatchlist: Bool { personalState.inWatchlist(item.userState) }
-
-    private var canSetWatched: Bool {
-        onSetWatched != nil || (hasPersonalActions && !item.isAudiobook)
-    }
-
-    private func toggleWatched() {
-        let write: MediaCardPersonalState.WatchedWrite = onSetWatched.map { .host($0) }
-            ?? .catalog(contentId: item.contentId, seriesId: item.seriesId)
-        personalState.toggleWatched(from: item.userState, via: write)
-    }
-
-    private func toggleFavorite() {
-        personalState.toggleFavorite(contentId: item.contentId, from: item.userState)
-    }
-
-    private func toggleWatchlist() {
-        personalState.toggleWatchlist(contentId: item.contentId, from: item.userState)
-    }
-}
-
-#if os(tvOS)
-private extension View {
-    @ViewBuilder
-    func applyEpisodePlayPauseAction(_ action: (() -> Void)?) -> some View {
-        if let action {
-            self.onPlayPauseCommand(perform: action)
-        } else {
-            self
-        }
-    }
-
-    /// A card must have one focus binding. Inside a managed row, that binding
-    /// is the row's item ID; standalone usage falls back to a local Boolean.
-    @ViewBuilder
-    func applyEpisodeFocus(
-        _ binding: FocusState<String?>.Binding?,
-        itemId: String,
-        standaloneBinding: FocusState<Bool>.Binding
-    ) -> some View {
-        if let binding {
-            self.focused(binding, equals: itemId)
-        } else {
-            self.focused(standaloneBinding)
+    private func withMenu(_ button: some View) -> some View {
+        button.mediaCardMenu(
+            hasStateActions: item.userState != nil || onSetWatched != nil,
+            playTitle: contextPlayTitle,
+            play: playAction,
+            detailTitle: contextDetailTitle,
+            openDetail: onOpenContextDetail,
+            removalTitle: HomeDismissal.menuTitle(for: item),
+            remove: onRemoveFromContinueWatching
+        ) {
+            #if os(tvOS)
+            // The TV episode menu has neither collection nor Not interested actions.
+            let add: (() -> Void)? = nil
+            let type: String? = nil
+            #else
+            let add: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
+            let type = item.type
+            #endif
+            return personalState.menuItems(
+                contentId: item.contentId,
+                userState: item.userState,
+                mediaType: type,
+                allowsWatched: !item.isAudiobook,
+                seriesId: item.seriesId,
+                onSetWatched: onSetWatched,
+                onAddToCollection: add
+            )
         }
     }
 }
-#endif
