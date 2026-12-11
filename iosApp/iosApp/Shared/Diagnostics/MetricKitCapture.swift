@@ -22,9 +22,13 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
     private var isStarted = false
     private static let key = "diagnostics.metricKitSession"
     private let launch = Date()
-    private let previous = UserDefaults.standard.data(forKey: MetricKitCapture.key)
-        .flatMap { try? JSONDecoder().decode(MetricKitSession.self, from: $0) }
+    private let previous = Mutex<MetricKitSession?>(
+        UserDefaults.standard.data(forKey: MetricKitCapture.key)
+            .flatMap { try? JSONDecoder().decode(MetricKitSession.self, from: $0) }
+    )
     private let current = Mutex<MetricKitSession?>(nil)
+
+    var currentSession: MetricKitSession? { current.withLock { $0 } }
 
     func beginSession(binding: DiagnosticsBinding, profileID: String) {
         current.withLock { session in
@@ -40,6 +44,13 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
             session = nil
             UserDefaults.standard.removeObject(forKey: Self.key)
         }
+    }
+
+    func discardSessions(for binding: DiagnosticsBinding) {
+        previous.withLock { session in
+            if session?.binding == binding { session = nil }
+        }
+        endSession()
     }
 
     func start() {
@@ -81,7 +92,7 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
     ) {
         Task {
             let previousRun = periodEnd <= launch
-            let source = previousRun ? previous : current.withLock { $0 }
+            let source = previousRun ? previous.withLock { $0 } : currentSession
             guard let source,
                   let context = await DiagnosticsCoordinator.shared.captureContext(
                     applicationVersionOverride: applicationVersion
@@ -104,7 +115,12 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
                 context: context.overridingProfileID(source.profileID),
                 store: PendingReportStore.shared,
                 deviceSnapshotBuilder: .live
-            )
+            ) {
+                let session = previousRun ? self.previous.withLock { $0 } : self.currentSession
+                return session == source && DiagnosticsCoordinator.canCommitMetricKitReport(
+                    context: context, source: source
+                )
+            }
             if report != nil {
                 NotificationCenter.default.post(name: .diagnosticsPendingReportCreated, object: nil)
             }
@@ -119,7 +135,8 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
         periodEnd: Date,
         context: DiagnosticsCaptureContext,
         store: PendingReportStore,
-        deviceSnapshotBuilder: DeviceSnapshotBuilder
+        deviceSnapshotBuilder: DeviceSnapshotBuilder,
+        canCommit: () -> Bool = { true }
     ) throws -> PendingReport? {
         let fingerprint = MetricKitDiagnosticParser.fingerprint(for: rawJSON)
         guard !store.hasSeenFingerprint(fingerprint, now: periodEnd) else {
@@ -162,7 +179,7 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
             manifest: manifest,
             deviceSnapshot: device,
             artifacts: artifacts
-        ))
+        ), canCommit: canCommit)
     }
 }
 

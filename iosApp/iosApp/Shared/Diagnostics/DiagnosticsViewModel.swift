@@ -198,6 +198,9 @@ final class DiagnosticsViewModel {
             noticeVersion: snapshot.status.consentNoticeVersion,
             purgeImmediately: mode != .never
         )
+        #if os(iOS)
+        let wasOff = consentMode == .never
+        #endif
         consentMode = mode
         if mode == .never {
             isWorking = true
@@ -221,6 +224,12 @@ final class DiagnosticsViewModel {
                 )
             }
         } else {
+            #if os(iOS)
+            if wasOff {
+                await coordinator.resumeMetricKitCapture(for: snapshot.binding)
+                guard generation == operationGeneration, consentMode == mode else { return }
+            }
+            #endif
             await reloadLocalState(for: snapshot)
             if mode == .always, featureState.isUploadAvailable {
                 await uploadAutomaticallyEligibleReports(binding: snapshot.binding)
@@ -249,6 +258,11 @@ final class DiagnosticsViewModel {
         )
     }
 
+    var manualReportToRetry: PendingReport? {
+        guard canSendDiagnostics, !canManageDiagnostics else { return nil }
+        return pendingReports.first { $0.binding.type == .manual && !$0.state.isPermanentFailure }
+    }
+
     func createAndSendManualReport() async {
         guard canSendDiagnostics else { return }
         isWorking = true
@@ -256,7 +270,14 @@ final class DiagnosticsViewModel {
         defer { isWorking = false }
 
         do {
-            let report = try await coordinator.createManualReport(destination: selectedDestination)
+            // The child's only send action also retries evidence kept after
+            // a definite failure. Never replay an unanswered delivery.
+            let report: PendingReport
+            if let retry = manualReportToRetry {
+                report = retry
+            } else {
+                report = try await coordinator.createManualReport(destination: selectedDestination)
+            }
             _ = try await coordinator.buildBundle(for: report)
             let decision = await coordinator.upload(report: report)
             handle(decision, report: report)
@@ -492,17 +513,18 @@ final class DiagnosticsViewModel {
         // A report the user explicitly declined stays sendable manually but is
         // never sent automatically — not by prompt and not by Always-mode
         // auto-upload — even if they later switch to Always.
+        let batchGeneration = generation
         for report in foregroundReports where !report.state.isPermanentFailure
             && !report.state.promptDeclined
             && pendingStore.canAutoUpload(
                 fingerprint: report.binding.fingerprint,
                 binding: binding
             ) {
-            pendingStore.recordAutoUploadAttempt(
-                fingerprint: report.binding.fingerprint,
-                binding: binding
-            )
-            let decision = await coordinator.upload(report: report)
+            guard generation == batchGeneration, consentMode == .always,
+                  report.binding.profileID == AuthService.shared.profileId else { break }
+            let decision = await coordinator.upload(report: report, automatic: true)
+            guard generation == batchGeneration,
+                  report.binding.profileID == AuthService.shared.profileId else { return }
             notice = DiagnosticsNotice(message: Self.message(for: decision))
             applyConsentChange(of: decision)
             recordSuccessfulUpload(decision, binding: binding)

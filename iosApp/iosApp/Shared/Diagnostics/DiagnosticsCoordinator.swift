@@ -776,6 +776,9 @@ actor DiagnosticsCoordinator {
     /// and remain independent of hosted erasure-ledger health.
     @discardableResult
     func turnOffAndDelete(binding: DiagnosticsBinding) async -> Bool {
+        #if os(iOS)
+        MetricKitCapture.shared.discardSessions(for: binding)
+        #endif
         let erased: Bool
         if binding.destinationChoice == .selfHosted {
             erased = pendingStore.purge(binding: binding)
@@ -803,9 +806,7 @@ actor DiagnosticsCoordinator {
         // erasure would undo the erasure.
         Self.purgeBreadcrumbJournal()
         DiagLog.ring.clear()
-        #if os(iOS)
-        MetricKitCapture.shared.endSession()
-        #elseif os(tvOS)
+        #if os(tvOS)
         ExitSentinel.shared.purge()
         #endif
         guard erased else { return false }
@@ -1014,17 +1015,18 @@ actor DiagnosticsCoordinator {
         )
     }
 
-    func upload(report: PendingReport) async -> DiagnosticsUploadDecision {
+    func upload(report: PendingReport, automatic: Bool = false) async -> DiagnosticsUploadDecision {
         let destination = report.binding.binding.destinationChoice
+        if automatic, destination != .selfHosted { return .keptRetryable }
         if destination == .hosted, report.state.hostedRemoteShortID == nil {
             guard beginHostedUploadFence(for: report) else {
                 return .keptRetryable
             }
-            let decision = await performUpload(report: report)
+            let decision = await performUpload(report: report, automatic: automatic)
             _ = await endHostedUploadFence(reportID: report.id)
             return decision
         }
-        return await performUpload(report: report)
+        return await performUpload(report: report, automatic: automatic)
     }
 
     /// Internal visibility gives the deterministic race tests a real fence to
@@ -1056,7 +1058,7 @@ actor DiagnosticsCoordinator {
         return await drainHostedDeletionIntents(maximumAttempts: 4)
     }
 
-    private func performUpload(report: PendingReport) async -> DiagnosticsUploadDecision {
+    private func performUpload(report: PendingReport, automatic: Bool) async -> DiagnosticsUploadDecision {
         let destination = report.binding.binding.destinationChoice
         if destination == .hosted {
             guard let deletionIntents = try? pendingStore.hostedDeletionIntents(),
@@ -1077,12 +1079,6 @@ actor DiagnosticsCoordinator {
         if destination == .selfHosted, report.state.deliveryUncertain {
             return .keptDeliveryUncertain
         }
-        // A non-persistent capture context is nil only when the status refresh
-        // failed (offline or identity mid-change) — the destination was never
-        // actually checked. Returning keptDestinationMismatch here would show
-        // the wrong message and, on the Always path (already throttled before
-        // upload), suppress retries for 24h. Keep it retryable instead; a
-        // genuine binding mismatch is still reported below.
         guard let context = await captureContext(
             destination: destination,
             requirePersistentCapture: false
@@ -1178,6 +1174,13 @@ actor DiagnosticsCoordinator {
                   ) else {
                 return .keptRetryable
             }
+            if automatic {
+                guard let activeProfileID, report.binding.profileID == activeProfileID,
+                      AuthService.shared.profileId == activeProfileID,
+                      consentStore.resolvedRecord(
+                        for: context.binding, currentNoticeVersion: context.noticeVersion
+                      ).mode == .always else { return .keptRetryable }
+            }
             // The upload and chunked create/complete are non_retryable. Record
             // the attempt before the first request can leave the device, so an
             // unanswered request, or a process that dies mid-upload, leaves
@@ -1191,6 +1194,11 @@ actor DiagnosticsCoordinator {
             }
             guard claimed else {
                 return .keptDeliveryUncertain
+            }
+            if automatic {
+                pendingStore.recordAutoUploadAttempt(
+                    fingerprint: report.binding.fingerprint, binding: context.binding
+                )
             }
             let response: DiagnosticsUploadResponse
             do {
@@ -1726,7 +1734,13 @@ actor DiagnosticsCoordinator {
         let isChild = fallback.requiresCachedProfileEligibility
             ? cachedActiveProfileIsChild(binding: snapshot.binding)
             : await activeProfileIsChild(binding: snapshot.binding)
-        return publishEligibility(isChild: isChild, binding: snapshot.binding, generation: generation)
+        // A concurrent lookup can own publication for the same profile.
+        // This payload still has its own result and must pass the live gates.
+        publishEligibility(isChild: isChild, binding: snapshot.binding, generation: generation)
+        return isChild == false && Self.currentDiagnosticsBinding == snapshot.binding
+            && consentStore.persistentCaptureEnabled(
+                for: snapshot.binding, currentNoticeVersion: snapshot.status.consentNoticeVersion
+            )
     }
 
     nonisolated static func hostedPersistentCaptureFallbackSnapshot(
@@ -2815,6 +2829,39 @@ actor DiagnosticsCoordinator {
         DiagLog.ring.clear()
     }
 
+    #if os(iOS)
+    nonisolated static func canCommitMetricKitReport(
+        context: DiagnosticsCaptureContext, source: MetricKitSession
+    ) -> Bool {
+        let binding = context.binding
+        return source.binding == binding
+            && currentDiagnosticsBinding == binding
+            && DiagnosticsDestinationStore.shared.selectedDestination == binding.destinationChoice
+            && AuthService.shared.profileId == source.profileID
+            && binding.destinationChoice.allowsReports(isChild: DiagnosticsProfileEligibilityStore.shared.isChild(
+                profileID: source.profileID, binding: binding
+            ))
+            && DiagnosticsConsentStore.shared.persistentCaptureEnabled(
+                for: binding, currentNoticeVersion: context.noticeVersion
+            )
+    }
+
+    // Never ends the session but leaves the resolved profile in place. If
+    // resolution is still pending, its normal publication will arm capture.
+    func resumeMetricKitCapture(for binding: DiagnosticsBinding) {
+        Self.breadcrumbContextLock.withLock {
+            guard Self.activeProfileBreadcrumbEligible,
+                  let context = Self.breadcrumbConsentContext, context.binding == binding,
+                  context.applies(to: Self.activeLocalAccountID),
+                  destinationStore.selectedDestination == binding.destinationChoice,
+                  let profileID = AuthService.shared.profileId,
+                  binding.destinationChoice.allowsReports(isChild: cachedActiveProfileIsChild(binding: binding)),
+                  Self.breadcrumbCaptureEnabled(for: context, consentStore: consentStore) else { return }
+            MetricKitCapture.shared.beginSession(binding: binding, profileID: profileID)
+        }
+    }
+    #endif
+
     nonisolated static func activeProfileDidChange() {
         let generation = beginActiveProfileEligibilityResolution(invalidateCurrent: true)
         Task {
@@ -2831,12 +2878,12 @@ actor DiagnosticsCoordinator {
             binding: binding,
             persistResult: false
         )
-        _ = publishEligibility(isChild: isChild, binding: binding, generation: generation)
+        publishEligibility(isChild: isChild, binding: binding, generation: generation)
     }
 
     private func publishEligibility(
         isChild: Bool?, binding: DiagnosticsBinding, generation: UInt64
-    ) -> Bool {
+    ) {
         let eligible = binding.destinationChoice.allowsReports(isChild: isChild)
         let resolvedEligibility = isChild.flatMap { isChild in
             AuthService.shared.profileId.map { profileID in
@@ -2852,16 +2899,13 @@ actor DiagnosticsCoordinator {
             eligible,
             generation: generation,
             resolvedEligibility: resolvedEligibility
-        ) else {
-            return false
-        }
+        ) else { return }
         #if os(tvOS)
         ExitSentinel.shared.profileEligibilityDidResolve(
             binding: binding,
             profileID: AuthService.shared.profileId
         )
         #endif
-        return eligible
     }
 
     /// Start an async resolution and return its ownership token. Explicit
@@ -3070,10 +3114,6 @@ actor DiagnosticsCoordinator {
         }
     }
 
-    nonisolated static func hasSelfHostedStatus(for scope: AccountScope) -> Bool {
-        LastKnownStatusStore.hasOwner(scope, destination: .selfHosted)
-    }
-
     /// Persists the last successful diagnostics status per server registry id
     /// so a persistent capture (crash/hang/abnormal-exit) can still be queued
     /// when the server is unreachable — including on the very next launch after
@@ -3086,12 +3126,6 @@ actor DiagnosticsCoordinator {
         /// have no entry.
         private static let accountsKey = "diagnostics.lastKnownStatusAccount.v1"
         private static let lock = NSLock()
-
-        static func hasOwner(_ scope: AccountScope, destination: DiagnosticsDestinationChoice) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return loadAccounts()[key(serverId: scope.serverId, destination: destination)] == scope.localAccountId
-        }
 
         static func record(
             _ snapshot: DiagnosticsStatusSnapshot,

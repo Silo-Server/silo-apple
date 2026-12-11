@@ -15,6 +15,28 @@ final class MetricKitCaptureTests: XCTestCase {
         XCTAssertFalse(adult.covers(start: start, end: end, through: end, binding: hosted))
     }
 
+    func testDelayedDiagnosticCannotSaveAfterErasure() async throws {
+        let store = try makeStore()
+        let binding = DiagnosticsBinding(serverInstanceID: "home", accountUserID: "account")
+        let context = DiagnosticsCaptureContext(
+            binding: binding, profileID: "kid", consentMode: .prompt, noticeVersion: 1,
+            appVersion: "1", appBuild: "1", platform: .ios, osVersion: "26.0"
+        )
+        let capture = MetricKitCapture.shared
+        capture.beginSession(binding: binding, profileID: "kid")
+        let source = try XCTUnwrap(capture.currentSession)
+        defer { capture.endSession() }
+        let coordinator = DiagnosticsCoordinator(pendingStore: store)
+        await coordinator.turnOffAndDelete(binding: binding)
+        capture.beginSession(binding: binding, profileID: "kid")
+        XCTAssertThrowsError(try MetricKitCapture.captureFixtureDiagnostic(
+            rawJSON: Data(Self.fixtureA.utf8), type: .hang, periodStart: source.start, periodEnd: Date(),
+            context: context, store: store, deviceSnapshotBuilder: makeDeviceSnapshotBuilder(),
+            canCommit: { capture.currentSession == source }
+        )) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertTrue(store.listReports(for: binding).isEmpty)
+    }
+
     func testFixtureFingerprintDedupeUsesCanonicalDiagnosticJSON() throws {
         let store = try makeStore()
         let context = DiagnosticsCaptureContext(

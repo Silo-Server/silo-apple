@@ -3,6 +3,12 @@ import XCTest
 
 @MainActor
 final class DiagnosticsViewModelTests: XCTestCase {
+    private func selectAccount(in defaults: SharedDefaults) throws {
+        let account = AccountSelection(serverId: "home", localAccountId: UUID().uuidString)
+        defaults.set(account.serverId, forKey: SharedStorage.activeServerIdKey)
+        defaults.set(try JSONEncoder().encode(account), forKey: SharedStorage.activeAccountKey)
+    }
+
     func testAdultDestinationFollowsAccountAcrossProfileSwitches() throws {
         let name = "diagnostics-destination-\(UUID())"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
@@ -13,6 +19,9 @@ final class DiagnosticsViewModelTests: XCTestCase {
         let second = AccountSelection(serverId: "home", localAccountId: UUID().uuidString)
         defaults.set(first.serverId, forKey: SharedStorage.activeServerIdKey)
         defaults.set(try JSONEncoder().encode(first), forKey: SharedStorage.activeAccountKey)
+        defaults.set("self_hosted", forKey: "diagnostics.destination.v1")
+        defaults.set("self_hosted", forKey: "diagnostics.destination.v2.home.\(first.localAccountId)")
+        XCTAssertEqual(store.selectedDestination, .hosted)
         store.select(.selfHosted)
         defaults.set("kid", forKey: SharedStorage.profileIdKey)
         XCTAssertEqual(store.selectedDestination, .selfHosted)
@@ -23,39 +32,72 @@ final class DiagnosticsViewModelTests: XCTestCase {
     }
 
     func testChildFollowsAdultDestinationAndConsent() async throws {
-        let name = "child-diagnostics-\(UUID())"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { suite.removePersistentDomain(forName: name) }
-        let defaults = SharedDefaults(suite: suite, standard: suite)
-        let destinations = DiagnosticsDestinationStore(defaults: defaults)
-        let consent = DiagnosticsConsentStore(defaults: defaults, onNeverSelected: { _ in })
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let pending = PendingReportStore(rootDirectory: root)
-        let coordinator = DiagnosticsCoordinator(
-            consentStore: consent, destinationStore: destinations, pendingStore: pending
-        )
-        let snapshot = makeSnapshot(destination: .selfHosted, status: .available)
-        let model = DiagnosticsViewModel(
-            coordinator: coordinator, consentStore: consent, pendingStore: pending, destinationStore: destinations,
-            statusRefresher: { _ in snapshot }
-        )
+        let fixture = try makeServerModel()
+        let model = fixture.model
         let child = UserProfile(id: "kid", name: "Kid", avatarEmoji: nil, hasPin: false, isChild: true)
         await model.load(profile: child)
         XCTAssertFalse(model.shouldShowSettings)
-        destinations.select(.selfHosted)
+        fixture.destinations.select(.selfHosted)
         await model.load(profile: child)
         XCTAssertTrue(model.shouldShowSettings)
         XCTAssertFalse(model.canManageDiagnostics)
         XCTAssertFalse(model.allowsAlwaysSend)
+        let other = try fixture.pending.save(manualCapture(binding: fixture.snapshot.binding, profileID: "other"))
+        let own = try fixture.pending.save(manualCapture(binding: fixture.snapshot.binding, profileID: child.id))
+        await model.load(profile: child)
+        XCTAssertEqual(model.manualReportToRetry?.id, own.id)
+        XCTAssertTrue(try fixture.pending.claimSelfHostedDelivery(own))
+        await model.load(profile: child)
+        XCTAssertNil(model.manualReportToRetry)
+        XCTAssertNotNil(fixture.pending.report(id: other.id))
         await model.setConsentMode(.always)
         XCTAssertEqual(model.consentMode, .ask)
         await model.setDestination(.hosted)
-        XCTAssertEqual(destinations.selectedDestination, .selfHosted)
-        consent.setMode(.never, for: snapshot.binding, noticeVersion: 1)
+        XCTAssertEqual(fixture.destinations.selectedDestination, .selfHosted)
+        fixture.consent.setMode(.never, for: fixture.snapshot.binding, noticeVersion: 1)
         await model.load(profile: child)
         XCTAssertFalse(model.shouldShowSettings)
     }
+
+    func testAlwaysSkipsReportsWhenActiveProfileHasChanged() async throws {
+        let fixture = try makeServerModel()
+        let model = fixture.model
+        fixture.destinations.select(.selfHosted)
+        let previous = UserProfile(id: UUID().uuidString, name: "Adult", avatarEmoji: nil, hasPin: false, isChild: false)
+        let report = try fixture.pending.save(manualCapture(binding: fixture.snapshot.binding, profileID: previous.id))
+        await model.load(profile: previous)
+        XCTAssertEqual(model.pendingReports.map(\.id), [report.id])
+        await model.setConsentMode(.always)
+        XCTAssertTrue(fixture.pending.canAutoUpload(fingerprint: report.binding.fingerprint, binding: fixture.snapshot.binding))
+    }
+
+    #if os(iOS)
+    func testReenablingConsentStartsANewMetricKitSession() async throws {
+        let fixture = try makeServerModel()
+        let model = fixture.model
+        let originalProfile = AuthService.shared.profileId
+        defer {
+            SharedDefaults.shared.set(originalProfile, forKey: SharedStorage.profileIdKey)
+            DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil)
+            DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(false)
+            MetricKitCapture.shared.endSession()
+        }
+        let adult = UserProfile(id: "adult", name: "Adult", avatarEmoji: nil, hasPin: false, isChild: false)
+        SharedDefaults.shared.set(adult.id, forKey: SharedStorage.profileIdKey)
+        fixture.destinations.select(.selfHosted)
+        fixture.eligibility.record(isChild: false, profileID: adult.id, binding: fixture.snapshot.binding)
+        DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(.init(binding: fixture.snapshot.binding, noticeVersion: 1))
+        DiagnosticsCoordinator.installActiveProfileBreadcrumbEligibilityForTests(true)
+        await model.load(profile: adult)
+        for mode in [DiagnosticsConsentChoice.ask, .always] {
+            await model.setConsentMode(.never)
+            XCTAssertNil(MetricKitCapture.shared.currentSession)
+            await model.setConsentMode(mode)
+            XCTAssertEqual(MetricKitCapture.shared.currentSession?.profileID, adult.id)
+            XCTAssertEqual(MetricKitCapture.shared.currentSession?.binding, fixture.snapshot.binding)
+        }
+    }
+    #endif
 
     func testEquivalentStatusRefreshesShareAnEpoch() {
         var epoch = DiagnosticsStatusRefreshEpoch()
@@ -77,6 +119,7 @@ final class DiagnosticsViewModelTests: XCTestCase {
         let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         suite.removePersistentDomain(forName: suiteName)
         let defaults = SharedDefaults(suite: suite, standard: suite)
+        try selectAccount(in: defaults)
         let destinationStore = DiagnosticsDestinationStore(defaults: defaults)
         destinationStore.select(.hosted)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -111,6 +154,7 @@ final class DiagnosticsViewModelTests: XCTestCase {
         let suite = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         suite.removePersistentDomain(forName: suiteName)
         let defaults = SharedDefaults(suite: suite, standard: suite)
+        try selectAccount(in: defaults)
         let destinationStore = DiagnosticsDestinationStore(defaults: defaults)
         destinationStore.select(.hosted)
         let consentStore = DiagnosticsConsentStore(
@@ -180,6 +224,53 @@ final class DiagnosticsViewModelTests: XCTestCase {
         DiagnosticsCoordinator.diagnosticsDestinationWillChange()
 
         XCTAssertNil(DiagnosticsCoordinator.currentDiagnosticsBinding)
+    }
+
+    private func makeServerModel() throws -> (
+        model: DiagnosticsViewModel, snapshot: DiagnosticsStatusSnapshot, destinations: DiagnosticsDestinationStore,
+        consent: DiagnosticsConsentStore, pending: PendingReportStore, eligibility: DiagnosticsProfileEligibilityStore
+    ) {
+        let name = "child-diagnostics-\(UUID())"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        try selectAccount(in: defaults)
+        defaults.set("self_hosted", forKey: "diagnostics.destination.v1")
+        let destinations = DiagnosticsDestinationStore(defaults: defaults)
+        let consent = DiagnosticsConsentStore(defaults: defaults, onNeverSelected: { _ in })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        addTeardownBlock {
+            UserDefaults().removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let pending = PendingReportStore(rootDirectory: root)
+        let eligibility = DiagnosticsProfileEligibilityStore(defaults: defaults)
+        let coordinator = DiagnosticsCoordinator(
+            consentStore: consent, destinationStore: destinations, pendingStore: pending,
+            profileEligibilityStore: eligibility
+        )
+        let snapshot = makeSnapshot(destination: .selfHosted, status: .available)
+        let model = DiagnosticsViewModel(
+            coordinator: coordinator, consentStore: consent, pendingStore: pending, destinationStore: destinations,
+            statusRefresher: { _ in snapshot }
+        )
+        return (model, snapshot, destinations, consent, pending, eligibility)
+    }
+
+    private func manualCapture(binding: DiagnosticsBinding, profileID: String) -> PendingReportCapture {
+        let context = DiagnosticsCaptureContext(
+            binding: binding, profileID: profileID, consentMode: .manual, noticeVersion: 1,
+            appVersion: "1", appBuild: "1", platform: .ios, osVersion: "26.0"
+        )
+        let device = DeviceSnapshotBuilder.live.build(provenance: .preFailure)
+        let now = Date()
+        return PendingReportCapture(
+            binding: binding, profileID: profileID, type: .manual, fingerprint: profileID, capturedAt: now,
+            manifest: context.makeManifestDraft(
+                type: .manual, capturedAt: now, crash: nil,
+                deviceSummary: DeviceSnapshotBuilder.live.deviceSummary(from: device), playbackSessionIDs: []
+            ),
+            deviceSnapshot: device, artifacts: []
+        )
     }
 
     private func makeSnapshot(

@@ -373,10 +373,12 @@ final class PendingReportStore {
     }
 
     @discardableResult
-    func save(_ capture: PendingReportCapture) throws -> PendingReport {
+    func save(_ capture: PendingReportCapture, canCommit: () -> Bool = { true }) throws -> PendingReport {
         lock.lock()
         defer { lock.unlock() }
 
+        // Validate delayed captures under the same lock as both purge paths.
+        guard canCommit() else { throw CancellationError() }
         try ensureDirectory(rootDirectory)
         if capture.binding.destinationChoice == .hosted {
             // Do not create newly uploadable hosted evidence while existing

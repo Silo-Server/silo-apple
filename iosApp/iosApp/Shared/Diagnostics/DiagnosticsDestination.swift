@@ -24,7 +24,6 @@ enum DiagnosticsDestinationChoice: String, Codable, CaseIterable, Sendable {
 final class DiagnosticsDestinationStore: Sendable {
     static let shared = DiagnosticsDestinationStore()
 
-    private static let selectedDestinationKey = "diagnostics.destination.v1"
     private let defaults: SharedDefaults
     private let selection = Mutex<DiagnosticsDestinationChoice?>(nil)
 
@@ -38,35 +37,22 @@ final class DiagnosticsDestinationStore: Sendable {
         selection.withLock { $0 } ?? selectedDestination
     }
 
-    private var key: String {
-        guard let scope = AccountScope.current(defaults: defaults) else { return Self.selectedDestinationKey }
-        return "diagnostics.destination.v2.\(scope.serverId).\(scope.localAccountId)"
+    // Earlier keys include device preferences and inferred choices. Only
+    // an adult's explicit selection for this account can enable child reports.
+    private var key: String? {
+        guard let scope = AccountScope.current(defaults: defaults) else { return nil }
+        return "diagnostics.destination.v3.\(scope.serverId).\(scope.localAccountId)"
     }
 
     var selectedDestination: DiagnosticsDestinationChoice {
-        let destinationKey = key
-        let stored = defaults.string(forKey: destinationKey).flatMap(DiagnosticsDestinationChoice.init(rawValue:))
-        // The old preference was device wide. Only honor My Silo Server when
-        // this account previously fetched that server's diagnostics status.
-        let choice: DiagnosticsDestinationChoice
-        if let stored {
-            choice = stored
-        } else if defaults.string(forKey: Self.selectedDestinationKey) == DiagnosticsDestinationChoice.selfHosted.rawValue,
-                  let scope = AccountScope.current(defaults: defaults),
-                  DiagnosticsCoordinator.hasSelfHostedStatus(for: scope) {
-            choice = .selfHosted
-        } else {
-            choice = .hosted
-        }
-        if stored == nil, destinationKey != Self.selectedDestinationKey,
-           defaults.containsObject(forKey: Self.selectedDestinationKey) {
-            defaults.set(choice.rawValue, forKey: destinationKey)
-        }
+        let choice = key.flatMap { defaults.string(forKey: $0) }
+            .flatMap(DiagnosticsDestinationChoice.init(rawValue:)) ?? .hosted
         selection.withLock { $0 = choice }
         return choice
     }
 
     func select(_ destination: DiagnosticsDestinationChoice) {
+        guard let key else { return }
         defaults.set(destination.rawValue, forKey: key)
         selection.withLock { $0 = destination }
     }
