@@ -1868,7 +1868,9 @@ actor DiagnosticsCoordinator {
     func saveAbnormalExit(
         marker: ExitSentinelMarker, context boundContext: DiagnosticsCaptureContext, isChild: Bool
     ) -> Bool {
-        guard marker.binding == boundContext.binding, marker.profileID == boundContext.profileID else { return true }
+        // Hosted contexts omit the profile ID after the marker owner's eligibility is resolved.
+        guard marker.binding == boundContext.binding,
+              boundContext.destinationChoice == .hosted || marker.profileID == boundContext.profileID else { return true }
         let fingerprint = DiagnosticsSHA256.hex(
             data: Data("exit_sentinel|\(marker.runID)|\(marker.startedAt)".utf8)
         )

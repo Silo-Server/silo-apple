@@ -91,6 +91,38 @@ final class DiagnosticsViewModelTests: XCTestCase {
         await finishCapture()
         XCTAssertTrue(fixture.pending.listReports().isEmpty)
     }
+
+    func testHostedAbnormalExitSavesOnlyAdultReportsWithoutProfileID() async throws {
+        let fixture = try makeServerModel()
+        let binding = DiagnosticsBinding.hosted(serverRegistryID: "server", accountUserID: "account")
+        fixture.destinations.select(.hosted)
+        fixture.consent.setMode(.ask, for: binding, noticeVersion: 1)
+        DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(.init(binding: binding, noticeVersion: 1))
+        defer { DiagnosticsCoordinator.installBreadcrumbConsentContextForTests(nil) }
+        let context = DiagnosticsCaptureContext(
+            binding: binding, profileID: nil, consentMode: .prompt, noticeVersion: 1,
+            appVersion: "1", appBuild: "1", platform: .tvos, osVersion: "26.0"
+        )
+        let coordinator = DiagnosticsCoordinator(
+            consentStore: fixture.consent, destinationStore: fixture.destinations, pendingStore: fixture.pending
+        )
+
+        func capture(profileID: String, isChild: Bool) async {
+            let marker = ExitSentinelMarker(
+                runID: UUID().uuidString, startedAt: DiagnosticsTimestamp.string(from: Date()),
+                binding: binding, profileID: profileID
+            )
+            let handled = await coordinator.saveAbnormalExit(marker: marker, context: context, isChild: isChild)
+            XCTAssertTrue(handled)
+        }
+
+        await capture(profileID: "kid", isChild: true)
+        XCTAssertTrue(fixture.pending.listReports().isEmpty)
+        await capture(profileID: "adult", isChild: false)
+        let reports = fixture.pending.listReports()
+        XCTAssertEqual(reports.count, 1)
+        XCTAssertNil(reports.first?.binding.profileID)
+    }
     #endif
 
     func testChildFollowsAdultDestinationAndConsent() async throws {
