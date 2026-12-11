@@ -337,7 +337,8 @@ private struct TVEpisodeGapRequestChip: View {
         case .notifyPending(let following):
             // A spinner, and the short label: a focused card's "Hold to…"
             // would invite a long press whose menu has nothing to offer
-            // until the toggle settles.
+            // until the toggle settles. The image is not drawn while
+            // `showsProgress` is set: the spinner takes its place.
             chip(
                 systemImage: following ? "bell.and.waves.left.and.right.fill" : "bell",
                 showsProgress: true,
