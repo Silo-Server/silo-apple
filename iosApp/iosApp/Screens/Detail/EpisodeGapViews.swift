@@ -14,15 +14,16 @@ enum EpisodeGapStyle {
 
     /// How far the centred pill moves up on a card of `size`: on a narrow
     /// card, where the bottom-trailing `chip` would reach under it, it sits
-    /// midway in the space above the chip; otherwise it stays centred.
-    static func pillLift(in size: CGSize, pill: CGSize, chip: CGSize) -> CGFloat {
+    /// midway in the space above the chip, at least `inset` from the top;
+    /// otherwise it stays centred.
+    static func pillLift(in size: CGSize, pill: CGSize, chip: CGSize, inset: CGFloat = 0) -> CGFloat {
         let centredTop = (size.height - pill.height) / 2
         let chipTop = size.height - chip.height
         let reachesUnderChip = chip.width > 0 && chip.height > 0
             && (size.width + pill.width) / 2 > size.width - chip.width
             && centredTop + pill.height > chipTop
         guard reachesUnderChip else { return 0 }
-        return centredTop - max((chipTop - pill.height) / 2, 0)
+        return max(centredTop - max((chipTop - pill.height) / 2, inset), 0)
     }
 }
 
@@ -75,8 +76,13 @@ struct EpisodeGapStill<Accessory: View>: View {
     @State private var chipSize: CGSize = .zero
 
     private var pillLift: CGFloat {
-        EpisodeGapStyle.pillLift(in: CGSize(width: width, height: height), pill: pillSize, chip: chipSize)
+        EpisodeGapStyle.pillLift(
+            in: CGSize(width: width, height: height), pill: pillSize, chip: chipSize, inset: pillInset
+        )
     }
+
+    /// The least room the pill keeps from the card's edges.
+    private var pillInset: CGFloat { 4 * scale }
 
     var body: some View {
         ZStack {
@@ -147,15 +153,30 @@ struct EpisodeGapStill<Accessory: View>: View {
                 }
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { pillSize = $0 }
                 .offset(y: -pillLift)
+                .padding(pillInset)
                 .frame(width: width, height: height)
             }
         }
         .frame(width: width, height: height)
     }
 
+    /// The pill at full size where it fits the card; on a narrower card
+    /// it drops its icon, then shrinks its text.
     private var pill: some View {
+        ViewThatFits(in: .horizontal) {
+            pill(showsIcon: true).fixedSize()
+            pill(showsIcon: false).fixedSize()
+            pill(showsIcon: false)
+                .minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func pill(showsIcon: Bool) -> some View {
         HStack(spacing: 5 * scale) {
-            Image(systemName: gap.kind == .upcoming ? "calendar" : "exclamationmark.circle")
+            if showsIcon {
+                Image(systemName: gap.kind == .upcoming ? "calendar" : "exclamationmark.circle")
+            }
             Text(pillText ?? gap.pillText(locale: locale))
         }
         .font(.system(size: 12 * scale, weight: .semibold))
@@ -164,7 +185,6 @@ struct EpisodeGapStill<Accessory: View>: View {
         .padding(.vertical, 5 * scale)
         .background(Capsule().fill(gap.kind == .upcoming ? Color.siloPrimary : EpisodeGapStyle.amber))
         .lineLimit(1)
-        .fixedSize()
     }
 
     @ViewBuilder
