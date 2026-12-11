@@ -486,8 +486,8 @@ struct TVSeriesDetailView: View {
             onPlay: {
                 userNavigated = true
                 if heroGap != nil {
-                    guard let gapAction, gapAction.isEnabled else { return }
-                    if gapAction.togglesFollow {
+                    guard let gapAction, gapAction.button.isEnabled else { return }
+                    if gapAction.button.isNotify {
                         Task { await episodeGaps.toggleFollow(gapAction.gap) }
                     } else {
                         Task { await episodeGaps.request(gapAction.gap) }
@@ -518,7 +518,7 @@ struct TVSeriesDetailView: View {
             // the next button takes its place.
             showsPlayButton: heroGap == nil || gapAction != nil,
             playIcon: gapAction?.icon ?? "play.fill",
-            isPlayDisabled: gapAction.map { !$0.keepsFocus } ?? false,
+            isPlayDisabled: gapAction.map { !$0.button.keepsFocus } ?? false,
             handlesPlayPauseCommand: heroGap == nil,
             isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil,
             allowsInitialPlayFocus: !userNavigated,
@@ -622,9 +622,7 @@ struct TVSeriesDetailView: View {
     /// The main button while a gap card is focused: Request Season N (or its
     /// state) for missing episodes, Notify me / Notifying on someone else's
     /// request, the air date for an upcoming one.
-    private var gapPrimaryAction: (
-        title: String, icon: String, isEnabled: Bool, keepsFocus: Bool, togglesFollow: Bool, gap: EpisodeGap
-    )? {
+    private var gapPrimaryAction: (title: String, icon: String, button: EpisodeGapHeroButton, gap: EpisodeGap)? {
         guard let gap = heroGap?.leadingGap,
               let button = EpisodeGapHeroButton(kind: gap.kind, requestState: episodeGaps.requestState(for: gap))
         else { return nil }
@@ -656,8 +654,7 @@ struct TVSeriesDetailView: View {
             // the toggle settles.
             (title, icon) = (following ? notifying : notifyMe, "hourglass")
         }
-        let togglesFollow = button.isNotify
-        return (title, icon, button.isEnabled, button.keepsFocus, togglesFollow, gap)
+        return (title, icon, button, gap)
     }
 
     private var ratingInput: TVDetailRating? {
