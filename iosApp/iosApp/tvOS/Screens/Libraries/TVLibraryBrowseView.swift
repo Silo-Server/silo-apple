@@ -109,7 +109,7 @@ struct TVLibraryBrowseView: View {
 
     private var emptyHint: some View {
         EmptyStateView(
-            icon: emptyLibraryIcon,
+            icon: library.navigationIcon,
             title: AppLanguage.string(
                 scopeIncomplete ? .libraryErrorSomeShelvesTitle
                     : mediaScope != nil ? .libraryNoTitlesForTab : .libraryEmptyNamed(library.name),
@@ -124,12 +124,6 @@ struct TVLibraryBrowseView: View {
             accessibilityLabel: AppLanguage.string(.libraryEmptyNamed(library.name), locale: locale),
             onMoveUp: onMoveUp
         )
-    }
-
-    private var emptyLibraryIcon: String {
-        if library.isSeriesLibrary { return "tv" }
-        if library.isAudiobookLibrary { return "book.closed" }
-        return "film.stack"
     }
 
     // MARK: - Data

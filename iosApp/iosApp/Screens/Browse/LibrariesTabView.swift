@@ -17,9 +17,9 @@ enum LibraryMediaCategory: CaseIterable {
 
     var navigationIcon: String {
         switch self {
-        case .movies: return "film.stack"
-        case .series: return "tv"
-        case .audiobooks: return "book.closed"
+        case .movies: return LibraryIcon.movies
+        case .series: return LibraryIcon.series
+        case .audiobooks: return LibraryIcon.audiobooks
         }
     }
 }
@@ -171,9 +171,6 @@ struct LibrariesTabView: View {
     /// for a reload the next time it is selected.
     @State private var browseReloadRequests = 0
     @State private var browseIsStale = false
-    @State private var scrollClaimLinks: [LibraryPageTab: LibraryPageScrollClaimLink] = Dictionary(
-        uniqueKeysWithValues: LibraryPageTab.allCases.map { ($0, LibraryPageScrollClaimLink()) }
-    )
     /// Exact sizes by server, profile, library and Movies/Series scope, for
     /// the header caption.
     @State private var libraryCounts: [String: Int] = [:]
@@ -183,13 +180,6 @@ struct LibrariesTabView: View {
     /// Bumped when a page or the library list is refreshed, to read the
     /// header's count again.
     @State private var countRefreshes = 0
-    @State private var isDockVisible = false
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
-    @Environment(SiloControlClient.self) private var siloControl
-    @Environment(AudioPlaybackStore.self) private var audioStore
-    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #endif
 
@@ -403,35 +393,11 @@ struct LibrariesTabView: View {
     #if os(iOS)
     // MARK: - iPhone & iPhone Duo dock layout
 
-    /// iPhone (including every iPhone Duo pose: closed, open portrait, open
-    /// landscape, and half-folded) shows one page at a time under the native
-    /// navigation bar. Regular iPhones switch pages and libraries from the
-    /// bottom `PageDock`, while iPhone Duo uses the native dynamic toolbar
-    /// menu. iPad, Mac and Apple TV keep the header tab-selector layout.
+    /// iPhone (regular and iPhone Duo) shows one page at a time under the
+    /// native navigation bar and switches pages and libraries from the native
+    /// toolbar menu. iPad, Mac and Apple TV keep the header tab-selector layout.
     private var usesDockLayout: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
-    }
-
-    private var usesToolbarSectionMenu: Bool {
-        SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone,
-            verticalToolbarEdge: verticalToolbarEdge,
-            horizontalSizeClass: horizontalSizeClass,
-            verticalSizeClass: verticalSizeClass
-        )
-    }
-
-    private var hostsBottomDock: Bool {
-        isDockVisible && !usesToolbarSectionMenu
-    }
-
-    /// The tab bar hosts the dock in its bottom accessory slot on iOS 26.1+
-    /// on regular iPhones while nothing is playing; otherwise the dock floats
-    /// inside the page above the tab bar.
-    private var dockIsInSlot: Bool {
-        guard hostsBottomDock, PageDockHost.slotIsAvailable,
-              let dockHost, dockHost.dock === dock else { return false }
-        return !NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
     }
 
     private func pageID(for library: Library) -> String {
@@ -449,7 +415,7 @@ struct LibrariesTabView: View {
                 subtitle: dockCaption(for: activeLibrary)
             )
             .siloToolbarColorSchemeDark()
-            .siloRootToolbar(showsLeadingAction: usesToolbarSectionMenu) {
+            .siloRootToolbar(showsLeadingAction: true) {
                 librarySectionsToolbarMenu
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -459,27 +425,8 @@ struct LibrariesTabView: View {
                         .padding(.bottom, SiloTheme.smallPadding)
                 }
             }
-            // Exactly one bottom dock shows on regular iPhones: in the tab
-            // bar's accessory slot, or floating here. iPhone Duo uses the
-            // dynamic toolbar menu instead.
-            .floatingPageDock(dock, isShown: hostsBottomDock && !dockIsInSlot)
             .onAppear {
                 configureDock(activeLibrary: activeLibrary)
-                isDockVisible = true
-                if !usesToolbarSectionMenu {
-                    dockHost?.present(dock)
-                }
-            }
-            .onDisappear {
-                isDockVisible = false
-                dockHost?.withdraw(dock)
-            }
-            .onChange(of: hostsBottomDock) { _, shouldHost in
-                if shouldHost {
-                    dockHost?.present(dock)
-                } else {
-                    dockHost?.withdraw(dock)
-                }
             }
             .onChange(of: selectedTab, initial: true) {
                 dock.selectedTab = selectedTab
@@ -567,10 +514,7 @@ struct LibrariesTabView: View {
             ForEach(ordered) { tab in
                 if tab == selectedTab || mountedTabs.contains(tab) {
                     let isSelected = tab == selectedTab
-                    let claimLink = scrollClaimLinks[tab, default: LibraryPageScrollClaimLink()]
                     page(tab, activeLibrary: activeLibrary)
-                        .environment(\.libraryPageScrollClaimLink, claimLink)
-                        .background(LibraryPageScrollClaim(isActive: isSelected, link: claimLink))
                         .environment(pageChromeStates[tab] ?? chromeScrollState)
                         .environment(\.libraryPageScrollToTopRequest, scrollToTopRequests[tab, default: 0])
                         .environment(\.libraryPageReloadRequest, tab == .library ? browseReloadRequests : nil)

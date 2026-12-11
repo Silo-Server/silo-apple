@@ -66,6 +66,7 @@ struct DiagnosticsSettingsView: View {
                 Text(.diagnosticsDestinationHosted).tag(DiagnosticsDestinationChoice.hosted)
                 Text(.diagnosticsDestinationMyServer).tag(DiagnosticsDestinationChoice.selfHosted)
             }
+            .settingsPickerStyle()
             .onChange(of: selectedDestination) { oldValue, newValue in
                 guard oldValue != newValue, newValue != model.selectedDestination else { return }
                 Task { await model.setDestination(newValue) }
@@ -81,6 +82,7 @@ struct DiagnosticsSettingsView: View {
                 }
                 Text(.diagnosticsCrashReportsNever).tag(DiagnosticsConsentChoice.never)
             }
+            .settingsPickerStyle()
             .disabled(!model.canChangeConsent)
             .onChange(of: selectedMode) { oldValue, newValue in
                 guard oldValue != newValue, newValue != model.consentMode else { return }

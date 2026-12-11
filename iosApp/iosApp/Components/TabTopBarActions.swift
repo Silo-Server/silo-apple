@@ -20,20 +20,15 @@ enum SiloRootToolbarLayout {
         isRemoteEngaged ? .standard : .low
     }
 
-    /// Regular iPhones keep the bottom `PageDock` for switching Libraries and
-    /// For You pages (leaving Search, Remote, and Profile in the top bar),
-    /// while iPhone Duo places those section menus in the native dynamic
-    /// toolbar across every pose (vertical edge rail when folded or open
-    /// landscape, and top toolbar pill when open portrait).
+    /// Every iPhone (regular and iPhone Duo) places Libraries and For You
+    /// section menus in the native toolbar, keeping a single bottom tab bar.
     static func usesDuoToolbarMenus(
         isPhoneIdiom: Bool,
         verticalToolbarEdge: HorizontalEdge?,
         horizontalSizeClass: UserInterfaceSizeClass?,
         verticalSizeClass: UserInterfaceSizeClass?
     ) -> Bool {
-        guard isPhoneIdiom else { return false }
-        return verticalToolbarEdge != nil
-            || (horizontalSizeClass == .regular && verticalSizeClass == .regular)
+        isPhoneIdiom
     }
 }
 
@@ -263,8 +258,8 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
 
     @Environment(AppRouter.self) private var router
     @Environment(SiloControlClient.self) private var siloControl
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
-    @Environment(\.mainTabDestinationID) private var tabDestinationID
+    @Environment(TabBarExpansionHost.self) private var tabBarHost: TabBarExpansionHost?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     @State private var isShowingControlPicker = false
     private let profileStore = CurrentProfileStore.shared
@@ -303,7 +298,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                     if showsSearch {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
-                                router.navigate(to: .search)
+                                openSearch()
                             } label: {
                                 Label(.topBarSearch, systemImage: "magnifyingglass")
                             }
@@ -325,7 +320,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                             profile: profileStore.profile,
                             usesToolbarLabel: true,
                             onOpenSettings: { router.navigate(to: .settings) },
-                            onOpenRequests: { router.navigate(to: .requestsHub) },
+                            onOpenRequests: { openRequests() },
                             onSwitchProfile: { router.switchProfile() },
                             onSignOut: { router.signOutAndReset() }
                         )
@@ -337,7 +332,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             .siloNavigationBarMinimizeOnScroll(
                 isEnabled: isEnabled
                     && minimizesNavigationBar
-                    && (dockHost?.tabBarMinimizesOnScroll(for: tabDestinationID) ?? true)
+                    && (tabBarHost?.tabBarMinimizesOnScroll ?? true)
             )
             .sheet(isPresented: $isShowingControlPicker) {
                 SiloControlTargetPickerView(request: nil, controller: siloControl)
@@ -345,6 +340,26 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             // No-op once cached; covers a page shown before the session-level
             // load finished.
             .task { await profileStore.refresh() }
+    }
+
+    private var usesSidebarTabs: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
+
+    private func openSearch() {
+        if usesSidebarTabs {
+            router.activeDestinationID = .app(.search)
+        } else {
+            router.navigate(to: .search)
+        }
+    }
+
+    private func openRequests() {
+        if usesSidebarTabs {
+            router.activeDestinationID = .app(.requests)
+        } else {
+            router.navigate(to: .requestsHub)
+        }
     }
 
     @ViewBuilder

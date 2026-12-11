@@ -6,6 +6,7 @@ struct SiloApp: App {
     @UIApplicationDelegateAdaptor(SiloAppDelegate.self) private var appDelegate
     #elseif os(macOS)
     @NSApplicationDelegateAdaptor(SiloMacAppDelegate.self) private var appDelegate
+    @State private var macRouter = AppRouter()
     #endif
 
     init() {
@@ -51,9 +52,18 @@ struct SiloApp: App {
         _ = AppLanguagePreferences.shared
     }
 
+    @ViewBuilder
+    private var rootContent: some View {
+        #if os(macOS)
+        ContentView(router: macRouter)
+        #else
+        ContentView()
+        #endif
+    }
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            rootContent
                 .onOpenURL { url in
                     // The browser sign-in's app redirect is never a deep
                     // link: it goes to the flow in progress, or nowhere.
@@ -82,6 +92,15 @@ struct SiloApp: App {
         // last frame.
         .defaultSize(width: 1280, height: 800)
         .commands { MacAppCommands() }
+        #endif
+
+        #if os(macOS)
+        Settings {
+            MacSettingsSceneView()
+                .environment(macRouter)
+                .modifier(AppLanguageEnvironment())
+                .preferredColorScheme(.dark)
+        }
         #endif
     }
 }

@@ -65,6 +65,7 @@ struct InterfaceCustomizationView: View {
                         Text(size.title).tag(size)
                     }
                 }
+                .settingsPickerStyle()
 
                 if preferences.cardPresentationUsesFamilyOverride {
                     Button(.settingsCardsUseProfileDefault) {
@@ -98,11 +99,7 @@ struct InterfaceCustomizationView: View {
                 )
             }
         }
-        #if os(macOS)
         .settingsListChrome()
-        #else
-        .siloGroupedListStyle()
-        #endif
         .settingsPage(title: .settingsInterfaceTitle)
         .task {
             async let preferencesRefresh: Void = preferences.refresh()

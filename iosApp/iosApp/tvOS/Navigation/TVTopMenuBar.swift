@@ -111,10 +111,10 @@ enum TVLibraryTabType: String, CaseIterable, Hashable {
     /// quiet type cue, mirroring the empty-state glyphs elsewhere.
     var systemImage: String {
         switch self {
-        case .movies: return "film.stack"
-        case .series: return "tv"
-        case .music: return "music.note"
-        case .audiobooks: return "book.closed"
+        case .movies: return LibraryIcon.movies
+        case .series: return LibraryIcon.series
+        case .music: return LibraryIcon.music
+        case .audiobooks: return LibraryIcon.audiobooks
         }
     }
 

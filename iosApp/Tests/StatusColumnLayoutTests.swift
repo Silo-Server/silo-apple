@@ -134,21 +134,21 @@ final class StatusColumnLayoutTests: XCTestCase {
         XCTAssertEqual(SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: false), .low)
         XCTAssertEqual(SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: true), .standard)
 
-        // Regular iPhones (portrait and landscape, including Pro Max landscape)
-        // keep the bottom PageDock instead of moving section menus into the top bar.
-        XCTAssertFalse(SiloRootToolbarLayout.usesDuoToolbarMenus(
+        // Every iPhone (regular and every iPhone Duo pose) places Libraries and
+        // For You section menus in the native toolbar instead of a bottom dock.
+        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
             isPhoneIdiom: true,
             verticalToolbarEdge: nil,
             horizontalSizeClass: .compact,
             verticalSizeClass: .regular
         ))
-        XCTAssertFalse(SiloRootToolbarLayout.usesDuoToolbarMenus(
+        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
             isPhoneIdiom: true,
             verticalToolbarEdge: nil,
             horizontalSizeClass: .compact,
             verticalSizeClass: .compact
         ))
-        XCTAssertFalse(SiloRootToolbarLayout.usesDuoToolbarMenus(
+        XCTAssertTrue(SiloRootToolbarLayout.usesDuoToolbarMenus(
             isPhoneIdiom: true,
             verticalToolbarEdge: nil,
             horizontalSizeClass: .regular,

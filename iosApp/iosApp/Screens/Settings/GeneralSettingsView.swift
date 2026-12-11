@@ -7,6 +7,9 @@ struct GeneralSettingsView: View {
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @StateObject private var advisoryAgePreference = AdvisoryAgePreferenceStore.shared
     @State private var appLanguage = AppLanguagePreferences.shared
+    #if os(macOS)
+    @State private var navPrefs = AppNavPreferences.shared
+    #endif
 
     var body: some View {
         List {
@@ -17,6 +20,9 @@ struct GeneralSettingsView: View {
             if advisoryAgePreference.isSupported {
                 advisoryAgeSection
             }
+            #if os(macOS)
+            extraFeaturesSection
+            #endif
         }
         .settingsListChrome()
         .settingsPage(title: .settingsGeneral)
@@ -112,5 +118,28 @@ struct GeneralSettingsView: View {
         }
         .listRowBackground(Color.siloGroupedCell)
     }
+
+    #if os(macOS)
+    private var extraFeaturesSection: some View {
+        Section {
+            Toggle(
+                .settingsExperimentalShowAudiobooks,
+                isOn: Binding(
+                    get: { navPrefs.showAudiobooks },
+                    set: { navPrefs.setShowAudiobooks($0) }
+                )
+            )
+            .foregroundStyle(Color.siloOnSurface)
+            .tint(.siloSwitchOn)
+        } header: {
+            Text(.settingsExperimentalExtraFeatures)
+                .foregroundStyle(Color.siloSecondaryText)
+        } footer: {
+            Text(.settingsExperimentalShowAudiobooksSubtitle)
+                .foregroundStyle(Color.siloSecondaryText)
+        }
+        .listRowBackground(Color.siloGroupedCell)
+    }
+    #endif
 }
 #endif

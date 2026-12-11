@@ -193,7 +193,6 @@ struct BrowseView: View {
             },
             onUserScroll: { [jumpedLetter] in jumpedLetter.letter = nil }
         )
-        .reportsLibraryPageScrollView()
         .environment(\.browseLibraryId, libraryId)
         .onChange(of: scrollToTopRequest) {
             // A letter jump still waiting for its titles would move the page

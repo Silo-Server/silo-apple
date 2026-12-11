@@ -179,28 +179,25 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         XCTAssertEqual(router.visiblePushedRoutes(for: .app(.calendar)), [.search])
     }
 
-    /// Short-page scroll-minimization suppression is scoped per tab so an empty
-    /// For You or Libraries page does not stop Home from minimizing bars.
+    /// Inline editors (such as Home customization) hold the tab bar expanded
+    /// until every active hold is released.
     @MainActor
-    func testPageDockHostScopesShortPageStatePerDestination() {
-        let host = PageDockHost()
-        host.setActiveDestination(.app(.recommendations))
-        host.setPageIsTooShortToMinimize(true, for: .app(.recommendations))
-        XCTAssertFalse(host.tabBarMinimizesOnScroll)
-        XCTAssertFalse(host.tabBarMinimizesOnScroll(for: .app(.recommendations)))
-        XCTAssertTrue(host.tabBarMinimizesOnScroll(for: .app(.home)))
-
-        host.setActiveDestination(.app(.home))
+    func testTabBarExpansionHostReferenceCountsHolds() {
+        let host = TabBarExpansionHost()
         XCTAssertTrue(host.tabBarMinimizesOnScroll)
 
-        // Late report from inactive For You must not disable Home minimization.
-        host.setPageIsTooShortToMinimize(true, for: .app(.recommendations))
+        host.holdTabBarExpanded()
+        XCTAssertFalse(host.tabBarMinimizesOnScroll)
+
+        host.holdTabBarExpanded()
+        host.releaseTabBarExpanded()
+        XCTAssertFalse(host.tabBarMinimizesOnScroll)
+
+        host.releaseTabBarExpanded()
         XCTAssertTrue(host.tabBarMinimizesOnScroll)
 
-        // Returning to For You restores its state until it reports scrollable.
-        host.setActiveDestination(.app(.recommendations))
-        XCTAssertFalse(host.tabBarMinimizesOnScroll)
-        host.setPageIsTooShortToMinimize(false, for: .app(.recommendations))
+        // Extra releases clamp at zero.
+        host.releaseTabBarExpanded()
         XCTAssertTrue(host.tabBarMinimizesOnScroll)
     }
 

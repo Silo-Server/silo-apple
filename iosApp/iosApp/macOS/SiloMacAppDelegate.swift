@@ -7,6 +7,12 @@ import AppKit
 /// doesn't make it is kept on the device and sent at the next launch.
 @MainActor
 final class SiloMacAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // The main window is the only window (see `MacAppCommands`); window
+        // tabs would add a New Tab button that opens a second one.
+        NSWindow.allowsAutomaticWindowTabbing = false
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         NotificationCenter.default.post(name: PlanSummaryJournal.appWillQuit, object: nil)
         let journal = PlanSummaryJournal.shared

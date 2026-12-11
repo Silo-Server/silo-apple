@@ -40,9 +40,6 @@ private struct LibraryPageScrollToTop: ViewModifier {
         if request != nil {
             content
                 .scrollPosition($position)
-                #if os(iOS)
-                .reportsLibraryPageScrollView()
-                #endif
                 .onChange(of: request) {
                     withAnimation(reduceMotion ? nil : .smooth) {
                         position.scrollTo(edge: .top)

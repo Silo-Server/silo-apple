@@ -56,7 +56,7 @@ struct IOSHomeCustomizeView: View {
 
     @Environment(\.locale) private var locale
     #if os(iOS)
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
+    @Environment(TabBarExpansionHost.self) private var dockHost: TabBarExpansionHost?
     #endif
 
     private let cardSpacing: CGFloat = 10

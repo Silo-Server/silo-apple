@@ -181,12 +181,15 @@ struct HomeView: View {
         .siloToolbarColorSchemeDark()
         .siloRootToolbar()
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                SiloWordmarkView(width: 72)
-                    .padding(.leading, 4)
+            // iPad already renders the Silo wordmark in `.tabViewSidebarHeader`.
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloWordmarkView(width: 72)
+                        .padding(.leading, 4)
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
             }
-            .siloHorizontalOnlyAxis()
-            .siloHiddenToolbarBackground()
             ToolbarItem(placement: .principal) {
                 Color.clear.frame(width: 1, height: 1)
                     .accessibilityHidden(true)

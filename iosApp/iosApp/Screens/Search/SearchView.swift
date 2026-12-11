@@ -534,6 +534,12 @@ struct SearchView: View {
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .siloNavigationBarSurfaceBackground()
+        #if os(iOS)
+        .siloRootToolbar(
+            showsSearch: false,
+            isEnabled: UIDevice.current.userInterfaceIdiom == .pad && router.activeDestinationID == .app(.search) && router.path.isEmpty
+        )
+        #endif
     }
 
     @ViewBuilder

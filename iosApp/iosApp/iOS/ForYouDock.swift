@@ -1,21 +1,13 @@
 #if os(iOS)
 import SwiftUI
 
-/// The pages of the iPhone For You tab, in the dock's order.
-enum ForYouPage: String, CaseIterable, Identifiable, PageDockSegment {
+/// The pages of the iPhone For You tab, in menu order.
+enum ForYouPage: String, CaseIterable, Identifiable {
     case forYou
     case watchlist
     case favorites
 
     var id: String { rawValue }
-
-    var dockIcon: String {
-        switch self {
-        case .forYou: return "sparkles"
-        case .watchlist: return "bookmark"
-        case .favorites: return "heart"
-        }
-    }
 
     var dockTitle: LocalizedStringResource {
         switch self {
@@ -27,7 +19,7 @@ enum ForYouPage: String, CaseIterable, Identifiable, PageDockSegment {
 
     /// Toolbar SF Symbol for each For You page. Uses `rectangle.grid.1x2` for
     /// Recommendations so the menu trigger stays distinct from the For You
-    /// tab's `sparkles` glyph when both share the vertical edge rail, matching
+    /// tab's `sparkles` glyph when both share the toolbar, matching
     /// Libraries' Recommended section icon.
     var toolbarIcon: String {
         switch self {
@@ -43,12 +35,11 @@ enum ForYouPage: String, CaseIterable, Identifiable, PageDockSegment {
     }
 }
 
-/// The iPhone For You tab's dock: which page is on screen, and the type
-/// (All, Movies, TV Shows, Audiobooks) every page is narrowed to. The tab
-/// owns it. The type opens on All, then on the one used last.
+/// The iPhone For You tab's section & media-type filter state.
+/// The type opens on All, then remembers the one used last.
 @Observable
 @MainActor
-final class ForYouDockModel: PageDockModel {
+final class ForYouDockModel {
     private(set) var selectedTab: ForYouPage = .forYou
     var mediaFilter: PersonalMediaFilter {
         didSet { defaults.set(mediaFilter.rawValue, forKey: Self.mediaFilterKey) }
@@ -81,8 +72,6 @@ final class ForYouDockModel: PageDockModel {
     @ObservationIgnored var onScrollToTop: (ForYouPage) -> Void = { _ in }
 
     var visibleTabs: [ForYouPage] { ForYouPage.allCases }
-    var allTabs: [ForYouPage] { ForYouPage.allCases }
-    var leadingButtonIsInteractive: Bool { true }
 
     func select(_ tab: ForYouPage) {
         feedbackCount += 1
@@ -92,62 +81,12 @@ final class ForYouDockModel: PageDockModel {
             selectedTab = tab
         }
     }
-
-    func commitDrag(to tab: ForYouPage) {
-        guard tab != selectedTab else { return }
-        selectedTab = tab
-    }
-
-    func leadingButton(style: PageDockStyle) -> ForYouDockTypeButton {
-        ForYouDockTypeButton(model: self, style: style)
-    }
 }
 
-/// The dock's leading button: a system menu of All, Movies, TV Shows and
-/// (with audiobooks on) Audiobooks, with a checkmark on the type showing.
-/// Its glyph is that type's.
-struct ForYouDockTypeButton: View {
-    @Bindable var model: ForYouDockModel
-    let style: PageDockStyle
-
-    var body: some View {
-        Menu {
-            Picker(selection: Binding(get: { model.activeFilter }, set: { model.mediaFilter = $0 })) {
-                ForEach(model.availableFilters) { filter in
-                    Label {
-                        Text(filter.label)
-                    } icon: {
-                        Image(systemName: filter.systemImage)
-                    }
-                    .tag(filter)
-                }
-            } label: {
-                Text(.personalMediaType)
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } label: {
-            PageDockGlyph(systemName: model.activeFilter.systemImage, style: style)
-        }
-        .menuOrder(.fixed)
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(.personalMediaType))
-        .accessibilityValue(Text(model.activeFilter.label))
-        .accessibilityShowsLargeContentViewer {
-            Label {
-                Text(model.activeFilter.label)
-            } icon: {
-                Image(systemName: model.activeFilter.systemImage)
-            }
-        }
-    }
-}
-
-/// The iPhone For You tab: recommendations, the watchlist and favorites as
-/// three pages under the native navigation bar. Regular iPhones switch pages
-/// and media type from the bottom `PageDock`, while iPhone Duo uses the native
-/// dynamic toolbar menu matching Libraries and Calendar. Every page shown so
-/// far stays alive, so each keeps its scroll position.
+/// The iPhone For You tab: recommendations, watchlist, and favorites as
+/// three pages under the native navigation bar with the native toolbar menu
+/// matching Libraries and Calendar. Every page shown so far stays alive so
+/// each preserves its scroll position.
 struct ForYouDockedView: View {
     let viewModel: RecommendationsViewModel
 
@@ -156,80 +95,29 @@ struct ForYouDockedView: View {
     @State private var pageChromeStates: [ForYouPage: PageChromeScrollState] = Dictionary(
         uniqueKeysWithValues: ForYouPage.allCases.map { ($0, PageChromeScrollState()) }
     )
-    @State private var scrollClaimLinks: [ForYouPage: LibraryPageScrollClaimLink] = Dictionary(
-        uniqueKeysWithValues: ForYouPage.allCases.map { ($0, LibraryPageScrollClaimLink()) }
-    )
     @State private var scrollToTopRequests: [ForYouPage: Int] = [:]
     /// Bumped when a saved list is switched to, so it reads again.
     @State private var reloadRequests: [ForYouPage: Int] = [:]
     /// How many titles each saved list is showing, for the header.
     @State private var listCounts: [ForYouPage: Int] = [:]
-    @State private var isDockVisible = false
 
     @Environment(AppRouter.self) private var router
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
-    @Environment(SiloControlClient.self) private var siloControl
-    @Environment(AudioPlaybackStore.self) private var audioStore
-    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
 
     private var selectedPage: ForYouPage { dock.selectedTab }
-
-    private var usesToolbarSectionMenu: Bool {
-        SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone,
-            verticalToolbarEdge: verticalToolbarEdge,
-            horizontalSizeClass: horizontalSizeClass,
-            verticalSizeClass: verticalSizeClass
-        )
-    }
-
-    private var hostsBottomDock: Bool {
-        isDockVisible && !usesToolbarSectionMenu
-    }
-
-    /// The tab bar hosts the dock in its bottom accessory slot on iOS 26.1+
-    /// on regular iPhones while nothing is playing; otherwise the dock floats
-    /// inside the page above the tab bar.
-    private var dockIsInSlot: Bool {
-        guard hostsBottomDock, PageDockHost.slotIsAvailable,
-              let dockHost, dockHost.dock === dock else { return false }
-        return !NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
-    }
 
     var body: some View {
         pages
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPage)
             .siloRootLeadingTitle(selectedPage.headerTitle, subtitle: caption)
             .siloToolbarColorSchemeDark()
-            .siloRootToolbar(showsLeadingAction: usesToolbarSectionMenu) {
+            .siloRootToolbar(showsLeadingAction: true) {
                 forYouSectionsToolbarMenu
             }
-            // Exactly one bottom dock shows on regular iPhones: in the tab
-            // bar's accessory slot, or floating here. iPhone Duo uses the
-            // dynamic toolbar menu instead.
-            .floatingPageDock(dock, isShown: hostsBottomDock && !dockIsInSlot)
             .onAppear {
                 dock.onScrollToTop = { page in
                     scrollToTopRequests[page, default: 0] += 1
-                }
-                isDockVisible = true
-                if !usesToolbarSectionMenu {
-                    dockHost?.present(dock)
-                }
-            }
-            .onDisappear {
-                isDockVisible = false
-                dockHost?.withdraw(dock)
-            }
-            .onChange(of: hostsBottomDock) { _, shouldHost in
-                if shouldHost {
-                    dockHost?.present(dock)
-                } else {
-                    dockHost?.withdraw(dock)
                 }
             }
             .onChange(of: selectedPage) {
@@ -249,9 +137,7 @@ struct ForYouDockedView: View {
 
     /// Native dynamic toolbar menu for switching For You pages (For You,
     /// Watchlist, Favorites) and narrowing them by media type (All, Movies,
-    /// TV Shows, Audiobooks). Grouped into the primary toolbar action pill
-    /// just like Libraries and Calendar so it adapts across horizontal top
-    /// bars and Duo vertical side rails without overflowing Closed Duo.
+    /// TV Shows, Audiobooks).
     private var forYouSectionsToolbarMenu: some View {
         Menu {
             Section {
@@ -307,19 +193,15 @@ struct ForYouDockedView: View {
 
     // MARK: Pages
 
-    /// Only the selected page is visible and reachable. It comes first:
-    /// the tab bar minimises with the first scroll view it finds in the tab.
+    /// Only the selected page is visible and reachable.
     private var pages: some View {
         let ordered = [selectedPage] + ForYouPage.allCases.filter { $0 != selectedPage }
         return ZStack {
             ForEach(ordered) { page in
                 if page == selectedPage || mountedPages.contains(page) {
                     let isSelected = page == selectedPage
-                    let claimLink = scrollClaimLinks[page, default: LibraryPageScrollClaimLink()]
                     content(for: page)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .environment(\.libraryPageScrollClaimLink, claimLink)
-                        .background(LibraryPageScrollClaim(isActive: isSelected, link: claimLink))
                         .environment(pageChromeStates[page] ?? PageChromeScrollState())
                         .environment(\.libraryPageScrollToTopRequest, scrollToTopRequests[page, default: 0])
                         .opacity(isSelected ? 1 : 0)
@@ -355,7 +237,7 @@ struct ForYouDockedView: View {
 
     // MARK: Recommendations
 
-    /// The recommendation rows narrowed to the dock's type; a row left
+    /// The recommendation rows narrowed to the menu's type; a row left
     /// with nothing is dropped.
     private var visibleSections: [ResolvedSection] {
         let filter = dock.activeFilter
@@ -393,7 +275,6 @@ struct ForYouDockedView: View {
             .reportsPageChromeScroll()
             .scrollsToTopOnLibraryDockRequest()
         } else if !viewModel.sections.isEmpty {
-            // Recommendations exist, none of the dock's type.
             EmptyStateView(
                 icon: dock.activeFilter.systemImage,
                 title: AppLanguage.string(.forYouEmpty, locale: locale)

@@ -62,6 +62,25 @@ struct PINEntryView: View {
                 #endif
             #endif
         }
+        #if os(macOS)
+        .focusable()
+        .focusEffectDisabled()
+        .onKeyPress { press in
+            if press.key == .escape {
+                cancel()
+                return .handled
+            }
+            if press.key == .delete {
+                deleteDigit()
+                return .handled
+            }
+            if press.characters.count == 1, let ch = press.characters.first, ch.isASCII, ch.isNumber {
+                appendDigit(String(ch))
+                return .handled
+            }
+            return .ignored
+        }
+        #endif
         .onChange(of: errorCount) { _, _ in pin = "" }
     }
 

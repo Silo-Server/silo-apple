@@ -27,8 +27,7 @@ struct RecommendationsView: View {
     @Environment(\.locale) private var locale
     #if os(iOS)
     /// iPhone shows recommendations, watchlist and favorites as pages switched
-    /// from the bottom `PageDock` on regular iPhones or the native dynamic
-    /// toolbar menu on iPhone Duo. iPad and Mac keep the shortcut row.
+    /// from the native toolbar menu. iPad and Mac keep the shortcut row.
     private var usesDockLayout: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
     }

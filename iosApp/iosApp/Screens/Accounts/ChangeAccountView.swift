@@ -11,6 +11,8 @@ struct ChangeAccountView: View {
     @State private var directory = AccountDirectory.shared
     @Environment(\.locale) private var locale
 
+    private var isOverMarqueeBackdrop: Bool { router.authState.showsMarqueeBackdrop }
+
     var body: some View {
         List {
             ForEach(model.servers) { server in
@@ -28,12 +30,15 @@ struct ChangeAccountView: View {
             }
             .listRowBackground(Color.siloGroupedCell)
         }
-        .settingsListChrome()
+        // Before a profile opens, the first-run backdrop drifts behind this
+        // page; painting the Settings canvas over it would hide it.
+        .settingsListChrome(paintsBackdrop: !isOverMarqueeBackdrop)
         // The app's tint, whichever screen opened this one.
         .tint(.siloOnSurface)
         .disabled(model.isBusy)
         .settingsPage(title: .accountsChangeAccountNavigationTitle)
         .siloNavigationTitleDisplayMode(.inline)
+        .modifier(MarqueeNavigationWhenNeeded(isActive: isOverMarqueeBackdrop))
         .task { model.reload() }
         .onChange(of: directory.accounts) { _, _ in
             model.reload(refreshingDirectory: false)
@@ -185,6 +190,20 @@ private enum ChangeAccountMetrics {
         size.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(spacing: spacing))
+    }
+}
+
+/// Clears the navigation container so the first-run backdrop shows through,
+/// as the profile picker in the same stack does.
+private struct MarqueeNavigationWhenNeeded: ViewModifier {
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        if isActive {
+            content.marqueeTransparentNavigation(showsNavigationBar: true)
+        } else {
+            content
+        }
     }
 }
 #endif
