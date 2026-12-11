@@ -15,7 +15,6 @@ struct TentAudioPlayerLayout: View {
     let onMinimize: () -> Void
     let onStop: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
 
     private func coverSide(for size: CGSize) -> CGFloat {
@@ -109,36 +108,12 @@ struct TentAudioPlayerLayout: View {
             Spacer(minLength: 0)
 
             if !player.chapters.isEmpty {
-                Button(action: onShowChapters) {
-                    Image(systemName: "list.bullet")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.siloOnSurface)
-                        .frame(width: 40, height: 40)
-                        .siloGlass(in: Circle())
-                        .contentShape(Circle())
-                }
-                .accessibilityLabel(Text(.audiobookChaptersOpen))
+                AudioGlassButton(symbol: "list.bullet", label: .audiobookChaptersOpen, size: 40, action: onShowChapters)
             }
 
-            Button(action: onMinimize) {
-                Image(systemName: "chevron.down")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.siloOnSurface)
-                    .frame(width: 40, height: 40)
-                    .siloGlass(in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel(Text(.audiobookPlayerMinimize))
+            AudioGlassButton(symbol: "chevron.down", label: .audiobookPlayerMinimize, size: 40, action: onMinimize)
 
-            Button(action: onStop) {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.siloOnSurface)
-                    .frame(width: 40, height: 40)
-                    .siloGlass(in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel(Text(.audiobookPlayerStopListening))
+            AudioGlassButton(symbol: "xmark", label: .audiobookPlayerStopListening, size: 40, action: onStop)
         }
         .buttonStyle(.plain)
         .menuStyle(.button)

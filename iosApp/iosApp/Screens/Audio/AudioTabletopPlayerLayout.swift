@@ -11,7 +11,7 @@ import UIKit
 /// Minimize, Stop, and an inline switcher across Playback, Chapters, Sleep, and
 /// Speed so no modal sheet ever crosses the physical hinge.
 struct TabletopAudioPlayerLayout: View {
-    typealias DeckTab = AudioFullPlayerLayout.TabletopDeckTab
+    typealias DeckTab = AudioFullPlayerLayout.InspectorTab
 
     let player: AudioPlayerViewModel
     let tabletop: PlayerTabletopLayout
@@ -21,23 +21,7 @@ struct TabletopAudioPlayerLayout: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
-    @State private var selectedDeckTab: DeckTab
-
-    init(
-        player: AudioPlayerViewModel,
-        tabletop: PlayerTabletopLayout,
-        isPreparing: Bool = false,
-        initialDeckTab: DeckTab = .playback,
-        onMinimize: @escaping () -> Void,
-        onStop: @escaping () -> Void
-    ) {
-        self.player = player
-        self.tabletop = tabletop
-        self.isPreparing = isPreparing
-        _selectedDeckTab = State(initialValue: initialDeckTab)
-        self.onMinimize = onMinimize
-        self.onStop = onStop
-    }
+    @State private var selectedDeckTab: DeckTab = .playback
 
     private var hasChapters: Bool { !player.chapters.isEmpty }
     private var availableTabs: [DeckTab] {
@@ -68,14 +52,8 @@ struct TabletopAudioPlayerLayout: View {
                     .padding(.bottom, 10)
             }
         }
-        .onChange(of: hasChapters) { _, currentHasChapters in
-            let resolved = AudioFullPlayerLayout.resolvedTabletopDeckTab(
-                selectedDeckTab,
-                hasChapters: currentHasChapters
-            )
-            if selectedDeckTab != resolved {
-                selectedDeckTab = resolved
-            }
+        .onChange(of: hasChapters) {
+            if selectedDeckTab != activeTab { selectedDeckTab = activeTab }
         }
     }
 
@@ -146,21 +124,12 @@ struct TabletopAudioPlayerLayout: View {
             Divider()
                 .overlay(Color.white.opacity(0.08))
 
-            Group {
-                switch activeTab {
-                case .playback:
-                    ScrollView(.vertical, showsIndicators: false) {
-                        playbackDeckBody
-                            .frame(minHeight: contentMinHeight)
-                    }
-                    .scrollBounceBehavior(.basedOnSize)
-                case .chapters:
-                    AudioInspectorChaptersList(player: player)
-                case .sleep:
-                    AudioInspectorSleepPanel(player: player)
-                case .speed:
-                    AudioInspectorSpeedPanel(player: player)
+            activeTab.content(for: player) {
+                ScrollView(.vertical, showsIndicators: false) {
+                    playbackDeckBody
+                        .frame(minHeight: contentMinHeight)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .audioPlayerPreparing(isPreparing)
@@ -181,35 +150,12 @@ struct TabletopAudioPlayerLayout: View {
             }
             .accessibilityLabel(Text(.audiobookPlayerMinimize))
 
-            HStack(spacing: 4) {
-                ForEach(availableTabs, id: \.self) { tab in
-                    let isSelected = activeTab == tab
-                    Button {
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
-                            selectedDeckTab = tab
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: deckTabIcon(tab))
-                                .font(.caption.weight(.semibold))
-                            deckTabTitle(tab)
-                                .font(.caption.weight(isSelected ? .semibold : .medium))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(deckTabForeground(tab, isSelected: isSelected))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background {
-                            if isSelected {
-                                Capsule().fill(Color.white.opacity(0.16))
-                            }
-                        }
-                        .contentShape(Capsule())
-                    }
-                }
-            }
-            .padding(3)
-            .background(Color.white.opacity(0.06), in: Capsule())
+            AudioInspectorTabBar(
+                player: player,
+                availableTabs: availableTabs,
+                activeTab: activeTab,
+                selection: $selectedDeckTab
+            )
 
             Button(action: onStop) {
                 Image(systemName: "xmark")
@@ -222,36 +168,6 @@ struct TabletopAudioPlayerLayout: View {
             .accessibilityLabel(Text(.audiobookPlayerStopListening))
         }
         .buttonStyle(.plain)
-    }
-
-    private func deckTabIcon(_ tab: DeckTab) -> String {
-        switch tab {
-        case .playback: "play.fill"
-        case .chapters: "list.bullet"
-        case .sleep: player.sleepTimer.isActive ? "moon.fill" : "moon"
-        case .speed: "speedometer"
-        }
-    }
-
-    private func deckTabTitle(_ tab: DeckTab) -> Text {
-        switch tab {
-        case .playback: Text(.playerHudPlayback)
-        case .chapters: Text(.optionsChapters)
-        case .sleep: Text(.audiobookSleepTimerButton)
-        case .speed: Text(.playerSettingsSpeed)
-        }
-    }
-
-    private func deckTabForeground(_ tab: DeckTab, isSelected: Bool) -> Color {
-        if isSelected { return Color.siloOnSurface }
-        switch tab {
-        case .sleep where player.sleepTimer.isActive:
-            return player.palette.accent
-        case .speed where player.playbackRate != 1.0:
-            return player.palette.accent
-        default:
-            return Color.siloSecondaryText
-        }
     }
 
     private var playbackDeckBody: some View {

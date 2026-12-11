@@ -1083,7 +1083,7 @@ class PlayerViewModel {
     /// the player is open applies to the next press.
     let seekIntervalPreferences = SeekIntervalPreferences.shared
     let sleepTimer = SleepTimer()
-    private let nowPlaying = AetherVideoNowPlayingCoordinator()
+    private let nowPlaying = NowPlayingController()
     private var isObservingSeekIntervals = false
     /// Optional poster / backdrop URLs supplied by the presenter so the
     /// now-playing widget can publish artwork without re-fetching the
@@ -1207,7 +1207,7 @@ class PlayerViewModel {
     }
     private var progressTask: Task<Void, Never>?
     private var staleSessionRecoveryTask: Task<Void, Never>?
-    /// Held so the init-time `refreshSettingsFromServer` call can be cancelled
+    /// Held so the init-time `refreshSettingsFromServerIfStale` call can be cancelled
     /// from `cleanup()`. Without a handle the task lingered on a dismissed VM
     /// and could observe `self` after dispose.
     private var settingsRefreshTask: Task<Void, Never>?
@@ -1436,16 +1436,8 @@ class PlayerViewModel {
     /// track list. Cleared on cleanup so a follow-up load doesn't apply
     /// stale prefs to a different file.
     private var prefsForCurrentItem: PrefsSnapshot?
-    private struct PrefsSnapshot {
-        let preferredLanguage: String?
-        let additionalPreferredLanguages: [String]
-        let mode: SubtitleMode?
-        let showForced: Bool
-        let forcedOnly: Bool
-        let preferAccessibilityTracks: Bool
-        let disableWhenNoLanguageMatch: Bool
-        let trackSignature: SubtitleTrackSignature?
-    }
+    private typealias PrefsSnapshot = PlaybackSessionBridge.InitialProtocolV3SubtitlePreferences
+
     /// Set after the resolver has fired once for the current item so we
     /// don't keep re-evaluating (and overriding the user) on every
     /// subsequent track-list update.
@@ -5743,11 +5735,6 @@ class PlayerViewModel {
         aetherPlaybackController.engine.videoGravity = settings.videoGravity.avGravity
     }
 
-    func refreshSettingsFromServer() async {
-        await settings.refreshFromServer()
-        applySettingsToPlayer()
-    }
-
     private func refreshSettingsFromServerIfStale() async {
         await settings.refreshFromServerIfStale()
         applySettingsToPlayer()
@@ -6169,7 +6156,7 @@ class PlayerViewModel {
             }
         }
         syncNowPlayingSkipIntervals()
-        let handlers = AetherVideoNowPlayingCoordinator.Handlers(
+        let handlers = NowPlayingController.Handlers(
             // On tvOS the physical Play/Pause button can arrive through the
             // player-scoped media command center instead of SwiftUI's
             // `onPlayPauseCommand`. Keep that route visually consistent with
@@ -7101,22 +7088,9 @@ class PlayerViewModel {
         watchDetailPrefetchFence: WatchDetailPrefetchFence? = nil,
         timeout: TimeInterval?
     ) async throws -> PreparedPlayback {
-        let initialSubtitlePreferences: PlaybackSessionBridge.InitialProtocolV3SubtitlePreferences? = {
-            guard settings.subtitleMatchesSystemAppearance, !hasExplicitSubtitleChoice else {
-                return nil
-            }
-            let preferences = systemCaptionPrefsSnapshot()
-            return PlaybackSessionBridge.InitialProtocolV3SubtitlePreferences(
-                preferredLanguage: preferences.preferredLanguage,
-                additionalPreferredLanguages: preferences.additionalPreferredLanguages,
-                mode: preferences.mode,
-                showForced: preferences.showForced,
-                forcedOnly: preferences.forcedOnly,
-                preferAccessibilityTracks: preferences.preferAccessibilityTracks,
-                disableWhenNoLanguageMatch: preferences.disableWhenNoLanguageMatch,
-                trackSignature: preferences.trackSignature
-            )
-        }()
+        let initialSubtitlePreferences = settings.subtitleMatchesSystemAppearance && !hasExplicitSubtitleChoice
+            ? systemCaptionPrefsSnapshot()
+            : nil
         // Read once, so the start and the path-change check agree on which
         // tier this session asked for. A Watch Party keeps the main pair.
         let networkTier = activeNetworkTier
@@ -9230,30 +9204,46 @@ class PlayerViewModel {
             showUnsupportedSubtitleNotice()
             return
         }
+        choosePrimarySubtitle(track, savesPreference: savesPreference)
+    }
+
+    func disableSubtitles(savesPreference: Bool = true) {
+        choosePrimarySubtitle(nil, savesPreference: savesPreference)
+    }
+
+    /// An explicit Off pick goes through the same optimistic selection,
+    /// replan and rollback as a track. The FFmpeg sentinel for Off is -1.
+    private func choosePrimarySubtitle(_ track: PlayerTrack?, savesPreference: Bool) {
+        defer { scheduleHideControls() }
         let prior = captureSubtitleSelection()
         subtitlePickGeneration &+= 1
         hasExplicitSubtitleChoice = true
         subtitlePickedDuringPlayback = true
-        pendingSubtitleFfIndex = nil
+        pendingSubtitleFfIndex = track == nil ? -1 : nil
         pendingSidecarSubtitleTrackId = nil
         pendingServerRenderedSubtitleTrackId = nil
-        if selectedSecondarySubtitleId == track.trackId {
+        if let secondary = selectedSecondarySubtitleId, track == nil || secondary == track?.trackId {
             selectedSecondarySubtitleId = nil
             applySecondarySubtitleTrackSelection(nil)
         }
-        selectedSubtitleId = track.trackId
-        Self.logger.info(
-            "[CMP-SUB] select primary trackId=\(track.trackId, privacy: .public) title=\(track.title ?? "nil", privacy: .public) external=\(track.isExternal, privacy: .public) codec=\(track.codec ?? "nil", privacy: .public)"
-        )
-        if activePreparedProtocolV3 != nil,
-           !SubtitleTrackIdSpace.isAILive(track.trackId) {
+        selectedSubtitleId = track?.trackId
+        if let track {
+            Self.logger.info(
+                "[CMP-SUB] select primary trackId=\(track.trackId, privacy: .public) title=\(track.title ?? "nil", privacy: .public) external=\(track.isExternal, privacy: .public) codec=\(track.codec ?? "nil", privacy: .public)"
+            )
+        } else {
+            Self.logger.info("[CMP-SUB] disable primary subtitles")
+        }
+
+        let isLive = track.map { SubtitleTrackIdSpace.isAILive($0.trackId) } ?? false
+        if activePreparedProtocolV3 != nil, !isLive {
             if applyLocalProtocolV3SubtitleSelection(track, reason: "user_selection") {
                 if savesPreference { persistSubtitleSelection(track) }
-                scheduleHideControls()
                 return
             }
-            let trackTarget = queuedTrackTarget(forSubtitle: track)
-            if case .subtitle(_, let combinedIndex) = trackTarget {
+            let target = track.map { queuedTrackTarget(forSubtitle: $0) }
+                ?? .subtitle(trackId: nil, combinedIndex: nil)
+            if let track, case .subtitle(_, let combinedIndex) = target {
                 cmpLog(
                     "[CMP-SUB] phase=user_tap source="
                         + (track.isExternal ? "external" : "embedded")
@@ -9261,15 +9251,18 @@ class PlayerViewModel {
                         + (combinedIndex.map(String.init) ?? "unmapped")
                 )
             }
-            // The replan is what actually switches the track, so nothing is
-            // recorded until one is under way, and the preference is saved
-            // only once the server hasn't refused the track.
+
+            // Only record the pick once a replan starts, and persist the
+            // preference only if the server accepts it.
+            let message = track.map {
+                "User selected subtitle track \($0.title ?? String($0.trackId))." // i18n-ignore: English data: logged or sent to the server (D44)
+            } ?? "User disabled subtitles." // i18n-ignore: English data: logged or sent to the server (D44)
             guard attemptProtocolV3Replan(
                 position: currentTime,
                 classification: "subtitle_track_changed",
-                message: "User selected subtitle track \(track.title ?? String(track.trackId)).", // i18n-ignore: English data: logged or sent to the server (D44)
+                message: message,
                 requeueWhenBusy: true,
-                trackTarget: trackTarget,
+                trackTarget: target,
                 subtitlePick: ReplannedSubtitlePick(
                     generation: subtitlePickGeneration,
                     rollback: prior,
@@ -9279,91 +9272,27 @@ class PlayerViewModel {
                 restoreSubtitleSelection(prior)
                 showNotice(
                     title: AppLanguage.string(.playerNoticeSubtitleChangeFailedTitle),
-                    message: AppLanguage.string(.playerNoticeSubtitleChangeFailed),
+                    message: AppLanguage.string(track == nil ? .playerNoticeSubtitlesOffFailed : .playerNoticeSubtitleChangeFailed),
                     tone: .warning,
                     duration: 5
                 )
-                scheduleHideControls()
                 return
             }
-            recordSubtitleTrackSelectionBreadcrumb(
-                track.trackId,
-                reason: "user_selection",
-                viaServerReplan: true
-            )
-            scheduleHideControls()
+            recordSubtitleTrackSelectionBreadcrumb(track?.trackId, reason: "user_selection", viaServerReplan: true)
             return
         }
-        if protocolV3ReplanIsReport {
-            // Newer than the rendition the report in flight names, so its
-            // answer must not select over this track, nor may an older
-            // subtitle change queued behind it.
-            protocolV3LocalPickDuringReport = true
-            pendingProtocolV3SubtitleReport = nil
-            pendingProtocolV3TrackChange = Self.queuedTrackChangeAfterSubtitlePick(pendingProtocolV3TrackChange)
-        }
-        localProtocolV3SubtitleSelection = nil
-        if savesPreference { persistSubtitleSelection(track) }
-        applySubtitleTrackSelection(track.trackId, reason: "user_selection")
-        scheduleHideControls()
-    }
 
-    /// See `selectSubtitle(_:savesPreference:)`.
-    func disableSubtitles(savesPreference: Bool = true) {
-        let prior = captureSubtitleSelection()
-        subtitlePickGeneration &+= 1
-        hasExplicitSubtitleChoice = true
-        subtitlePickedDuringPlayback = true
-        pendingSubtitleFfIndex = -1
-        pendingSidecarSubtitleTrackId = nil
-        pendingServerRenderedSubtitleTrackId = nil
-        if selectedSecondarySubtitleId != nil {
-            selectedSecondarySubtitleId = nil
-            applySecondarySubtitleTrackSelection(nil)
-        }
-        selectedSubtitleId = nil
-        Self.logger.info("[CMP-SUB] disable primary subtitles")
-        if activePreparedProtocolV3 != nil {
-            if applyLocalProtocolV3SubtitleSelection(nil, reason: "user_selection") {
-                if savesPreference { persistSubtitleSelection(nil) }
-                scheduleHideControls()
-                return
+        if track != nil {
+            if protocolV3ReplanIsReport {
+                // A report already in flight may not replace this newer pick.
+                protocolV3LocalPickDuringReport = true
+                pendingProtocolV3SubtitleReport = nil
+                pendingProtocolV3TrackChange = Self.queuedTrackChangeAfterSubtitlePick(pendingProtocolV3TrackChange)
             }
-            // The replan is what actually clears the track, so nothing is
-            // persisted or recorded until one is under way.
-            guard attemptProtocolV3Replan(
-                position: currentTime,
-                classification: "subtitle_track_changed",
-                message: "User disabled subtitles.", // i18n-ignore: English data: logged or sent to the server (D44)
-                requeueWhenBusy: true,
-                trackTarget: .subtitle(trackId: nil, combinedIndex: nil),
-                subtitlePick: ReplannedSubtitlePick(
-                    generation: subtitlePickGeneration,
-                    rollback: prior,
-                    preference: savesPreference ? subtitlePreferenceWrite(nil) : nil
-                )
-            ) else {
-                restoreSubtitleSelection(prior)
-                showNotice(
-                    title: AppLanguage.string(.playerNoticeSubtitleChangeFailedTitle),
-                    message: AppLanguage.string(.playerNoticeSubtitlesOffFailed),
-                    tone: .warning,
-                    duration: 5
-                )
-                scheduleHideControls()
-                return
-            }
-            recordSubtitleTrackSelectionBreadcrumb(
-                nil,
-                reason: "user_selection",
-                viaServerReplan: true
-            )
-            scheduleHideControls()
-            return
+            localProtocolV3SubtitleSelection = nil
         }
-        if savesPreference { persistSubtitleSelection(nil) }
-        applySubtitleTrackSelection(nil, reason: "user_selection")
-        scheduleHideControls()
+        if savesPreference { persistSubtitleSelection(track) }
+        applySubtitleTrackSelection(track?.trackId, reason: "user_selection")
     }
 
     /// Server pref key for remembering explicit track picks while
@@ -9901,15 +9830,7 @@ class PlayerViewModel {
             "[AI-SUB] registering completed subtitle index=\(descriptor.index, privacy: .public) lang=\(descriptor.language ?? "nil", privacy: .public) trackId=\(trackId, privacy: .public) autoSelect=\(autoSelect, privacy: .public)"
         )
         aetherPlaybackController.addExternalSubtitleTrack(
-            makeExternalSubtitleTrack(
-                url: descriptor.url,
-                name: descriptor.label,
-                language: descriptor.language,
-                isForced: descriptor.forced ?? false,
-                isHearingImpaired: descriptor.isHearingImpaired ?? false,
-                isDefault: descriptor.isDefault ?? false,
-                formatHint: descriptor.codec
-            ),
+            makeExternalSubtitleTrack(descriptor),
             appTrackID: trackId
         )
         // The active V3 plan predates this track, so the plan-derived picker
@@ -11002,20 +10923,24 @@ class PlayerViewModel {
         for descriptor in descriptors {
             let appTrackID = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: descriptor.index)
             aetherPlaybackController.addExternalSubtitleTrack(
-                makeExternalSubtitleTrack(
-                    url: descriptor.url,
-                    name: descriptor.label,
-                    language: descriptor.language,
-                    isForced: descriptor.forced ?? false,
-                    isHearingImpaired: descriptor.isHearingImpaired ?? false,
-                    isDefault: descriptor.isDefault ?? false,
-                    formatHint: descriptor.codec
-                ),
+                makeExternalSubtitleTrack(descriptor),
                 appTrackID: appTrackID,
                 fontRequest: descriptor.fontBundleUrl.map(makeSubtitleFontRequest)
             )
         }
         adoptAetherInventory()
+    }
+
+    private func makeExternalSubtitleTrack(_ descriptor: SidecarSubtitleDescriptor) -> ExternalSubtitleTrack {
+        makeExternalSubtitleTrack(
+            url: descriptor.url,
+            name: descriptor.label,
+            language: descriptor.language,
+            isForced: descriptor.forced ?? false,
+            isHearingImpaired: descriptor.isHearingImpaired ?? false,
+            isDefault: descriptor.isDefault ?? false,
+            formatHint: descriptor.codec
+        )
     }
 
     /// Sidecar track for Aether, scoped to Silo's subtitle request headers and

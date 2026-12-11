@@ -40,8 +40,10 @@ enum HUDPickerOptions {
     }
 }
 
-struct HUDPickerPresentation: Identifiable {
+/// The row to return to travels with the dialog it opened.
+struct HUDPickerPresentation<Field: Hashable>: Identifiable {
     let id = UUID()
+    let returnField: Field
     let title: LocalizedStringResource
     let options: [HUDDropdownOption]
     let selection: String
@@ -52,30 +54,27 @@ struct HUDPickerPresentation: Identifiable {
 /// background is what keeps focus contained in here. Movement and
 /// keep-visible scrolling are native; focus is seeded onto the current
 /// selection when the dialog appears.
-struct HUDPickerDialog: View {
-    let title: LocalizedStringResource
-    let options: [HUDDropdownOption]
-    let selection: String
-    let onSelect: (String) -> Void
+struct HUDPickerDialog<Field: Hashable>: View {
+    let presentation: HUDPickerPresentation<Field>
     let onClose: () -> Void
 
     @FocusState private var focusedOptionID: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(title)
+            Text(presentation.title)
                 .font(.system(size: 30, weight: .semibold))
                 .foregroundStyle(.white)
 
             ScrollViewReader { proxy in
-                ScrollView(showsIndicators: options.count > 7) {
+                ScrollView(showsIndicators: presentation.options.count > 7) {
                     VStack(spacing: 4) {
-                        ForEach(options) { option in
+                        ForEach(presentation.options) { option in
                             HUDPickerOptionRow(
                                 option: option,
                                 isSelected: isSelected(option)
                             ) {
-                                onSelect(option.id)
+                                presentation.onSelect(option.id)
                                 onClose()
                             }
                             .focused($focusedOptionID, equals: option.id)
@@ -103,13 +102,12 @@ struct HUDPickerDialog: View {
     }
 
     private func isSelected(_ option: HUDDropdownOption) -> Bool {
-        option.id.caseInsensitiveCompare(selection) == .orderedSame
+        option.id.caseInsensitiveCompare(presentation.selection) == .orderedSame
     }
 
     private var initialFocusID: String? {
-        options.first(where: isSelected)?.id ?? options.first?.id
+        presentation.options.first(where: isSelected)?.id ?? presentation.options.first?.id
     }
-
 }
 
 struct HUDPickerOptionRow: View {

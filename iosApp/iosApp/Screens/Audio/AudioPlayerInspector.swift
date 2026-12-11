@@ -11,7 +11,6 @@ struct AudioInspectorSurface: View {
 
     let player: AudioPlayerViewModel
     @Binding var selectedTab: InspectorTab
-    var onClose: (() -> Void)? = nil
 
     @Environment(\.locale) private var locale
 
@@ -25,22 +24,12 @@ struct AudioInspectorSurface: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                segmentedBar
-
-                if let onClose {
-                    Button(action: onClose) {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(Color.siloSecondaryText)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(.commonDone))
-                }
-            }
+            AudioInspectorTabBar(
+                player: player,
+                availableTabs: availableTabs,
+                activeTab: activeTab,
+                selection: $selectedTab
+            )
             .padding(.horizontal, 16)
             .padding(.top, 16)
             .padding(.bottom, 12)
@@ -48,17 +37,8 @@ struct AudioInspectorSurface: View {
             Divider()
                 .overlay(Color.white.opacity(0.08))
 
-            Group {
-                switch activeTab {
-                case .chapters:
-                    AudioInspectorChaptersList(player: player)
-                case .sleep:
-                    AudioInspectorSleepPanel(player: player)
-                case .speed:
-                    AudioInspectorSpeedPanel(player: player)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            activeTab.content(for: player) { EmptyView() }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider()
                 .overlay(Color.white.opacity(0.08))
@@ -68,57 +48,9 @@ struct AudioInspectorSurface: View {
                 .padding(.vertical, 12)
         }
         .modifier(AudioConcentricGlassSurface(tintOpacity: 0.24))
-        .onChange(of: hasChapters, initial: true) {
+        // A new split layout can still be loading its initial chapters.
+        .onChange(of: hasChapters) {
             if selectedTab != activeTab { selectedTab = activeTab }
-        }
-    }
-
-    private var segmentedBar: some View {
-        HStack(spacing: 4) {
-            ForEach(availableTabs, id: \.self) { tab in
-                let isSelected = activeTab == tab
-                Button {
-                    withAnimation(.snappy(duration: 0.22)) {
-                        selectedTab = tab
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: tabIcon(tab))
-                            .font(.caption.weight(.semibold))
-                        tabTitle(tab)
-                            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isSelected ? Color.siloOnSurface : Color.siloSecondaryText)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background {
-                        if isSelected {
-                            Capsule().fill(Color.white.opacity(0.16))
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(4)
-        .background(Color.white.opacity(0.06), in: Capsule())
-    }
-
-    private func tabIcon(_ tab: InspectorTab) -> String {
-        switch tab {
-        case .chapters: "list.bullet"
-        case .sleep: player.sleepTimer.isActive ? "moon.fill" : "moon"
-        case .speed: "speedometer"
-        }
-    }
-
-    private func tabTitle(_ tab: InspectorTab) -> Text {
-        switch tab {
-        case .chapters: Text(.optionsChapters)
-        case .sleep: Text(.audiobookSleepTimerButton)
-        case .speed: Text(.playerSettingsSpeed)
         }
     }
 
@@ -143,10 +75,98 @@ struct AudioInspectorSurface: View {
     }
 }
 
+extension AudioFullPlayerLayout.InspectorTab {
+    @MainActor @ViewBuilder
+    func content<Playback: View>(
+        for player: AudioPlayerViewModel,
+        @ViewBuilder playback: () -> Playback
+    ) -> some View {
+        switch self {
+        case .playback: playback()
+        case .chapters: AudioInspectorChaptersList(player: player)
+        case .sleep: AudioInspectorSleepPanel(player: player)
+        case .speed: AudioInspectorSpeedPanel(player: player)
+        }
+    }
+}
+
+/// Tabletop adds playback and shows an accent for active sleep and speed settings.
+struct AudioInspectorTabBar: View {
+    typealias InspectorTab = AudioFullPlayerLayout.InspectorTab
+
+    let player: AudioPlayerViewModel
+    let availableTabs: [InspectorTab]
+    let activeTab: InspectorTab
+    @Binding var selection: InspectorTab
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var tabletop: Bool { availableTabs.contains(.playback) }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(availableTabs, id: \.self) { tab in
+                let isSelected = activeTab == tab
+                Button {
+                    withAnimation(tabletop && reduceMotion ? nil : .snappy(duration: 0.22)) {
+                        selection = tab
+                    }
+                } label: {
+                    HStack(spacing: tabletop ? 5 : 6) {
+                        Image(systemName: tabIcon(tab))
+                            .font(.caption.weight(.semibold))
+                        tabTitle(tab)
+                            .font((tabletop ? Font.caption : .subheadline).weight(isSelected ? .semibold : .medium))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(foreground(for: tab))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background {
+                        if isSelected {
+                            Capsule().fill(Color.white.opacity(0.16))
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(tabletop ? 3 : 4)
+        .background(Color.white.opacity(0.06), in: Capsule())
+    }
+
+    private func tabIcon(_ tab: InspectorTab) -> String {
+        switch tab {
+        case .playback: "play.fill"
+        case .chapters: "list.bullet"
+        case .sleep: player.sleepTimer.isActive ? "moon.fill" : "moon"
+        case .speed: "speedometer"
+        }
+    }
+
+    private func tabTitle(_ tab: InspectorTab) -> Text {
+        switch tab {
+        case .playback: Text(.playerHudPlayback)
+        case .chapters: Text(.optionsChapters)
+        case .sleep: Text(.audiobookSleepTimerButton)
+        case .speed: Text(.playerSettingsSpeed)
+        }
+    }
+
+    private func foreground(for tab: InspectorTab) -> Color {
+        if activeTab == tab { return .siloOnSurface }
+        if tabletop {
+            if tab == .sleep && player.sleepTimer.isActive { return player.palette.accent }
+            if tab == .speed && player.playbackRate != 1.0 { return player.palette.accent }
+        }
+        return .siloSecondaryText
+    }
+}
+
 /// Live chapters list with completed checkmarks, chapter durations, timestamps,
 /// and active waveform highlight. Shared by landscape inspector, portrait
 /// inline drawer, and tabletop lower deck.
-struct AudioInspectorChaptersList: View {
+private struct AudioInspectorChaptersList: View {
     let player: AudioPlayerViewModel
 
     @Environment(\.locale) private var locale
@@ -191,7 +211,7 @@ struct AudioInspectorChaptersList: View {
 /// Live Sleep Timer panel with active preset highlighting and End-of-Chapter
 /// sleep support. Shared by landscape inspector, portrait drawer, and tabletop
 /// lower deck.
-struct AudioInspectorSleepPanel: View {
+private struct AudioInspectorSleepPanel: View {
     let player: AudioPlayerViewModel
 
     @Environment(\.locale) private var locale
@@ -301,7 +321,7 @@ struct AudioInspectorSleepPanel: View {
 
 /// Playback speed selector showing live speed-adjusted remaining book time.
 /// Shared by landscape inspector, portrait drawer, and tabletop lower deck.
-struct AudioInspectorSpeedPanel: View {
+private struct AudioInspectorSpeedPanel: View {
     let player: AudioPlayerViewModel
 
     @Environment(\.locale) private var locale

@@ -20,7 +20,7 @@ struct TVPlayerInfoHUD: View {
     @Binding var activeTab: Tab
     @State private var readOnlyPaneIsAtTop = true
     @State private var subtitleOverlayActive = false
-    @State private var videoPicker: HUDPickerPresentation?
+    @State private var videoPicker: HUDPickerPresentation<HUDVideoPane.Field>?
     @State private var showSubtitleSearchMenu = false
     @State private var showAITranslateMenu = false
 

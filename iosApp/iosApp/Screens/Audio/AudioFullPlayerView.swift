@@ -20,12 +20,7 @@ enum AudioFullPlayerLayout {
     }
 
     enum InspectorTab: Hashable {
-        case chapters
-        case sleep
-        case speed
-    }
-
-    enum TabletopDeckTab: Hashable {
+        /// Only the tabletop deck hosts playback in the tab strip.
         case playback
         case chapters
         case sleep
@@ -39,17 +34,16 @@ enum AudioFullPlayerLayout {
     /// Resolves `selected` against current chapter availability so callers can
     /// persist the fallback tab and avoid snapping back if chapters later load.
     static func resolvedInspectorTab(_ selected: InspectorTab, hasChapters: Bool) -> InspectorTab {
-        let available = availableInspectorTabs(hasChapters: hasChapters)
-        return available.contains(selected) ? selected : (available.first ?? .sleep)
+        if selected == .playback { return hasChapters ? .chapters : .sleep }
+        return selected == .chapters && !hasChapters ? .sleep : selected
     }
 
-    static func availableTabletopDeckTabs(hasChapters: Bool) -> [TabletopDeckTab] {
+    static func availableTabletopDeckTabs(hasChapters: Bool) -> [InspectorTab] {
         hasChapters ? [.playback, .chapters, .sleep, .speed] : [.playback, .sleep, .speed]
     }
 
-    static func resolvedTabletopDeckTab(_ selected: TabletopDeckTab, hasChapters: Bool) -> TabletopDeckTab {
-        let available = availableTabletopDeckTabs(hasChapters: hasChapters)
-        return available.contains(selected) ? selected : .playback
+    static func resolvedTabletopDeckTab(_ selected: InspectorTab, hasChapters: Bool) -> InspectorTab {
+        selected == .chapters && !hasChapters ? .playback : selected
     }
 
     static let splitMinimumWidth: CGFloat = 760
@@ -216,7 +210,6 @@ struct AudioFullPlayerView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var geometry = AudioPlayerGeometrySnapshot.empty
     @State private var splitInspectorTab: AudioFullPlayerLayout.InspectorTab? = .chapters
     #endif
@@ -519,13 +512,7 @@ private struct AudioFullPlayerNavigationHost: View {
                         onStop: onStop
                     )
                 } else {
-                    PortraitPlayerLayout(
-                        player: player,
-                        isPreparing: player.isLoading,
-                        onShowChapters: onShowChapters,
-                        onMinimize: onMinimize,
-                        onStop: onStop
-                    )
+                    portraitLayout
                 }
             case .splitLandscape:
                 SplitAudioPlayerLayout(
@@ -552,23 +539,8 @@ private struct AudioFullPlayerNavigationHost: View {
                     onMinimize: onMinimize,
                     onStop: onStop
                 )
-            case .foldedStatusColumn:
-                PortraitPlayerLayout(
-                    player: player,
-                    isPreparing: player.isLoading,
-                    statusColumn: statusColumn,
-                    onShowChapters: onShowChapters,
-                    onMinimize: onMinimize,
-                    onStop: onStop
-                )
-            case .portrait:
-                PortraitPlayerLayout(
-                    player: player,
-                    isPreparing: player.isLoading,
-                    onShowChapters: onShowChapters,
-                    onMinimize: onMinimize,
-                    onStop: onStop
-                )
+            case .foldedStatusColumn, .portrait:
+                portraitLayout
             }
         } else if player.isLoading {
             VStack(spacing: 16) {
@@ -586,6 +558,17 @@ private struct AudioFullPlayerNavigationHost: View {
                 subtitle: nil
             )
         }
+    }
+
+    private var portraitLayout: some View {
+        PortraitPlayerLayout(
+            player: player,
+            isPreparing: player.isLoading,
+            statusColumn: currentMode == .foldedStatusColumn ? statusColumn : nil,
+            onShowChapters: onShowChapters,
+            onMinimize: onMinimize,
+            onStop: onStop
+        )
     }
 
     /// Unified native vertical Liquid Glass pill matching `HomeView` /

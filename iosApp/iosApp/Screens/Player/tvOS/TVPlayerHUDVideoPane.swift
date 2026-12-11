@@ -12,13 +12,12 @@ struct HUDVideoPane: View {
 
     @Environment(\.locale) private var locale
 
-    @Binding var activePicker: HUDPickerPresentation?
-    @State private var pickerReturnField: Field?
+    @Binding var activePicker: HUDPickerPresentation<Field>?
     @FocusState private var focusedField: Field?
 
     /// Identity for the picker-backed rows, used only to restore focus after
     /// the dialog closes.
-    private enum Field: Hashable {
+    enum Field: Hashable {
         case quality
         case speed
         case aspect
@@ -36,34 +35,30 @@ struct HUDVideoPane: View {
                                 // row would move focus); it reads "Switching..."
                                 // and opens nothing until the switch lands.
                                 guard !viewModel.isQualitySwitching else { return }
-                                presentPicker(
-                                    for: .quality,
-                                    HUDPickerPresentation(
-                                        title: .optionsQuality,
-                                        options: qualityOptions,
-                                        // No row is checked while a fixed saved
-                                        // resolution sets the quality.
-                                        selection: viewModel.highlightedQualityOptionId ?? "",
-                                        onSelect: { viewModel.switchQuality($0) }
-                                    )
+                                activePicker = HUDPickerPresentation(
+                                    returnField: .quality,
+                                    title: .optionsQuality,
+                                    options: qualityOptions,
+                                    // No row is checked while a fixed saved
+                                    // resolution sets the quality.
+                                    selection: viewModel.highlightedQualityOptionId ?? "",
+                                    onSelect: { viewModel.switchQuality($0) }
                                 )
                             }
                             .focused($focusedField, equals: .quality)
                         }
 
                         HUDSettingRow(label: .playerHudAspect, value: viewModel.settings.videoGravity.label) {
-                            presentPicker(
-                                for: .aspect,
-                                HUDPickerPresentation(
-                                    title: .playerHudAspect,
-                                    options: Self.aspectOptions,
-                                    selection: viewModel.settings.videoGravity.rawValue,
-                                    onSelect: { value in
-                                        if let gravity = VideoGravity(rawValue: value) {
-                                            viewModel.setVideoGravity(gravity)
-                                        }
+                            activePicker = HUDPickerPresentation(
+                                returnField: .aspect,
+                                title: .playerHudAspect,
+                                options: Self.aspectOptions,
+                                selection: viewModel.settings.videoGravity.rawValue,
+                                onSelect: { value in
+                                    if let gravity = VideoGravity(rawValue: value) {
+                                        viewModel.setVideoGravity(gravity)
                                     }
-                                )
+                                }
                             )
                         }
                         .focused($focusedField, equals: .aspect)
@@ -78,18 +73,16 @@ struct HUDVideoPane: View {
                         // viewer's own, and at zero it leaves the party.
                         if !viewModel.isWatchPartyPlayback {
                             HUDSettingRow(label: .playerSettingsSpeed, value: PlaybackSpeedOptions.label(viewModel.effectivePlaybackSpeed)) {
-                                presentPicker(
-                                    for: .speed,
-                                    HUDPickerPresentation(
-                                        title: .playerHudPickerPlaybackSpeed,
-                                        options: speedOptions,
-                                        selection: speedID(viewModel.effectivePlaybackSpeed),
-                                        onSelect: { value in
-                                            if let speed = Double(value) {
-                                                viewModel.setPlaybackSpeed(speed)
-                                            }
+                                activePicker = HUDPickerPresentation(
+                                    returnField: .speed,
+                                    title: .playerHudPickerPlaybackSpeed,
+                                    options: speedOptions,
+                                    selection: speedID(viewModel.effectivePlaybackSpeed),
+                                    onSelect: { value in
+                                        if let speed = Double(value) {
+                                            viewModel.setPlaybackSpeed(speed)
                                         }
-                                    )
+                                    }
                                 )
                             }
                             .focused($focusedField, equals: .speed)
@@ -100,19 +93,17 @@ struct HUDVideoPane: View {
                         }
 
                         HUDSleepTimerRow(timer: viewModel.sleepTimer) {
-                            presentPicker(
-                                for: .sleepTimer,
-                                HUDPickerPresentation(
-                                    title: .playerSleepTimerPickerTitle,
-                                    options: sleepTimerOptions,
-                                    selection: String(viewModel.sleepTimer.selectedDurationOption),
-                                    onSelect: { value in
-                                        // Off is 0, which cancels.
-                                        if let minutes = Int(value) {
-                                            viewModel.sleepTimer.start(minutes: minutes)
-                                        }
+                            activePicker = HUDPickerPresentation(
+                                returnField: .sleepTimer,
+                                title: .playerSleepTimerPickerTitle,
+                                options: sleepTimerOptions,
+                                selection: String(viewModel.sleepTimer.selectedDurationOption),
+                                onSelect: { value in
+                                    // Off is 0, which cancels.
+                                    if let minutes = Int(value) {
+                                        viewModel.sleepTimer.start(minutes: minutes)
                                     }
-                                )
+                                }
                             )
                         }
                         .focused($focusedField, equals: .sleepTimer)
@@ -124,13 +115,7 @@ struct HUDVideoPane: View {
             .opacity(activePicker != nil ? 0.28 : 1)
 
             if let activePicker {
-                HUDPickerDialog(
-                    title: activePicker.title,
-                    options: activePicker.options,
-                    selection: activePicker.selection,
-                    onSelect: activePicker.onSelect,
-                    onClose: closePicker
-                )
+                HUDPickerDialog(presentation: activePicker, onClose: closePicker)
             }
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: activePicker?.id)
@@ -163,17 +148,10 @@ struct HUDVideoPane: View {
         }
     }
 
-    private func presentPicker(for field: Field, _ presentation: HUDPickerPresentation) {
-        pickerReturnField = field
-        activePicker = presentation
-    }
-
     private func closePicker() {
-        let field = pickerReturnField
+        guard let field = activePicker?.returnField else { return }
         activePicker = nil
-        if let field {
-            focusedField = field
-        }
+        focusedField = field
     }
 
     private func speedID(_ value: Double) -> String {

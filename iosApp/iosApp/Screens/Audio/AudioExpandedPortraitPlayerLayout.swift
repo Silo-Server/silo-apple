@@ -19,21 +19,7 @@ struct ExpandedPortraitAudioPlayerLayout: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
-    @State private var openInspectorTab: InspectorTab?
-
-    init(
-        player: AudioPlayerViewModel,
-        isPreparing: Bool = false,
-        initialInspectorTab: InspectorTab? = nil,
-        onMinimize: @escaping () -> Void,
-        onStop: @escaping () -> Void
-    ) {
-        self.player = player
-        self.isPreparing = isPreparing
-        _openInspectorTab = State(initialValue: initialInspectorTab)
-        self.onMinimize = onMinimize
-        self.onStop = onStop
-    }
+    @State private var openInspectorTab: InspectorTab? = nil
 
     private var hasChapters: Bool { !player.chapters.isEmpty }
 
@@ -46,25 +32,17 @@ struct ExpandedPortraitAudioPlayerLayout: View {
     var body: some View {
         GeometryReader { proxy in
             VStack(spacing: 0) {
-                if let activeTab = openInspectorTab {
+                if let activeTab = Binding($openInspectorTab) {
                     drawerHeader
                         .padding(.horizontal, 24)
                         .padding(.top, 12)
                         .padding(.bottom, 16)
 
-                    AudioInspectorSurface(
-                        player: player,
-                        selectedTab: Binding(
-                            get: { activeTab },
-                            set: { newTab in
-                                openInspectorTab = newTab
-                            }
-                        )
-                    )
-                    .frame(maxWidth: 640, maxHeight: .infinity)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 20)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    AudioInspectorSurface(player: player, selectedTab: activeTab)
+                        .frame(maxWidth: 640, maxHeight: .infinity)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 20)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
                     ScrollView {
                         stageView(coverSide: coverSide(for: proxy.size))
@@ -127,14 +105,7 @@ struct ExpandedPortraitAudioPlayerLayout: View {
 
     private var stageTopBar: some View {
         HStack {
-            Button(action: onMinimize) {
-                Image(systemName: "chevron.down")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .siloGlass(in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel(Text(.audiobookPlayerMinimize))
+            AudioGlassButton(symbol: "chevron.down", label: .audiobookPlayerMinimize, action: onMinimize)
 
             Spacer()
 
@@ -161,14 +132,7 @@ struct ExpandedPortraitAudioPlayerLayout: View {
 
             Spacer()
 
-            Button(action: onStop) {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .siloGlass(in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel(Text(.audiobookPlayerStopListening))
+            AudioGlassButton(symbol: "xmark", label: .audiobookPlayerStopListening, action: onStop)
         }
         .buttonStyle(.plain)
         .foregroundStyle(Color.siloOnSurface)
@@ -256,11 +220,7 @@ struct ExpandedPortraitAudioPlayerLayout: View {
 
     private var drawerHeader: some View {
         HStack(spacing: 14) {
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
-                    openInspectorTab = nil
-                }
-            } label: {
+            Button(action: closeInspector) {
                 HStack(spacing: 12) {
                     AudioCoverArtView(urlString: player.posterUrl, cornerRadius: 10)
                         .frame(width: 48, height: 48)
@@ -298,22 +258,16 @@ struct ExpandedPortraitAudioPlayerLayout: View {
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? Text(.playerAudioPause) : Text(.playerAudioPlay))
 
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
-                    openInspectorTab = nil
-                }
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.siloOnSurface)
-                    .frame(width: 42, height: 42)
-                    .siloGlass(in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(.commonDone))
+            AudioGlassButton(symbol: "chevron.down", label: .commonDone, size: 42, action: closeInspector)
+                .buttonStyle(.plain)
         }
         .frame(maxWidth: 640)
+    }
+
+    private func closeInspector() {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+            openInspectorTab = nil
+        }
     }
 
     private func openInspector(_ tab: InspectorTab) {

@@ -39,8 +39,7 @@ struct HUDSubtitlesPane: View {
     @Binding var showAITranslateMenu: Bool
     @State private var showAppearanceDialog = false
     @State private var showBrightnessDialog = false
-    @State private var activePicker: HUDPickerPresentation?
-    @State private var pickerReturnField: Option?
+    @State private var activePicker: HUDPickerPresentation<Option>?
     @FocusState private var focusedOption: Option?
     @FocusState private var entryTrackFocused: Bool
     @Environment(\.locale) private var locale
@@ -97,13 +96,7 @@ struct HUDSubtitlesPane: View {
             }
 
             if let activePicker {
-                HUDPickerDialog(
-                    title: activePicker.title,
-                    options: activePicker.options,
-                    selection: activePicker.selection,
-                    onSelect: activePicker.onSelect,
-                    onClose: closePicker
-                )
+                HUDPickerDialog(presentation: activePicker, onClose: closePicker)
             }
 
         }
@@ -186,17 +179,10 @@ struct HUDSubtitlesPane: View {
             .joined(separator: " · ")
     }
 
-    private func presentPicker(for option: Option, _ presentation: HUDPickerPresentation) {
-        pickerReturnField = option
-        activePicker = presentation
-    }
-
     private func closePicker() {
-        let option = pickerReturnField
+        guard let field = activePicker?.returnField else { return }
         activePicker = nil
-        if let option {
-            focusedOption = option
-        }
+        focusedOption = field
     }
 
     private func closeAppearanceDialog() {
@@ -461,23 +447,21 @@ struct HUDSubtitlesPane: View {
     private var delayRow: some View {
         if viewModel.backendCapabilities.supportsSubtitleDelay {
             HUDSettingRow(label: .playerHudDelay, value: delayText) {
-                presentPicker(
-                    for: .delay,
-                    HUDPickerPresentation(
-                        title: .playerSettingsSubtitleDelayTitle,
-                        options: HUDPickerOptions.delayOptions(
-                            from: -2_000,
-                            through: 2_000,
-                            by: 100,
-                            including: viewModel.settings.subtitleSyncMs
-                        ),
-                        selection: String(viewModel.settings.subtitleSyncMs),
-                        onSelect: { value in
-                            if let ms = Int(value) {
-                                viewModel.setSubtitleSyncMilliseconds(ms)
-                            }
+                activePicker = HUDPickerPresentation(
+                    returnField: .delay,
+                    title: .playerSettingsSubtitleDelayTitle,
+                    options: HUDPickerOptions.delayOptions(
+                        from: -2_000,
+                        through: 2_000,
+                        by: 100,
+                        including: viewModel.settings.subtitleSyncMs
+                    ),
+                    selection: String(viewModel.settings.subtitleSyncMs),
+                    onSelect: { value in
+                        if let ms = Int(value) {
+                            viewModel.setSubtitleSyncMilliseconds(ms)
                         }
-                    )
+                    }
                 )
             }
             .focused($focusedOption, equals: .delay)

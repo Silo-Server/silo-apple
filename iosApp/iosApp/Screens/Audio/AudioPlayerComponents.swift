@@ -3,6 +3,28 @@ import SwiftUI
 // Pieces every audiobook player layout shares: the cover, the title block,
 // the starting spinner, and the speed, sleep and chapter lines.
 
+#if os(iOS)
+/// The floating controls on the expanded, split and tent layouts.
+struct AudioGlassButton: View {
+    let symbol: String
+    let label: LocalizedStringResource
+    var size: CGFloat = 44
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.siloOnSurface)
+                .frame(width: size, height: size)
+                .siloGlass(in: Circle())
+                .contentShape(Circle())
+        }
+        .accessibilityLabel(Text(label))
+    }
+}
+#endif
+
 /// The book cover, settling back a little while paused.
 struct AudioPlayerCover: View {
     let player: AudioPlayerViewModel

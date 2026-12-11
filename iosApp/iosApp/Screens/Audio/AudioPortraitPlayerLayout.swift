@@ -18,9 +18,6 @@ struct PortraitPlayerLayout: View {
     let onMinimize: () -> Void
     let onStop: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.locale) private var locale
-
     private var isFoldedColumn: Bool {
         #if os(iOS)
         statusColumn != nil
@@ -177,13 +174,13 @@ struct AudioOptionsRow: View {
 
     @Environment(\.locale) private var locale
 
-    private var chapterCompactLabel: String? {
-        guard !player.chapters.isEmpty else { return nil }
+    private var chapterTitle: Text {
+        guard compact else { return Text(.audiobookChaptersOpen) }
         let total = LocaleFormat.integer(player.chapters.count, locale: locale)
         if let index = player.currentChapterIndex {
-            return "\(LocaleFormat.integer(index + 1, locale: locale))/\(total)"
+            return Text(verbatim: "\(LocaleFormat.integer(index + 1, locale: locale))/\(total)")
         }
-        return total
+        return Text(verbatim: total)
     }
 
     var body: some View {
@@ -225,7 +222,7 @@ struct AudioOptionsRow: View {
             if !player.chapters.isEmpty {
                 Button(action: onShowChapters) {
                     AudioOptionChip(
-                        title: compact, chapterCompactLabel: chapterCompactLabel,
+                        title: chapterTitle,
                         systemImage: "list.bullet",
                         isActive: false,
                         accent: player.palette.accent,
@@ -251,39 +248,6 @@ struct AudioOptionChip: View {
     let isActive: Bool
     let accent: Color
     var compact: Bool = false
-
-    init(
-        title: Text,
-        systemImage: String,
-        isActive: Bool,
-        accent: Color,
-        compact: Bool = false
-    ) {
-        self.title = title
-        self.systemImage = systemImage
-        self.isActive = isActive
-        self.accent = accent
-        self.compact = compact
-    }
-
-    init(
-        title compactMode: Bool,
-        chapterCompactLabel: String?,
-        systemImage: String,
-        isActive: Bool,
-        accent: Color,
-        compact: Bool
-    ) {
-        if compactMode, let chapterCompactLabel {
-            self.title = Text(verbatim: chapterCompactLabel)
-        } else {
-            self.title = Text(.audiobookChaptersOpen)
-        }
-        self.systemImage = systemImage
-        self.isActive = isActive
-        self.accent = accent
-        self.compact = compact
-    }
 
     var body: some View {
         HStack(spacing: compact ? 5 : 6) {

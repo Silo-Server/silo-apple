@@ -25,24 +25,6 @@ struct SplitAudioPlayerLayout: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
 
-    init(
-        player: AudioPlayerViewModel,
-        activeVerticalFold: ActiveFoldDivision?,
-        isPreparing: Bool = false,
-        showsTopBar: Bool = true,
-        openInspectorTab: Binding<InspectorTab?>,
-        onMinimize: @escaping () -> Void,
-        onStop: @escaping () -> Void
-    ) {
-        self.player = player
-        self.activeVerticalFold = activeVerticalFold
-        self.isPreparing = isPreparing
-        self.showsTopBar = showsTopBar
-        _openInspectorTab = openInspectorTab
-        self.onMinimize = onMinimize
-        self.onStop = onStop
-    }
-
     private var hasChapters: Bool { !player.chapters.isEmpty }
     private var showsInspector: Bool { openInspectorTab != nil }
 
@@ -62,7 +44,7 @@ struct SplitAudioPlayerLayout: View {
                 }
 
                 Group {
-                    if let activeTab = openInspectorTab {
+                    if let activeTab = Binding($openInspectorTab) {
                         inspectorSplitStage(activeTab: activeTab, metrics: metrics, stageHeight: stageHeight)
                     } else {
                         cinemaCoverStage(
@@ -80,29 +62,11 @@ struct SplitAudioPlayerLayout: View {
             .frame(width: localSize.width, height: localSize.height)
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: openInspectorTab)
-        .onChange(of: hasChapters) { _, currentHasChapters in
-            if let openInspectorTab {
-                let resolved = AudioFullPlayerLayout.resolvedInspectorTab(
-                    openInspectorTab,
-                    hasChapters: currentHasChapters
-                )
-                if resolved != openInspectorTab {
-                    self.openInspectorTab = resolved
-                }
-            }
-        }
     }
 
     private var topBar: some View {
         HStack(spacing: 10) {
-            Button(action: onMinimize) {
-                Image(systemName: "chevron.down")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .siloGlass(in: Circle())
-                    .contentShape(Circle())
-            }
-            .accessibilityLabel(Text(.audiobookPlayerMinimize))
+            AudioGlassButton(symbol: "chevron.down", label: .audiobookPlayerMinimize, action: onMinimize)
 
             Spacer(minLength: 8)
 
@@ -128,14 +92,7 @@ struct SplitAudioPlayerLayout: View {
                 }
                 .accessibilityLabel(Text(.optionsChapters))
 
-                Button(action: onStop) {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .siloGlass(in: Circle())
-                        .contentShape(Circle())
-                }
-                .accessibilityLabel(Text(.audiobookPlayerStopListening))
+                AudioGlassButton(symbol: "xmark", label: .audiobookPlayerStopListening, action: onStop)
             }
         }
         .buttonStyle(.plain)
@@ -215,12 +172,11 @@ struct SplitAudioPlayerLayout: View {
     }
 
     private func inspectorSplitStage(
-        activeTab: InspectorTab,
+        activeTab: Binding<InspectorTab>,
         metrics: AudioBookSplitGeometry,
         stageHeight: CGFloat
     ) -> some View {
-        let resolvedTab = AudioFullPlayerLayout.resolvedInspectorTab(activeTab, hasChapters: hasChapters)
-        return HStack(spacing: metrics.gapWidth) {
+        HStack(spacing: metrics.gapWidth) {
             ScrollView(.vertical, showsIndicators: false) {
                 compactLeftPlaybackPane(metrics: metrics)
                     .frame(minHeight: stageHeight)
@@ -229,16 +185,10 @@ struct SplitAudioPlayerLayout: View {
             .frame(width: metrics.leadingWidth)
             .frame(maxHeight: .infinity)
 
-            AudioInspectorSurface(
-                player: player,
-                selectedTab: Binding(
-                    get: { resolvedTab },
-                    set: { openInspectorTab = $0 }
-                )
-            )
-            .frame(width: metrics.trailingWidth)
-            .frame(maxHeight: .infinity)
-            .transition(.move(edge: .trailing).combined(with: .opacity))
+            AudioInspectorSurface(player: player, selectedTab: activeTab)
+                .frame(width: metrics.trailingWidth)
+                .frame(maxHeight: .infinity)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
