@@ -20,17 +20,21 @@ struct ErrorView: View {
     var body: some View {
         VStack(spacing: SiloTheme.padding) {
             Image(systemName: "exclamationmark.triangle.fill")
+                #if os(tvOS)
+                .font(.system(size: 72))
+                #else
                 .font(.system(size: 48))
-                .foregroundColor(.siloError)
+                #endif
+                .foregroundStyle(Color.siloError)
 
             Text(Self.headlineResource(for: state))
                 .font(.siloHeadline)
-                .foregroundColor(.siloOnSurface)
+                .foregroundStyle(Color.siloOnSurface)
                 .multilineTextAlignment(.center)
 
             Text(state.message)
                 .font(.siloBody)
-                .foregroundColor(.siloSecondaryText)
+                .foregroundStyle(Color.siloSecondaryText)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, SiloTheme.largePadding)
 
@@ -38,12 +42,20 @@ struct ErrorView: View {
                 if let primary = primaryAction {
                     Button(primary.title, action: primary.run)
                         .siloPrimaryButton()
-                        .frame(width: 200)
+                        #if os(tvOS)
+                        .fixedSize()
+                        #else
+                        .frame(minWidth: 200)
+                        #endif
                 }
                 ForEach(Array(secondaryActions.enumerated()), id: \.offset) { _, action in
                     Button(action.title, action: action.run)
+                        #if os(tvOS)
+                        .buttonStyle(.siloFlat)
+                        #else
                         .buttonStyle(.plain)
-                        .foregroundColor(.siloSecondaryText)
+                        #endif
+                        .foregroundStyle(Color.siloSecondaryText)
                         .font(.siloBody)
                         .padding(.top, 4)
                 }

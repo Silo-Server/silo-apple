@@ -1932,6 +1932,9 @@ private struct SubtitlesPane: View {
     }
 
     private var appearanceSummary: String {
+        if viewModel.settings.subtitleMatchesSystemAppearance {
+            return AppLanguage.string(.playerSubtitlesUsingDevice, locale: locale)
+        }
         let appearance = viewModel.settings.subtitleAppearance
         return [appearance.fontSize.label, appearance.backgroundStyle.label, appearance.position.label]
             .joined(separator: " · ")
