@@ -242,13 +242,5 @@ extension SeasonPickerEntry {
         if case .unavailable(let season) = self { return season }
         return nil
     }
-
-    /// The run a run or Fold entry unfolds or folds.
-    var run: UnavailableSeasonRun? {
-        switch self {
-        case .run(let run), .fold(let run, _): run
-        case .season, .unavailable: nil
-        }
-    }
 }
 

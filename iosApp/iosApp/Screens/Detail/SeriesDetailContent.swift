@@ -608,8 +608,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// Where the selected fileless season's gap read stands; nil for a
     /// library season.
     private var filelessGapRead: EpisodeGapsStore.GapRead? {
-        guard selectsUnavailableSeason, let selectedSeason else { return nil }
-        return episodeGaps.gapRead(selectedSeason.contentId)
+        episodeGaps.filelessGapRead(library: seasons, selected: selectedSeason)
     }
 
     /// Next-up episode for the series Play button: prefer one in

@@ -842,7 +842,7 @@ struct TVSeriesDetailView: View {
     /// Where the selected fileless season's gap read stands; nil for a
     /// library season.
     private var filelessGapRead: EpisodeGapsStore.GapRead? {
-        selectedFilelessSeason.map { episodeGaps.gapRead($0.contentId) }
+        episodeGaps.filelessGapRead(library: seasons, selected: selectedSeason)
     }
 
     private var strandedSelectionFallback: Season? {

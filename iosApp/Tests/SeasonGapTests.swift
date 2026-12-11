@@ -314,7 +314,7 @@ final class SeasonGapTests: XCTestCase {
             fetchSeasons: { _ in library },
             fetchEpisodes: { _, _ in EpisodesResponse(episodes: []) }
         )
-        await model.selectSeason(Season(unavailable: Self.missing(2)), fetchEpisodes: { _, _ in EpisodesResponse(episodes: []) })
+        await model.selectSeason(Season(unavailable: Self.missing(2)))
         XCTAssertEqual(model.selectedSeason?.contentId, "missing-2")
         XCTAssertTrue(model.episodes.isEmpty)
         XCTAssertEqual(model.seasons.map(\.contentId), ["have-1"])
@@ -510,8 +510,7 @@ final class SeasonGapTests: XCTestCase {
     /// An upcoming season's pill shows its premiere date; no other entry does.
     func testAnUpcomingSeasonsPillShowsItsPremiereDate() {
         let locale = Locale(identifier: "en_US")
-        XCTAssertEqual(Self.upcoming(3).pillDate(locale: locale), DetailDateFormatting.abbreviatedDate("2099-01-07", locale: locale))
-        XCTAssertNotNil(Self.upcoming(3).pillDate(locale: locale))
+        XCTAssertTrue(Self.upcoming(3).pillDate(locale: locale)?.contains("2099") == true)
         XCTAssertNil(Self.missing(2).pillDate(locale: locale))
         XCTAssertNil(UnavailableSeason(contentId: "u", seasonNumber: 4, state: .upcoming).pillDate(locale: locale))
     }

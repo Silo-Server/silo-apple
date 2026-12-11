@@ -677,6 +677,14 @@ final class EpisodeGapsStore {
         return failedSeasons.contains(seasonId) ? .failed : .loading
     }
 
+    /// Where the selected season's gap read stands when the library has
+    /// none of it; nil for a library season, whose rail is its episodes.
+    func filelessGapRead(library: [Season], selected: Season?) -> GapRead? {
+        guard EpisodeGapRules.selectsUnavailableSeason(library: library, selected: selected),
+              let selected else { return nil }
+        return gapRead(selected.contentId)
+    }
+
     /// The season the selection returns to when it is stranded: a season
     /// the library does not have (it left the library, or the settled list
     /// of unavailable seasons does not hold it, even inside a folded run)
