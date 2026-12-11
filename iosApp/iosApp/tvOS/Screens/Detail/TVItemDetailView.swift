@@ -490,8 +490,11 @@ struct TVItemDetailView: View {
             .task(id: seriesNextUpEpisodeContentId(for: detail)) {
                 await loadSeriesNextUpPlaybackDetail(for: detail)
             }
+            // Library membership is in the ID: a selected season that gains
+            // its first file (or loses its last) keeps its number, and its
+            // neighbours must load (or their stale error clear) all the same.
             .task(
-                id: "\(detail.contentId):\(viewModel.selectedSeason?.seasonNumber ?? -1):\(carouselRetryGeneration):\(viewModel.episodePagesRevision)",
+                id: "\(detail.contentId):\(viewModel.selectedSeason?.seasonNumber ?? -1):\(selectsUnavailableSeason):\(carouselRetryGeneration):\(viewModel.episodePagesRevision)",
                 priority: .background
             ) {
                 await prefetchAdjacentSeriesSeasons(for: detail)
@@ -961,6 +964,11 @@ struct TVItemDetailView: View {
               let request = TrackSelectionPersistence.subtitleRequest(version: version, ffIndex: requested)
         else { return }
         TrackSelectionPersistence.saveSubtitle(prefKey: prefKey, request: request)
+    }
+
+    /// Whether the selected season is one the library has no files for.
+    private var selectsUnavailableSeason: Bool {
+        EpisodeGapRules.selectsUnavailableSeason(library: viewModel.seasons, selected: viewModel.selectedSeason)
     }
 
     /// Which episodes each loaded row folds in, anchor first.
