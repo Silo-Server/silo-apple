@@ -49,6 +49,7 @@ final class CollectionPlacementModel {
     private(set) var errorMessage: String?
 
     @ObservationIgnored private let api: SiloAPI
+    @ObservationIgnored private let loadLibraries: @MainActor () async throws -> LibrariesResponse
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     @ObservationIgnored private var collectionVersion: CollectionEditVersion?
     @ObservationIgnored private var loadGeneration = 0
@@ -63,6 +64,9 @@ final class CollectionPlacementModel {
         isUserCollection: Bool,
         sourceLibraryId: Int? = nil,
         api: SiloAPI = .shared,
+        loadLibraries: @escaping @MainActor () async throws -> LibrariesResponse = {
+            try await StartupContentPrefetcher.fetchUserLibraries()
+        },
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = SeekIntervalPreferences.activeRequestIdentity
     ) {
         self.collectionId = collectionId
@@ -71,6 +75,7 @@ final class CollectionPlacementModel {
         self.isUserCollection = isUserCollection
         self.sourceLibraryId = sourceLibraryId
         self.api = api
+        self.loadLibraries = loadLibraries
         self.requestIdentity = requestIdentity
     }
 
@@ -99,7 +104,7 @@ final class CollectionPlacementModel {
             catch { return .failure(error) }
         }()
         async let librariesRead: Result<LibrariesResponse, Error> = {
-            do { return .success(try await StartupContentPrefetcher.fetchUserLibraries(reusingRecent: true)) }
+            do { return .success(try await loadLibraries()) }
             catch { return .failure(error) }
         }()
         async let capabilitiesRead: Result<APIv2CollectionCapabilities?, Error>? = isUserCollection
@@ -1002,6 +1007,22 @@ final class AddToCollectionModel {
         }
     }
 
+    /// A cancelled mutation may be the last writer. Reconcile outside the
+    /// cancelled task, only if the same account is still looking at the list.
+    private func scheduleReconciliationIfNeeded(for identity: HTTPRequestIdentity?) {
+        guard pendingMutations == 0, requestIdentity() == identity,
+              needsReconciliation || !hasLoaded else { return }
+        let preservedError = errorMessage ?? pendingReconciliationError
+        beginMutation()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { endMutation() }
+            guard pendingMutations == 0, requestIdentity() == identity,
+                  needsReconciliation || !hasLoaded else { return }
+            await load(preservingEntry: nil, preservingError: preservedError)
+        }
+    }
+
     @discardableResult
     func startToggle(collectionId: String) -> Task<Void, Never> {
         let startIdentity = requestIdentity()
@@ -1054,27 +1075,10 @@ final class AddToCollectionModel {
                 }
             }
 
-            let scheduleDetachedReconciliationIfNeeded = {
-                guard self.pendingMutations == 0,
-                      self.requestIdentity() == startIdentity,
-                      self.needsReconciliation || !self.hasLoaded else { return }
-                let preservedError = self.errorMessage ?? self.pendingReconciliationError
-                self.beginMutation()
-                Task { @MainActor [weak self] in
-                    defer { self?.endMutation() }
-                    guard let self,
-                          self.pendingMutations == 0,
-                          self.requestIdentity() == startIdentity else { return }
-                    if self.needsReconciliation || !self.hasLoaded {
-                        await self.load(preservingEntry: nil, preservingError: preservedError)
-                    }
-                }
-            }
-
             guard !Task.isCancelled, self.requestIdentity() == startIdentity else {
                 restoreOptimisticBeforeDispatch()
                 releaseMutationAccounting()
-                scheduleDetachedReconciliationIfNeeded()
+                self.scheduleReconciliationIfNeeded(for: startIdentity)
                 return
             }
 
@@ -1086,7 +1090,7 @@ final class AddToCollectionModel {
                       Self.authMatchesIdentity(auth, startIdentity) else {
                     restoreOptimisticBeforeDispatch()
                     releaseMutationAccounting()
-                    scheduleDetachedReconciliationIfNeeded()
+                    self.scheduleReconciliationIfNeeded(for: startIdentity)
                     return
                 }
                 if nextIn {
@@ -1206,26 +1210,9 @@ final class AddToCollectionModel {
             }
             defer { releaseMutationAccounting() }
 
-            let scheduleDetachedRecoveryIfNeeded = {
-                guard self.pendingMutations == 0,
-                      self.requestIdentity() == startIdentity,
-                      self.needsReconciliation || !self.hasLoaded else { return }
-                let preservedError = self.errorMessage ?? self.pendingReconciliationError
-                self.beginMutation()
-                Task { @MainActor [weak self] in
-                    defer { self?.endMutation() }
-                    guard let self,
-                          self.pendingMutations == 0,
-                          self.requestIdentity() == startIdentity else { return }
-                    if self.needsReconciliation || !self.hasLoaded {
-                        await self.load(preservingEntry: nil, preservingError: preservedError)
-                    }
-                }
-            }
-
             guard !Task.isCancelled, self.requestIdentity() == startIdentity else {
                 releaseMutationAccounting()
-                scheduleDetachedRecoveryIfNeeded()
+                self.scheduleReconciliationIfNeeded(for: startIdentity)
                 return .failed
             }
 
@@ -1248,7 +1235,7 @@ final class AddToCollectionModel {
                   self.requestIdentity() == startIdentity,
                   Self.authMatchesIdentity(mutationAuth, startIdentity) else {
                 releaseMutationAccounting()
-                scheduleDetachedRecoveryIfNeeded()
+                self.scheduleReconciliationIfNeeded(for: startIdentity)
                 return .failed
             }
 

@@ -1082,6 +1082,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             clientFamily: "ios"
         )
 
+        stub.reply(path: "/api/v2/user/libraries", 200, #"{"items":[]}"#)
         stub.reply(path: "/api/v2/profile/sections/settings", 200, #"{"items":[]}"#)
         stub.reply(path: "/api/v2/profile/sections", 200, #"{"items":[]}"#)
 
@@ -1099,6 +1100,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             title: "Mine",
             isUserCollection: true,
             api: api,
+            loadLibraries: { try await api.libraries() },
             requestIdentity: { identity }
         )
         await noSharingModel.load()
@@ -1119,6 +1121,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             title: "Shared By Other",
             isUserCollection: true,
             api: api,
+            loadLibraries: { try await api.libraries() },
             requestIdentity: { identity }
         )
         await viewerModel.load()
@@ -1138,6 +1141,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             title: "Mine",
             isUserCollection: true,
             api: api,
+            loadLibraries: { try await api.libraries() },
             requestIdentity: { identity }
         )
         await ownerModel.load()
@@ -1767,7 +1771,7 @@ final class ProfileHomeLayoutTests: XCTestCase {
             .json(200, alreadyPinnedSettings),
         ])
         stub.reply(path: "/api/v2/profile/sections", 200, #"{"items":[]}"#)
-        stub.reply(path: "/api/v2/libraries", 200, #"{"items":[]}"#)
+        stub.reply(path: "/api/v2/user/libraries", 200, #"{"items":[]}"#)
         stub.reply(path: "/api/v2/collections/capabilities", 200, #"{"revision":"1","state":"available","allowed":true,"groups":false,"login_sharing":false}"#)
 
         let model = CollectionPlacementModel(
@@ -1775,9 +1779,11 @@ final class ProfileHomeLayoutTests: XCTestCase {
             title: "Mine",
             isUserCollection: true,
             api: api,
+            loadLibraries: { try await api.libraries() },
             requestIdentity: { identity }
         )
         await model.load()
+        XCTAssertFalse(model.libraryDiscoveryFailed)
         XCTAssertTrue(model.hasLoadedHome)
         XCTAssertFalse(model.isPinnedOnHome)
 

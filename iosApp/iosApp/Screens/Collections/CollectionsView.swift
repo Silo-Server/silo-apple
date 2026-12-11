@@ -535,7 +535,7 @@ struct LibraryCollectionsView: View {
     let libraryId: Int
     var mediaScope: LibraryVideoScope? = nil
 
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
     @State private var viewModel = LibraryCollectionsViewModel()
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
@@ -599,7 +599,7 @@ struct LibraryCollectionsView: View {
         }
         .refreshable {
             await viewModel.loadCollections(libraryId: libraryId)
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
     }
 

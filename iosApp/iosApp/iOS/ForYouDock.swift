@@ -44,7 +44,6 @@ final class ForYouDockModel {
     var mediaFilter: PersonalMediaFilter {
         didSet { defaults.set(mediaFilter.rawValue, forKey: Self.mediaFilterKey) }
     }
-    private(set) var feedbackCount = 0
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let navPreferences = AppNavPreferences.shared
@@ -74,7 +73,6 @@ final class ForYouDockModel {
     var visibleTabs: [ForYouPage] { ForYouPage.allCases }
 
     func select(_ tab: ForYouPage) {
-        feedbackCount += 1
         if tab == selectedTab {
             onScrollToTop(tab)
         } else {
@@ -148,11 +146,6 @@ struct ForYouDockedView: View {
                     reloadRequests[selectedPage, default: 0] += 1
                 }
                 mountedPages.insert(selectedPage)
-            }
-            .onChange(of: visibleSections.isEmpty) { _, isEmpty in
-                // The empty state has no scroll view to report an offset,
-                // so the last one would keep the title faded out.
-                if isEmpty { pageChromeStates[.forYou]?.update(0) }
             }
     }
 
@@ -237,7 +230,12 @@ struct ForYouDockedView: View {
     private func content(for page: ForYouPage) -> some View {
         switch page {
         case .forYou:
-            recommendations
+            let sections = visibleSections
+            recommendations(sections)
+                .onChange(of: sections.isEmpty) { _, isEmpty in
+                    // The empty state has no scroll view to reset the title offset.
+                    if isEmpty { pageChromeStates[.forYou]?.update(0) }
+                }
         case .watchlist:
             WatchlistView(showsNavigationTitle: false, dockPage: dockPage(for: page))
         case .favorites:
@@ -269,8 +267,7 @@ struct ForYouDockedView: View {
     }
 
     @ViewBuilder
-    private var recommendations: some View {
-        let sections = visibleSections
+    private func recommendations(_ sections: [ResolvedSection]) -> some View {
         if !sections.isEmpty {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: SiloTheme.largePadding) {

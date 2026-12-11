@@ -185,13 +185,18 @@ struct EpisodeThumbCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
+        .accessibilityActions {
+            if allowsDirectPlayback, SiloMediaType.isDirectlyPlayable(item.type) {
+                Button(action: playItem) { Text(playActionName) }
+            }
+        }
         .overlay(alignment: .top) {
             if showsPlayBadge {
                 Group {
                     if SiloMediaType.isDirectlyPlayable(item.type) {
                         Button(action: playItem) { playBadge }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(Text(playActionName))
+                            .accessibilityHidden(true)
                     } else {
                         playBadge.allowsHitTesting(false).accessibilityHidden(true)
                     }
@@ -220,13 +225,17 @@ struct EpisodeThumbCard: View {
     }
 
     private func playItem() {
+        let settings = EpisodeSpoilerPreferences.shared.settings
+        let state = EpisodeWatchState(sectionItem: item, playedOverride: isPlayed)
+        let hidePoster = item.isEpisodeItem && settings.hidesImage(for: state, isEpisodeStill: item.posterIsEpisodeStill)
+        let hideBackdrop = item.isEpisodeItem && settings.hidesImage(for: state, isEpisodeStill: item.backdropIsEpisodeStill)
         router.presentPlayer(
             contentId: item.contentId,
             libraryId: browseLibraryId,
             resumePosition: item.positionSeconds,
             prefersLastUsedVersion: opensContinueWatching,
-            posterURL: item.posterUrl,
-            backdropURL: item.backdropUrl
+            posterURL: hidePoster ? nil : item.posterUrl,
+            backdropURL: hideBackdrop ? nil : item.backdropUrl
         )
     }
 

@@ -146,7 +146,10 @@ struct IOSHomeCustomizeView: View {
     #endif
 
     private var shelfScrollView: some View {
-        List {
+        let visible = editor.visibleRows
+        let hidden = editor.hiddenRows
+        let sections = sectionLookup
+        return List {
             customizeHeaderBanner
                 .padding(.top, topInset + 4)
                 .modifier(ShelfListRow())
@@ -173,13 +176,13 @@ struct IOSHomeCustomizeView: View {
                 .modifier(ShelfListRow())
             }
 
-            if editor.visibleRows.isEmpty {
-                emptyVisibleCard
+            if visible.isEmpty {
+                emptyVisibleCard(hasHiddenRows: !hidden.isEmpty)
                     .modifier(ShelfListRow())
             } else {
-                ForEach(editor.visibleRows) { row in
-                    shelfRow(row, isHidden: false)
-                        .moveDisabled(!canEditRows || editor.visibleRows.count < 2)
+                ForEach(visible) { row in
+                    shelfRow(row, resolved: sections[row.id], isHidden: false)
+                        .moveDisabled(!canEditRows || visible.count < 2)
                 }
                 .onMove { source, destination in
                     guard canEditRows else { return }
@@ -188,14 +191,14 @@ struct IOSHomeCustomizeView: View {
                 }
             }
 
-            if !editor.hiddenRows.isEmpty {
-                hiddenRowsButton
+            if !hidden.isEmpty {
+                hiddenRowsButton(count: hidden.count)
                     .padding(.top, 8)
                     .modifier(ShelfListRow())
 
                 if isHiddenExpanded {
-                    ForEach(editor.hiddenRows) { row in
-                        shelfRow(row, isHidden: true)
+                    ForEach(hidden) { row in
+                        shelfRow(row, resolved: sections[row.id], isHidden: true)
                     }
                 }
             }
@@ -209,7 +212,7 @@ struct IOSHomeCustomizeView: View {
         #endif
     }
 
-    private var hiddenRowsButton: some View {
+    private func hiddenRowsButton(count: Int) -> some View {
         Button {
             hapticCount += 1
             withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
@@ -219,7 +222,7 @@ struct IOSHomeCustomizeView: View {
             HStack(spacing: 8) {
                 Image(systemName: "eye.slash")
                     .font(.footnote.weight(.semibold))
-                Text(.homeCustomizeHiddenRows(LocaleFormat.integer(editor.hiddenRows.count, locale: locale)))
+                Text(.homeCustomizeHiddenRows(LocaleFormat.integer(count, locale: locale)))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Image(systemName: isHiddenExpanded ? "chevron.up" : "chevron.down")
@@ -234,17 +237,19 @@ struct IOSHomeCustomizeView: View {
         .buttonStyle(.plain)
     }
 
-    private func shelfRow(_ row: APIv2ProfileSectionSetting, isHidden: Bool) -> some View {
+    private func shelfRow(
+        _ row: APIv2ProfileSectionSetting, resolved: ResolvedSection?, isHidden: Bool
+    ) -> some View {
         let toggleVisibility = {
             guard canEditRows else { return }
             hapticCount += 1
-            withAnimation {
+            _ = withAnimation {
                 editor.setHidden(!isHidden, id: row.id)
             }
         }
         return ShelfStripCard(
             row: row,
-            resolved: sectionLookup[row.id],
+            resolved: resolved,
             isHidden: isHidden,
             isInteractive: canEditRows,
             onToggleVisibility: toggleVisibility
@@ -253,32 +258,21 @@ struct IOSHomeCustomizeView: View {
             if isHidden { toggleVisibility() }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            if canEditRows, row.isCustom {
-                Button(role: .destructive) {
-                    hapticCount += 1
-                    withAnimation { editor.removeCustomRow(id: row.id) }
-                } label: {
-                    Label(.homeCustomizeDeleteRow, systemImage: "trash")
-                }
-            }
+            deleteButton(for: row)
         }
-        .accessibilityAction(named: Text(.homeCustomizeDeleteRow)) {
-            guard canEditRows, row.isCustom else { return }
-            hapticCount += 1
-            withAnimation { editor.removeCustomRow(id: row.id) }
-        }
+        .accessibilityActions { deleteButton(for: row) }
         .contextMenu {
             if canEditRows {
                 if !isHidden {
                     Button {
                         hapticCount += 1
-                        withAnimation { editor.moveToTop(id: row.id) }
+                        _ = withAnimation { editor.moveToTop(id: row.id) }
                     } label: {
                         Label(.homeCustomizeMoveToTop, systemImage: "arrow.up.to.line")
                     }
                     Button {
                         hapticCount += 1
-                        withAnimation { editor.moveToBottom(id: row.id) }
+                        _ = withAnimation { editor.moveToBottom(id: row.id) }
                     } label: {
                         Label(.homeCustomizeMoveToBottom, systemImage: "arrow.down.to.line")
                     }
@@ -293,16 +287,23 @@ struct IOSHomeCustomizeView: View {
 
                 if row.isCustom {
                     Divider()
-                    Button(role: .destructive) {
-                        hapticCount += 1
-                        withAnimation { editor.removeCustomRow(id: row.id) }
-                    } label: {
-                        Label(.homeCustomizeDeleteRow, systemImage: "trash")
-                    }
+                    deleteButton(for: row)
                 }
             }
         }
         .modifier(ShelfListRow())
+    }
+
+    @ViewBuilder
+    private func deleteButton(for row: APIv2ProfileSectionSetting) -> some View {
+        if canEditRows, row.isCustom {
+            Button(role: .destructive) {
+                hapticCount += 1
+                _ = withAnimation { editor.removeCustomRow(id: row.id) }
+            } label: {
+                Label(.homeCustomizeDeleteRow, systemImage: "trash")
+            }
+        }
     }
 
     private var customizeHeaderBanner: some View {
@@ -332,15 +333,15 @@ struct IOSHomeCustomizeView: View {
         return AppLanguage.string(editor.scope == .home ? .homeCustomizeTitleHome : .homeCustomizeTitleLibrary, locale: locale)
     }
 
-    private var emptyVisibleCard: some View {
+    private func emptyVisibleCard(hasHiddenRows: Bool) -> some View {
         VStack(spacing: 8) {
             Image(systemName: "rectangle.stack.badge.plus")
                 .font(.title2)
                 .foregroundStyle(Color.siloSecondaryText)
-            Text(editor.hiddenRows.isEmpty ? .homeCustomizeEmptyNoRowsTitle : .homeCustomizeEmptyAllHiddenTitle)
+            Text(hasHiddenRows ? .homeCustomizeEmptyAllHiddenTitle : .homeCustomizeEmptyNoRowsTitle)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.siloOnSurface)
-            Text(editor.hiddenRows.isEmpty ? .homeCustomizeEmptyNoRowsBody : .homeCustomizeEmptyAllHiddenBody)
+            Text(hasHiddenRows ? .homeCustomizeEmptyAllHiddenBody : .homeCustomizeEmptyNoRowsBody)
                 .font(.caption)
                 .foregroundStyle(Color.siloSecondaryText)
         }
