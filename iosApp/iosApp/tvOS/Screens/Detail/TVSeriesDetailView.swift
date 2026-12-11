@@ -1210,10 +1210,7 @@ struct TVSeriesDetailView: View {
 
         // A season marker has no episode or season of its own to show: the
         // hero keeps what it showed.
-        guard !contentId.hasPrefix(SeasonGapMarker.idPrefix) else {
-            focusedGapId = nil
-            return
-        }
+        guard !contentId.hasPrefix(SeasonGapMarker.idPrefix) else { return }
         // A gap card has no episode to activate; the hero describes it
         // instead (see `heroGap`).
         let gap = gapEntries[contentId]
