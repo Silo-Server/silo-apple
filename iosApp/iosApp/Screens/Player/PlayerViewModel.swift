@@ -12626,7 +12626,7 @@ extension PlayerViewModel {
             sessionId: sessionId,
             usesRelayHLS: aetherPlaybackController.activeSpec?.options.nativeRemoteHLS == true,
             recoveryScope: BandwidthProbeScheduler.shared.recoveryScope(
-                overLocalRoute: isWatchPartyPlayback ? false : nil
+                overLocalRoute: isWatchPartyPlayback ? false : streamLocalRoute != nil
             )
         )
         if v3.plan.bandwidthLimit != nil {
