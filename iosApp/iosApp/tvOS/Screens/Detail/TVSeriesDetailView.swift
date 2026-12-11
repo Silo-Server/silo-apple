@@ -809,25 +809,18 @@ struct TVSeriesDetailView: View {
                 isWatched: season.userData?.played == true,
                 canSetWatched: !isUpdatingWatched && season.episodeCount != 0
             )
-        case .unavailable(let season):
-            return TVSeriesSeasonRow.Tab(
-                id: season.id, title: season.name(locale: locale), isWatched: false, canSetWatched: false,
-                gapKind: SeasonGapPillKind(entry), accessibilityLabel: season.accessibilityLabel(locale: locale),
-                date: season.pillDate(locale: locale)
-            )
-        case .run(let run):
-            return TVSeriesSeasonRow.Tab(
-                id: run.id, title: run.title(locale: locale), isWatched: false, canSetWatched: false,
-                gapKind: .run, accessibilityLabel: run.accessibilityLabel(locale: locale), togglesRun: true
-            )
-        case .fold(let run, let atEnd):
-            return TVSeriesSeasonRow.Tab(
-                id: atEnd ? run.endId : run.id,
-                title: AppLanguage.string(.detailMissingFold, locale: locale), isWatched: false, canSetWatched: false,
-                gapKind: .fold, accessibilityLabel: run.foldAccessibilityLabel(locale: locale), togglesRun: true,
+        case .unavailable, .run, .fold:
+            let text = entry.gapPillText(locale: locale)
+            var focusAfterSelect: String?
+            if case .fold(let run, atEnd: true) = entry {
                 // The end Fold entry goes away with the run: focus returns
                 // to the run's pill, which takes the first Fold entry's id.
-                focusAfterSelect: atEnd ? run.id : nil
+                focusAfterSelect = run.id
+            }
+            return TVSeriesSeasonRow.Tab(
+                id: entry.id, title: text?.title ?? "", isWatched: false, canSetWatched: false,
+                gapKind: SeasonGapPillKind(entry), accessibilityLabel: text?.accessibilityLabel,
+                date: text?.date, focusAfterSelect: focusAfterSelect
             )
         }
     }
@@ -1695,9 +1688,6 @@ private struct TVSeriesSeasonRow: View {
         var accessibilityLabel: String? = nil
         /// An upcoming season's premiere date, shown after its name.
         var date: String? = nil
-        /// Selecting it unfolds or folds a run; resting focus on it does
-        /// nothing.
-        var togglesRun = false
         /// The tab that takes focus after this one is selected (and goes
         /// away).
         var focusAfterSelect: String? = nil

@@ -242,5 +242,20 @@ extension SeasonPickerEntry {
         if case .unavailable(let season) = self { return season }
         return nil
     }
+
+    /// What a missing, upcoming, run or Fold pill says, on every platform;
+    /// nil for a library season, which each platform labels its own way.
+    func gapPillText(locale: Locale) -> (title: String, date: String?, accessibilityLabel: String)? {
+        switch self {
+        case .season:
+            nil
+        case .unavailable(let season):
+            (season.name(locale: locale), season.pillDate(locale: locale), season.accessibilityLabel(locale: locale))
+        case .run(let run):
+            (run.title(locale: locale), nil, run.accessibilityLabel(locale: locale))
+        case .fold(let run, _):
+            (AppLanguage.string(.detailMissingFold, locale: locale), nil, run.foldAccessibilityLabel(locale: locale))
+        }
+    }
 }
 

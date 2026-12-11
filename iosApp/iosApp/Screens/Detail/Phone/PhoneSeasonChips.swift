@@ -217,15 +217,15 @@ struct PhoneSeasonChips: View {
     /// Fold entry of an unfolded run.
     @ViewBuilder
     private func gapChip(for entry: SeasonPickerEntry, proxy: ScrollViewProxy) -> some View {
-        if let kind = SeasonGapPillKind(entry) {
+        if let kind = SeasonGapPillKind(entry), let text = entry.gapPillText(locale: locale) {
             let isSelected = entry.unavailableSeason.map { $0.contentId == selected?.id } ?? false
             Button {
                 activate(entry, proxy: proxy)
             } label: {
                 SeasonGapPillLabel(
                     kind: kind,
-                    title: gapTitle(for: entry),
-                    date: entry.unavailableSeason?.pillDate(locale: locale),
+                    title: text.title,
+                    date: text.date,
                     isFilled: isSelected
                 )
                     .font(.subheadline.weight(isSelected ? .semibold : .medium))
@@ -237,7 +237,7 @@ struct PhoneSeasonChips: View {
             .foregroundStyle(isSelected ? Color.black : Color.white)
             .background(SeasonGapPillBackground(kind: kind, isFilled: isSelected).padding(.vertical, 4))
             .buttonStyle(.plain)
-            .accessibilityLabel(gapAccessibilityLabel(for: entry))
+            .accessibilityLabel(text.accessibilityLabel)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
     }
@@ -260,24 +260,6 @@ struct PhoneSeasonChips: View {
             }
         case .season:
             break
-        }
-    }
-
-    private func gapTitle(for entry: SeasonPickerEntry) -> String {
-        switch entry {
-        case .unavailable(let season): season.name(locale: locale)
-        case .run(let run): run.title(locale: locale)
-        case .fold: AppLanguage.string(.detailMissingFold, locale: locale)
-        case .season(let season): label(for: season)
-        }
-    }
-
-    private func gapAccessibilityLabel(for entry: SeasonPickerEntry) -> String {
-        switch entry {
-        case .unavailable(let season): season.accessibilityLabel(locale: locale)
-        case .run(let run): run.accessibilityLabel(locale: locale)
-        case .fold(let run, _): run.foldAccessibilityLabel(locale: locale)
-        case .season(let season): label(for: season)
         }
     }
 
