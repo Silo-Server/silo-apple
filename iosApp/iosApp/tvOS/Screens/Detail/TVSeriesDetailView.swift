@@ -518,6 +518,9 @@ struct TVSeriesDetailView: View {
             // the next button takes its place.
             showsPlayButton: heroGap == nil || gapAction != nil,
             playIcon: gapAction?.icon ?? "play.fill",
+            playGapRequest: gapAction.map {
+                (episodeGaps.requestState(for: $0.gap), $0.gap.episode.seasonNumber)
+            },
             isPlayDisabled: gapAction.map { !$0.button.keepsFocus } ?? false,
             handlesPlayPauseCommand: heroGap == nil,
             isPlaybackLoading: isLoadingEpisodes && playbackEpisode == nil,

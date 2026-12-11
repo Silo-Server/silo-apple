@@ -38,17 +38,35 @@ struct TVEpisodeGapCard: View {
         .buttonStyle(TVEpisodeGapButtonStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(gap.accessibilityLabel(title: title, locale: locale))
-        .accessibilityHint(hint(for: requestState))
-        .accessibilityAddTraits(TVEpisodeGapRequestChip.traits(for: requestState))
+        .accessibilityEpisodeGapAction(requestState, season: gap.episode.seasonNumber, locale: locale)
     }
+}
 
-    private func hint(for state: EpisodeGapRequestState) -> String {
-        let season = gap.episode.seasonNumber
+extension View {
+    /// What VoiceOver says a gap's request control does, on the rail's card
+    /// and on the header's main button alike: a Notify me control reads as
+    /// a toggle, on while it shows Notifying.
+    func accessibilityEpisodeGapAction(_ state: EpisodeGapRequestState, season: Int, locale: Locale) -> some View {
+        accessibilityHint(TVEpisodeGapAccessibility.hint(for: state, season: season, locale: locale))
+            .accessibilityAddTraits(TVEpisodeGapAccessibility.traits(for: state))
+    }
+}
+
+private enum TVEpisodeGapAccessibility {
+    static func hint(for state: EpisodeGapRequestState, season: Int, locale: Locale) -> String {
         switch state {
         case .requestable: return AppLanguage.string(.detailMissingRequestHint(season), locale: locale)
         case .notifyMe: return AppLanguage.string(.detailMissingNotifyHint(season), locale: locale)
         case .notifying: return AppLanguage.string(.detailMissingStopNotifyHint(season), locale: locale)
         case .none, .pending, .requested, .notifyPending: return ""
+        }
+    }
+
+    static func traits(for state: EpisodeGapRequestState) -> AccessibilityTraits {
+        switch state.showsFollowing {
+        case true?: [.isToggle, .isSelected]
+        case false?: .isToggle
+        case nil: []
         }
     }
 }
@@ -345,15 +363,6 @@ private struct TVEpisodeGapRequestChip: View {
                 text: following ? .detailMissingNotifying : .detailMissingNotifyMe,
                 highlighted: highlighted
             )
-        }
-    }
-
-    /// A Notify me card reads as a toggle, on while it shows Notifying.
-    static func traits(for state: EpisodeGapRequestState) -> AccessibilityTraits {
-        switch state.showsFollowing {
-        case true?: [.isToggle, .isSelected]
-        case false?: .isToggle
-        case nil: []
         }
     }
 

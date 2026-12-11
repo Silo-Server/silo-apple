@@ -511,6 +511,9 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     /// it when that card offers nothing. A disabled one is drawn dimmed.
     var showsPlayButton = true
     var playIcon = "play.fill"
+    /// The gap card's request state while the main button acts for it, so
+    /// VoiceOver reads it as the card does (Notify me as a toggle).
+    var playGapRequest: (state: EpisodeGapRequestState, season: Int)? = nil
     var isPlayDisabled = false
     /// Off when the main button does something other than play (the
     /// Series hero's Request Season), so the remote's Play/Pause never
@@ -562,6 +565,9 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                         stabilizesFocusMotion: stabilizesFocusMotion,
                         fixedWidth: primaryButtonWidth,
                         action: onPlay
+                    )
+                    .accessibilityEpisodeGapAction(
+                        playGapRequest?.state ?? .none, season: playGapRequest?.season ?? 0, locale: locale
                     )
                     .disabled(playTitle == nil || isPlayDisabled || isEditingRating)
                     .tvDetailActionFocus(.play, actionFocus)
