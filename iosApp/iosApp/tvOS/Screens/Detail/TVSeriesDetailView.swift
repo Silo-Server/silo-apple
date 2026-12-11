@@ -442,7 +442,7 @@ struct TVSeriesDetailView: View {
 
     /// "Season 4", or "Specials" for season 0.
     private func heroSeasonName(_ season: Int) -> String {
-        AppLanguage.string(season == 0 ? .detailSpecials : .detailSeason(LocaleFormat.integer(season)), locale: locale)
+        AppLanguage.string(season == 0 ? .detailSpecials : .detailSeason(LocaleFormat.integer(season, locale: locale)), locale: locale)
     }
 
     /// "Episode 3".
