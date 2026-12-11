@@ -153,7 +153,6 @@ struct LibrariesTabView: View {
     @State private var selectedVideoScope: LibraryVideoScope = .movie
     @State private var isLoading = true
     @State private var error: ErrorState?
-    @State private var showPicker = false
     @State private var navPrefs = AppNavPreferences.shared
     /// Feeds the glass strip behind the hoisted top chrome. Tab content reads
     /// it from the environment so each tab's ScrollView can report its offset.
@@ -290,15 +289,6 @@ struct LibrariesTabView: View {
             guard let response = notification.object as? LibrariesResponse else { return }
             acceptRefreshedLibraries(response)
         }
-        // The top bar's library selector on macOS; iOS uses the native title menu and dock menu.
-        .sheet(isPresented: $showPicker) {
-            LibraryPickerSheet(
-                libraries: visibleLibraries,
-                scopedCategory: pickerScopeCategory,
-                selectedLibraryId: selectedLibraryId,
-                onSelect: selectLibrary
-            )
-        }
     }
 
     private func selectLibrary(_ id: Int) {
@@ -311,7 +301,6 @@ struct LibrariesTabView: View {
         }
         #endif
         persistLibrarySelection(id)
-        showPicker = false
         StartupContentPrefetcher.prefetchLibraryLanding(libraryId: id)
     }
 
@@ -396,15 +385,6 @@ struct LibrariesTabView: View {
         VStack(alignment: .leading, spacing: 0) {
             LibrariesTopBar(
                 activeLibrary: activeLibrary,
-                canSwitch: canSwitchLibraries,
-                onLibraryTap: { showPicker = true },
-                onSearch: { router.navigate(to: .search) },
-                onOpenSettings: { router.navigate(to: .settings) },
-                onOpenRequests: { router.navigate(to: .requestsHub) },
-                onSwitchProfile: {
-                    router.switchProfile()
-                },
-                onSignOut: { router.signOutAndReset() },
                 chromeScrollState: chromeScrollState
             )
             .padding(.horizontal, SiloTheme.padding)
@@ -740,18 +720,6 @@ struct LibrariesTabView: View {
         visibleLibraries.first(where: { $0.id == selectedLibraryId })
     }
 
-    /// The media-type scope the picker opened under, if any. A direct-library
-    /// root inherits its library's type since its siblings share it.
-    /// Mixed-library roots have their own scope rather than inheriting either
-    /// Movies or Series.
-    private var pickerScopeCategory: LibraryMediaCategory? {
-        guard let fixedLibraryId,
-              let fixed = libraries.first(where: { $0.id == fixedLibraryId }),
-              !fixed.isMixedLibrary
-        else { return nil }
-        return LibraryMediaCategory.allCases.first { $0.matches(fixed) }
-    }
-
     /// The Mac and Open Duo sidebars list every library directly, so fixed
     /// direct-library roots suppress the redundant chevron picker.
     private var canSwitchLibraries: Bool {
@@ -842,82 +810,37 @@ struct LibrariesTabView: View {
 #if !os(iOS)
 // MARK: - Top Bar
 
-/// Plex-style top bar: library selector on the left, shared action icons
-/// (search / profile) on the right (macOS).
+/// Library header title on macOS.
 private struct LibrariesTopBar: View {
     let activeLibrary: Library
-    let canSwitch: Bool
-    let onLibraryTap: () -> Void
-    let onSearch: () -> Void
-    let onOpenSettings: () -> Void
-    let onOpenRequests: () -> Void
-    let onSwitchProfile: () -> Void
-    let onSignOut: () -> Void
     let chromeScrollState: PageChromeScrollState
 
     var body: some View {
         HStack(spacing: 12) {
-            SidebarToggleButton(chromeScrollState: chromeScrollState)
-
-            LibrarySelectorButton(
-                library: activeLibrary,
-                canSwitch: canSwitch,
-                onTap: onLibraryTap
-            )
-            .pageChromePill(
-                scrollState: chromeScrollState,
-                sideOutset: (leading: 10, trailing: 14)
-            )
-            // Keeps this pill clear of the sidebar button's.
-            .padding(.leading, 8)
+            LibrarySelectorButton(library: activeLibrary)
+                .pageChromePill(
+                    scrollState: chromeScrollState,
+                    sideOutset: (leading: 10, trailing: 14)
+                )
+                .padding(.leading, 8)
 
             Spacer(minLength: 8)
-
-            TabTopBarActions(
-                onSearch: onSearch,
-                onOpenSettings: onOpenSettings,
-                onOpenRequests: onOpenRequests,
-                onSwitchProfile: onSwitchProfile,
-                onSignOut: onSignOut,
-                chromeScrollState: chromeScrollState
-            )
         }
         .clearsWindowControls()
     }
 }
 #endif
 
-/// Compact library selector: library name with a small chevron, stacked above
-/// a secondary label. Tap opens the picker sheet.
+/// Library title and kind subtitle shown in the macOS library header.
 private struct LibrarySelectorButton: View {
     let library: Library
-    let canSwitch: Bool
-    let onTap: () -> Void
 
     var body: some View {
-        if canSwitch {
-            Button(action: onTap) {
-                label
-            }
-            .buttonStyle(.plain)
-        } else {
-            label
-        }
-    }
-
-    private var label: some View {
         VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
-                Text(library.name)
-                    .font(.siloTitle)
-                    .foregroundStyle(Color.siloOnSurface)
-                    .lineLimit(1)
-                if canSwitch {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.siloOnSurface)
-                }
-            }
+            Text(library.name)
+                .font(.siloTitle)
+                .foregroundStyle(Color.siloOnSurface)
+                .lineLimit(1)
             Text(typeLabel)
                 .font(.siloCaption)
                 .foregroundStyle(Color.siloSecondaryText)
@@ -932,139 +855,6 @@ private struct LibrarySelectorButton: View {
         if library.isSeriesLibrary { return .libraryKindSeries }
         if library.type == "movies" { return .libraryKindMovies }
         if library.type == "music" { return .libraryKindMusic }
-        return .libraryTypeGeneric
-    }
-}
-
-// MARK: - Library Picker Sheet
-
-/// Sheet listing all libraries available to the active profile. Used for
-/// switching the active library from the Libraries tab.
-private struct LibraryPickerSheet: View {
-    let libraries: [Library]
-    let scopedCategory: LibraryMediaCategory?
-    let selectedLibraryId: Int?
-    let onSelect: (Int) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        #if os(tvOS)
-        // tvOS does not support medium detents or presentation drags; render
-        // as a full-screen focus-friendly list instead.
-        content
-        #else
-        NavigationStack {
-            content
-                .toolbar {
-                    #if os(macOS)
-                    ToolbarItem {
-                        Button(.commonDone) { dismiss() }
-                    }
-                    #else
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(.commonDone) { dismiss() }
-                    }
-                    #endif
-                }
-        }
-        #if !os(macOS)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-        #endif
-        #endif
-    }
-
-    private var content: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                ForEach(libraries) { library in
-                    LibraryPickerRow(
-                        library: library,
-                        scopedCategory: scopedCategory,
-                        isSelected: library.id == selectedLibraryId,
-                        onTap: { onSelect(library.id) }
-                    )
-                }
-            }
-            .padding(.horizontal, SiloTheme.padding)
-            .padding(.vertical, SiloTheme.padding)
-        }
-        .siloSheetBackground()
-        .navigationTitle(Text(.libraryLibraries))
-    }
-}
-
-private struct LibraryPickerRow: View {
-    let library: Library
-    let scopedCategory: LibraryMediaCategory?
-    let isSelected: Bool
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(Color.siloOnSurface.opacity(0.12))
-                    Image(systemName: iconName)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.siloOnSurface)
-                }
-                .frame(width: 40, height: 40)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(library.name)
-                        .font(.siloHeadline)
-                        .foregroundColor(.siloOnSurface)
-                    if let typeLabel {
-                        Text(typeLabel)
-                            .font(.siloCaption)
-                            .foregroundColor(.siloSecondaryText)
-                    }
-                }
-
-                Spacer()
-
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.siloOnSurface)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: SiloTheme.cornerRadius)
-                    .fill(isSelected ? Color.siloOnSurface.opacity(0.10) : Color.siloSurfaceElevated)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: SiloTheme.cornerRadius)
-                            .stroke(Color.siloOutline, lineWidth: 1)
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var iconName: String {
-        if library.isAudiobookLibrary { return "book.closed.fill" }
-        if library.isMixedLibrary { return "square.stack.3d.up.fill" }
-        if library.isSeriesLibrary { return "tv.fill" }
-        if library.type == "movies" { return "film.fill" }
-        if library.type == "music" { return "music.note" }
-        return "square.stack.3d.up.fill"
-    }
-
-    /// Nil when the caption would just repeat the media-type scope the picker
-    /// opened under — every non-mixed library there shares that type. Mixed
-    /// libraries keep their caption since they stand out from the scope.
-    private var typeLabel: LocalizedStringResource? {
-        if scopedCategory != nil && !library.isMixedLibrary { return nil }
-        if library.isAudiobookLibrary { return .libraryTypeAudiobooks }
-        if library.isMixedLibrary { return .libraryTypeMixed }
-        if library.isSeriesLibrary { return .libraryTypeTv }
-        if library.type == "movies" { return .libraryTypeMovies }
-        if library.type == "music" { return .libraryTypeMusic }
         return .libraryTypeGeneric
     }
 }
@@ -1098,29 +888,6 @@ private enum LibraryCollectionPresence {
         guard stored[key] != hasCollections else { return }
         stored[key] = hasCollections
         defaults.set(stored, forKey: storageKey)
-    }
-}
-
-/// The library page (Recommended, Browse, Collections) the iPhone Duo last
-/// showed, and for which library, kept for this run of the app. Only the
-/// last library is kept: a library switch carries the page across as it
-/// always has, and a copy of the Libraries tab built for another pose picks
-/// the page up only for the library it was showing.
-@MainActor
-private enum LibraryPageMemory {
-    private static var last: (key: String, page: LibraryPageTab)?
-
-    private static func key(authority: MainTabLibraryAuthority?, libraryId: Int) -> String {
-        "\(authority?.serverId ?? "none"):\(authority?.profileId ?? "none"):\(libraryId)"
-    }
-
-    static func page(authority: MainTabLibraryAuthority?, libraryId: Int) -> LibraryPageTab? {
-        guard let last, last.key == key(authority: authority, libraryId: libraryId) else { return nil }
-        return last.page
-    }
-
-    static func remember(_ page: LibraryPageTab, authority: MainTabLibraryAuthority?, libraryId: Int) {
-        last = (key(authority: authority, libraryId: libraryId), page)
     }
 }
 #endif

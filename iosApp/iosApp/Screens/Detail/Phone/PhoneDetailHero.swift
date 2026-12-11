@@ -1602,9 +1602,10 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var metadataTokens: [String] {
-        var values = factsLine.compactMap { token -> String? in
-            guard case .text(let value) = token else { return nil }
-            return value
+        var values = factsLine.map { token -> String in
+            switch token {
+            case .text(let value): return value
+            }
         }
         values.append(contentsOf: sourceTokens.filter { !values.contains($0) })
         return values

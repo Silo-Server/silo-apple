@@ -1,12 +1,9 @@
 #if !os(tvOS)
 import Foundation
 
-/// A token in the hero's facts row. `.text` items get a middle-dot
-/// separator between them; `.chip` is an outlined uppercase pill
-/// (4K / HDR / ATMOS / CC).
+/// A token in the hero's facts row, joined by middle dots.
 enum PhoneHeroFactToken: Hashable {
     case text(String)
-    case chip(String)
 }
 
 /// Builds the eyebrow / source / facts / starring strings shown by the
@@ -63,7 +60,6 @@ enum PhoneHeroMetadata {
         if let runtimeText = MediaTextFormatting.runtime(minutes: runtime) {
             tokens.append(.text(runtimeText))
         }
-        tokens.append(contentsOf: qualityTokens(from: detail, version: selectedVersion))
         return tokens
     }
 
@@ -80,7 +76,6 @@ enum PhoneHeroMetadata {
         if count > 0 {
             tokens.append(.text(AppLanguage.string(.catalogSeasons(count), locale: locale)))
         }
-        tokens.append(contentsOf: qualityTokens(from: detail))
         return tokens
     }
 
@@ -177,69 +172,6 @@ enum PhoneHeroMetadata {
         case let (.none, .some(e)):    return AppLanguage.string(.detailEpisode(LocaleFormat.integer(e, locale: locale)), locale: locale)
         case (.none, .none):           return nil
         }
-    }
-
-    private static func qualityTokens(from detail: ItemDetail, version selectedVersion: FileVersion? = nil) -> [PhoneHeroFactToken] {
-        guard let version = selectedVersion ?? preferredVersion(from: detail) else { return [] }
-        var tokens: [PhoneHeroFactToken] = []
-        if let res = resolutionLabel(version.resolution) { tokens.append(.chip(res)) }
-        if version.hdr == true {
-            tokens.append(.chip(dolbyVisionLabel(version: version) ?? "HDR")) // i18n-ignore: technical token
-        }
-        if let audio = primaryAudioLabel(version: version) { tokens.append(.chip(audio)) }
-        if hasSubtitles(version: version) { tokens.append(.chip("CC")) } // i18n-ignore: closed-captions badge
-        return tokens
-    }
-
-    private static func preferredVersion(from detail: ItemDetail) -> FileVersion? {
-        guard let versions = detail.versions, !versions.isEmpty else { return nil }
-        if let lastId = detail.userData?.lastFileId,
-           let lastVersion = versions.first(where: { $0.fileId == lastId }) {
-            return lastVersion
-        }
-        return versions.first
-    }
-
-    private static func resolutionLabel(_ raw: String?) -> String? {
-        guard let raw = raw?.lowercased() else { return nil }
-        if raw.contains("2160") || raw.contains("4k") { return "4K" } // i18n-ignore: technical token
-        if raw.contains("1080") { return "HD" } // i18n-ignore: technical token
-        if raw.contains("720") { return "HD" } // i18n-ignore: technical token
-        if raw.contains("480") { return "SD" } // i18n-ignore: technical token
-        return nil
-    }
-
-    private static func dolbyVisionLabel(version: FileVersion) -> String? {
-        let videoTracks = version.videoTracks ?? []
-        if videoTracks.contains(where: { ($0.dolbyVision ?? "").isEmpty == false }) {
-            return "DOLBY VISION" // i18n-ignore: format brand name
-        }
-        return nil
-    }
-
-    private static func primaryAudioLabel(version: FileVersion) -> String? {
-        let tracks = version.audioTracks ?? []
-        let defaultTrack = tracks.first(where: { $0.isDefault == true }) ?? tracks.first
-        guard let track = defaultTrack else { return nil }
-
-        if let layout = track.channelLayout?.lowercased() {
-            if layout.contains("atmos") { return "ATMOS" } // i18n-ignore: format brand name
-            if layout.contains("7.1") { return "7.1" }
-            if layout.contains("5.1") { return "5.1" }
-            if layout.contains("stereo") || layout == "2.0" { return nil }
-        }
-        if let channels = track.channels {
-            switch channels {
-            case 8: return "7.1"
-            case 6: return "5.1"
-            default: return nil
-            }
-        }
-        return nil
-    }
-
-    private static func hasSubtitles(version: FileVersion) -> Bool {
-        !(version.subtitleTracks ?? []).isEmpty
     }
 }
 #endif

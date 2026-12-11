@@ -59,5 +59,40 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
         view.removeFromSuperview()
         XCTAssertEqual(cancelled, 0)
     }
+
+    private final class ArrowPress: UIPress {
+        private let pressType: UIPress.PressType
+        init(pressType: UIPress.PressType) {
+            self.pressType = pressType
+            super.init()
+        }
+        override var type: UIPress.PressType { pressType }
+    }
+
+    func testCancelledArrowPressDoesNotEmitTap() {
+        var taps: [TVPressCaptureView.ArrowDirection] = []
+        var holds: [TVPressCaptureView.ArrowDirection] = []
+        view.onArrowTap = { taps.append($0) }
+        view.onArrowHoldBegin = { holds.append($0) }
+
+        let right = ArrowPress(pressType: .rightArrow)
+        view.pressesBegan([right], with: nil)
+        view.pressesCancelled([right], with: nil)
+
+        XCTAssertTrue(taps.isEmpty)
+        XCTAssertTrue(holds.isEmpty)
+    }
+
+    func testLeavingWindowCancelsPendingArrowHoldTimer() {
+        let holdFired = expectation(description: "hold should not fire")
+        holdFired.isInverted = true
+        view.onArrowHoldBegin = { _ in holdFired.fulfill() }
+
+        let right = ArrowPress(pressType: .rightArrow)
+        view.pressesBegan([right], with: nil)
+        view.removeFromSuperview()
+
+        wait(for: [holdFired], timeout: 0.45)
+    }
 }
 #endif

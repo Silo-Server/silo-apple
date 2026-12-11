@@ -30,10 +30,6 @@ struct BrowseView: View {
     @Environment(\.locale) private var locale
     @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
     @Environment(\.libraryPageFilteredCount) private var reportFilteredCount
-    #if os(iOS)
-    /// Set when the library's header holds Sort, Filter and Shuffle.
-    @Environment(\.browseHeaderControls) private var headerControls
-    #endif
 
     @ViewBuilder
     var body: some View {
@@ -113,24 +109,6 @@ struct BrowseView: View {
         .onChange(of: viewModel.filteredTotal, initial: true) {
             reportFilteredCount?(viewModel.filteredTotal)
         }
-        #if os(iOS)
-        .task(id: HeaderControlsRegistration(controls: headerControls.map(ObjectIdentifier.init), shuffleLibraryId: shuffleLibraryId)) {
-            guard let headerControls else { return }
-            headerControls.viewModel = viewModel
-            if let shuffleLibraryId {
-                let launcher = shuffleLauncher
-                let router = router
-                headerControls.shuffle = {
-                    launcher.start(ShuffleScopeRequest(kind: .library, id: String(shuffleLibraryId)), router: router)
-                }
-            } else {
-                headerControls.shuffle = nil
-            }
-        }
-        .onChange(of: headerControls?.filterRequests) { old, new in
-            if old != nil, new != nil { showFilters = true }
-        }
-        #endif
     }
 
     /// Whether the page draws its own Sort, Filter and Shuffle chips.
@@ -534,34 +512,6 @@ struct BrowseSortMenuItems: View {
         }
     }
 }
-
-#if os(iOS)
-/// Hands the Browse page's Sort, Filter and Shuffle to the library's header,
-/// which holds them on the open iPhone Duo beside the page switcher. The
-/// Libraries tab owns it and sets it in the environment only there; the
-/// Browse page fills it in and opens its filters when asked.
-@Observable
-@MainActor
-final class BrowseHeaderControls {
-    /// The Browse page's model, once the page is on screen.
-    var viewModel: BrowseViewModel?
-    /// Starts a shuffle of the library; nil where Shuffle isn't offered.
-    var shuffle: (() -> Void)?
-    /// Bumped by the header's Filter button.
-    private(set) var filterRequests = 0
-
-    func requestFilters() { filterRequests += 1 }
-}
-
-extension EnvironmentValues {
-    @Entry var browseHeaderControls: BrowseHeaderControls? = nil
-}
-
-private struct HeaderControlsRegistration: Hashable {
-    let controls: ObjectIdentifier?
-    let shuffleLibraryId: Int?
-}
-#endif
 
 #if !os(iOS)
 /// Scroll state of the letter index. The scroll view writes `cardID` on

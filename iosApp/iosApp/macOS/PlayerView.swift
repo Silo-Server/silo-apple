@@ -163,6 +163,7 @@ private struct MacPlayerScreen: View {
                             onSecondary: { viewModel.selectBufferingKeep() }
                         )
                         .padding(.horizontal, SiloTheme.safePadding)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .playerNoticeStackPill()
                     }
