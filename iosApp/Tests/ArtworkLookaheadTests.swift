@@ -28,15 +28,17 @@ final class ArtworkLookaheadTests: XCTestCase {
         // The shared Recently Added row mixes movies with TV arrivals. One new
         // episode must not turn every movie in it into a still.
         XCTAssertEqual(SectionRow.layout(for: section("recently_added", [movie, episode, series])), .poster)
+        // Only Next Up and Continue Watching use stills. Episode-only rows
+        // (Recently Released Episodes, Recently Added TV) and the books'
+        // Next in Series row keep posters on every platform.
+        XCTAssertEqual(SectionRow.layout(for: section("recently_added", [series, episode])), .poster)
+        XCTAssertEqual(SectionRow.layout(for: section("recently_released", [episode, episode])), .poster)
+        XCTAssertEqual(SectionRow.layout(for: section("next_in_series", [movie])), .poster)
         #if os(tvOS)
         // Skyline keeps resume rows as stills even when they hold only movies.
         XCTAssertEqual(SectionRow.layout(for: section("continue_watching", [movie])), .thumbnail)
-        XCTAssertEqual(SectionRow.layout(for: section("recently_added", [series, episode])), .thumbnail)
-        let season = try item("se1", type: " Season ")
-        XCTAssertEqual(SectionRow.layout(for: section("recently_added", [season, episode])), .thumbnail)
         #else
         XCTAssertEqual(SectionRow.layout(for: section("continue_watching", [movie])), .poster)
-        XCTAssertEqual(SectionRow.layout(for: section("recently_added", [series, episode])), .poster)
         #endif
     }
 
