@@ -222,17 +222,26 @@ extension UnavailableSeason {
 extension UnavailableSeasonRun {
     /// "Seasons 2–16".
     func title(locale: Locale) -> String {
-        AppLanguage.string(.detailSeasonsMissingRun(first, last), locale: locale)
+        let (first, last) = numbers(locale: locale)
+        return AppLanguage.string(.detailSeasonsMissingRun(first, last), locale: locale)
     }
 
     /// "Seasons 2 to 16 missing, 15 seasons. Show all."
     func accessibilityLabel(locale: Locale) -> String {
-        AppLanguage.string(.detailSeasonsMissingRunLabel(first, last, count: seasons.count), locale: locale)
+        let (first, last) = numbers(locale: locale)
+        return AppLanguage.string(.detailSeasonsMissingRunLabel(first, last, seasons.count), locale: locale)
     }
 
     /// "Fold seasons 2 to 16".
     func foldAccessibilityLabel(locale: Locale) -> String {
-        AppLanguage.string(.detailSeasonsFoldRunLabel(first, last), locale: locale)
+        let (first, last) = numbers(locale: locale)
+        return AppLanguage.string(.detailSeasonsFoldRunLabel(first, last), locale: locale)
+    }
+
+    /// The run's end season numbers as identifiers: no digit grouping, in
+    /// the language's own digits.
+    private func numbers(locale: Locale) -> (first: String, last: String) {
+        (LocaleFormat.integer(first, locale: locale), LocaleFormat.integer(last, locale: locale))
     }
 }
 

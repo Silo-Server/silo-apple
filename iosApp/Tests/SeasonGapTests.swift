@@ -745,6 +745,16 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertNil(UnavailableSeason(contentId: "u", seasonNumber: 4, state: .upcoming).pillDate(locale: locale))
     }
 
+    /// Season numbers are identifiers: a run of year-numbered seasons keeps
+    /// its digits ungrouped in its title and both screen reader labels.
+    func testARunOfYearNumberedSeasonsKeepsItsNumbersUngrouped() {
+        let run = UnavailableSeasonRun(seasons: (2021...2023).map { Self.missing($0) })
+        let english = Locale(identifier: "en_US")
+        XCTAssertEqual(run.title(locale: english), "Seasons 2021\u{2013}2023")
+        XCTAssertTrue(run.accessibilityLabel(locale: english).hasPrefix("Seasons 2021 to 2023 missing"))
+        XCTAssertEqual(run.foldAccessibilityLabel(locale: english), "Fold seasons 2021 to 2023")
+    }
+
     /// Screen reader labels isolate the season's name and date in a
     /// right-to-left language, so a name of the other direction keeps the
     /// label's punctuation in place; left-to-right labels keep their bytes.
