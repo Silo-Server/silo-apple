@@ -9,8 +9,8 @@ import SwiftUI
 /// The view's top is read in the scroll content's own coordinates, which
 /// only layout moves, so the offset it asks for does not depend on the
 /// scroll offset it moves. A hold lasts until the page scrolls other than
-/// by its own correction, or `holdDuration` passes; layout changes outside one (the page loading, an
-/// overview expanding) move nothing.
+/// by its own correction, or `holdDuration` passes; layout changes outside
+/// one (the page loading, an overview expanding) move nothing.
 @MainActor
 @Observable
 final class DetailScrollAnchor {
@@ -40,10 +40,19 @@ final class DetailScrollAnchor {
     /// Where the held view showed in the visible area when the hold began.
     @ObservationIgnored private var heldViewportTop: CGFloat?
     @ObservationIgnored private var heldUntil: ContinuousClock.Instant?
-    /// The offset this hold last asked for, so a repeated layout report
-    /// does not ask again; an earlier hold's request does not count.
+    /// The offset this hold last asked for, or reached without asking, so a
+    /// repeated layout report does not ask again; an earlier hold's request
+    /// does not count.
     @ObservationIgnored private var requestedOffset: CGFloat?
+    /// The anchor's own scroll that has not landed yet: asked for, or
+    /// started moving.
+    @ObservationIgnored private var ownScroll: OwnScroll?
+    @ObservationIgnored private var lastTargetId = 0
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
+
+    private enum OwnScroll {
+        case requested, moving
+    }
 
     init(now: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.now = now
@@ -55,33 +64,39 @@ final class DetailScrollAnchor {
         heldViewportTop = anchorTop - geometry.offset
         heldUntil = now() + Self.holdDuration
         requestedOffset = nil
+        ownScroll = nil
     }
 
-    /// The page is the viewer's again.
+    /// The page is the viewer's again; a correction the scroll view has
+    /// not acted on yet is dropped.
     func release() {
         heldViewportTop = nil
         heldUntil = nil
         requestedOffset = nil
+        ownScroll = nil
+        target = nil
     }
 
-    /// The page starts scrolling. The viewer dragging ends the hold, and
-    /// so does any other scroll (a status-bar tap, the keyboard,
-    /// VoiceOver) unless it is the anchor's own correction on its way.
+    /// The page's scroll phase changed. The viewer dragging ends the hold,
+    /// and so does any other scroll (a status-bar tap, the keyboard,
+    /// VoiceOver): only the first scroll after the anchor asks for one is
+    /// its own, and a scroll that stops short of where the anchor asked
+    /// was taken over.
     func scrollPhaseChanged(to phase: ScrollPhase) {
         switch phase {
         case .interacting:
             release()
         case .decelerating, .animating:
-            if !correcting { release() }
-        case .idle, .tracking:
+            if ownScroll == .requested {
+                ownScroll = .moving
+            } else {
+                release()
+            }
+        case .idle:
+            if ownScroll == .moving { release() }
+        case .tracking:
             break
         }
-    }
-
-    /// The anchor asked for an offset the page has not reached yet.
-    private var correcting: Bool {
-        guard let requestedOffset, let geometry else { return false }
-        return abs(geometry.offset - requestedOffset) >= 0.5
     }
 
     /// The held view's top, in the scroll content's coordinates.
@@ -102,9 +117,17 @@ final class DetailScrollAnchor {
             return
         }
         let goal = min(max(anchorTop - heldViewportTop, geometry.minOffset), geometry.maxOffset)
-        guard abs(goal - geometry.offset) >= 0.5, goal != requestedOffset else { return }
+        if abs(goal - geometry.offset) < 0.5 {
+            // Landed, or the page's end stopped the scroll at the goal.
+            requestedOffset = goal
+            ownScroll = nil
+            return
+        }
+        guard goal != requestedOffset else { return }
         requestedOffset = goal
-        target = Target(offset: goal, id: (target?.id ?? 0) + 1)
+        ownScroll = .requested
+        lastTargetId += 1
+        target = Target(offset: goal, id: lastTargetId)
     }
 }
 

@@ -128,10 +128,56 @@ final class DetailScrollAnchorTests: XCTestCase {
         anchor.scrolled(geometry(offset: 190))
 
         // A status-bar tap scrolls to the top: the page stays there.
-        let request = anchor.target
         anchor.scrollPhaseChanged(to: .animating)
         anchor.scrolled(geometry(offset: 0))
         anchor.anchorMoved(to: 180)
-        XCTAssertEqual(anchor.target, request)
+        XCTAssertNil(anchor.target)
+
+        // The page's end shrinks below the offset the anchor asked for, so
+        // its correction stops at the new end; a status-bar tap after that
+        // still ends the hold.
+        let clamped = self.anchor(Clock())
+        clamped.scrolled(geometry(offset: 250))
+        clamped.anchorMoved(to: 300)
+        clamped.hold()
+        clamped.anchorMoved(to: 420)
+        XCTAssertEqual(clamped.target?.offset, 370)
+        clamped.scrolled(geometry(offset: 340, max: 340))
+        clamped.scrollPhaseChanged(to: .animating)
+        clamped.scrolled(geometry(offset: 0, max: 340))
+        clamped.anchorMoved(to: 400)
+        XCTAssertNil(clamped.target)
+    }
+
+    /// A scroll that takes over while the anchor's own correction is still
+    /// on its way leaves the page where that scroll put it once it stops.
+    func testAScrollThatTakesOverTheCorrectionEndsTheHold() {
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: 250))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+        anchor.anchorMoved(to: 180)
+        XCTAssertEqual(anchor.target?.offset, 130)
+
+        anchor.scrollPhaseChanged(to: .animating)
+        anchor.scrolled(geometry(offset: 200))
+        // A status-bar tap takes the page to the top instead.
+        anchor.scrolled(geometry(offset: 0))
+        anchor.scrollPhaseChanged(to: .idle)
+        anchor.anchorMoved(to: 150)
+        XCTAssertNil(anchor.target)
+    }
+
+    /// Ending a hold drops a correction the scroll view has not acted on yet.
+    func testReleasingDropsAnUnsentCorrection() {
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: 250))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+        anchor.anchorMoved(to: 180)
+        XCTAssertNotNil(anchor.target)
+
+        anchor.scrollPhaseChanged(to: .interacting)
+        XCTAssertNil(anchor.target)
     }
 }
