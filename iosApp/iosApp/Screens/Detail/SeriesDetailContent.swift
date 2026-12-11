@@ -863,7 +863,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         let gapMerge = episodeGaps.merged(
                             episodes,
                             spoilers: EpisodeSpoilerPreferences.shared.gapCardSettings,
-                            selectedSeasonId: selectedSeason?.contentId
+                            // Only while outside the library: a season that
+                            // just gained a file loads its episodes instead.
+                            selectedSeasonId: selectsUnavailableSeason ? selectedSeason?.contentId : nil
                         )
                         PhoneEpisodeCarousel(
                             episodes: gapMerge.items,
