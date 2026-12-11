@@ -848,10 +848,15 @@ final class EpisodeGapsStore {
                 requestError = message
                 return
             }
-            // Only an answer that still offers the title to follow says
-            // whether it landed: a request closed meanwhile answers `none`,
-            // not following, whatever happened to the toggle.
-            guard fresh.answer.followableTmdbId == tmdbId, fresh.answer.following == follow else {
+            // A failed read keeps the answer from before the toggle, which
+            // still offers it the other way round.
+            guard fresh.answer.followableTmdbId == tmdbId else {
+                // The request closed meanwhile: nothing is left to follow,
+                // so whatever happened to the toggle no longer matters.
+                // Its `none` says nothing of it, so nothing is published.
+                return
+            }
+            guard fresh.answer.following == follow else {
                 requestError = message
                 return
             }

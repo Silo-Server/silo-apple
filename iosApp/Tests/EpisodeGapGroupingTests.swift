@@ -1250,8 +1250,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
     /// An unfollow whose answer was lost is confirmed only by a read that
     /// still offers the title to follow, not followed. A request closed
     /// meanwhile answers `none` with `following: false` by default: that
-    /// says nothing about the unfollow, so its error stays and the request
-    /// screens hear nothing.
+    /// says nothing about the unfollow, so the request screens hear
+    /// nothing. With nothing left to follow, no error is shown either.
     func testALostUnfollowIsNotConfirmedByARequestClosedMeanwhile() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
@@ -1266,7 +1266,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         let gap = try gap("s1e2", in: store)
         await store.toggleFollow(gap)
         XCTAssertEqual(server.reads, ["season-1", "season-1"])
-        XCTAssertNotNil(store.requestError)
+        XCTAssertNil(store.requestError)
         XCTAssertNil(bus.lastTitleState)
         XCTAssertEqual(store.requestState(for: gap), .none)
     }
