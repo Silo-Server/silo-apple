@@ -81,6 +81,19 @@ final class DiagnosticsViewModelTests: XCTestCase {
         XCTAssertEqual(consent.record(for: binding, currentNoticeVersion: 2).mode, .always)
     }
 
+    func testConsentChangeOnAnotherAccountDoesNotSuppressAStaleNotice() throws {
+        let fixture = try makeServerModel()
+        let binding = fixture.snapshot.binding
+        let other = DiagnosticsBinding(serverInstanceID: binding.serverInstanceID, accountUserID: "other")
+        let consent = fixture.consent
+        consent.setMode(.always, for: binding, noticeVersion: 1)
+        let sent = consent.mutationGeneration
+        consent.setMode(.always, for: other, noticeVersion: 1)
+        XCTAssertTrue(consent.requestConsentAgain(for: binding, noticeVersion: 1, expectedGeneration: sent))
+        XCTAssertEqual(consent.record(for: binding, currentNoticeVersion: 1).mode, .ask)
+        XCTAssertEqual(consent.record(for: other, currentNoticeVersion: 1).mode, .always)
+    }
+
     #if os(tvOS)
     private func makeExitSentinel(for marker: ExitSentinelMarker) -> ExitSentinel {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
