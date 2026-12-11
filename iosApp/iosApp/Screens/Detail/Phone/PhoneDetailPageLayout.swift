@@ -172,7 +172,9 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
                 }
                 .padding(.top, SiloTheme.padding)
                 .padding(.bottom, 40)
+                .detailScrollAnchorContent()
             }
+            .detailScrollAnchoring()
             .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
             .detailScrollDismissal()
             .phoneDetailScrollTracking(scrollState)
