@@ -841,6 +841,7 @@ final class EpisodeGapsStore {
         // would be its own.
         guard await service.isCurrentOwner(read.owner) else { return }
         await publishFollow(follow, tmdbId: tmdbId, answered: answered, owner: read.owner)
+        guard await service.isCurrentOwner(read.owner) else { return }
         await readRequestStates()
     }
 
@@ -876,7 +877,11 @@ final class EpisodeGapsStore {
     ) async {
         guard await service.isCurrentOwner(owner) else { return }
         var known = answered
-        if known == nil { known = await service.titleState(tmdbId, owner) }
+        if known == nil {
+            known = await service.titleState(tmdbId, owner)
+            // The profile may have changed during the lookup.
+            guard await service.isCurrentOwner(owner) else { return }
+        }
         guard var state = known else { return }
         state.following = follow
         let update = RequestTitleStateUpdate(mediaType: .series, tmdbId: tmdbId, request: state)

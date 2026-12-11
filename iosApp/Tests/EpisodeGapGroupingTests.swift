@@ -231,6 +231,14 @@ final class EpisodeGapGroupingTests: XCTestCase {
             status: .pending, state: nil, requestable: false, reason: "already_requested", requestId: "request-1",
             following: true, requestedByViewer: false
         )
+        /// What a lookup of the title's state does before it answers.
+        var titleStateLookup: () -> Void = {}
+
+        func lookUpTitleState() async -> RequestState? {
+            titleStateLookup()
+            await Task.yield()
+            return titleState
+        }
 
         func setFollowing(
             _ tmdbId: Int, _ on: Bool, for owner: CapturedOrdinaryRequestAuth
@@ -323,7 +331,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 createRequest: { try await server.post($0, for: $1) },
                 isCurrentOwner: { $0.sameCredentialIdentity(as: server.currentOwner) },
                 setFollowing: { try await server.setFollowing($0, $1, for: $2) },
-                titleState: { _, _ in server.titleState }
+                titleState: { _, _ in await server.lookUpTitleState() }
             ),
             requests: requests
         )
@@ -1066,6 +1074,23 @@ final class EpisodeGapGroupingTests: XCTestCase {
             XCTAssertNil(bus.lastTitleState, "fails: \(fails)")
             XCTAssertEqual(server.reads, ["season-1"], "fails: \(fails)")
         }
+    }
+
+    /// An unfollow, which answers nothing, looks up the title's state to
+    /// tell the request screens. A profile switch during that lookup tells
+    /// them nothing, and no season is read for the new profile.
+    func testAnUnfollowWhoseProfileChangedDuringTheTitleLookupIsNotPublished() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+        server.titleStateLookup = { server.currentOwner = Self.owner("profile-b") }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        await store.toggleFollow(try gap("s1e2", in: store))
+        XCTAssertEqual(server.follows.map(\.on), [false])
+        XCTAssertNil(bus.lastTitleState)
+        XCTAssertEqual(server.reads, ["season-1"])
     }
 
     /// The request screens (My Requests, the request page) hear a follow
