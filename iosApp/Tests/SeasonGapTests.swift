@@ -682,7 +682,7 @@ final class SeasonGapTests: XCTestCase {
         )
         await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
         let left = Task { await load(store, Self.missing(2, aired: 2)) }
-        for _ in 0..<20 { await Task.yield() }
+        while await gate.waiterCount == 0 { await Task.yield() }
         left.cancel()
         await gate.open()
         await left.value
@@ -761,9 +761,15 @@ final class SeasonGapTests: XCTestCase {
             )
         }
         let first = Task { await store.load(season("/a.webp")) }
-        while reads.calls.isEmpty { await Task.yield() }
-        let second = Task { await store.load(season("/b.webp")) }
-        for _ in 0..<20 { await Task.yield() }
+        while await gate.waiterCount == 0 { await Task.yield() }
+        // On the main actor the second load runs without a break from this
+        // mark to joining the read, so once the mark shows it has joined.
+        let started = ListCalls()
+        let second = Task {
+            started.calls.append("second")
+            await store.load(season("/b.webp"))
+        }
+        while started.calls.isEmpty { await Task.yield() }
         await gate.open()
         await first.value
         await second.value
