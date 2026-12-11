@@ -7,7 +7,9 @@ using namespace metal;
 static inline float siloTriangularIGN(float2 position, float displayScale) {
     float2 pixel = floor(position * max(displayScale, 1.0f));
     float n1 = fract(52.9829189f * fract(dot(pixel, float2(0.06711056f, 0.00583715f))));
-    float n2 = fract(52.9829189f * fract(dot(pixel + float2(17.0f, 31.0f), float2(0.06711056f, 0.00583715f))));
+    // Rotate the sample axes. A fixed translation alone leaves the two
+    // gradients phase-locked and quantizes their difference.
+    float n2 = fract(52.9829189f * fract(dot(pixel, float2(-0.00583715f, 0.06711056f))));
     return n1 - n2;
 }
 

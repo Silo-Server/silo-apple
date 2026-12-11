@@ -602,7 +602,7 @@ struct RequestStatusCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title(for: step, isCurrent: isCurrent))
                     .font(.subheadline.weight(isCurrent ? .bold : .medium))
-                    .foregroundColor(isDone || isCurrent ? .siloOnSurface : .siloOnSurface.opacity(0.45))
+                    .foregroundColor(isDone || isCurrent ? .siloOnSurface : .siloTertiaryText)
                 if let detail = detail(for: step, isDone: isDone, isCurrent: isCurrent) {
                     Text(detail)
                         .font(.caption)
@@ -697,7 +697,7 @@ struct RequestStepTrackWithLabels: View {
     private func color(for step: RequestStep) -> Color {
         if step == progress.currentStep { return progress.tint.color }
         if step.rawValue < progress.completedSteps { return .siloOnSurface }
-        return .siloOnSurface.opacity(0.45)
+        return .siloTertiaryText
     }
 }
 

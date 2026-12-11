@@ -92,9 +92,9 @@ protocol AppLanguageSystem: AnyObject {
 
 @MainActor
 final class StandardAppLanguageSystem: AppLanguageSystem {
-    private static let key = "AppleLanguages"
-    private static let ledgerKey = "appLanguage.ledger.v1"
-    private static let deviceListKey = "appLanguage.deviceList.v1"
+    private nonisolated static let key = "AppleLanguages"
+    private nonisolated static let ledgerKey = "appLanguage.ledger.v1"
+    private nonisolated static let deviceListKey = "appLanguage.deviceList.v1"
     private let defaults = UserDefaults.standard
 
     /// The device's language list, for what follows the device rather than
