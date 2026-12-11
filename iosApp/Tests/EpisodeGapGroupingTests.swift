@@ -1322,6 +1322,34 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(bus.lastTitleState?.request, server.followAnswer)
     }
 
+    /// A request change heard from elsewhere while a lost follow is being
+    /// settled does not outdate the settling reads: a sibling season that
+    /// confirms the follow still settles it without a false failure.
+    func testARequestChangeHeardWhileALostFollowSettlesDoesNotDiscardItsReads() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        let reading = Gate()
+        server.followAction = { on in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+            server.answers["season-2"] = Self.requestedBy(viewer: false, following: on, 2)
+            server.failingSeasons = ["season-1"]
+            server.heldReads["season-2"] = reading
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let tapped = try gap("s1e2", in: store)
+        async let toggle: Void = store.toggleFollow(tapped)
+        await server.untilRead("season-2", count: 2)
+        await store.reloadRequestStates()
+        reading.open()
+        await toggle
+        XCTAssertNil(store.requestError)
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
+        XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifying)
+    }
+
     /// An unfollow whose answer was lost is confirmed only by a read that
     /// still offers the title to follow, not followed. A request closed
     /// meanwhile answers `none` with `following: false` by default: that

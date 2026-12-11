@@ -966,10 +966,11 @@ final class EpisodeGapsStore {
     }
 
     /// Reads every loaded season's request state again, for a request
-    /// changed elsewhere. Skipped while this page's own request sends (its
-    /// read follows) and after a profile change cut one off.
+    /// changed elsewhere. Skipped while this page's own request or follow
+    /// sends (its reads follow, and settle a follow whose answer was lost)
+    /// and after a profile change cut one off.
     func reloadRequestStates() async {
-        guard !isSending, !isUnconfirmedForGood else { return }
+        guard !isSending, !isFollowSending, !isUnconfirmedForGood else { return }
         outdateSeasonAnswers()
         await readRequestStates()
     }
