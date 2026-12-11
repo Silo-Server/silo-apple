@@ -159,6 +159,12 @@ class ItemDetailViewModel {
         EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
             ? nil : selectedSeason?.seasonNumber
     }
+    /// The season whose own theme the page looks up: none for a missing or
+    /// upcoming season, which has no files to own one, so the series' plays.
+    var themeSeasonContentId: String? {
+        EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+            ? nil : selectedSeason?.contentId
+    }
     var episodes: [EpisodeListItem] = [] {
         didSet {
             #if DEBUG

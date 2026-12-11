@@ -99,7 +99,7 @@ struct TVItemDetailView: View {
         .descriptionTranslation(viewModel)
         .themeMusic(
             viewModel.detail?.themes,
-            seasonContentId: isSeriesPage ? viewModel.selectedSeason?.contentId : nil,
+            seasonContentId: isSeriesPage ? viewModel.themeSeasonContentId : nil,
             // A series page waits for its seasons, so a season that owns a
             // theme never opens on a burst of the series' one.
             isLoading: viewModel.detail == nil

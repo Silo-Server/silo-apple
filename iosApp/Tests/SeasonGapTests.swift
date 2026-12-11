@@ -539,6 +539,21 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertNil(model.reloadSeasonNumber)
     }
 
+    /// A missing or upcoming season has no files, so it owns no theme: the
+    /// page plays the series' theme and looks nothing up for the season.
+    func testAFilelessSeasonPlaysTheSeriesTheme() async {
+        let model = ItemDetailViewModel()
+        let library = SeasonsResponse(seasons: [Self.have(1)])
+        await model.loadSeasons(
+            seriesId: "series-pitt-theme",
+            fetchSeasons: { _ in library },
+            fetchEpisodes: { _, _ in EpisodesResponse(episodes: []) }
+        )
+        XCTAssertEqual(model.themeSeasonContentId, "have-1")
+        await model.selectSeason(Season(unavailable: Self.missing(2)))
+        XCTAssertNil(model.themeSeasonContentId)
+    }
+
     #if !os(tvOS)
     /// A page opened through Continue Watching records the season it opened
     /// on, so a stranded selection returns there, not to the default one.
