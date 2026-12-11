@@ -77,6 +77,27 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(Self.describe(entries), ["have-1", "have-2", "missing-3"])
     }
 
+    /// Until the library's seasons are read, no entry could be told apart
+    /// from a library season, so none is listed.
+    func testListsNoUnavailableSeasonUntilTheLibrarySeasonsAreRead() {
+        XCTAssertEqual(EpisodeGapRules.seasonPickerEntries(seasons: [], unavailable: [Self.missing(2)]), [])
+    }
+
+    /// A season listed twice keeps its first entry; specials and a season in
+    /// a state this app does not know are left out.
+    func testKeepsTheFirstOfDuplicateSeasonsAndLeavesOutSpecialsAndUnknownStates() {
+        let unknown = UnavailableSeason(contentId: "odd-5", seasonNumber: 5, state: .unknown)
+        let specials = UnavailableSeason(contentId: "missing-0", seasonNumber: 0, state: .missing)
+        let duplicate = UnavailableSeason(contentId: "upcoming-2", seasonNumber: 2, state: .upcoming)
+        let entries = EpisodeGapRules.seasonPickerEntries(
+            seasons: [Self.have(1)],
+            unavailable: [specials, Self.missing(2), duplicate, Self.missing(3), unknown, Self.missing(6)]
+        )
+        // Only `missing` seasons fold: the unknown season 5 is left out, so
+        // 6 still follows the run of 2–3 without breaking it.
+        XCTAssertEqual(Self.describe(entries), ["have-1", "run:2,3,6"])
+    }
+
     // MARK: Loading
 
     /// The Pitt as the server lists it: season 2 missing, season 3 upcoming.
@@ -158,6 +179,28 @@ final class SeasonGapTests: XCTestCase {
 
         let failing = seasonsStore(list: { throw HTTPError.http(statusCode: 500, body: nil) })
         await failing.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: nil, today: Self.today)
+        XCTAssertEqual(Self.describe(failing.seasonPicker([Self.have(1)])), ["have-1"])
+    }
+
+    /// The list is read once per page: a second visit of the page's task,
+    /// back from another page, asks nothing, even after a failed read,
+    /// which leaves the picker with the library's seasons. Until the read
+    /// answers, the list is not settled.
+    func testTheSeasonsListIsReadOncePerPageEvenAfterAFailure() async {
+        let calls = ListCalls()
+        let store = seasonsStore(calls: calls)
+        XCTAssertFalse(store.unavailableSeasonsSettled)
+        await store.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: nil, today: Self.today)
+        await store.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: nil, today: Self.today)
+        XCTAssertEqual(calls.calls.count, 1)
+        XCTAssertTrue(store.unavailableSeasonsSettled)
+
+        let failedCalls = ListCalls()
+        let failing = seasonsStore(list: { throw HTTPError.http(statusCode: 500, body: nil) }, calls: failedCalls)
+        await failing.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: nil, today: Self.today)
+        await failing.loadUnavailableSeasons(seriesId: "series-pitt", libraryId: nil, today: Self.today)
+        XCTAssertEqual(failedCalls.calls.count, 1)
+        XCTAssertTrue(failing.unavailableSeasonsSettled)
         XCTAssertEqual(Self.describe(failing.seasonPicker([Self.have(1)])), ["have-1"])
     }
 
@@ -277,4 +320,234 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(model.seasons.map(\.contentId), ["have-1"])
         XCTAssertEqual(model.seasons.librarySeasonCount, 1)
     }
+
+    // MARK: A fileless season's gap read
+
+    /// A missing season's rail loads until its gap read answers, even before
+    /// the read starts. A failed read caches nothing and says so; Retry
+    /// (the same load) reads again and shows its cards.
+    func testAFilelessSeasonLoadsUntilItsGapsAnswerAndAFailedReadCanBeRetried() async {
+        let reads = ListCalls()
+        let aired = (1...2).map { Self.episode("s2e\($0)", season: 2, number: $0, airDate: "2026-01-08") }
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: true, missingSeasonsRequestable: false)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: { .all },
+                unavailableEpisodes: { id, _ in
+                    reads.calls.append(id)
+                    if reads.calls.count == 1 { throw HTTPError.http(statusCode: 500, body: nil) }
+                    return aired
+                },
+                requestState: { _, _ in throw CancellationError() },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { _, _, _ in [Self.missing(2, aired: 2)] }
+            ),
+            requests: requests
+        )
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        XCTAssertEqual(store.gapRead("missing-2"), .loading)
+
+        await load(store, Self.missing(2, aired: 2))
+        XCTAssertEqual(store.gapRead("missing-2"), .failed)
+        XCTAssertEqual(store.merged([], today: Self.today, selectedSeasonId: "missing-2").items, [])
+
+        // Retry, or selecting the season again, reads it again.
+        await load(store, Self.missing(2, aired: 2))
+        XCTAssertEqual(reads.calls.count, 2)
+        XCTAssertEqual(store.gapRead("missing-2"), .loaded)
+        XCTAssertEqual(store.merged([], today: Self.today, selectedSeasonId: "missing-2").items.map(\.contentId), ["s2e1", "s2e2"])
+    }
+
+    // MARK: Selection
+
+    /// Play and the season's actions follow the library's seasons alone: a
+    /// selected season the library has none of offers none, whether or not
+    /// the unavailable list has answered. Before the library's seasons are
+    /// read, no selection counts as one.
+    func testASelectionOutsideTheLibrarySeasonsOffersNothingToPlay() {
+        let library = [Self.have(1), Self.have(3)]
+        XCTAssertTrue(EpisodeGapRules.selectsUnavailableSeason(library: library, selected: Season(unavailable: Self.missing(2))))
+        XCTAssertFalse(EpisodeGapRules.selectsUnavailableSeason(library: library, selected: Self.have(3)))
+        XCTAssertFalse(EpisodeGapRules.selectsUnavailableSeason(library: [], selected: Season(unavailable: Self.missing(2))))
+        XCTAssertFalse(EpisodeGapRules.selectsUnavailableSeason(library: library, selected: nil))
+    }
+
+    /// A selection neither list holds (a season that left the library, or a
+    /// fileless season the settled list no longer has) returns to the season
+    /// the page opened on, or the library's default season. Nothing moves
+    /// while the list is still being read, or for a season it lists, even
+    /// one inside a folded run.
+    func testAStrandedSelectionReturnsToTheSeasonThePageOpenedOn() async {
+        let library = [Self.have(1), Self.have(3)]
+        let store = seasonsStore(list: { [Self.missing(2), Self.missing(4), Self.missing(5)] })
+        let gone = Season(unavailable: Self.missing(7))
+        XCTAssertNil(store.strandedSelectionFallback(library: library, selected: gone, opening: 3))
+
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        XCTAssertEqual(store.strandedSelectionFallback(library: library, selected: gone, opening: 3)?.contentId, "have-3")
+        XCTAssertEqual(store.strandedSelectionFallback(library: library, selected: gone, opening: nil)?.contentId, "have-1")
+        XCTAssertEqual(store.strandedSelectionFallback(library: library, selected: gone, opening: 9)?.contentId, "have-1")
+        XCTAssertNil(store.strandedSelectionFallback(library: library, selected: Season(unavailable: Self.missing(2)), opening: 3))
+        XCTAssertNil(store.strandedSelectionFallback(library: library, selected: Season(unavailable: Self.missing(5)), opening: 3))
+        XCTAssertNil(store.strandedSelectionFallback(library: library, selected: Self.have(1), opening: 3))
+        XCTAssertNil(store.strandedSelectionFallback(library: [], selected: gone, opening: 3))
+    }
+
+    private nonisolated static func page(_ season: Int, _ numbers: [Int]) -> EpisodesResponse {
+        EpisodesResponse(episodes: numbers.map {
+            EpisodeListItem(
+                contentId: "s\(season)e\($0)", seasonNumber: season, episodeNumber: $0, title: nil, overview: nil,
+                airDate: nil, runtime: nil, imdbId: nil, tmdbId: nil, tvdbId: nil,
+                stillUrl: nil, stillThumbhash: nil, userData: nil, files: nil
+            )
+        })
+    }
+
+    private func clearCache(_ seriesId: String, seasons: [Int]) {
+        ResponseCache.shared.remove(CacheKey.itemSeasons(seriesId))
+        for number in seasons {
+            ResponseCache.shared.remove(CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: number))
+        }
+    }
+
+    /// Selecting a season the library has none of reads no episodes. A read
+    /// of the season picked before it, failing afterwards, can't roll the
+    /// selection back or show an error.
+    func testSelectingAMissingSeasonReadsNoEpisodesAndAnOlderReadCannotUndoIt() async {
+        let seriesId = "series-seasons-select-fileless"
+        clearCache(seriesId, seasons: [1, 2, 3])
+        defer { clearCache(seriesId, seasons: [1, 2, 3]) }
+        let model = ItemDetailViewModel()
+        let library = SeasonsResponse(seasons: [Self.have(1), Self.have(3)])
+        await model.loadSeasons(
+            seriesId: seriesId,
+            fetchSeasons: { _ in library },
+            fetchEpisodes: { _, season in Self.page(season, [1, 2]) }
+        )
+        let gate = SeasonReadGate()
+        let started = expectation(description: "season 3 requested")
+        let older = Task {
+            await model.selectSeason(Self.have(3), fetchEpisodes: { _, _ in
+                started.fulfill()
+                await gate.wait()
+                throw URLError(.timedOut)
+            })
+        }
+        await fulfillment(of: [started], timeout: 2)
+
+        let reads = SeasonReadCount()
+        await model.selectSeason(Season(unavailable: Self.missing(2)), fetchEpisodes: { _, season in
+            await reads.increment()
+            return Self.page(season, [1])
+        })
+        await gate.open()
+        await older.value
+
+        let readCount = await reads.count
+        XCTAssertEqual(readCount, 0)
+        XCTAssertEqual(model.selectedSeason?.contentId, "missing-2")
+        XCTAssertTrue(model.episodes.isEmpty)
+        XCTAssertFalse(model.isLoadingEpisodes)
+        XCTAssertNil(model.seriesLoadErrorMessage)
+    }
+
+    /// A season that leaves the library while the page is open (its files
+    /// removed) drops its episodes, so none of them stays on screen or
+    /// comes back from the page memory. The page remembers the season it
+    /// opened on.
+    func testASeasonThatLeavesTheLibraryDropsItsEpisodes() async {
+        let seriesId = "series-seasons-leaves-library"
+        clearCache(seriesId, seasons: [1, 2])
+        defer { clearCache(seriesId, seasons: [1, 2]) }
+        let model = ItemDetailViewModel()
+        let both = SeasonsResponse(seasons: [Self.have(1), Self.have(2)])
+        let one = SeasonsResponse(seasons: [Self.have(1)])
+        await model.loadSeasons(
+            seriesId: seriesId,
+            fetchSeasons: { _ in both },
+            fetchEpisodes: { _, season in Self.page(season, [1, 2]) }
+        )
+        XCTAssertEqual(model.openingSeasonNumber, 1)
+        await model.selectSeason(Self.have(2), fetchEpisodes: { _, season in Self.page(season, [1, 2]) })
+        XCTAssertEqual(model.episodes.map(\.contentId), ["s2e1", "s2e2"])
+        XCTAssertEqual(model.openingSeasonNumber, 1)
+
+        await model.loadSeasons(
+            seriesId: seriesId, autoSelectInitial: false,
+            fetchSeasons: { _ in one }
+        )
+        XCTAssertEqual(model.selectedSeason?.contentId, "have-2")
+        XCTAssertTrue(model.episodes.isEmpty)
+        XCTAssertNil(model.episodesBySeason[2])
+    }
+
+    /// A selected season the library had none of that gains a file while
+    /// the page is open shows its episodes.
+    func testASelectedFilelessSeasonThatJoinsTheLibraryShowsItsEpisodes() async {
+        let seriesId = "series-seasons-joins-library"
+        clearCache(seriesId, seasons: [1, 2])
+        defer { clearCache(seriesId, seasons: [1, 2]) }
+        let model = ItemDetailViewModel()
+        let one = SeasonsResponse(seasons: [Self.have(1)])
+        let both = SeasonsResponse(seasons: [Self.have(1), Self.have(2)])
+        await model.loadSeasons(seriesId: seriesId, fetchSeasons: { _ in one }, fetchEpisodes: { _, season in Self.page(season, [1]) })
+        await model.selectSeason(Season(unavailable: Self.missing(2)))
+        XCTAssertTrue(model.episodes.isEmpty)
+
+        await model.loadSeasons(
+            seriesId: seriesId, autoSelectInitial: false,
+            fetchSeasons: { _ in both }, fetchEpisodes: { _, season in Self.page(season, [1, 2]) }
+        )
+        XCTAssertEqual(model.selectedSeason?.contentId, "have-2")
+        XCTAssertEqual(model.episodes.map(\.contentId), ["s2e1", "s2e2"])
+    }
+
+    // MARK: Pills and labels
+
+    /// An upcoming season's pill shows its premiere date; no other entry does.
+    func testAnUpcomingSeasonsPillShowsItsPremiereDate() {
+        let locale = Locale(identifier: "en_US")
+        XCTAssertEqual(Self.upcoming(3).pillDate(locale: locale), DetailDateFormatting.abbreviatedDate("2099-01-07", locale: locale))
+        XCTAssertNotNil(Self.upcoming(3).pillDate(locale: locale))
+        XCTAssertNil(Self.missing(2).pillDate(locale: locale))
+        XCTAssertNil(UnavailableSeason(contentId: "u", seasonNumber: 4, state: .upcoming).pillDate(locale: locale))
+    }
+
+    /// Screen reader labels isolate the season's name and date in a
+    /// right-to-left language, so a name of the other direction keeps the
+    /// label's punctuation in place; left-to-right labels keep their bytes.
+    func testScreenReaderLabelsIsolateNamesInRightToLeftLanguages() {
+        let named = UnavailableSeason(contentId: "m", seasonNumber: 2, title: "Hello", state: .missing, airedEpisodeCount: 3)
+        let soon = UnavailableSeason(contentId: "u", seasonNumber: 3, title: "Hello", state: .upcoming, firstAirDate: "2099-01-07")
+        let arabic = Locale(identifier: "ar")
+        XCTAssertTrue(named.accessibilityLabel(locale: arabic).contains("\u{2068}Hello\u{2069}"))
+        XCTAssertTrue(soon.accessibilityLabel(locale: arabic).contains("\u{2068}Hello\u{2069}"))
+        let english = Locale(identifier: "en")
+        XCTAssertFalse(named.accessibilityLabel(locale: english).contains("\u{2068}"))
+        XCTAssertTrue(named.accessibilityLabel(locale: english).contains("Hello"))
+    }
+}
+
+private actor SeasonReadGate {
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters.removeAll()
+    }
+}
+
+private actor SeasonReadCount {
+    private(set) var count = 0
+    func increment() { count += 1 }
 }

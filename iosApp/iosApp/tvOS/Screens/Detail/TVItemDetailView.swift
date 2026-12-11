@@ -325,6 +325,7 @@ struct TVItemDetailView: View {
                 itemCollections: viewModel.itemCollections,
                 seasons: viewModel.seasons,
                 selectedSeason: viewModel.selectedSeason,
+                openingSeasonNumber: viewModel.openingSeasonNumber,
                 episodes: viewModel.episodes,
                 episodeWindow: viewModel.seriesEpisodeWindow,
                 carouselLoadFailed: carouselLoadFailed,

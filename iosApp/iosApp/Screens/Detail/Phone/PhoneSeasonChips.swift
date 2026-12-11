@@ -222,7 +222,12 @@ struct PhoneSeasonChips: View {
             Button {
                 activate(entry, proxy: proxy)
             } label: {
-                SeasonGapPillLabel(kind: kind, title: gapTitle(for: entry), isFilled: isSelected)
+                SeasonGapPillLabel(
+                    kind: kind,
+                    title: gapTitle(for: entry),
+                    date: entry.unavailableSeason?.pillDate(locale: locale),
+                    isFilled: isSelected
+                )
                     .font(.subheadline.weight(isSelected ? .semibold : .medium))
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)

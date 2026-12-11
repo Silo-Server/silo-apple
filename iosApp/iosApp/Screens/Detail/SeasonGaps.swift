@@ -111,14 +111,17 @@ extension EpisodeGapRules {
     /// none of, in season order (Specials first). Consecutive missing seasons
     /// (no library or upcoming season between them; numbering gaps alone do
     /// not break a run) of more than one become one folded run. Upcoming
-    /// seasons never fold. An unavailable season the library now has, and
-    /// one in an unknown state, are left out. Mirrors the web client's
+    /// seasons never fold. An unavailable season the library now has,
+    /// specials, one in an unknown state and a repeat of a season number
+    /// (the first stays) are left out. Lists none while `seasons` is empty
+    /// (not read yet, or its read failed). Mirrors the web client's
     /// `buildSeasonPickerEntries`.
     static func seasonPickerEntries(seasons: [Season], unavailable: [UnavailableSeason]) -> [SeasonPickerEntry] {
-        let have = Set(seasons.map(\.seasonNumber))
+        guard !seasons.isEmpty else { return [] }
+        var have = Set(seasons.map(\.seasonNumber))
         let library = seasons.sortedForDisplay()
         let extra = unavailable
-            .filter { $0.state != .unknown && !have.contains($0.seasonNumber) }
+            .filter { $0.seasonNumber > 0 && $0.state != .unknown && have.insert($0.seasonNumber).inserted }
             .sorted { $0.seasonNumber < $1.seasonNumber }
 
         var entries: [SeasonPickerEntry] = []
@@ -156,6 +159,17 @@ extension EpisodeGapRules {
         flush()
         return entries
     }
+
+    /// The selected season is not one of the library's seasons, so the page
+    /// has nothing to play: no Play, Watch Party, shuffle or Mark Season
+    /// Watched. Decided from `library` alone, so it holds while the list of
+    /// unavailable seasons is still being read or after that read failed.
+    /// False while `library` is empty (not read yet, or its read failed), so
+    /// a page's default season never counts as one.
+    static func selectsUnavailableSeason(library: [Season], selected: Season?) -> Bool {
+        guard let selected, !library.isEmpty else { return false }
+        return !library.contains { $0.seasonNumber == selected.seasonNumber }
+    }
 }
 
 extension Season {
@@ -182,15 +196,25 @@ extension UnavailableSeason {
         return AppLanguage.string(.detailSeason(LocaleFormat.integer(seasonNumber, locale: locale)), locale: locale)
     }
 
+    /// The premiere date an upcoming season's pill shows beside its name
+    /// ("Jan 7, 2027"); nil for a missing season and one with no date.
+    func pillDate(locale: Locale) -> String? {
+        guard state == .upcoming else { return nil }
+        return DetailDateFormatting.abbreviatedDate(firstAirDate, locale: locale)
+    }
+
     /// "Season 2, missing. 15 episodes aired." or "Season 3, upcoming.
-    /// Premieres Jan 7, 2027."
+    /// Premieres Jan 7, 2027." The name and date are isolated in a
+    /// right-to-left language, as text joined outside the catalog is.
     func accessibilityLabel(locale: Locale) -> String {
+        let language = AppLanguage.language(of: locale)
+        let name = AppLanguage.isolated(name(locale: locale), language: language)
         switch state {
         case .upcoming:
-            let date = DetailDateFormatting.abbreviatedDate(firstAirDate, locale: locale) ?? ""
-            return AppLanguage.string(.detailSeasonsUpcomingLabel(name(locale: locale), date), locale: locale)
+            let date = AppLanguage.isolated(pillDate(locale: locale) ?? "", language: language)
+            return AppLanguage.string(.detailSeasonsUpcomingLabel(name, date), locale: locale)
         case .missing, .unknown:
-            return AppLanguage.string(.detailSeasonsMissingLabel(name(locale: locale), airedEpisodeCount), locale: locale)
+            return AppLanguage.string(.detailSeasonsMissingLabel(name, airedEpisodeCount), locale: locale)
         }
     }
 }
@@ -227,3 +251,4 @@ extension SeasonPickerEntry {
         }
     }
 }
+

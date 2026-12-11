@@ -1111,6 +1111,7 @@ private struct ItemDetailPhoneContent: View {
                 itemCollections: viewModel.itemCollections,
                 seasons: viewModel.seasons,
                 selectedSeason: viewModel.selectedSeason,
+                openingSeasonNumber: viewModel.openingSeasonNumber,
                 episodes: viewModel.episodes,
                 episodeFavoriteStates: viewModel.episodeFavoriteStates,
                 episodeWatchlistStates: viewModel.episodeWatchlistStates,

@@ -518,8 +518,14 @@ final class EpisodeGapsStore {
     /// The series' seasons no library has a file for: empty until read,
     /// without the server's support, and after a failed read.
     private(set) var unavailableSeasons: [UnavailableSeason] = []
-    /// Seasons whose gap list is being read.
-    private var loadingSeasons: Set<String> = []
+    /// Seasons whose gap read failed; nothing of theirs is kept.
+    private var failedSeasons: Set<String> = []
+    /// The series whose unavailable seasons were read on this page.
+    private var unavailableSeasonsSeries: String?
+    /// This page's read of the unavailable seasons has answered, with the
+    /// list or a failure (none then). Until it has, a selected season it
+    /// does not hold yet may still be on it.
+    private(set) var unavailableSeasonsSettled = false
     /// Ids of the runs of missing seasons the viewer unfolded in the picker.
     private var unfoldedSeasonRuns: Set<String> = []
     /// Season content id → its fileless episodes and art.
@@ -636,25 +642,62 @@ final class EpisodeGapsStore {
                 seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
             }
         } else {
-            loadingSeasons.insert(season.contentId)
+            failedSeasons.remove(season.contentId)
             var episodes: [EpisodeListItem]?
             if await probeSupport()?.episodes == true {
                 // Any failure leaves the season without gap cards.
                 episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId)
             }
-            loadingSeasons.remove(season.contentId)
-            if let episodes, seasons[season.contentId] == nil {
-                seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
+            if let episodes {
+                if seasons[season.contentId] == nil {
+                    seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
+                }
+            } else if !Task.isCancelled {
+                // A read cut short by the page moving on is no failure: the
+                // next load of the season reads it again.
+                failedSeasons.insert(season.contentId)
             }
         }
         guard support?.episodes == true, seasons[season.contentId] != nil else { return }
         await retryRequestState(for: season.contentId)
     }
 
-    /// Whether `seasonId` is a missing or upcoming season whose episodes are
-    /// still being read: its rail has nothing else to show meanwhile.
-    func isLoadingFileless(_ seasonId: String) -> Bool {
-        loadingSeasons.contains(seasonId) && unavailableSeasons.contains { $0.contentId == seasonId }
+    /// Where a season's gap read stands: a missing or upcoming season's
+    /// rail has nothing else to show, so it loads until the read answers
+    /// and says so when it failed.
+    enum GapRead: Equatable {
+        case loading
+        case loaded
+        /// Nothing was kept; loading the season again reads it again.
+        case failed
+    }
+
+    func gapRead(_ seasonId: String) -> GapRead {
+        if seasons[seasonId] != nil { return .loaded }
+        return failedSeasons.contains(seasonId) ? .failed : .loading
+    }
+
+    /// The season the selection returns to when it is stranded: a season
+    /// the library does not have (it left the library, or the settled list
+    /// of unavailable seasons does not hold it, even inside a folded run)
+    /// would show no rail and no picker entry. It returns to the season the
+    /// page opened on (`opening`), else the library's default season. Nil
+    /// while the list is still being read, before the library's seasons
+    /// are, and for any selection one of them holds.
+    func strandedSelectionFallback(library: [Season], selected: Season?, opening: Int?) -> Season? {
+        guard unavailableSeasonsSettled,
+              EpisodeGapRules.selectsUnavailableSeason(library: library, selected: selected),
+              let selected else { return nil }
+        let listed = EpisodeGapRules.seasonPickerEntries(seasons: library, unavailable: unavailableSeasons)
+            .contains { entry in
+                switch entry {
+                case .unavailable(let season): season.contentId == selected.contentId
+                case .run(let run): run.seasons.contains { $0.contentId == selected.contentId }
+                case .season, .fold: false
+                }
+            }
+        guard !listed else { return nil }
+        return library.first { $0.seasonNumber == opening } ?? library.preferredResumeSeason()
     }
 
     /// Asks the server what it offers, once it has answered: anything other
@@ -667,12 +710,24 @@ final class EpisodeGapsStore {
     }
 
     /// Reads the series' missing and upcoming seasons for the season picker,
-    /// as of the device's local date.
+    /// as of the device's local date, once per page: back from another
+    /// page, it asks nothing again. A server without the list, or a failed
+    /// read, leaves the picker with the library's seasons.
     func loadUnavailableSeasons(seriesId: String, libraryId: Int?, today: Date = Date()) async {
-        guard await probeSupport()?.seasons == true,
-              let seasons = try? await service.unavailableSeasons(seriesId, libraryId, Self.calendarDate(today))
-        else { return }
+        guard unavailableSeasonsSeries != seriesId else { return }
+        unavailableSeasonsSeries = seriesId
+        var seasons: [UnavailableSeason] = []
+        if await probeSupport()?.seasons == true {
+            seasons = (try? await service.unavailableSeasons(seriesId, libraryId, Self.calendarDate(today))) ?? []
+        }
+        guard unavailableSeasonsSeries == seriesId else { return }
+        if Task.isCancelled {
+            // The page left before the read answered; its next visit reads.
+            unavailableSeasonsSeries = nil
+            return
+        }
         unavailableSeasons = seasons
+        unavailableSeasonsSettled = true
     }
 
     /// `today` as the wire's `YYYY-MM-DD` in the device's time zone. The

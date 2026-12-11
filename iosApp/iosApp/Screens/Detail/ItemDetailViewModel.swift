@@ -148,6 +148,10 @@ class ItemDetailViewModel {
     /// instead of the default pick. Cleared once that season's page loads or
     /// the user picks another.
     @ObservationIgnored var initialResumeSeasonNumber: Int?
+    /// The season the series page opened on: the one it selected by itself
+    /// once the seasons loaded. A selection stranded outside every list
+    /// returns to it.
+    private(set) var openingSeasonNumber: Int?
     var episodes: [EpisodeListItem] = [] {
         didSet {
             #if DEBUG
@@ -1119,8 +1123,23 @@ class ItemDetailViewModel {
             }
             guard !Task.isCancelled, generation == seasonsLoadGeneration else { return }
             ResponseCache.shared.set(response, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
+            let leftLibrary = seasons.contains { $0.seasonNumber == selectedSeason?.seasonNumber }
+                && !response.seasons.contains { $0.seasonNumber == selectedSeason?.seasonNumber }
+            let gainedSeason = EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+                ? response.seasons.first { $0.seasonNumber == selectedSeason?.seasonNumber }
+                : nil
             seasons = response.seasons.sortedForDisplay()
             seasonsLoadState = .loaded
+            if leftLibrary, let selectedSeason {
+                // The selected season left the library (its files removed):
+                // its episodes must not stay on screen, come back from the
+                // page memory, or arrive from a read still under way.
+                showUnavailableSeason(selectedSeason)
+            } else if gainedSeason != nil {
+                // A selected season the library had none of gained a file:
+                // it now has episodes to show.
+                selectedSeason = gainedSeason
+            }
             if seasons.isEmpty, selectionGeneration == episodeLoadGeneration,
                autoSelectInitial || detail?.type == "series" {
                 episodeLoadGeneration += 1
@@ -1133,6 +1152,7 @@ class ItemDetailViewModel {
             }
             if autoSelectInitial, selectionGeneration == episodeLoadGeneration,
                let target = preferredInitialSeason(seasons: seasons) {
+                openingSeasonNumber = target.seasonNumber
                 #if !os(tvOS)
                 startEpisodePagePrefetch(
                     seriesId: seriesId,
@@ -1150,6 +1170,15 @@ class ItemDetailViewModel {
                    !episodesLoadFailed, loadedSeasonNumber == target.seasonNumber {
                     initialResumeSeasonNumber = nil
                 }
+            }
+            if let gainedSeason, selectionGeneration == episodeLoadGeneration,
+               selectedSeason?.seasonNumber == gainedSeason.seasonNumber {
+                await loadEpisodes(
+                    seriesId: seriesId,
+                    seasonNumber: gainedSeason.seasonNumber,
+                    coalescesMetadataRequest: coalescesMetadataRequest,
+                    fetchEpisodes: fetchEpisodes
+                )
             }
         } catch {
             guard !Task.isCancelled, generation == seasonsLoadGeneration else { return }
@@ -1279,6 +1308,10 @@ class ItemDetailViewModel {
             initialResumeSeasonNumber = nil
             seasonChoiceGeneration += 1
         }
+        if EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: season) {
+            showUnavailableSeason(season)
+            return
+        }
         let fallbackSeasonNumber = loadedSeasonNumber ?? selectedSeason?.seasonNumber
         selectedSeason = season
         guard let seriesId = seriesContentId else { return }
@@ -1305,6 +1338,24 @@ class ItemDetailViewModel {
             coalescesMetadataRequest: coalescesMetadataRequest,
             fetchEpisodes: fetchEpisodes
         )
+    }
+
+    /// Shows `season`, which the library has none of (a missing or upcoming
+    /// season from the season picker, or one that left the library): it has
+    /// no episodes to read, so none is read, its gap cards make up its rail,
+    /// and no read under way can publish over it or roll it back.
+    private func showUnavailableSeason(_ season: Season) {
+        episodeLoadGeneration += 1
+        #if os(tvOS)
+        cancelDeferredEpisodePersonalListStateRefresh()
+        #endif
+        episodesBySeason[season.seasonNumber] = nil
+        selectedSeason = season
+        episodes = []
+        loadedSeasonNumber = nil
+        isLoadingEpisodes = false
+        episodesLoadFailed = false
+        failedEpisodeSeasonNumber = nil
     }
 
     /// Select the season that holds the episode to land on after the player
@@ -1998,7 +2049,9 @@ class ItemDetailViewModel {
             isWatched = !nonemptySeasons.isEmpty
                 && nonemptySeasons.allSatisfy { $0.userData?.played == true }
         }
-        if selectedSeason?.seasonNumber == seasonNumber {
+        // A season that left the library in this refresh has none to read.
+        if selectedSeason?.seasonNumber == seasonNumber,
+           !EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason) {
             await loadEpisodes(
                 seriesId: seriesId,
                 seasonNumber: seasonNumber,

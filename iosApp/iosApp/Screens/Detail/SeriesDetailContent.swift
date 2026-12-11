@@ -18,6 +18,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     let itemCollections: CatalogItemCollections?
     let seasons: [Season]
     let selectedSeason: Season?
+    /// The season the page opened on; a selection stranded outside every
+    /// season list returns to it.
+    let openingSeasonNumber: Int?
     let episodes: [EpisodeListItem]
     let episodeFavoriteStates: [String: Bool]
     let episodeWatchlistStates: [String: Bool]
@@ -276,12 +279,16 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @ViewBuilder
     private var actionStack: some View {
         VStack(spacing: 14) {
-            PhoneVideoPlayButton(
-                title: nextUpEpisode.map(playButtonLabel)
-                    ?? AppLanguage.string(isLoadingEpisodes ? .detailEpisodesLoading : .commonPlay, locale: locale),
-                action: handlePrimaryPlayTap
-            )
-            .disabled(nextUpEpisode == nil && !isLoadingEpisodes)
+            // A season the library has none of has nothing to play, and
+            // Play must not fall back to another season's episode.
+            if !selectsUnavailableSeason {
+                PhoneVideoPlayButton(
+                    title: nextUpEpisode.map(playButtonLabel)
+                        ?? AppLanguage.string(isLoadingEpisodes ? .detailEpisodesLoading : .commonPlay, locale: locale),
+                    action: handlePrimaryPlayTap
+                )
+                .disabled(nextUpEpisode == nil && !isLoadingEpisodes)
+            }
 
             PhoneLabeledActionRow {
                 PhoneLabeledAction(
@@ -443,12 +450,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             Divider()
         }
         #if os(iOS)
-        if let episode = nextUpEpisode {
+        if !selectsUnavailableSeason, let episode = nextUpEpisode {
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload title and type (D44)
                 fileId: watchPartyFileId(for: episode), episode: episode)
         }
         #endif
-        if let selectedSeason {
+        if let selectedSeason, !selectsUnavailableSeason {
             Button {
                 setSeasonWatched(selectedSeason, !(selectedSeason.userData?.played ?? false))
             } label: {
@@ -495,7 +502,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// The selected season, when it has at least two episodes with files.
     private var shuffleSeason: Season? {
         guard let selectedSeason, ShuffleFeatureStore.shared.supports(.season),
-              !isLoadingEpisodes else { return nil }
+              !isLoadingEpisodes, !selectsUnavailableSeason else { return nil }
         let playable = episodes.filter {
             $0.seasonNumber == selectedSeason.seasonNumber && !($0.files ?? []).isEmpty
         }
@@ -589,6 +596,20 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     private func handleEpisodeSelection(_ contentId: String) {
         pendingEpisodePlayRequest = nil
         onEpisodeTap(contentId)
+    }
+
+    /// The selected season is not one of the library's: a missing or
+    /// upcoming season, or one that left the library. Its rail is its gap
+    /// cards alone and it offers nothing to play.
+    private var selectsUnavailableSeason: Bool {
+        EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+    }
+
+    /// Where the selected fileless season's gap read stands; nil for a
+    /// library season.
+    private var filelessGapRead: EpisodeGapsStore.GapRead? {
+        guard selectsUnavailableSeason, let selectedSeason else { return nil }
+        return episodeGaps.gapRead(selectedSeason.contentId)
     }
 
     /// Next-up episode for the series Play button: prefer one in
@@ -814,6 +835,20 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         Text(.detailEpisodesEmpty)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, SiloTheme.safePadding)
+                    } else if filelessGapRead == .failed, let selectedSeason {
+                        // The season's episodes could not be read: nothing
+                        // was kept, and Retry reads them again.
+                        HStack {
+                            Text(.detailErrorLoadEpisodes)
+                            Button(.commonRetry) {
+                                Task {
+                                    await episodeGaps.load(EpisodeGapsSeason(
+                                        season: selectedSeason, series: detail, libraryId: libraryId
+                                    ))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, SiloTheme.safePadding)
                     } else if hierarchyError == nil || !episodes.isEmpty {
                         let gapMerge = episodeGaps.merged(
                             episodes,
@@ -822,8 +857,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         )
                         PhoneEpisodeCarousel(
                             episodes: gapMerge.items,
-                            isLoading: isLoadingEpisodes
-                                || selectedSeason.map { episodeGaps.isLoadingFileless($0.contentId) } == true,
+                            isLoading: isLoadingEpisodes || filelessGapRead == .loading,
                             onSelect: handleEpisodeSelection,
                             onPlay: { contentId in
                                 guard let episode = episodes.first(where: {
@@ -868,6 +902,17 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             // The series' missing and upcoming seasons, for the season picker.
             await episodeGaps.loadUnavailableSeasons(seriesId: detail.contentId, libraryId: libraryId)
         }
+        .onChange(of: strandedSelectionFallback?.id, initial: true) { _, _ in
+            // A selection no list holds (its season left the library, or
+            // the settled list does not have it) returns to the season the
+            // page opened on.
+            guard let strandedSelectionFallback else { return }
+            handleSeasonSelection(strandedSelectionFallback)
+        }
+    }
+
+    private var strandedSelectionFallback: Season? {
+        episodeGaps.strandedSelectionFallback(library: seasons, selected: selectedSeason, opening: openingSeasonNumber)
     }
 
     private var episodeSectionTitle: String {

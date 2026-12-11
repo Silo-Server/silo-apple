@@ -363,11 +363,12 @@ enum SeasonGapPillKind {
         }
     }
 
-    var systemImage: String {
+    /// The icon a pill leads with; Fold draws its chevrons itself.
+    var systemImage: String? {
         switch self {
         case .missing, .run: "exclamationmark.circle"
         case .upcoming: "calendar"
-        case .fold: "arrow.right.and.line.vertical.and.arrow.left"
+        case .fold: nil
         }
     }
 
@@ -379,20 +380,41 @@ enum SeasonGapPillKind {
     var isDashed: Bool { self == .upcoming || self == .fold }
 }
 
-/// A season picker pill's text with its kind's icon.
+/// A season picker pill's text with its kind's icon, and an upcoming
+/// season's premiere date after its name.
 struct SeasonGapPillLabel: View {
     let kind: SeasonGapPillKind
     let title: String
+    var date: String? = nil
     /// Filled (selected or focused): the icon takes the text's colour.
     var isFilled = false
     var iconSize: CGFloat = 13
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: kind.systemImage)
+            icon
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(isFilled ? Color.black : kind.accent)
             Text(title)
+            if let date {
+                Text(date)
+                    .opacity(0.65)
+            }
+        }
+        .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private var icon: some View {
+        if let systemImage = kind.systemImage {
+            Image(systemName: systemImage)
+        } else {
+            // Fold: two chevrons pointing at each other, as on the web.
+            HStack(spacing: -iconSize * 0.3) {
+                Image(systemName: "chevron.right")
+                Image(systemName: "chevron.left")
+            }
+            .environment(\.layoutDirection, .leftToRight)
         }
     }
 }
