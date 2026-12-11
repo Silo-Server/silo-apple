@@ -274,6 +274,8 @@ private struct PhoneDetailParallaxArtwork: View {
     let isEnabled: Bool
     var style: PhoneDetailArtworkStyle = .backdrop
     var fallbackUrl: String? = nil
+    var statusColumnEdge: Edge.Set = .trailing
+    var statusColumnWidth: CGFloat = 0
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -329,7 +331,9 @@ private struct PhoneDetailParallaxArtwork: View {
                 placeholderSymbol: placeholderSymbol,
                 coverHeight: min(max(height * 0.48, 190), 250),
                 coverTopInset: 100,
-                fallbackUrl: fallbackUrl
+                fallbackUrl: fallbackUrl,
+                statusColumnEdge: statusColumnEdge,
+                statusColumnWidth: statusColumnWidth
             )
         }
     }
@@ -685,7 +689,9 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 height: height,
                 isEnabled: enablesArtworkParallax,
                 style: artworkStyle,
-                fallbackUrl: resolvedFallbackArtworkURL
+                fallbackUrl: resolvedFallbackArtworkURL,
+                statusColumnEdge: statusColumnEdge,
+                statusColumnWidth: statusColumnWidth
             )
 
             LinearGradient(
@@ -1689,6 +1695,10 @@ private struct PhoneDetailCoverArtwork: View {
     let coverTopInset: CGFloat?
     /// See `AsyncImageView.fallbackUrl`.
     var fallbackUrl: String? = nil
+    /// Keeps the floating cover centered in the content column beside the
+    /// iPhone Duo's status column while the ambient wash bleeds behind it.
+    var statusColumnEdge: Edge.Set = .trailing
+    var statusColumnWidth: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: coverTopInset == nil ? .center : .top) {
@@ -1697,6 +1707,7 @@ private struct PhoneDetailCoverArtwork: View {
             if coverHeight > 0 {
                 cover
                     .padding(.top, coverTopInset ?? 0)
+                    .padding(statusColumnEdge, statusColumnWidth)
             }
         }
     }

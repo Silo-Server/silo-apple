@@ -72,6 +72,9 @@ struct SiloApp: App {
                 // Tall enough for the sign-in screens without scrolling.
                 .frame(minWidth: 900, minHeight: 640)
                 #endif
+                #if os(iOS)
+                .modifier(DuoTentOrientationModifier())
+                #endif
                 .modifier(AppLanguageEnvironment())
         }
         #if os(macOS)

@@ -12,12 +12,17 @@ import SwiftUI
 /// controls for the duration, the same way sheet presentation does.
 struct AirPlayRoutePicker: UIViewRepresentable {
     let onPresentingRoutes: (Bool) -> Void
+    /// Video players prefer Apple TV / AirPlay screens; audio players prefer
+    /// speakers, HomePods, and headphones.
+    var prioritizesVideoDevices: Bool = true
+    var tintColor: UIColor = .white
+    var activeTintColor: UIColor = .white
 
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
-        picker.activeTintColor = .white
-        picker.tintColor = .white
-        picker.prioritizesVideoDevices = true
+        picker.activeTintColor = activeTintColor
+        picker.tintColor = tintColor
+        picker.prioritizesVideoDevices = prioritizesVideoDevices
         picker.accessibilityLabel = "AirPlay"
         picker.accessibilityHint = AppLanguage.string(.playerControlsAirPlayHint, locale: context.environment.locale)
         picker.delegate = context.coordinator
@@ -25,6 +30,9 @@ struct AirPlayRoutePicker: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: AVRoutePickerView, context: Context) {
+        uiView.tintColor = tintColor
+        uiView.activeTintColor = activeTintColor
+        uiView.prioritizesVideoDevices = prioritizesVideoDevices
         // Follows a language switch while the picker is up.
         uiView.accessibilityHint = AppLanguage.string(.playerControlsAirPlayHint, locale: context.environment.locale)
         // The closure captures the current view generation; refresh it so the
