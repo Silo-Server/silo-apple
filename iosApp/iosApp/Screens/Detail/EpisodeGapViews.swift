@@ -80,7 +80,9 @@ struct EpisodeGapStill<Accessory: View>: View {
                 Image(systemName: "calendar")
                     .font(.system(size: 30 * scale, weight: .regular))
                     .foregroundStyle(Color.white.opacity(0.18))
-                    .offset(y: -40 * scale)
+                    // Above the pill; with no pill (a list row's small
+                    // still) it stays centred.
+                    .offset(y: showsPill ? -40 * scale : 0)
             }
 
             if gap.kind == .upcoming {
