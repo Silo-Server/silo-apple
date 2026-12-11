@@ -10,6 +10,7 @@ import SwiftUI
 struct PhoneVideoPlayButton: View {
     let title: String
     let action: () -> Void
+    var fullWidth: Bool = true
 
     #if os(iOS)
     /// Optional: the Mac has no TV control, and a preview may omit it.
@@ -17,12 +18,12 @@ struct PhoneVideoPlayButton: View {
     #endif
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(alignment: fullWidth ? .center : .leading, spacing: 8) {
             PhonePrimaryPillButton(
                 icon: remoteStatus == nil ? "play.fill" : "play.tv.fill",
                 title: title,
                 action: action,
-                fullWidth: true
+                fullWidth: fullWidth
             )
             if let remoteStatus {
                 HStack(spacing: 6) {
@@ -109,5 +110,155 @@ struct PhonePrimaryPillButton: View {
         .accessibilityHidden(true)
     }
 }
+
+// MARK: - Open Duo landscape
+
+/// Play with the track droplets beside it on the open iPhone Duo landscape
+/// canvas, stacked under it at accessibility text sizes. It tells the page's
+/// scroll state when Play has scrolled off the top, so the toolbar rail shows
+/// its own Play.
+struct DuoCanvasPlayRow<Play: View, Selectors: View>: View {
+    @ViewBuilder let play: () -> Play
+    @ViewBuilder let selectors: () -> Selectors
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.duoDetailScrollState) private var scrollState
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
+        layout {
+            play()
+                .onGeometryChange(for: Bool.self) { proxy in
+                    let frame = proxy.frame(in: .named(PhoneDetailScrollCoordinateSpace.name))
+                    return frame.height > 0 && frame.maxY <= 12
+                } action: { scrolledPast in
+                    scrollState?.setHeroScrolledPast(scrolledPast)
+                }
+            selectors()
+        }
+    }
+}
+
+extension DuoCanvasPlayRow where Selectors == EmptyView {
+    init(@ViewBuilder play: @escaping () -> Play) {
+        self.play = play
+        selectors = { EmptyView() }
+    }
+}
+
+#if os(iOS)
+/// A Favorite, Watchlist or Watched toggle in the open Duo's More menu.
+/// Its icon fills when it is on, and VoiceOver reads it as on or off.
+struct DetailDuoMenuToggle {
+    let title: LocalizedStringResource
+    /// The outline symbol; its `.fill` variant shows while the toggle is on.
+    let systemImage: String
+    let isOn: Bool
+    var isDisabled = false
+    let action: () -> Void
+}
+
+/// The open iPhone Duo landscape detail page's controls in iOS's trailing
+/// vertical toolbar: Play once the hero's Play has scrolled off, Rate,
+/// Remote, and More, which holds the page's toggles, its download actions
+/// and its overflow items. Every item stays a plain `Button` or `Menu` so iOS
+/// keeps them in the rail's glass pill.
+struct DetailDuoToolbarRail<DownloadItems: View, OverflowItems: View>: ToolbarContent {
+    let scrollState: PhoneDetailScrollState
+    /// Play's spoken label.
+    let playTitle: String
+    /// Whether Play takes an engaged TV's glyph; a book plays here.
+    var playsOnTV = true
+    let canPlay: Bool
+    let play: () -> Void
+    let ratingSlot: PhoneRatingSlot?
+    let toggles: [DetailDuoMenuToggle]
+    /// A seed's toggles and menus act on state it doesn't have yet.
+    let isProvisional: Bool
+    @ViewBuilder let downloadItems: () -> DownloadItems
+    @ViewBuilder let overflowItems: () -> OverflowItems
+
+    @Environment(SiloControlClient.self) private var siloControl: SiloControlClient?
+    @Environment(\.detailDuoRemoteControl) private var remote
+
+    var body: some ToolbarContent {
+        if scrollState.isHeroScrolledPast {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: play) {
+                    Image(systemName: playsOnTV && siloControl?.engagedStatus != nil ? "play.tv.fill" : "play.fill")
+                        .foregroundStyle(.black)
+                }
+                .accessibilityLabel(Text(playTitle))
+                .buttonStyle(.borderedProminent)
+                .tint(.white)
+                .disabled(!canPlay)
+            }
+            .siloVisibilityPriority(.high)
+        }
+
+        if !isProvisional, let ratingSlot {
+            ToolbarItem(placement: .topBarTrailing) {
+                PhoneRatingToolbarButton(slot: ratingSlot)
+            }
+            .siloVisibilityPriority(.high)
+        }
+
+        if let remote {
+            ToolbarItem(placement: .topBarTrailing) {
+                DetailRemoteToolbarButton(control: remote)
+            }
+            .siloVisibilityPriority(
+                SiloRootToolbarLayout.remoteVisibilityPriority(isRemoteEngaged: remote.isEngaged)
+            )
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            DetailDuoMoreMenu(toggles: toggles, downloadItems: downloadItems, overflowItems: overflowItems)
+                .disabled(isProvisional)
+        }
+        .siloVisibilityPriority(.high)
+    }
+}
+
+private struct DetailDuoMoreMenu<DownloadItems: View, OverflowItems: View>: View {
+    let toggles: [DetailDuoMenuToggle]
+    let downloadItems: () -> DownloadItems
+    let overflowItems: () -> OverflowItems
+
+    /// A light tap for each toggle, as the action row's toggles give.
+    @State private var toggleCount = 0
+
+    var body: some View {
+        Menu {
+            ControlGroup {
+                ForEach(toggles.indices, id: \.self) { index in
+                    let toggle = toggles[index]
+                    Toggle(isOn: Binding(get: { toggle.isOn }, set: { _ in
+                        toggleCount += 1
+                        toggle.action()
+                    })) {
+                        Label(
+                            toggle.title,
+                            systemImage: toggle.isOn ? "\(toggle.systemImage).fill" : toggle.systemImage
+                        )
+                    }
+                    .disabled(toggle.isDisabled)
+                }
+            }
+            Section {
+                downloadItems()
+            }
+            Section {
+                overflowItems()
+            }
+        } label: {
+            Label(.detailMore, systemImage: "ellipsis")
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: toggleCount)
+    }
+}
+#endif
 
 #endif

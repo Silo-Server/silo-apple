@@ -149,6 +149,101 @@ enum PhonePlaybackSelectorMetrics {
     static let stackedVerticalPadding: CGFloat = 10
 }
 
+/// What a title's playback selectors show: which selectors appear, which
+/// can change, and their values. The selector card and the open Duo's track
+/// droplets both read it.
+struct PhonePlaybackSelection {
+    let versions: [FileVersion]
+    let variants: [PlaybackVariant]?
+    let currentVersion: FileVersion?
+    let selectedAudioTrackIndex: Int?
+    let selectedSubtitleTrackIndex: Int?
+    /// See `PhonePlaybackSelectorRow.previewsAutoSubtitle`.
+    let previewsAutoSubtitle: Bool
+    let subtitleLanguage: String?
+    let subtitleMode: String?
+    let subtitleSignature: SubtitleTrackSignature?
+    let showForcedSubtitles: Bool
+
+    var editions: [PlaybackEditions.Edition] {
+        PlaybackEditions.editions(from: versions, variants: variants)
+    }
+
+    var kinds: [PhonePlaybackSelectorKind] {
+        guard currentVersion != nil else { return [] }
+        var kinds: [PhonePlaybackSelectorKind] = []
+        if editions.count > 1 {
+            kinds.append(.edition)
+        }
+        kinds.append(.version)
+        if DetailPlaybackFormatting.shouldShowAudioValue(version: currentVersion) {
+            kinds.append(.audio)
+        }
+        if DetailPlaybackFormatting.shouldShowSubtitleValue(version: currentVersion) {
+            kinds.append(.subtitles)
+        }
+        return kinds
+    }
+
+    func isInteractive(_ kind: PhonePlaybackSelectorKind) -> Bool {
+        switch kind {
+        case .edition:
+            return editions.count > 1
+        case .version:
+            return DetailPlaybackFormatting.shouldEnableVersionSelector(
+                versions: versions,
+                currentVersion: currentVersion,
+                variants: variants
+            )
+        case .audio:
+            return DetailPlaybackFormatting.shouldEnableAudioSelector(version: currentVersion)
+        case .subtitles:
+            return DetailPlaybackFormatting.shouldEnableSubtitleSelector(version: currentVersion)
+        }
+    }
+
+    func value(for kind: PhonePlaybackSelectorKind, locale: Locale) -> String {
+        switch kind {
+        case .edition:
+            let label = DetailPlaybackFormatting.currentEdition(
+                versions: versions,
+                currentVersion: currentVersion,
+                variants: variants
+            )?.label ?? currentVersion?.editionDisplayLabel ?? PlaybackEditions.standardLabel
+            return PlaybackEditions.displayLabel(label, locale: locale)
+        case .version:
+            return DetailPlaybackFormatting.versionShortLabel(currentVersion)
+        case .audio:
+            return DetailPlaybackFormatting.audioValueLabel(
+                version: currentVersion,
+                selectedAudioTrackIndex: selectedAudioTrackIndex
+            )
+        case .subtitles:
+            return DetailPlaybackFormatting.subtitleValueLabel(
+                version: currentVersion,
+                selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
+                autoContext: subtitleAutoContext
+            )
+        }
+    }
+
+    /// The "Auto" preview, or nil for a bare "Auto". Also nil when the
+    /// player follows the device's caption settings, which the detail page
+    /// can't predict.
+    private var subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext? {
+        guard previewsAutoSubtitle,
+              !PlayerSettings.shared.subtitleMatchesSystemAppearance else { return nil }
+        return DetailPlaybackFormatting.SubtitleAutoContext(
+            version: currentVersion,
+            selectedAudioTrackIndex: selectedAudioTrackIndex,
+            preferredLanguage: subtitleLanguage,
+            mode: subtitleMode,
+            signature: subtitleSignature,
+            showForced: showForcedSubtitles
+        )
+    }
+}
+
 struct PhonePlaybackSelectorRow: View {
     let versions: [FileVersion]
     var variants: [PlaybackVariant]? = nil
@@ -187,34 +282,29 @@ struct PhonePlaybackSelectorRow: View {
     /// The subtitle options list the profile's preferred language first.
     @ObservedObject private var profilePrefs = ProfilePrefsStore.shared
 
-    private var editions: [PlaybackEditions.Edition] {
-        PlaybackEditions.editions(from: versions, variants: variants)
+    private var selection: PhonePlaybackSelection {
+        PhonePlaybackSelection(
+            versions: versions,
+            variants: variants,
+            currentVersion: currentVersion,
+            selectedAudioTrackIndex: selectedAudioTrackIndex,
+            selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
+            previewsAutoSubtitle: previewsAutoSubtitle,
+            subtitleLanguage: subtitleLanguage,
+            subtitleMode: subtitleMode,
+            subtitleSignature: subtitleSignature,
+            showForcedSubtitles: showForcedSubtitles
+        )
     }
 
     var body: some View {
         let _ = locale
-        if currentVersion != nil, !selectorKinds.isEmpty {
+        if !selection.kinds.isEmpty {
             // Each row anchors its own menu (iOS) or drop-down (Mac); see
             // `selectorButton`.
             selectorCard
                 .task { await profilePrefs.hydrateIfNeeded() }
         }
-    }
-
-    /// The "Auto" preview, or nil for a bare "Auto". Also nil when the
-    /// player follows the device's caption settings, which the detail page
-    /// can't predict.
-    private var subtitleAutoContext: DetailPlaybackFormatting.SubtitleAutoContext? {
-        guard previewsAutoSubtitle,
-              !PlayerSettings.shared.subtitleMatchesSystemAppearance else { return nil }
-        return DetailPlaybackFormatting.SubtitleAutoContext(
-            version: currentVersion,
-            selectedAudioTrackIndex: selectedAudioTrackIndex,
-            preferredLanguage: subtitleLanguage,
-            mode: subtitleMode,
-            signature: subtitleSignature,
-            showForced: showForcedSubtitles
-        )
     }
 
     private func selectorPresentation(
@@ -249,7 +339,7 @@ struct PhonePlaybackSelectorRow: View {
     /// has the card's full width instead of whatever the label leaves.
     private var selectorCard: some View {
         VStack(spacing: 0) {
-            ForEach(Array(selectorKinds.enumerated()), id: \.element.id) { index, kind in
+            ForEach(Array(selection.kinds.enumerated()), id: \.element.id) { index, kind in
                 if index > 0 {
                     Rectangle()
                         .fill(Color.white.opacity(0.08))
@@ -402,93 +492,254 @@ struct PhonePlaybackSelectorRow: View {
     }
     #endif
 
-    private var selectorKinds: [PhonePlaybackSelectorKind] {
-        var kinds: [PhonePlaybackSelectorKind] = []
-        if shouldShowEditionSelector {
-            kinds.append(.edition)
-        }
-        if shouldShowVersionValue {
-            kinds.append(.version)
-        }
-        if shouldShowAudioValue {
-            kinds.append(.audio)
-        }
-        if shouldShowSubtitleValue {
-            kinds.append(.subtitles)
-        }
-        return kinds
-    }
-
-    private var shouldShowEditionSelector: Bool {
-        editions.count > 1
-    }
-
-    private var shouldShowVersionValue: Bool {
-        currentVersion != nil
-    }
-
-    private var shouldEnableVersionSelector: Bool {
-        DetailPlaybackFormatting.shouldEnableVersionSelector(
-            versions: versions,
-            currentVersion: currentVersion,
-            variants: variants
-        )
-    }
-
-    private var shouldShowAudioValue: Bool {
-        DetailPlaybackFormatting.shouldShowAudioValue(version: currentVersion)
-    }
-
-    private var shouldEnableAudioSelector: Bool {
-        DetailPlaybackFormatting.shouldEnableAudioSelector(version: currentVersion)
-    }
-
-    private var shouldShowSubtitleValue: Bool {
-        DetailPlaybackFormatting.shouldShowSubtitleValue(version: currentVersion)
-    }
-
-    private var shouldEnableSubtitleSelector: Bool {
-        DetailPlaybackFormatting.shouldEnableSubtitleSelector(version: currentVersion)
-    }
-
     private func isInteractive(_ kind: PhonePlaybackSelectorKind) -> Bool {
-        switch kind {
-        case .edition:
-            return shouldShowEditionSelector
-        case .version:
-            return shouldEnableVersionSelector
-        case .audio:
-            return shouldEnableAudioSelector
-        case .subtitles:
-            return shouldEnableSubtitleSelector
-        }
+        selection.isInteractive(kind)
     }
 
     private func value(for kind: PhonePlaybackSelectorKind) -> String {
+        selection.value(for: kind, locale: locale)
+    }
+}
+
+#if os(iOS)
+/// The playback selectors as Liquid Glass droplets beside Play on the open
+/// iPhone Duo's landscape canvas, each opening its own menu.
+///
+/// Each selector (Edition, Version, Audio, Subtitles) owns its own interactive
+/// Liquid Glass capsule inside a shared `GlassEffectContainer`, so tapping any
+/// segment morphs only that droplet into its native SwiftUI `Menu` while its
+/// siblings stay anchored beside Play. Retaining the last displayed segments
+/// during brief episode-switch fetches avoids flashing a skeleton or making
+/// the bar vanish and reappear.
+struct PhonePlaybackSelectorPill: View {
+    let versions: [FileVersion]
+    var variants: [PlaybackVariant]? = nil
+    let currentVersion: FileVersion?
+    let selectedVersionFileId: Int?
+    let selectedAudioTrackIndex: Int?
+    let selectedSubtitleTrackIndex: Int?
+    var previewsAutoSubtitle = false
+    var subtitleLanguage: String? = nil
+    var subtitleMode: String? = nil
+    var subtitleSignature: SubtitleTrackSignature? = nil
+    var showForcedSubtitles = true
+    var isLoading = false
+    let onSelectVersion: (Int?) -> Void
+    let onSelectEdition: (String) -> Void
+    let onSelectAudioTrack: (Int?) -> Void
+    let onSelectSubtitleTrack: (Int?) -> Void
+
+    private struct SegmentItem: Equatable, Identifiable {
+        let kind: PhonePlaybackSelectorKind
+        let value: String
+        let isInteractive: Bool
+        var id: PhonePlaybackSelectorKind { kind }
+    }
+
+    @Environment(\.locale) private var locale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var profilePrefs = ProfilePrefsStore.shared
+    @Namespace private var glassNamespace
+    /// Last loaded segments kept subtly dimmed during brief episode-switch
+    /// fetches so the droplets morph into the new episode's tracks instead of
+    /// disappearing into a skeleton and reappearing.
+    @State private var cachedSegments: [SegmentItem] = []
+
+    private var selection: PhonePlaybackSelection {
+        PhonePlaybackSelection(
+            versions: versions,
+            variants: variants,
+            currentVersion: currentVersion,
+            selectedAudioTrackIndex: selectedAudioTrackIndex,
+            selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
+            previewsAutoSubtitle: previewsAutoSubtitle,
+            subtitleLanguage: subtitleLanguage,
+            subtitleMode: subtitleMode,
+            subtitleSignature: subtitleSignature,
+            showForcedSubtitles: showForcedSubtitles
+        )
+    }
+
+    /// The card's value, shortened to fit a droplet; its menu still names
+    /// every option in full.
+    private func compactValue(for kind: PhonePlaybackSelectorKind, in selection: PhonePlaybackSelection) -> String {
         switch kind {
         case .edition:
-            let label = DetailPlaybackFormatting.currentEdition(
-                versions: versions,
-                currentVersion: currentVersion,
-                variants: variants
-            )?.label ?? currentVersion?.editionDisplayLabel ?? PlaybackEditions.standardLabel
-            return PlaybackEditions.displayLabel(label, locale: locale)
+            return selection.value(for: kind, locale: locale)
         case .version:
-            return DetailPlaybackFormatting.versionShortLabel(currentVersion)
+            let tokens = DetailPlaybackFormatting.versionCompactTokens(currentVersion).joined(separator: " ")
+            return tokens.isEmpty ? selection.value(for: kind, locale: locale) : tokens
         case .audio:
-            return DetailPlaybackFormatting.audioValueLabel(
+            return DetailPlaybackFormatting.audioCompactValueLabel(
                 version: currentVersion,
                 selectedAudioTrackIndex: selectedAudioTrackIndex
-            )
+            ) ?? selection.value(for: kind, locale: locale)
         case .subtitles:
-            return DetailPlaybackFormatting.subtitleValueLabel(
-                version: currentVersion,
-                selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-                autoContext: subtitleAutoContext
+            // "Auto: English · SRT" reads "Auto: English".
+            let full = selection.value(for: kind, locale: locale)
+            return full.components(separatedBy: " · ").first ?? full
+        }
+    }
+
+    private var liveSegments: [SegmentItem] {
+        let selection = selection
+        return selection.kinds.map { kind in
+            SegmentItem(
+                kind: kind,
+                value: compactValue(for: kind, in: selection),
+                isInteractive: selection.isInteractive(kind)
             )
         }
     }
+
+    private var liquidAnimation: Animation? {
+        reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.80)
+    }
+
+    private func selectorOptions(for kind: PhonePlaybackSelectorKind) -> PhonePlaybackSelectorOptions {
+        PhonePlaybackSelectorOptions(
+            kind: kind,
+            versions: versions,
+            variants: variants,
+            currentVersion: currentVersion,
+            selectedVersionFileId: selectedVersionFileId,
+            selectedAudioTrackIndex: selectedAudioTrackIndex,
+            selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
+            preferredSubtitleLanguage: profilePrefs.preferredSubtitleLanguage,
+            onSelectVersion: onSelectVersion,
+            onSelectEdition: onSelectEdition,
+            onSelectAudioTrack: onSelectAudioTrack,
+            onSelectSubtitleTrack: onSelectSubtitleTrack
+        )
+    }
+
+    var body: some View {
+        let live = liveSegments
+        let shown = live.isEmpty && isLoading ? cachedSegments : live
+        // While an episode switch loads, the shown tracks may be the last
+        // episode's: they stay, dimmed and inert, like the selector card.
+        let isRefreshing = isLoading && !shown.isEmpty
+        glassContainer {
+            FlowLayout(spacing: 8, clampsSubviewsToWidth: true) {
+                if shown.isEmpty && isLoading {
+                    loadingDroplet
+                } else {
+                    ForEach(shown) { item in
+                        dropletView(for: item, isRefreshing: isRefreshing)
+                    }
+                }
+            }
+            .animation(liquidAnimation, value: shown)
+            .animation(liquidAnimation, value: isRefreshing)
+        }
+        .onChange(of: liveSegments, initial: true) { _, segments in
+            if !segments.isEmpty {
+                cachedSegments = segments
+            } else if !isLoading {
+                cachedSegments = []
+            }
+        }
+        .onChange(of: isLoading) { _, loading in
+            if !loading && liveSegments.isEmpty {
+                cachedSegments = []
+            }
+        }
+        .task { await profilePrefs.hydrateIfNeeded() }
+    }
+
+    @ViewBuilder
+    private func glassContainer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if #available(iOS 26.0, *) {
+            // `spacing: 0` keeps adjacent track capsules visually distinct at
+            // rest (no metaball merging across the 8pt gap) while still sharing
+            // one container for matched-geometry transitions and menu morphs.
+            GlassEffectContainer(spacing: 0) {
+                content()
+            }
+        } else {
+            content()
+        }
+    }
+
+    private var loadingDroplet: some View {
+        ProgressView()
+            .controlSize(.small)
+            .tint(.white.opacity(0.75))
+            .frame(width: 52, height: 52)
+            .siloGlass(in: Capsule(), tint: .black.opacity(0.24))
+            .modifier(LiquidDropletIdentity(id: PhonePlaybackSelectorKind.version, namespace: glassNamespace))
+            .accessibilityLabel(Text(.detailPlaybackOptionsLoading))
+    }
+
+    @ViewBuilder
+    private func dropletView(for item: SegmentItem, isRefreshing: Bool) -> some View {
+        let dimming: Double = isRefreshing ? 0.58 : 1.0
+        if item.isInteractive {
+            Menu {
+                selectorOptions(for: item.kind)
+            } label: {
+                segmentLabel(kind: item.kind, value: item.value, interactive: true)
+                    .opacity(dimming)
+            }
+            .menuOrder(.fixed)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .disabled(isRefreshing)
+            .siloGlass(in: Capsule(), tint: .black.opacity(0.24), interactive: true)
+            .modifier(LiquidDropletIdentity(id: item.kind, namespace: glassNamespace))
+            .accessibilityLabel(Text(item.kind.spokenLabel(item.value)))
+        } else {
+            segmentLabel(kind: item.kind, value: item.value, interactive: false)
+                .opacity(dimming)
+                .siloGlass(in: Capsule(), tint: .black.opacity(0.24))
+                .modifier(LiquidDropletIdentity(id: item.kind, namespace: glassNamespace))
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(item.kind.spokenLabel(item.value)))
+        }
+    }
+
+    private func segmentLabel(kind: PhonePlaybackSelectorKind, value: String, interactive: Bool) -> some View {
+        HStack(spacing: 5.5) {
+            Image(systemName: kind.icon)
+                .siloScaledFont(size: 12, weight: .semibold, relativeTo: .caption)
+                .foregroundStyle(Color.white.opacity(interactive ? 0.68 : 0.52))
+
+            Text(value)
+                .siloScaledFont(size: 13, weight: .semibold, relativeTo: .footnote)
+                .foregroundStyle(Color.white.opacity(interactive ? 0.94 : 0.78))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .contentTransition(.opacity)
+
+            if interactive {
+                Image(systemName: "chevron.down")
+                    .siloScaledFont(size: 9.5, weight: .bold, relativeTo: .caption2)
+                    .foregroundStyle(Color.white.opacity(0.50))
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 52)
+        .contentShape(Capsule())
+    }
 }
+
+private struct LiquidDropletIdentity<ID: Hashable & Sendable>: ViewModifier {
+    let id: ID
+    let namespace: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .glassEffectID(id, in: namespace)
+                .glassEffectTransition(.matchedGeometry)
+        } else {
+            content
+        }
+    }
+}
+
+#endif
 
 /// A selector's options: the items of the row's menu on iOS, and the
 /// drop-down's rows on the Mac.
