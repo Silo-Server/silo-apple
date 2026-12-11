@@ -96,6 +96,7 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
     let runtime: Int?
     let stillUrl: String?
     let stillThumbhash: String?
+    private let stillIsEpisodeStill: Bool?
     let airDate: String?
     /// False for a shuffled movie, which has no season or episode line.
     let isEpisode: Bool
@@ -133,6 +134,10 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         )
     }
 
+    func hidesArtwork(using spoilers: EpisodeSpoilerSettings) -> Bool {
+        isEpisode && spoilers.hidesImage(for: watchState, isEpisodeStill: stillIsEpisodeStill)
+    }
+
     init(episode: EpisodeListItem, seriesId: String?, seriesTitle: String?) {
         isEpisode = true
         contentId = episode.contentId
@@ -152,6 +157,7 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         runtime = episode.runtime
         stillUrl = episode.stillUrl
         stillThumbhash = episode.stillThumbhash
+        stillIsEpisodeStill = episode.stillIsEpisodeStill
         airDate = episode.airDate
         watchState = EpisodeWatchState(episode.userData)
     }
@@ -168,14 +174,15 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         title = titleIsFallback ? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episodeNumber))) : trimmedTitle
         overview = item.overview
         runtime = item.runtime
-        // An episode card's poster is its 16:9 still; a movie's poster is
-        // portrait, so it shows its backdrop instead.
-        stillUrl = (item.isEpisode ? item.posterUrl : nil) ?? item.backdropUrl
-        stillThumbhash = (item.isEpisode ? item.posterThumbhash : nil) ?? item.backdropThumbhash
+        // A missing episode poster can still have a thumbhash. Keep the
+        // placeholder and spoiler policy paired with the URL we display.
+        let usePoster = item.isEpisode && item.posterUrl?.isEmpty == false
+        stillUrl = usePoster ? item.posterUrl : item.backdropUrl
+        stillThumbhash = usePoster ? item.posterThumbhash : item.backdropThumbhash
+        stillIsEpisodeStill = usePoster ? item.posterIsEpisodeStill : item.backdropIsEpisodeStill
         airDate = item.isEpisode ? (item.airDate ?? item.releaseDate) : item.releaseDate
         episodeLabels = item.episodeLabels
-        // Shuffle picks carry no watch state, so an episode reads as untouched.
-        watchState = EpisodeWatchState(played: false)
+        watchState = EpisodeWatchState(played: item.userState?.played ?? false)
     }
 }
 
@@ -6574,10 +6581,7 @@ class PlayerViewModel {
         let previousContentId = lastLoadRequest?.contentId
         let isSwitchingContent = previousContentId != nil && previousContentId != request.contentId
         if previousContentId != request.contentId {
-            if let currentURL = nowPlaying.artworkURL,
-               currentURL != request.artworkURLHint || EpisodeSpoilerPreferences.shared.settings.hidesImages {
-                nowPlaying.setArtworkURL(nil)
-            }
+            nowPlaying.setArtworkURL(nil)
             skipPrompts.forEach { $0.reset() }
             resetBufferingQuality()
             autoSkippedRecapKeys = []

@@ -163,7 +163,7 @@ final class NowPlayingController {
     private var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
     private var nowPlayingInfo: [String: Any] = [:]
     private var preferredSkipIntervals = SkipIntervals()
-    private(set) var artworkURL: URL?
+    private var artworkURL: URL?
     private var artworkFetchTask: Task<Void, Never>?
 
     #if os(iOS)
