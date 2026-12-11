@@ -749,7 +749,7 @@ struct TVSeriesDetailView: View {
             onSelect: { id in
                 userNavigated = true
                 guard let season = seasons.first(where: { $0.id == id }) else { return }
-                activateSeason(season)
+                activateSeason(season, explicitly: true)
             },
             onToggleWatched: { id in
                 guard let season = seasons.first(where: { $0.id == id }) else { return }
@@ -832,13 +832,18 @@ struct TVSeriesDetailView: View {
         }
     }
 
-    private func activateSeason(_ season: Season) {
+    /// `explicitly`: the viewer pressed Select on the pill, rather than
+    /// focus resting on it.
+    private func activateSeason(_ season: Season, explicitly: Bool = false) {
         focusRegion.modeActivationTask?.cancel()
         focusRegion.modeActivationTask = nil
-        // A season picked in the season row, even the one already selected,
-        // folds the runs left open; focus crossing into a neighbouring
-        // season on the rail does not.
-        episodeGaps.resetUnfoldedRuns()
+        // A season picked in the season row folds the runs left open: a
+        // Select press even on the season already selected, a resting focus
+        // only on another one. Focus crossing into a neighbouring season on
+        // the rail, then resting on its pill, picks nothing.
+        if explicitly || season.contentId != selectedSeason?.contentId {
+            episodeGaps.resetUnfoldedRuns()
+        }
         // The rail moves to the season's first real episode, so the header
         // leaves any gap card, even when the season stays the same.
         focusedGapId = nil
