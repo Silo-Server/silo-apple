@@ -1,0 +1,91 @@
+import XCTest
+@testable import Silo
+
+/// The detail page keeps the season pills where the viewer tapped them while
+/// the hero above them changes height for the new season.
+@MainActor
+final class DetailScrollAnchorTests: XCTestCase {
+    private final class Clock {
+        var now = ContinuousClock.now
+    }
+
+    private func anchor(_ clock: Clock) -> DetailScrollAnchor {
+        DetailScrollAnchor(now: { clock.now })
+    }
+
+    private func geometry(offset: CGFloat, max: CGFloat = 2000) -> DetailScrollAnchor.Geometry {
+        DetailScrollAnchor.Geometry(offset: offset, minOffset: 0, maxOffset: max)
+    }
+
+    /// The pills sit 300pt down the page's content, the page scrolled 250pt,
+    /// so they show 50pt from the top. The hero loses 120pt (Play and the
+    /// version card): the page scrolls up by as much, and the pills stay
+    /// 50pt from the top instead of sliding under the title bar.
+    func testTheHeldViewStaysWhereItWasWhenContentAboveItShrinks() {
+        let clock = Clock()
+        let anchor = anchor(clock)
+        anchor.scrolled(geometry(offset: 250))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+
+        anchor.anchorMoved(to: 180)
+        XCTAssertEqual(anchor.target?.offset, 130)
+
+        // The scroll lands; nothing more to do, and later reports of the
+        // same layout ask for nothing new.
+        let request = anchor.target
+        anchor.scrolled(geometry(offset: 130))
+        anchor.anchorMoved(to: 180)
+        XCTAssertEqual(anchor.target, request)
+    }
+
+    /// Content above that grows moves the page down by as much.
+    func testTheHeldViewStaysWhereItWasWhenContentAboveItGrows() {
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: 250))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+        anchor.anchorMoved(to: 360)
+        XCTAssertEqual(anchor.target?.offset, 310)
+    }
+
+    /// The page cannot scroll above its top or past its end: near the top
+    /// it stops at 0 (the pills then move up, still on screen).
+    func testTheCorrectionStaysInsideTheScrollableRange() {
+        let anchor = anchor(Clock())
+        anchor.scrolled(geometry(offset: 60))
+        anchor.anchorMoved(to: 300)
+        anchor.hold()
+        anchor.anchorMoved(to: 180)
+        XCTAssertEqual(anchor.target?.offset, 0)
+
+        let nearEnd = self.anchor(Clock())
+        nearEnd.scrolled(geometry(offset: 250, max: 270))
+        nearEnd.anchorMoved(to: 300)
+        nearEnd.hold()
+        nearEnd.anchorMoved(to: 360)
+        XCTAssertEqual(nearEnd.target?.offset, 270)
+    }
+
+    /// Without a hold (the page loading, the viewer scrolling) layout
+    /// changes move nothing, and a hold ends when the viewer scrolls or
+    /// once the selection has had time to settle.
+    func testOnlyAHeldSelectionMovesThePage() {
+        let clock = Clock()
+        let anchor = anchor(clock)
+        anchor.scrolled(geometry(offset: 250))
+        anchor.anchorMoved(to: 300)
+        anchor.anchorMoved(to: 180)
+        XCTAssertNil(anchor.target)
+
+        anchor.hold()
+        anchor.release()
+        anchor.anchorMoved(to: 100)
+        XCTAssertNil(anchor.target)
+
+        anchor.hold()
+        clock.now += DetailScrollAnchor.holdDuration + .milliseconds(1)
+        anchor.anchorMoved(to: 40)
+        XCTAssertNil(anchor.target)
+    }
+}

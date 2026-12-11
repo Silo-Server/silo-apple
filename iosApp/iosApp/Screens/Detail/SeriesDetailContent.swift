@@ -270,10 +270,18 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
     }
 
+    /// Reserved while the selected season's episode loads, so the hero
+    /// keeps its height. A season the library has none of has nothing to
+    /// play, so nothing is reserved: an empty band would stand where the
+    /// card was (the season pills keep their place, see
+    /// `DetailScrollAnchor`).
+    @ViewBuilder
     private var playbackSelectors: some View {
-        playbackSelectorSlot
-            .opacity(isLoadingEpisodes || nextUpEpisode != nil ? 1 : 0)
-            .accessibilityHidden(!isLoadingEpisodes && nextUpEpisode == nil)
+        if !selectsUnavailableSeason {
+            playbackSelectorSlot
+                .opacity(isLoadingEpisodes || nextUpEpisode != nil ? 1 : 0)
+                .accessibilityHidden(!isLoadingEpisodes && nextUpEpisode == nil)
+        }
     }
 
     @ViewBuilder

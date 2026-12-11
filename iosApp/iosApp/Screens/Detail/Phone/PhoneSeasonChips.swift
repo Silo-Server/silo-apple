@@ -24,6 +24,9 @@ struct PhoneSeasonChips: View {
     /// Under a centred column the chips centre too, while they fit.
     @Environment(\.detailUsesCenteredColumn) private var centersChips
     @State private var visibleWidth: CGFloat = 0
+    /// Keeps the chips where they were tapped while the page above them
+    /// changes for the new season.
+    @Environment(\.detailScrollAnchor) private var scrollAnchor
 
     private var pickerEntries: [SeasonPickerEntry] {
         entries ?? seasons.map { .season($0) }
@@ -67,6 +70,7 @@ struct PhoneSeasonChips: View {
                 guard centersChips, width != visibleWidth else { return }
                 visibleWidth = width
             }
+            .detailScrollAnchorTarget()
             .onAppear {
                 scrollToSelection(selectedEntryId, using: proxy, animated: false)
             }
@@ -77,6 +81,16 @@ struct PhoneSeasonChips: View {
                 scrollToSelection(selectedEntryId, using: proxy, animated: !reduceMotion)
             }
         }
+    }
+
+    private func select(_ season: Season) {
+        scrollAnchor?.hold()
+        onSelect(season)
+    }
+
+    private func toggleRun(_ id: String) {
+        scrollAnchor?.hold()
+        onToggleRun?(id)
     }
 
     private func scrollToSelection(
@@ -134,7 +148,7 @@ struct PhoneSeasonChips: View {
         let size = CGSize(width: width, height: width * 1.5)
         let shape = RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous)
         return Button {
-            onSelect(season)
+            select(season)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 Group {
@@ -197,7 +211,7 @@ struct PhoneSeasonChips: View {
     private func chip(for season: Season) -> some View {
         let isSelected = selected?.id == season.id
         return Button {
-            onSelect(season)
+            select(season)
         } label: {
             Text(label(for: season))
                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
@@ -257,11 +271,11 @@ struct PhoneSeasonChips: View {
     private func activate(_ entry: SeasonPickerEntry, proxy: ScrollViewProxy) {
         switch entry {
         case .unavailable(let season):
-            onSelect(Season(unavailable: season))
+            select(Season(unavailable: season))
         case .run(let run):
-            onToggleRun?(run.id)
+            toggleRun(run.id)
         case .fold(let run, let atEnd):
-            onToggleRun?(atEnd ? run.endId : run.id)
+            toggleRun(atEnd ? run.endId : run.id)
             // The end Fold entry goes away with the run; bring its pill back.
             if atEnd {
                 DispatchQueue.main.async {

@@ -84,7 +84,9 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     private var singleColumn: some View {
         ScrollView(.vertical, showsIndicators: false) {
             column()
+                .detailScrollAnchorContent()
         }
+        .detailScrollAnchoring()
         #if os(macOS)
         // The Mac surface keeps its leading inset to stay clear of the sidebar.
         .ignoresSafeArea(edges: .top)
@@ -494,7 +496,9 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
                 paneContent()
                     .coordinateSpace(name: SplitPaneLeadEndKey.space)
                     .padding(.top, contentTop)
+                    .detailScrollAnchorContent()
             }
+            .detailScrollAnchoring()
             .onPreferenceChange(SplitPaneLeadEndKey.self) { end in
                 guard let end, end.isFinite else {
                     if leadEnd != nil { leadEnd = nil }
