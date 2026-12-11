@@ -3034,7 +3034,10 @@ final class PlayerSettingsHarness {
         self.transport = FakeSettingsTransport()
         self.settings = PlayerSettings(
             defaults: defaults,
-            flusher: PlayerSettingsFlusher(transport: transport, debounce: debounce, retryPolicy: retryPolicy)
+            flusher: PlayerSettingsFlusher(transport: transport, debounce: debounce, retryPolicy: retryPolicy),
+            // A simulator login must not trigger first-run imports in a new test suite.
+            // Migration and scope-switch tests supply their own scopes.
+            scopeIdentifier: { nil }
         )
     }
 

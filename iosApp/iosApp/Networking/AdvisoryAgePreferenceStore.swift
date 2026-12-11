@@ -15,14 +15,17 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     static let shared = AdvisoryAgePreferenceStore()
 
     @Published private(set) var showsAdvisoryAge = false
-    /// True once the server supports the setting and this profile's value has
-    /// been read, so the toggle never shows a value the app doesn't know.
-    @Published private(set) var isSupported = false
+    /// A failed refresh keeps the last confirmed value visible for this profile.
+    private enum Access { case hidden, readOnly, editable }
+    @Published private var access: Access = .hidden
+    var isSupported: Bool { access != .hidden }
+    var canEdit: Bool { access == .editable && !isSaving && owner == requestIdentity() }
     @Published private(set) var isSaving = false
     @Published private(set) var writeError: String?
 
     private let transport: ProfileScopedSettingTransport
     private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
+    private var owner: HTTPRequestIdentity?
     private var hasHydrated = false
     private var hydrationTask: Task<Void, Never>?
     private var generation: UInt = 0
@@ -45,7 +48,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     }
 
     func hydrateIfNeeded() async {
-        guard !hasHydrated else { return }
+        guard !hasHydrated || owner != requestIdentity() else { return }
         await refresh()
     }
 
@@ -57,16 +60,21 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     }
 
     func refresh() async {
+        let identity = requestIdentity()
+        if owner != nil && owner != identity { clear() }
+        guard let identity else { return }
+        owner = identity
+        let currentGeneration = generation
+
         // Join a read in flight, and read again once it finishes if the value
         // was marked stale before or while it ran.
         while let hydrationTask {
             let taskStaleMark = hydrationStaleMark
             await hydrationTask.value
-            if taskStaleMark == staleMarks { return }
+            guard taskStaleMark != staleMarks,
+                  canApply(generation: currentGeneration, identity: identity) else { return }
         }
-        guard let identity = requestIdentity() else { return }
 
-        let currentGeneration = generation
         let mutationRevision = localMutationRevision
         let staleMark = staleMarks
         let task = Task { @MainActor [weak self] in
@@ -80,38 +88,38 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
             let capabilities = await self.transport.contractCapabilities(requestIdentity: identity)
             guard self.canApply(generation: currentGeneration, identity: identity) else { return }
 
+            let value: Bool?
             switch capabilities {
             case .available(let contract) where contract.supports(.catalogShowAdvisoryAge):
-                break
+                let response = try? await self.transport.effectiveValues(
+                    keys: [.catalogShowAdvisoryAge], requestIdentity: identity
+                )
+                value = response?.value(for: .catalogShowAdvisoryAge)?.value.boolValue
             case .available, .serverUpgradeRequired:
                 guard self.localMutationRevision == mutationRevision else { return }
-                self.isSupported = false
+                self.access = .hidden
                 self.showsAdvisoryAge = false
                 self.confirmedValue = false
                 self.hasHydrated = self.staleMarks == staleMark
                 return
             case .unavailable, .failed:
-                // Not a verdict about the server's version: keep the last
-                // answer and retry on the next read.
-                return
+                value = nil
             }
 
-            do {
-                let response = try await self.transport.effectiveValues(keys: [.catalogShowAdvisoryAge], requestIdentity: identity)
-                // A write that succeeded while this read ran is newer than its answer.
-                guard self.canApply(generation: currentGeneration, identity: identity),
-                      self.localMutationRevision == mutationRevision else { return }
-                let value = response.value(for: .catalogShowAdvisoryAge)?.value.boolValue == true
-                self.confirmedValue = value
-                self.isSupported = true
-                self.hasHydrated = self.staleMarks == staleMark
-                // A save still in flight keeps showing the choice; if it fails,
-                // it rolls back to this answer.
-                if !self.isSaving {
-                    self.showsAdvisoryAge = value
-                }
-            } catch {
-                // Keep the last answer. The next read retries.
+            // A write that succeeded while this read ran is newer than its answer.
+            guard self.canApply(generation: currentGeneration, identity: identity),
+                  self.localMutationRevision == mutationRevision else { return }
+            guard let value else {
+                if self.isSupported { self.access = .readOnly }
+                self.hasHydrated = false
+                return
+            }
+            self.confirmedValue = value
+            self.access = .editable
+            self.hasHydrated = self.staleMarks == staleMark
+            // A pending save keeps showing its choice and rolls back to this value on failure.
+            if !self.isSaving {
+                self.showsAdvisoryAge = value
             }
         }
         hydrationTask = task
@@ -122,7 +130,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     /// Shows the choice at once and saves it at profile scope. A failed save
     /// rolls back to the last confirmed value and sets ``writeError``.
     func setShowsAdvisoryAge(_ enabled: Bool) async {
-        guard isSupported, !isSaving, let identity = requestIdentity() else { return }
+        guard canEdit, let identity = owner else { return }
         let currentGeneration = generation
         writeError = nil
         showsAdvisoryAge = enabled
@@ -139,7 +147,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
             guard canApply(generation: currentGeneration, identity: identity) else { return }
             localMutationRevision &+= 1
             confirmedValue = enabled
-            hasHydrated = true
+            hasHydrated = access == .editable
         } catch {
             guard canApply(generation: currentGeneration, identity: identity) else { return }
             showsAdvisoryAge = confirmedValue
@@ -156,7 +164,8 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         hydrationTask = nil
         showsAdvisoryAge = false
         confirmedValue = false
-        isSupported = false
+        access = .hidden
+        owner = nil
         isSaving = false
         writeError = nil
         hasHydrated = false

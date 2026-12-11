@@ -8,6 +8,7 @@ struct GeneralSettingsView: View {
     @StateObject private var advisoryAgePreference = AdvisoryAgePreferenceStore.shared
     @State private var appLanguage = AppLanguagePreferences.shared
     #if os(macOS)
+    @Environment(AppRouter.self) private var router
     @State private var navPrefs = AppNavPreferences.shared
     #endif
 
@@ -21,7 +22,9 @@ struct GeneralSettingsView: View {
                 advisoryAgeSection
             }
             #if os(macOS)
-            extraFeaturesSection
+            if router.authState == .authenticated, AccountScope.current?.profileId != nil {
+                extraFeaturesSection
+            }
             #endif
         }
         .settingsListChrome()
@@ -103,7 +106,7 @@ struct GeneralSettingsView: View {
             )
             .foregroundStyle(Color.siloOnSurface)
             .tint(.siloSwitchOn)
-            .disabled(advisoryAgePreference.isSaving)
+            .disabled(!advisoryAgePreference.canEdit)
         } header: {
             Text(.settingsGeneralRatingsHeader)
                 .foregroundStyle(Color.siloSecondaryText)

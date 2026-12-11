@@ -76,19 +76,26 @@ final class SubtitleDisplayScopeTests: XCTestCase {
         XCTAssertTrue(harness.settings.subtitleUsesDeviceAppearanceOverride)
     }
 
+    /// Model an old device override followed by a profile read. A bare
+    /// UserDefaults key would seed the legacy import instead of this cache.
+    private func settingsWithStaleDeviceCopy(profileSize: SubtitleFontSizePreset) async throws -> PlayerSettingsHarness {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [appearanceRow(["fontSize": "small", "fontColor": "#facc15"], at: .profileDevice)]
+        await harness.settings.refreshFromServer()
+        harness.transport.effective = [appearanceRow(["fontSize": .string(profileSize.rawValue)], at: .profile)]
+        await harness.settings.refreshFromServer()
+        XCTAssertEqual(harness.settings.deviceSubtitleAppearance.fontSize, .small)
+        XCTAssertFalse(harness.settings.subtitleUsesDeviceAppearanceOverride)
+        harness.transport.reset()
+        return harness
+    }
+
     /// The in-player controls mutate `subtitleAppearance`. That must be what is
     /// on screen (the profile's appearance), not a device copy an earlier
     /// override left in the cache, or the first in-player edit would replace
     /// the profile's style with stale values.
     func testAnEditStartsFromTheAppearanceOnScreenNotAStaleDeviceCopy() async throws {
-        let harness = try PlayerSettingsHarness()
-        var stale = SubtitleAppearance.default
-        stale.fontSize = .small
-        stale.fontColor = "#facc15"
-        harness.defaults.set(stale.jsonString, forKey: "player.subtitleAppearance")
-        harness.transport.effective = [appearanceRow(["fontSize": "xxlarge"], at: .profile)]
-        await harness.settings.refreshFromServer()
-        harness.transport.reset()
+        let harness = try await settingsWithStaleDeviceCopy(profileSize: .xxlarge)
 
         XCTAssertEqual(harness.settings.subtitleAppearance.fontSize, .xxlarge)
         XCTAssertEqual(harness.settings.subtitleAppearance, harness.settings.effectiveSubtitleAppearance)
@@ -108,13 +115,7 @@ final class SubtitleDisplayScopeTests: XCTestCase {
     }
 
     func testTurningTheDeviceOverrideOnKeepsTheAppearanceOnScreen() async throws {
-        let harness = try PlayerSettingsHarness()
-        var stale = SubtitleAppearance.default
-        stale.fontSize = .small
-        harness.defaults.set(stale.jsonString, forKey: "player.subtitleAppearance")
-        harness.transport.effective = [appearanceRow(["fontSize": "xlarge"], at: .profile)]
-        await harness.settings.refreshFromServer()
-        harness.transport.reset()
+        let harness = try await settingsWithStaleDeviceCopy(profileSize: .xlarge)
 
         await harness.settings.setSubtitleDeviceOverrideEnabled(true)
 
