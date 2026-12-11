@@ -12229,6 +12229,8 @@ extension PlayerViewModel {
                 bufferingQuality.waiting(cause: cause, startedAgoMs: startedAgoMs)
             case .paused:
                 bufferingQuality.paused()
+            case .ended:
+                bufferingQuality.paused(atEnd: true)
             }
         }
         syncStartDeadline()

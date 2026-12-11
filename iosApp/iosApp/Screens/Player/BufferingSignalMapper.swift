@@ -56,12 +56,16 @@ struct BufferingSignalMapper {
         case playing
         case waiting(BufferingQualityController.WaitCause)
         case paused
+        /// The media reached its end: a pause that keeps the clean window
+        /// (``BufferingQualityController/paused(atEnd:)``).
+        case ended
     }
 
     enum MediaState: Equatable {
         case playing
         case waiting(BufferingQualityController.WaitCause)
         case paused
+        case ended
     }
 
     /// The media state last reported; nil before the first update or after
@@ -171,6 +175,7 @@ struct BufferingSignalMapper {
         case .playing: calls.append(.playing)
         case .waiting(let cause): calls.append(.waiting(cause))
         case .paused: calls.append(.paused)
+        case .ended: calls.append(.ended)
         }
         return calls
     }
@@ -235,7 +240,8 @@ struct BufferingSignalMapper {
 
     private func mediaState(_ s: Snapshot) -> MediaState {
         guard s.hasActiveLoad else { return s.wantsToPlay ? reloadWait : .paused }
-        if s.reachedEnd || s.phase == .ended || !s.wantsToPlay { return .paused }
+        if s.reachedEnd || s.phase == .ended { return .ended }
+        if !s.wantsToPlay { return .paused }
         if s.seekInFlight || s.phase == .seeking { return planHasRun ? .waiting(.seek) : .waiting(.network) }
         if let native = s.nativeTransport {
             if native.status == .playing, !s.playheadFrozen { return .playing }

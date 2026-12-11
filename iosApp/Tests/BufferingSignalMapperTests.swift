@@ -44,8 +44,9 @@ final class BufferingSignalMapperTests: XCTestCase {
         let cases: [(String, Snapshot, [BufferingSignalMapper.Call])] = [
             ("no load, viewer playing", Self.snapshot(load: false), [.waiting(.reload)]),
             ("no load, viewer paused", Self.snapshot(load: false, play: false), [.paused]),
-            ("end of media", Self.snapshot(native: Self.avPlaying, end: true), [.paused]),
-            ("ended phase", Self.snapshot(phase: .ended), [.paused]),
+            ("end of media", Self.snapshot(native: Self.avPlaying, end: true), [.ended]),
+            ("ended phase", Self.snapshot(phase: .ended), [.ended]),
+            ("end of media, viewer paused", Self.snapshot(play: false, end: true), [.ended]),
             ("viewer paused while starved",
              Self.snapshot(play: false, phase: .rebuffering, native: Self.avWaiting(.toMinimizeStalls)), [.paused]),
             ("seek in flight", Self.snapshot(native: Self.avWaiting(.toMinimizeStalls), seek: true), [.waiting(.seek)]),
@@ -340,6 +341,59 @@ final class BufferingSignalMapperTests: XCTestCase {
         upstream.note(totalBytes: 11_000_000, atMs: 2_000, networkKey: "wifi") // 8 Mbps post-stall
         XCTAssertEqual(upstream.throughputKbps, 44_000)
         XCTAssertEqual(upstream.headroomKbps(cleanPlayedMs: 120_000), 8_000)
+    }
+
+    /// Reaching the end of the media stops playback as a pause does, but the
+    /// clean window and the headroom meters keep what it played: the summary
+    /// the plan sends before the next item starts (autoplay, Up Next) still
+    /// carries its clean playing time and headroom. A viewer's pause
+    /// restarts both. The calls go to the controller as the player sends them.
+    @MainActor
+    func testReachingTheEndKeepsTheCleanWindowAndItsHeadroom() {
+        let clock = ManualBufferingQualityClock()
+        let controller = BufferingQualityController(clock: clock)
+        var relay = RelayPlanThroughput()
+        controller.onCleanWindowRestart = { relay.resetRecovery() }
+        var mapper = BufferingSignalMapper()
+        func update(_ snapshot: Snapshot) {
+            for call in mapper.update(snapshot) {
+                switch call {
+                case .transportTroubleChanged(let trouble): controller.transportTroubleChanged(trouble)
+                case .playing: controller.playing()
+                case .waiting(let cause): controller.waiting(cause: cause)
+                case .paused: controller.paused()
+                case .ended: controller.paused(atEnd: true)
+                }
+            }
+        }
+        func playTwoMinutesAndTen(load: UInt64) {
+            controller.planAdopted(.init(
+                id: "p\(load)", deliveredKbps: 8_000, quality: "auto", availableQualities: [],
+                qualityReductionUnavailable: false
+            ))
+            relay.planAdopted(networkKey: "wifi")
+            mapper.planAdopted()
+            update(Self.snapshot(native: Self.avPlaying))
+            // 8 completed segments, 2 MB over 400 ms of union time.
+            relay.note(
+                .init(load: load, bytes: 0, receivingMs: 0, segmentBytes: 2_000_000, segmentReceivingMs: 400,
+                      segmentCount: 8),
+                networkKey: "wifi"
+            )
+            clock.advance(to: clock.nowMs + 130_000)
+        }
+
+        playTwoMinutesAndTen(load: 1)
+        update(Self.snapshot(native: Self.avPlaying, end: true))
+        let ended = controller.runningSummary
+        XCTAssertEqual(ended?.cleanPlayedMs, 130_000)
+        XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: ended?.cleanPlayedMs ?? 0), 16_000, "0.4 x 40 Mbps")
+
+        playTwoMinutesAndTen(load: 2)
+        update(Self.snapshot(play: false, native: Self.avPaused))
+        let paused = controller.runningSummary
+        XCTAssertEqual(paused?.cleanPlayedMs, 0, "the viewer paused")
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 130_000), "the meters restarted with the window")
     }
 
     /// Segment headroom needs 8 completed segments and at least 100 ms of

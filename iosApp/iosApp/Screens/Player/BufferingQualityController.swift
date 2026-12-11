@@ -270,9 +270,10 @@ final class BufferingQualityController {
     /// The clean window restarted: `clean_played_ms` counts again from 0, and
     /// the host restarts the headroom meters' tallies with it, so no time or
     /// bytes from before count. A window opens with each plan and restarts
-    /// at a counted stall, a stall a source reload ended, a pause (resuming
-    /// plays in the new window) and the start of transport trouble (an
-    /// outage, failing media requests or a silent link).
+    /// at a counted stall, a stall a source reload ended, the viewer's pause
+    /// (resuming plays in the new window; reaching the end is no such pause)
+    /// and the start of transport trouble (an outage, failing media requests
+    /// or a silent link).
     @ObservationIgnored var onCleanWindowRestart: (() -> Void)?
     /// What the playing plan's media has measurably arrived at so far, in
     /// kbps, or nil when the player has no figure for it. Read when a
@@ -473,13 +474,17 @@ final class BufferingQualityController {
         refreshPill()
     }
 
-    func paused() {
+    /// Playback stopped: the viewer paused, or the media reached its end
+    /// (`atEnd`). Only the viewer's pause restarts the clean window. The end
+    /// keeps it, so the summary the plan sends before the next item starts
+    /// still carries its clean playing time and headroom.
+    func paused(atEnd: Bool = false) {
         let now = nowMs
         rendererWaiting = false
         leavePlaying(at: now)
         endStall(at: now, resumed: false)
         isPaused = true
-        restartCleanWindow()
+        if !atEnd { restartCleanWindow() }
         refreshPill()
     }
 
