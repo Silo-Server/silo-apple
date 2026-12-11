@@ -115,8 +115,6 @@ struct RecommendationsView: View {
     #if os(macOS)
     private var topChrome: some View {
         HStack(spacing: 12) {
-            SidebarToggleButton(chromeScrollState: chromeScrollState)
-
             Text(.forYouRecommendations)
                 .rootPageTitleFont()
                 .foregroundColor(.siloOnSurface)
@@ -127,17 +125,6 @@ struct RecommendationsView: View {
                 .pageChromeTitleFadesOut(scrollState: chromeScrollState)
 
             Spacer(minLength: 8)
-
-            TabTopBarActions(
-                onSearch: { router.navigate(to: .search) },
-                onOpenSettings: { router.navigate(to: .settings) },
-                onOpenRequests: { router.navigate(to: .requestsHub) },
-                onSwitchProfile: {
-                    router.switchProfile()
-                },
-                onSignOut: { router.signOutAndReset() },
-                chromeScrollState: chromeScrollState
-            )
         }
         .clearsWindowControls()
         .padding(.horizontal, SiloTheme.padding)

@@ -2039,9 +2039,17 @@ struct MainTabView: View {
             iOSTabLayout
             #elseif os(macOS)
             macSidebarLayout
-                .environment(\.isSidebarLayout, true)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     NowPlayingShelf(style: .card)
+                }
+                .sheet(
+                    isPresented: Binding(
+                        get: { audioStore.isShowingFullPlayer },
+                        set: { if !$0 { audioStore.dismissFullPlayer() } }
+                    )
+                ) {
+                    AudioFullPlayerView()
+                        .frame(minWidth: 440, minHeight: 620)
                 }
             #else
             EmptyView()

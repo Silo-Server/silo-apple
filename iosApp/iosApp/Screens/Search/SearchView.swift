@@ -571,8 +571,6 @@ struct SearchView: View {
                         // to the search field above.
                         .frame(maxWidth: .infinity)
                         .focusSection()
-                    #elseif os(macOS)
-                        .padding(.horizontal, SiloTheme.padding)
                     #endif
                 }
 
@@ -808,10 +806,8 @@ struct SearchView: View {
             return false
         }
         return cached.libraries.contains { $0.isAudiobookLibrary }
-        #elseif os(iOS)
-        return navPrefs.showAudiobooks
         #else
-        return true
+        return navPrefs.showAudiobooks
         #endif
     }
 

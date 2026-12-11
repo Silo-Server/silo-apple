@@ -91,11 +91,6 @@ struct OnboardingTourView: View {
                     }
                 }
                 Spacer()
-                #if !os(iOS)
-                Button(.firstRunTourSkip) { Task { await viewModel.skip() } }
-                    .buttonStyle(AuroraGhostButtonStyle())
-                    .disabled(viewModel.isSaving)
-                #endif
             }
 
             TabView(selection: .constant(viewModel.currentIndex)) {
