@@ -606,7 +606,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     let sourceTokens: [String]
     let ratingChip: String?
     let overview: String?
-    let factsLine: [PhoneHeroFactToken]
+    let factsLine: [DetailHeroFactToken]
     /// External ratings in server order, shown as a row under the facts: the
     /// first `DisplayRating.phoneLimit` on one line in the compact layout,
     /// all of them in the expanded one.
@@ -2045,7 +2045,7 @@ private struct PhoneHeroTitle: View {
     let textAlignment: TextAlignment
 
     var body: some View {
-        let parts = PhoneHeroMetadata.splitTitle(title)
+        let parts = DetailHeroMetadata.splitTitle(title)
         VStack(spacing: 4) {
             Text(parts.primary)
                 .siloScaledFont(size: 32, weight: .heavy, relativeTo: .largeTitle)

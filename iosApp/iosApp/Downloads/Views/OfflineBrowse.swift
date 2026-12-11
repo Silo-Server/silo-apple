@@ -390,8 +390,8 @@ struct OfflineDownloadDetailView: View {
 
     /// Episodes lead with their episode number, then the series, so the
     /// hero's two-line metadata never truncates what identifies them.
-    private func factsLine(_ record: DownloadRecord) -> [PhoneHeroFactToken] {
-        var tokens: [PhoneHeroFactToken] = []
+    private func factsLine(_ record: DownloadRecord) -> [DetailHeroFactToken] {
+        var tokens: [DetailHeroFactToken] = []
         if record.type == "episode" {
             if let tag = record.episodeTag(locale: locale, both: { .homeSeasonEpisode($0, $1) }) {
                 tokens.append(.text(tag))

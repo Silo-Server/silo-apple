@@ -1,0 +1,246 @@
+import Foundation
+
+/// What a playable item offers a detail page's Version, Edition, Audio and
+/// Subtitles selectors. A movie page reads its `ItemDetail`; a series page
+/// reads the selected episode's `ItemDetail` (Apple TV) or `WatchDetail`
+/// (iPhone, iPad, Mac).
+protocol DetailPlaybackSource {
+    var contentId: String { get }
+    var seriesId: String? { get }
+    var selectableVersions: [FileVersion] { get }
+    var userData: LeafItemUserData? { get }
+    var playbackVariants: [PlaybackVariant]? { get }
+    var effectiveSubtitleMode: String? { get }
+    var effectiveSubtitleTrackSignature: SubtitleTrackSignature? { get }
+    var showsForcedSubtitles: Bool { get }
+}
+
+extension ItemDetail: DetailPlaybackSource {
+    var selectableVersions: [FileVersion] { versions ?? [] }
+}
+
+extension WatchDetail: DetailPlaybackSource {
+    var selectableVersions: [FileVersion] { versions }
+}
+
+/// The picks behind one item's playback selectors, and the rules that keep
+/// them pointing at streams of the file the page shows as that file changes.
+/// The iPhone, iPad and Mac page and the Apple TV page both hold one for the
+/// title and one for the selected episode, so the platforms can't drift.
+///
+/// `quality` is the quality Auto ranks files with, normally
+/// `PlayerSettings.connectionPreferredQuality`.
+struct DetailPlaybackSelection: Equatable {
+    /// A Version pick, which pins the file. Nil is Auto.
+    var versionFileId: Int?
+    /// The cut Auto stays in. A Version pick records its own.
+    var editionId: String?
+    var audioTrackIndex: Int?
+    var subtitleTrackIndex: Int?
+    /// The viewer picked the subtitle on this visit, rather than the page
+    /// seeding it from the saved preference.
+    var subtitleWasManuallySelected = false
+    /// The file the subtitle pick was made on; a reload keeps the pick only
+    /// while it shows that file.
+    var subtitleFileId: Int?
+
+    // MARK: - The shown file
+
+    /// The file the selectors describe: the pinned one, else Auto's pick in
+    /// the chosen edition.
+    func displayVersion(
+        in source: DetailPlaybackSource,
+        versionFileId: Int?? = nil,
+        quality: String
+    ) -> FileVersion? {
+        DetailVersionSelection.displayVersion(
+            versions: source.selectableVersions,
+            selectedFileId: versionFileId ?? self.versionFileId,
+            lastFileId: source.userData?.lastFileId,
+            lastFileInProgress: source.userData?.hasResumePoint ?? false,
+            preferredQualityId: quality,
+            editionId: editionId,
+            lastEditionKey: source.userData?.lastEditionKey,
+            variants: source.playbackVariants
+        )
+    }
+
+    /// `candidate` when the file shown for `versionFileId` has that audio
+    /// stream, else Auto.
+    func sanitizedAudioTrackIndex(
+        _ candidate: Int?,
+        in source: DetailPlaybackSource,
+        versionFileId: Int?? = nil,
+        quality: String
+    ) -> Int? {
+        guard let candidate,
+              let version = displayVersion(in: source, versionFileId: versionFileId, quality: quality)
+        else { return nil }
+        return (version.audioTracks ?? []).indices.contains(candidate) ? candidate : nil
+    }
+
+    /// `candidate` when the shown file offers that subtitle and the server
+    /// can deliver it, else Auto: starting on an unsupported track would be
+    /// refused. Negative indexes (Off) always stand.
+    func sanitizedSubtitleTrackIndex(
+        _ candidate: Int?,
+        in source: DetailPlaybackSource,
+        versionFileId: Int?? = nil,
+        quality: String
+    ) -> Int? {
+        guard let candidate else { return nil }
+        if candidate < 0 { return candidate }
+        guard let version = displayVersion(in: source, versionFileId: versionFileId, quality: quality) else {
+            return nil
+        }
+        let available = version.subtitleTracks?
+            .filter { !$0.hasUnsupportedFormat }
+            .compactMap(\.selectionIndex) ?? []
+        return available.contains(candidate) ? candidate : nil
+    }
+
+    // MARK: - Picks
+
+    /// A Version pick. Nil returns to Auto in the pinned file's cut.
+    mutating func selectVersion(_ fileId: Int?, in source: DetailPlaybackSource, quality: String) {
+        let previous = displayVersion(in: source, quality: quality)
+        if let fileId {
+            editionId = PlaybackEditions.edition(forFileId: fileId, in: source.selectableVersions)?.id
+        }
+        versionFileId = fileId
+        audioTrackIndex = sanitizedAudioTrackIndex(audioTrackIndex, in: source, quality: quality)
+        carrySubtitle(in: source, from: previous, quality: quality)
+    }
+
+    /// An Edition pick: Version returns to Auto in that edition. When that
+    /// changes the file, the audio pick named a stream of the old file, so it
+    /// goes, and the subtitle moves to the new file's matching track.
+    mutating func selectEdition(_ id: String, in source: DetailPlaybackSource, quality: String) {
+        let previous = displayVersion(in: source, quality: quality)
+        editionId = id
+        versionFileId = nil
+        guard displayVersion(in: source, quality: quality)?.fileId != previous?.fileId else { return }
+        audioTrackIndex = nil
+        carrySubtitle(in: source, from: previous, quality: quality)
+    }
+
+    /// After a Version or Edition pick moved the page off `previous`: a
+    /// subtitle index names a stream of that file, so it becomes the shown
+    /// file's matching track. The moved track no longer belongs to the file
+    /// it was picked on, so a reload reseeds it from the saved preference.
+    private mutating func carrySubtitle(in source: DetailPlaybackSource, from previous: FileVersion?, quality: String) {
+        let next = displayVersion(in: source, quality: quality)
+        subtitleFileId = DetailPlaybackFormatting.subtitlePickFileAfterVersionPick(
+            subtitleFileId,
+            index: subtitleTrackIndex,
+            movingFrom: previous,
+            to: next
+        )
+        subtitleTrackIndex = sanitizedSubtitleTrackIndex(
+            DetailPlaybackFormatting.subtitleIndexAfterVersionPick(
+                subtitleTrackIndex,
+                movingFrom: previous,
+                to: next,
+                isManualPick: subtitleWasManuallySelected,
+                signature: source.effectiveSubtitleTrackSignature,
+                mode: source.effectiveSubtitleMode,
+                showForced: source.showsForcedSubtitles,
+                usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
+            ),
+            in: source,
+            quality: quality
+        )
+    }
+
+    // MARK: - Seeding
+
+    /// The subtitle the saved preference picks on the shown file.
+    func launchSubtitleIndex(in source: DetailPlaybackSource, quality: String) -> Int? {
+        DetailPlaybackFormatting.launchPreferredSubtitleIndex(
+            version: displayVersion(in: source, quality: quality),
+            signature: source.effectiveSubtitleTrackSignature,
+            mode: source.effectiveSubtitleMode,
+            showForced: source.showsForcedSubtitles,
+            usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
+        )
+    }
+
+    /// Shows a server-remembered subtitle in the selector on entry. The
+    /// pick is per-visit state, so without this the selector would reopen
+    /// on Auto even though the pick was saved; audio needs no equivalent
+    /// because its row falls back to the effective track. With the device's
+    /// caption style in charge, the device picks too.
+    mutating func seedSubtitleIfNeeded(in source: DetailPlaybackSource?, quality: String) {
+        if PlayerSettings.shared.subtitleMatchesSystemAppearance {
+            if !subtitleWasManuallySelected { subtitleTrackIndex = nil }
+            return
+        }
+        guard !subtitleWasManuallySelected, subtitleTrackIndex == nil, let source else { return }
+        subtitleTrackIndex = launchSubtitleIndex(in: source, quality: quality)
+    }
+
+    // MARK: - Play
+
+    /// The file and track picks Play sends: the file the page shows, for
+    /// the watch state the resume position came from (`watchState`). Only a
+    /// Version pick pins it (`pinsVersion`); otherwise the server may fall
+    /// back to another file of the same edition. `pinnedFileId` overrides
+    /// the Version pick, as for a version chosen on an episode card.
+    func pageStart(
+        in source: DetailPlaybackSource,
+        pinnedFileId: Int? = nil,
+        startFromBeginning: Bool,
+        resumePosition: Double?,
+        watchState: LeafItemUserData?,
+        quality: String
+    ) -> DetailVersionSelection.PageStart {
+        DetailVersionSelection.pageStart(
+            versions: source.selectableVersions,
+            pinnedFileId: pinnedFileId ?? versionFileId,
+            editionId: editionId,
+            shownWith: source.userData,
+            startsWith: watchState,
+            resumePosition: resumePosition,
+            preferredQualityId: quality,
+            startFromBeginning: startFromBeginning,
+            audioTrackIndex: audioTrackIndex,
+            subtitleTrackIndex: subtitleTrackIndex,
+            variants: source.playbackVariants
+        )
+    }
+
+    // MARK: - Remembering picks
+
+    // Selector picks are remembered server-side (web-app parity): episodes
+    // key by series id so one choice covers the series, movies by their own
+    // content id. Auto (nil) clears the override so the library and profile
+    // cascade applies again.
+
+    static func prefKey(for source: DetailPlaybackSource?) -> String? {
+        TrackSelectionPersistence.prefKey(seriesId: source?.seriesId, contentId: source?.contentId)
+    }
+
+    static func persistAudio(prefKey: String?, version: FileVersion?, requested: Int?, sanitized: Int?) {
+        guard let prefKey else { return }
+        guard let requested else {
+            TrackSelectionPersistence.clearAudio(prefKey: prefKey)
+            return
+        }
+        guard requested == sanitized, let version,
+              let request = TrackSelectionPersistence.audioRequest(version: version, ordinal: requested)
+        else { return }
+        TrackSelectionPersistence.saveAudio(prefKey: prefKey, request: request)
+    }
+
+    static func persistSubtitle(prefKey: String?, version: FileVersion?, requested: Int?, sanitized: Int?) {
+        guard let prefKey else { return }
+        guard let requested else {
+            TrackSelectionPersistence.clearSubtitle(prefKey: prefKey)
+            return
+        }
+        guard requested == sanitized, let version,
+              let request = TrackSelectionPersistence.subtitleRequest(version: version, ffIndex: requested)
+        else { return }
+        TrackSelectionPersistence.saveSubtitle(prefKey: prefKey, request: request)
+    }
+}

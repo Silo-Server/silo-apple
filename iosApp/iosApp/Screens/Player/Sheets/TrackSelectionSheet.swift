@@ -1,8 +1,8 @@
-#if os(iOS)
+#if os(iOS) || os(macOS)
 import SwiftUI
 
-/// Scrollable audio, subtitle, and secondary-subtitle picker for iPhone and
-/// iPad. Track inventories can be much taller than a landscape popover, so the
+/// Scrollable audio, subtitle, and secondary-subtitle picker for iPhone,
+/// iPad, and the Mac control bar's popover. Track inventories can be much taller than a landscape popover, so the
 /// rows live in a `List` instead of a native `Menu`.
 struct TrackSelectionSheet: View {
     let viewModel: PlayerViewModel
@@ -46,13 +46,15 @@ struct TrackSelectionSheet: View {
                     subtitleToolsSection
                 }
             }
+            #if os(iOS)
             .listStyle(.insetGrouped)
+            #endif
             .onAppear {
                 viewModel.refreshSubtitleSync()
                 viewModel.refreshSubtitleProviders()
             }
             .navigationTitle(Text(.playerTracksTitle))
-            .navigationBarTitleDisplayMode(.inline)
+            .siloNavigationTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button { onDismiss() } label: { Text(.commonDone) }

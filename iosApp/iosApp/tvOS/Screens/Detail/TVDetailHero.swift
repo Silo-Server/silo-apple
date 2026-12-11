@@ -90,7 +90,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// Inline facts row shown above the action buttons. Mixes plain text
     /// (year / runtime / maturity) and outlined quality chips
     /// (4K / HDR / ATMOS / CC).
-    let factsLine: [TVHeroFactToken]
+    let factsLine: [DetailHeroFactToken]
     /// External ratings in server order, shown inline after the facts and
     /// before the genre labels. The row stays on one line: entries that
     /// don't fit drop from the end.
@@ -502,7 +502,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     }
 
     @ViewBuilder
-    private func factsItem(_ token: TVHeroFactToken) -> some View {
+    private func factsItem(_ token: DetailHeroFactToken) -> some View {
         switch token {
         case .text(let value):
             Text(value)
@@ -726,149 +726,6 @@ private struct TVHeroEyebrow: View {
 }
 
 // MARK: - Tokens
-
-/// A token in the combined facts row, separated by "·".
-enum TVHeroFactToken: Hashable {
-    case text(String)
-}
-
-// MARK: - Metadata builders
-
-enum TVHeroMetadata {
-    // Source row (type · genres)
-
-    static func movieSourceTokens(
-        from detail: ItemDetail,
-        locale: Locale = AppLanguage.displayedLocale
-    ) -> [String] {
-        if detail.type == "episode" {
-            if let label = episodeNumberLabel(from: detail, locale: locale) {
-                return [label]
-            }
-            return []
-        }
-        if let genres = detail.genres, !genres.isEmpty {
-            return [genres.prefix(2).joined(separator: ", ")]
-        }
-        return []
-    }
-
-    /// "Season 3 · Episode 8" (or "Specials · Episode 5" / "Episode 5")
-    /// for an episode `ItemDetail`.
-    private static func episodeNumberLabel(from detail: ItemDetail, locale: Locale) -> String? {
-        // A date-labeled series (sports): the facts line shows the air date,
-        // which replaces the synthetic season and episode numbers.
-        if EpisodeLabel.isNamedByDate(labels: detail.episodeLabels, airDate: detail.airDate) {
-            return nil
-        }
-        let seasonPart: String?
-        if let season = detail.seasonNumber {
-            seasonPart = AppLanguage.string(
-                season == 0 ? .detailSpecials : .detailSeason(LocaleFormat.integer(season)),
-                locale: locale
-            )
-        } else {
-            seasonPart = nil
-        }
-        let episode = detail.episodeNumber.flatMap { n in n > 0 ? n : nil }
-
-        switch (seasonPart, episode) {
-        case let (.some(s), .some(e)): return AppLanguage.string(.detailEpisodeEyebrow(s, LocaleFormat.integer(e, locale: locale)), locale: locale)
-        case let (.some(s), .none):    return s
-        case let (.none, .some(e)):    return AppLanguage.string(.detailEpisode(LocaleFormat.integer(e, locale: locale)), locale: locale)
-        case (.none, .none):           return nil
-        }
-    }
-
-    static func seriesSourceTokens(from detail: ItemDetail) -> [String] {
-        if let genres = detail.genres, !genres.isEmpty {
-            return [genres.prefix(2).joined(separator: ", ")]
-        }
-        return []
-    }
-
-    static func contentRatingChip(from detail: ItemDetail) -> String? {
-        guard let rating = detail.contentRating?
-            .trimmingCharacters(in: .whitespaces), !rating.isEmpty
-        else { return nil }
-        return rating
-    }
-
-    // Movie/episode year or air date and runtime; series year and season count.
-
-    static func movieFactsLine(from detail: ItemDetail, version selectedVersion: FileVersion? = nil) -> [TVHeroFactToken] {
-        var tokens: [TVHeroFactToken] = []
-        if detail.type == "episode",
-           let airDate = DetailDateFormatting.abbreviatedDate(detail.airDate) {
-            tokens.append(.text(airDate))
-        } else if let year = detail.year, year > 0 {
-            tokens.append(.text(LocaleFormat.integer(year)))
-        }
-        let runtime = SelectedMediaRuntime.minutes(detail: detail, selectedVersion: selectedVersion)
-        if let runtimeText = MediaTextFormatting.runtime(minutes: runtime) {
-            tokens.append(.text(runtimeText))
-        }
-        return tokens
-    }
-
-    /// `seasons` is the season list the page loaded from the library; the
-    /// count stays off the line until it arrives.
-    static func seriesFactsLine(
-        from detail: ItemDetail,
-        seasons: [Season],
-        locale: Locale = AppLanguage.displayedLocale
-    ) -> [TVHeroFactToken] {
-        var tokens: [TVHeroFactToken] = []
-        if let year = detail.year, year > 0 {
-            tokens.append(.text(LocaleFormat.integer(year, locale: locale)))
-        }
-        let count = seasons.librarySeasonCount
-        if count > 0 {
-            tokens.append(.text(AppLanguage.string(.catalogSeasons(count), locale: locale)))
-        }
-        return tokens
-    }
-
-    static func seriesEpisodeFactsLine(
-        episode: EpisodeListItem,
-        playbackDetail: ItemDetail?,
-        selectedVersion: FileVersion?
-    ) -> [TVHeroFactToken] {
-        var tokens: [TVHeroFactToken] = []
-        if let airDate = DetailDateFormatting.abbreviatedDate(episode.airDate) {
-            tokens.append(.text(airDate))
-        }
-        let runtime = playbackDetail.flatMap {
-            SelectedMediaRuntime.minutes(detail: $0, selectedVersion: selectedVersion)
-        } ?? episode.runtime
-        if let runtimeText = MediaTextFormatting.runtime(minutes: runtime) {
-            tokens.append(.text(runtimeText))
-        }
-        return tokens
-    }
-
-    // Starring (first 3 cast names)
-
-    static func starringText(
-        from detail: ItemDetail,
-        locale: Locale = AppLanguage.displayedLocale
-    ) -> String? {
-        if detail.type == "movie" {
-            let directors = detail.crew?
-                .filter { $0.job?.caseInsensitiveCompare("Director") == .orderedSame }
-                .map(\.name) ?? []
-            guard !directors.isEmpty else { return nil }
-            return AppLanguage.string(
-                .detailDirectedBy(directors.prefix(2).joined(separator: ", ")),
-                locale: locale
-            )
-        }
-        guard let cast = detail.cast, !cast.isEmpty else { return nil }
-        let names = cast.prefix(3).map(\.name)
-        guard !names.isEmpty else { return nil }
-        return AppLanguage.string(.detailStarring(names.joined(separator: ", ")), locale: locale)
-    }
-}
 
 /// Fixed-width readout matching the Android TV detail branch. Labels stay in
 /// place and unresolved values render quiet skeletons while the newly focused

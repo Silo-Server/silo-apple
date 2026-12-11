@@ -1,28 +1,31 @@
-#if !os(tvOS)
 import Foundation
 
 /// A token in the hero's facts row, joined by middle dots.
-enum PhoneHeroFactToken: Hashable {
+enum DetailHeroFactToken: Hashable {
     case text(String)
 }
 
-/// Builds the eyebrow / source / facts / starring strings shown by the
-/// phone hero from an `ItemDetail`. Mirrors `TVHeroMetadata` — the same
-/// editorial logic, just exposed under an iOS-only namespace so the
-/// tvOS surface doesn't leak across.
-enum PhoneHeroMetadata {
+/// Builds the eyebrow, source, facts and credit strings the detail heroes
+/// show (`PhoneDetailHero` on iPhone, iPad and Mac, `TVDetailHero` on Apple
+/// TV) from an `ItemDetail`, so the platforms share one set of editorial
+/// rules.
+enum DetailHeroMetadata {
 
     // MARK: - Source row
 
+    /// An episode's season and episode, then (unless `includesEpisodeGenre`
+    /// is off, as on Apple TV, whose hero has less room) its lead genre; a
+    /// movie's first two genres.
     static func movieSourceTokens(
         from detail: ItemDetail,
+        includesEpisodeGenre: Bool = true,
         locale: Locale = AppLanguage.displayedLocale
     ) -> [String] {
         if detail.type == "episode" {
             var tokens: [String] = []
             if let label = episodeNumberLabel(from: detail, locale: locale) { tokens.append(label) }
-            if let genres = detail.genres, !genres.isEmpty {
-                tokens.append(genres.prefix(1).joined(separator: ", "))
+            if includesEpisodeGenre, let genre = detail.genres?.first {
+                tokens.append(genre)
             }
             return tokens
         }
@@ -48,8 +51,8 @@ enum PhoneHeroMetadata {
 
     // MARK: - Facts row
 
-    static func movieFactsLine(from detail: ItemDetail, version selectedVersion: FileVersion? = nil) -> [PhoneHeroFactToken] {
-        var tokens: [PhoneHeroFactToken] = []
+    static func movieFactsLine(from detail: ItemDetail, version selectedVersion: FileVersion? = nil) -> [DetailHeroFactToken] {
+        var tokens: [DetailHeroFactToken] = []
         if detail.type == "episode",
            let airDate = DetailDateFormatting.abbreviatedDate(detail.airDate) {
             tokens.append(.text(airDate))
@@ -69,12 +72,32 @@ enum PhoneHeroMetadata {
         from detail: ItemDetail,
         seasons: [Season],
         locale: Locale = AppLanguage.displayedLocale
-    ) -> [PhoneHeroFactToken] {
-        var tokens: [PhoneHeroFactToken] = []
+    ) -> [DetailHeroFactToken] {
+        var tokens: [DetailHeroFactToken] = []
         if let year = detail.year, year > 0 { tokens.append(.text(LocaleFormat.integer(year, locale: locale))) }
         let count = seasons.librarySeasonCount
         if count > 0 {
             tokens.append(.text(AppLanguage.string(.catalogSeasons(count), locale: locale)))
+        }
+        return tokens
+    }
+
+    /// A series page's focused episode: its air date and the runtime of the
+    /// selected version, once the episode's playback detail has loaded.
+    static func seriesEpisodeFactsLine(
+        episode: EpisodeListItem,
+        playbackDetail: ItemDetail?,
+        selectedVersion: FileVersion?
+    ) -> [DetailHeroFactToken] {
+        var tokens: [DetailHeroFactToken] = []
+        if let airDate = DetailDateFormatting.abbreviatedDate(episode.airDate) {
+            tokens.append(.text(airDate))
+        }
+        let runtime = playbackDetail.flatMap {
+            SelectedMediaRuntime.minutes(detail: $0, selectedVersion: selectedVersion)
+        } ?? episode.runtime
+        if let runtimeText = MediaTextFormatting.runtime(minutes: runtime) {
+            tokens.append(.text(runtimeText))
         }
         return tokens
     }
@@ -112,8 +135,12 @@ enum PhoneHeroMetadata {
 
     // MARK: - Credits
 
+    /// "Directed by" for a movie, "Starring" for the rest. An episode's
+    /// cast shows only with `includesEpisodeCast` (Apple TV); the iPhone
+    /// page leaves it to the Cast rail.
     static func creditText(
         from detail: ItemDetail,
+        includesEpisodeCast: Bool = false,
         locale: Locale = AppLanguage.displayedLocale
     ) -> String? {
         if detail.type == "movie" {
@@ -123,7 +150,7 @@ enum PhoneHeroMetadata {
             guard !directors.isEmpty else { return nil }
             return AppLanguage.string(.detailDirectedBy(directors.prefix(2).joined(separator: ", ")), locale: locale)
         }
-        if detail.type == "episode" { return nil }
+        if detail.type == "episode", !includesEpisodeCast { return nil }
         guard let cast = detail.cast, !cast.isEmpty else { return nil }
         return AppLanguage.string(.detailStarring(cast.prefix(3).map(\.name).joined(separator: ", ")), locale: locale)
     }
@@ -174,4 +201,3 @@ enum PhoneHeroMetadata {
         }
     }
 }
-#endif

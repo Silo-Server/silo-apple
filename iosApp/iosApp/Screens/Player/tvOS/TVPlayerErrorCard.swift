@@ -71,12 +71,7 @@ struct TVPlayerErrorCard: View {
         .padding(.horizontal, 64)
         .padding(.vertical, 52)
         .frame(width: 960)
-        .siloPlayerGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(Color.white.opacity(0.18), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.6), radius: 26, y: 14)
+        .tvPlayerGlassPanel()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Nothing else on screen is focusable, and the card mounts in place
         // of the view that held focus, so seed it on every appearance: a

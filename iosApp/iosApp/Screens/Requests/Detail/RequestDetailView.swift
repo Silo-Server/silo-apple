@@ -120,7 +120,7 @@ struct RequestDetailView: View {
                         sourceTokens: sourceTokens(detail),
                         ratingChip: detail.contentRating,
                         overview: detail.overview,
-                        factsLine: factTokens(detail).map { PhoneHeroFactToken.text($0) },
+                        factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
                         ratings: ratings(detail),
                         creditText: creditText(detail),
                         overlayData: nil,
@@ -137,13 +137,7 @@ struct RequestDetailView: View {
             .ignoresSafeArea(edges: .top)
             .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
             #if os(iOS)
-            .detailScrollDismissal()
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-                return offset <= 150 ? 0 : min(offset, 480)
-            } action: { _, offset in
-                scrollState.update(offset)
-            }
+            .phoneDetailScrollTracking(scrollState)
             #endif
         }
     }
@@ -267,7 +261,7 @@ struct RequestDetailView: View {
                         sourceTokens: sourceTokens(detail),
                         ratingChip: detail.contentRating,
                         overview: detail.overview,
-                        factsLine: factTokens(detail).map { TVHeroFactToken.text($0) },
+                        factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
                         ratings: ratings(detail),
                         starringText: creditText(detail),
                         playbackSummary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil),

@@ -15,25 +15,25 @@ final class SeriesHeroSeasonCountTests: XCTestCase {
         let detail = try seriesDetail(seasonCount: 5)
         let seasons = try [season(0, isSpecials: true), season(1), season(2)]
         XCTAssertEqual(
-            PhoneHeroMetadata.seriesFactsLine(from: detail, seasons: seasons),
+            DetailHeroMetadata.seriesFactsLine(from: detail, seasons: seasons),
             [.text("2008"), .text("2 Seasons")]
         )
         XCTAssertEqual(
-            PhoneHeroMetadata.seriesFactsLine(from: detail, seasons: try [season(1)]),
+            DetailHeroMetadata.seriesFactsLine(from: detail, seasons: try [season(1)]),
             [.text("2008"), .text("1 Season")]
         )
     }
 
     func testPhoneFactsLineOmitsCountUntilSeasonsLoad() throws {
         let detail = try seriesDetail(seasonCount: 5)
-        XCTAssertEqual(PhoneHeroMetadata.seriesFactsLine(from: detail, seasons: []), [.text("2008")])
+        XCTAssertEqual(DetailHeroMetadata.seriesFactsLine(from: detail, seasons: []), [.text("2008")])
     }
 
     /// The year uses the format locale's digits, like the count beside it (D77).
     func testPhoneFactsLineWritesTheYearInTheLocalesDigits() throws {
         let detail = try seriesDetail(seasonCount: 5)
         XCTAssertEqual(
-            PhoneHeroMetadata.seriesFactsLine(from: detail, seasons: [], locale: Locale(identifier: "ar_EG")),
+            DetailHeroMetadata.seriesFactsLine(from: detail, seasons: [], locale: Locale(identifier: "ar_EG")),
             [.text("٢٠٠٨")]
         )
     }
@@ -43,7 +43,7 @@ final class SeriesHeroSeasonCountTests: XCTestCase {
         let detail = try seriesDetail(seasonCount: 5)
         let seasons = try [season(0, isSpecials: true), season(1), season(2)]
         XCTAssertEqual(
-            TVHeroMetadata.seriesFactsLine(from: detail, seasons: seasons),
+            DetailHeroMetadata.seriesFactsLine(from: detail, seasons: seasons),
             [.text("2008"), .text("2 Seasons")]
         )
     }
@@ -52,7 +52,7 @@ final class SeriesHeroSeasonCountTests: XCTestCase {
     func testTVFactsLineWritesTheYearInTheLocalesDigits() throws {
         let detail = try seriesDetail(seasonCount: 5)
         XCTAssertEqual(
-            TVHeroMetadata.seriesFactsLine(from: detail, seasons: [], locale: Locale(identifier: "ar_EG")),
+            DetailHeroMetadata.seriesFactsLine(from: detail, seasons: [], locale: Locale(identifier: "ar_EG")),
             [.text("٢٠٠٨")]
         )
     }

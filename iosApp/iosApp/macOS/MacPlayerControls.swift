@@ -6,14 +6,15 @@ import SwiftUI
 /// The player's HUD, laid out like the web player's: the timeline across the
 /// bottom, then what is playing at the start, transport on the centreline,
 /// and volume, track menus and settings at the end. It sits on the picture
-/// over a scrim (`MacPlayerScrims`) rather than on a panel. The menus are
-/// native pop-up menus; Playback Info is a popover.
+/// over a scrim (`MacPlayerScrims`) rather than on a panel. Chapters, quality
+/// and speed are native menus; Audio & Subtitles, Playback Settings and
+/// Playback Info open in popovers that share the iOS player's sheets.
 struct MacPlayerControls: View {
     let viewModel: PlayerViewModel
     let isFullScreen: Bool
-    let menuAnchors: MacPlayerMenuAnchors
-    @Binding var isInfoPresented: Bool
-    let onOpenMenu: (MacPlayerMenu) -> Void
+    /// The popover that is open, if any. The player keeps its controls up
+    /// while one is.
+    @Binding var openPanel: MacPlayerPanel?
     let onToggleFullScreen: () -> Void
     /// Reports how far up from the window's bottom edge the HUD reaches.
     let onHeightChange: (CGFloat) -> Void
@@ -164,7 +165,7 @@ struct MacPlayerControls: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(MacPlayerPlayDiscStyle())
-            .help(viewModel.isPlaying ? "Pause (Space)" : "Play (Space)")
+            .help("\(AppLanguage.string(viewModel.isPlaying ? .playerControlsPause : .playerControlsPlay, locale: locale)) (Space)")
 
             Button {
                 viewModel.skipForward()
@@ -180,45 +181,56 @@ struct MacPlayerControls: View {
 
     // MARK: - Settings
 
-    /// Volume, then the track menus, then quality, speed, Playback Info and
-    /// full screen, in the web player's groups.
+    /// Volume, then the track and chapter menus, then quality, speed,
+    /// settings, Playback Info and full screen, in the web player's groups.
     private var trailingControls: some View {
         HStack(spacing: 4) {
             MacPlayerVolumeControl(viewModel: viewModel, showsSlider: !isCompact)
 
             groupDivider
 
-            menuButton(.tracks, help: "Audio and Subtitles (⌘S)") {
+            panelButton(.tracks, help: "\(AppLanguage.string(.playerTracksTitle, locale: locale)) (⌘S)") {
                 glyph("captions.bubble")
+            } panel: {
+                TrackSelectionSheet(
+                    viewModel: viewModel,
+                    nestedSheetCoversPlayer: .constant(false),
+                    onDismiss: { openPanel = nil }
+                )
             }
-            .disabled(!viewModel.hasTrackSelectionOptions)
+            .disabled(!viewModel.hasTrackSelectionOptions && !viewModel.subtitleSearchEnabled)
 
             if !viewModel.chapters.isEmpty {
-                menuButton(.chapters, help: "Chapters") {
+                Menu {
+                    PlayerChapterMenuItems(viewModel: viewModel)
+                } label: {
                     glyph("list.bullet")
                 }
+                .menuOrder(.fixed)
+                .help(AppLanguage.string(.optionsChapters, locale: locale))
             }
 
             groupDivider
 
             if viewModel.hasQualityChoice {
-                qualityButton
+                qualityMenu
             }
 
-            menuButton(.speed, help: "Playback Speed") {
-                Text(MacPlayerMenuContent.speedLabel(viewModel.settings.playbackSpeed))
-                    .font(.system(size: 13, weight: .semibold))
-                    .monospacedDigit()
-                    .frame(minWidth: 40, minHeight: MacPlayerHUDStyle.iconButtonSize)
+            speedMenu
+
+            panelButton(.settings, help: AppLanguage.string(.playerSettingsSheetTitle, locale: locale)) {
+                glyph("gearshape")
+            } panel: {
+                PlayerSettingsSheet(
+                    viewModel: viewModel,
+                    sleepTimer: viewModel.sleepTimer,
+                    onDismiss: { openPanel = nil }
+                )
             }
 
-            Button {
-                isInfoPresented.toggle()
-            } label: {
+            panelButton(.playbackInfo, help: "Playback Info (⌘I)") {
                 glyph("info.circle")
-            }
-            .help("Playback Info (⌘I)")
-            .popover(isPresented: $isInfoPresented, arrowEdge: .top) {
+            } panel: {
                 MacPlaybackInfoView(viewModel: viewModel)
             }
 
@@ -228,6 +240,8 @@ struct MacPlayerControls: View {
             .help(isFullScreen ? "Exit Full Screen (F)" : "Full Screen (F)")
         }
         .buttonStyle(MacPlayerGlyphButtonStyle())
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
@@ -245,24 +259,51 @@ struct MacPlayerControls: View {
             .frame(width: MacPlayerHUDStyle.iconButtonSize, height: MacPlayerHUDStyle.iconButtonSize)
     }
 
-    private func menuButton<Label: View>(
-        _ menu: MacPlayerMenu,
+    /// A button that opens `panel` in a popover above it. The popover takes
+    /// the system's glass and the player's dark scheme.
+    private func panelButton<Label: View, Panel: View>(
+        _ kind: MacPlayerPanel,
         help: String,
-        @ViewBuilder label: () -> Label
+        @ViewBuilder label: () -> Label,
+        @ViewBuilder panel: @escaping () -> Panel
     ) -> some View {
         Button {
-            onOpenMenu(menu)
+            openPanel = openPanel == kind ? nil : kind
         } label: {
             label()
         }
-        .macMenuAnchor(menuAnchors[menu])
         .help(help)
+        .popover(isPresented: Binding(
+            get: { openPanel == kind },
+            set: { if !$0, openPanel == kind { openPanel = nil } }
+        ), arrowEdge: .top) {
+            panel()
+                .frame(width: kind.width, height: kind.height)
+                .preferredColorScheme(.dark)
+        }
     }
 
-    /// Opens the quality menu and names the active choice, like the settings
-    /// button on web.
-    private var qualityButton: some View {
-        menuButton(.quality, help: "Quality") {
+    /// Names the active choice, like the settings button on web; the rungs
+    /// wait while a switch runs.
+    private var qualityMenu: some View {
+        Menu {
+            ForEach(viewModel.qualityOptions) { option in
+                Toggle(isOn: Binding(
+                    get: { option.id == viewModel.highlightedQualityOptionId },
+                    set: { _ in viewModel.switchQuality(option.id) }
+                )) {
+                    Text(option.label)
+                    if let bitrate = option.bitrateText {
+                        Text(bitrate)
+                    }
+                }
+                .disabled(viewModel.isQualitySwitching)
+            }
+            if !viewModel.isQualitySwitching, let error = viewModel.qualitySwitchError {
+                Divider()
+                Text(error)
+            }
+        } label: {
             HStack(spacing: 6) {
                 if viewModel.isQualitySwitching {
                     ProgressView()
@@ -280,14 +321,53 @@ struct MacPlayerControls: View {
             .padding(.trailing, isCompact ? 10 : 14)
             .frame(height: MacPlayerHUDStyle.iconButtonSize)
         }
-        .accessibilityLabel("Playback Quality")
+        .menuOrder(.fixed)
+        .help(AppLanguage.string(.playerControlsPlaybackQuality, locale: locale))
+        .accessibilityLabel(Text(.playerControlsPlaybackQuality))
         .accessibilityValue(activeQualityLabel)
+    }
+
+    /// The speeds every player offers (`PlaybackSpeedOptions`).
+    private var speedMenu: some View {
+        Menu {
+            Picker(selection: Binding(
+                get: { PlaybackSpeedOptions.nearest(to: viewModel.settings.playbackSpeed) },
+                set: { viewModel.setPlaybackSpeed($0) }
+            )) {
+                ForEach(PlaybackSpeedOptions.all, id: \.self) { speed in
+                    Text(verbatim: PlaybackSpeedOptions.label(speed)).tag(speed)
+                }
+            } label: {
+                Text(.playerHudPickerPlaybackSpeed)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Text(verbatim: PlaybackSpeedOptions.label(viewModel.settings.playbackSpeed))
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .frame(minWidth: 40, minHeight: MacPlayerHUDStyle.iconButtonSize)
+        }
+        .menuOrder(.fixed)
+        .help(AppLanguage.string(.playerHudPickerPlaybackSpeed, locale: locale))
+        .disabled(viewModel.isWatchPartyPlayback)
     }
 
     private var activeQualityLabel: String {
         viewModel.activeQualityOption?.label
             ?? ApplePlaybackQuality.displayName(for: viewModel.activeQualityId)
     }
+}
+
+/// The control bar's popovers.
+enum MacPlayerPanel {
+    /// Audio and subtitle tracks, subtitle timing, AI and search.
+    case tracks
+    /// Quality, aspect, speed, sleep timer, subtitle style and stats.
+    case settings
+    case playbackInfo
+
+    fileprivate var width: CGFloat { self == .playbackInfo ? 380 : 400 }
+    fileprivate var height: CGFloat { self == .playbackInfo ? 480 : 560 }
 }
 
 extension FocusedValues {
@@ -411,7 +491,7 @@ private struct MacPlayerVolumeControl: View {
                     .font(.system(size: 17, weight: .medium))
                     .frame(width: MacPlayerHUDStyle.iconButtonSize, height: MacPlayerHUDStyle.iconButtonSize)
             }
-            .help(level == 0 ? "Unmute (M)" : "Mute (M)")
+            .help("\(AppLanguage.string(level == 0 ? .castRemoteUnmute : .castRemoteMute)) (M)")
 
             if showsSlider {
                 Slider(value: Binding(
@@ -421,8 +501,8 @@ private struct MacPlayerVolumeControl: View {
                 .controlSize(.mini)
                 .tint(.white)
                 .frame(width: 84)
-                .help("Volume (↑ ↓, or scroll)")
-                .accessibilityLabel("Volume")
+                .help("\(AppLanguage.string(.remoteVolume)) (↑ ↓)")
+                .accessibilityLabel(Text(.remoteVolume))
             }
         }
         // Scrolling over the speaker or the slider changes the volume.

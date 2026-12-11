@@ -75,6 +75,7 @@ private struct ItemDetailSheet: View {
     @Bindable var router: AppRouter
     /// Set for the iPhone's full-screen cover, nil for a sheet.
     let zoomNamespace: Namespace.ID?
+    @State private var swipeBackController = DetailSwipeBackController()
 
     var body: some View {
         sheetContent
@@ -92,20 +93,23 @@ private struct ItemDetailSheet: View {
                 let size = pageSize(geometry)
                 // Equatable, so the frame settling over the presentation's
                 // first passes re-places the page without rebuilding it.
-                ItemDetailSheetRoot(presentation: presentation, router: router)
+                ItemDetailSheetRoot(
+                    presentation: presentation,
+                    router: router,
+                    swipeBackController: swipeBackController
+                )
                     .equatable()
                     .frame(width: size.width, height: size.height)
                     .environment(\.detailPageWidthHint, size.width)
                     .detailSwipeBack(
                         allowsFullScreenCover: zoomNamespace == nil,
+                        allowsVerticalPull: false,
+                        controller: swipeBackController,
                         onDismiss: router.dismissItemDetail
                     )
             }
                 .navigationDestination(for: Route.self) { route in
                     destination(for: route)
-                        .environment(\.detailPullBackAction, {
-                            withAnimation { router.goBackInItemDetail() }
-                        })
                 }
                 .toolbarBackground(.hidden, for: .navigationBar)
         }
@@ -163,27 +167,32 @@ private struct ItemDetailSheet: View {
 private struct ItemDetailSheetRoot: View, Equatable {
     let presentation: AppRouter.ItemDetailPresentation
     let router: AppRouter
+    let swipeBackController: DetailSwipeBackController
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.presentation == rhs.presentation && lhs.router === rhs.router
+        lhs.presentation == rhs.presentation
+            && lhs.router === rhs.router
+            && lhs.swipeBackController === rhs.swipeBackController
     }
 
     var body: some View {
+        // Close slides the card out the same way the swipe-back does.
+        let close = { swipeBackController.dismiss() }
         if let request = presentation.request {
             RequestDetailView(
                 mediaType: request.mediaType,
                 tmdbId: request.tmdbId,
-                onClose: router.dismissItemDetail
+                onClose: close
             )
         } else if let section = presentation.section {
-            SectionCatalogView(target: section, onClose: router.dismissItemDetail)
+            SectionCatalogView(target: section, onClose: close)
         } else if let boxSet = presentation.boxSet {
-            BoxSetDetailView(id: boxSet.id, libraryId: boxSet.libraryId, onClose: router.dismissItemDetail)
+            BoxSetDetailView(id: boxSet.id, libraryId: boxSet.libraryId, onClose: close)
         } else {
             ItemDetailView(
                 contentId: presentation.contentId,
                 libraryId: presentation.libraryId,
-                onClose: router.dismissItemDetail,
+                onClose: close,
                 resumeContext: presentation.resumeContext,
                 // Unfolding the iPhone Duo rebuilds the detail (see
                 // `refitItemDetail`); it reopens on this selection.

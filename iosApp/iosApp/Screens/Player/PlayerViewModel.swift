@@ -4277,7 +4277,8 @@ class PlayerViewModel {
     private var nextUpPickAutoPlays: Bool {
         guard settings.autoPlayNextEpisode, nextUpEpisode != nil else { return false }
         #if os(macOS)
-        // The Mac player has no Next Up screen to wait on, so it never gates.
+        // The Mac player's Up Next card (`MacNextUpCard`) never asks whether
+        // anyone is still watching, so it never gates.
         return true
         #else
         return !stillWatchingGuard.shouldGate(threshold: settings.stillWatchingThreshold)

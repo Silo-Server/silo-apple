@@ -269,20 +269,9 @@ class ItemDetailViewModel {
     // Version / Audio / Subtitle picks survive those round trips instead of
     // being reset every time the detail task restarts. The phone page keeps
     // its own per-visit copies in ItemDetailPhoneContent.
-    var preferredVersionFileId: Int?
-    /// The edition picked on the page; nil opens on the last-played one.
-    var preferredEditionId: String?
-    var preferredAudioTrackIndex: Int?
-    var preferredSubtitleTrackIndex: Int?
-    /// Distinguishes a selector choice from a server-derived launch seed so
-    /// enabling device caption settings can discard only the latter.
-    var preferredSubtitleTrackWasManuallySelected = false
-    var preferredNextUpFileId: Int?
-    var preferredNextUpEditionId: String?
-    var preferredNextUpAudioTrackIndex: Int?
-    var preferredNextUpSubtitleTrackIndex: Int?
-    /// As `preferredSubtitleTrackWasManuallySelected`, for the selected episode.
-    var preferredNextUpSubtitleTrackWasManuallySelected = false
+    var selection = DetailPlaybackSelection()
+    /// As `selection`, for the selected episode.
+    var nextUpSelection = DetailPlaybackSelection()
     #endif
 
     // Track the series contentId for season/episode loading
