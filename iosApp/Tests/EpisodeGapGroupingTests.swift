@@ -1207,6 +1207,30 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertNil(store.requestError)
     }
 
+    /// An unfollow whose answer was lost is confirmed only by a read that
+    /// still offers the title to follow, not followed. A request closed
+    /// meanwhile answers `none` with `following: false` by default: that
+    /// says nothing about the unfollow, so its error stays and the request
+    /// screens hear nothing.
+    func testALostUnfollowIsNotConfirmedByARequestClosedMeanwhile() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+        server.followAction = { _ in
+            server.answers["season-1"] = #"{"state":"none","season_number":1,"following":false}"#
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(server.reads, ["season-1", "season-1"])
+        XCTAssertNotNil(store.requestError)
+        XCTAssertNil(bus.lastTitleState)
+        XCTAssertEqual(store.requestState(for: gap), .none)
+    }
+
     /// A follow the server refused with a problem says why, and the seasons
     /// are read again: the request may have changed meanwhile.
     func testAFollowTheServerRefusedReadsTheSeasonsAgain() async throws {

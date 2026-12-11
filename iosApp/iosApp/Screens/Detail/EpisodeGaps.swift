@@ -821,7 +821,14 @@ final class EpisodeGapsStore {
                 guard !RequestMutationFailure.isOwnerChanged(error) else { return }
                 readGeneration += 1
                 await readRequestStates()
-                if seasonRequests[gap.seasonId]?.answer.following == follow {
+                guard await service.isCurrentOwner(read.owner) else { return }
+                // Only an answer that still offers the title to follow says
+                // whether it landed: a request closed meanwhile answers
+                // `none`, not following, whatever happened to the toggle.
+                if let fresh = seasonRequests[gap.seasonId],
+                   fresh.owner.sameCredentialIdentity(as: read.owner),
+                   fresh.answer.followableTmdbId == tmdbId,
+                   fresh.answer.following == follow {
                     // It landed: confirm it like any other toggle.
                     requestError = nil
                     await publishFollow(follow, tmdbId: tmdbId, answered: nil, owner: read.owner)
