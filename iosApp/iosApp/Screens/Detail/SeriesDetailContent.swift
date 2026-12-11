@@ -535,6 +535,8 @@ struct SeriesDetailContent<BelowOverview: View>: View {
 
     private func handleSeasonSelection(_ season: Season) {
         pendingEpisodePlayRequest = nil
+        // A season picked explicitly, even the one on screen, starts folded.
+        episodeGaps.resetUnfoldedRuns()
         onSelectSeason(season)
         // A tap on the season on screen retries a request-state read that failed.
         Task { await episodeGaps.retryRequestState(for: season.contentId) }

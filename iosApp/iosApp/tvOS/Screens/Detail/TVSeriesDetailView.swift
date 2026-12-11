@@ -835,9 +835,10 @@ struct TVSeriesDetailView: View {
     private func activateSeason(_ season: Season) {
         focusRegion.modeActivationTask?.cancel()
         focusRegion.modeActivationTask = nil
-        // A season picked in the season row folds the runs left open; focus
-        // crossing into a neighbouring season on the rail does not.
-        if season.contentId != selectedSeason?.contentId { episodeGaps.resetUnfoldedRuns() }
+        // A season picked in the season row, even the one already selected,
+        // folds the runs left open; focus crossing into a neighbouring
+        // season on the rail does not.
+        episodeGaps.resetUnfoldedRuns()
         // The rail moves to the season's first real episode, so the header
         // leaves any gap card, even when the season stays the same.
         focusedGapId = nil
