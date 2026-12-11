@@ -329,7 +329,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                     SeriesDownloadButton(
                         detail: detail,
                         seasons: seasons,
-                        selectedSeason: selectedSeason,
+                        selectedSeason: librarySelectedSeason,
                         episode: nextUpEpisode,
                         // The version the page shows, including an automatic pick.
                         episodeFileId: downloadEpisodeFileId,
@@ -357,7 +357,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 seriesId: detail.seriesId ?? detail.contentId,
                 seriesTitle: detail.title,
                 seasons: seasons,
-                selectedSeason: selectedSeason,
+                selectedSeason: librarySelectedSeason,
                 episode: nextUpEpisode,
                 episodeFileId: downloadEpisodeFileId,
                 versions: matchingNextUpWatchDetail?.versions ?? [],
@@ -603,6 +603,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// cards alone and it offers nothing to play.
     private var selectsUnavailableSeason: Bool {
         EpisodeGapRules.selectsUnavailableSeason(library: seasons, selected: selectedSeason)
+    }
+
+    /// The selected season when the library has it: downloads never offer
+    /// a missing or upcoming season, and fall back to the newest library one.
+    private var librarySelectedSeason: Season? {
+        selectsUnavailableSeason ? nil : selectedSeason
     }
 
     /// Where the selected fileless season's gap read stands; nil for a
