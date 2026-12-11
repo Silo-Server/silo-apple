@@ -159,17 +159,22 @@ final class PlayerOrientationCoordinator {
 
     /// Preferred orientation when returning to browsing (video player dismissed
     /// or covered). Preserves the propped device orientation while Tent Mode
-    /// allows landscape instead of snapping the browsing view back to portrait.
+    /// allows landscape, and keeps full browsing orientations on covered
+    /// presentations (`preferPortrait == false`, e.g., Watch Party on iPad).
     static func nonPlayerPreferredOrientation(
         allowsTentLandscape: Bool,
         deviceOrientation: UIInterfaceOrientationMask,
+        preferPortrait: Bool,
         browsingOrientations: UIInterfaceOrientationMask? = nil
     ) -> UIInterfaceOrientationMask {
         if allowsTentLandscape {
             return deviceOrientation
         }
         let defaults = browsingOrientations ?? appDefaultOrientations
-        return defaults.contains(.portrait) ? .portrait : defaults
+        if preferPortrait, defaults.contains(.portrait) {
+            return .portrait
+        }
+        return defaults
     }
 
     private init() {}
@@ -194,7 +199,8 @@ final class PlayerOrientationCoordinator {
         rotationState.deactivate()
         updateOrientationPolicy(preferredOrientation: Self.nonPlayerPreferredOrientation(
             allowsTentLandscape: allowsTentLandscape,
-            deviceOrientation: deviceOrientationMask()
+            deviceOrientation: deviceOrientationMask(),
+            preferPortrait: true
         ))
     }
 
@@ -206,7 +212,8 @@ final class PlayerOrientationCoordinator {
             ? rotationState.lockedOrientation ?? deviceOrientationMask()
             : Self.nonPlayerPreferredOrientation(
                 allowsTentLandscape: allowsTentLandscape,
-                deviceOrientation: deviceOrientationMask()
+                deviceOrientation: deviceOrientationMask(),
+                preferPortrait: false
             ))
     }
 

@@ -453,7 +453,7 @@ final class AudioPlayerViewModel {
         pendingSeekTarget = target
         Task {
             do {
-                try await loadTrack(at: target)
+                try await loadTrack(at: target, isExplicitSeek: true)
                 releasePendingSeek(sequence)
                 await syncNow()
             } catch where Self.isCancellation(error) {
@@ -699,7 +699,7 @@ final class AudioPlayerViewModel {
         palette = .fallback
     }
 
-    private func loadTrack(at globalTime: Double) async throws {
+    private func loadTrack(at globalTime: Double, isExplicitSeek: Bool = false) async throws {
         guard let context,
               let index = AudioPlaybackTimeline.trackIndex(at: globalTime, tracks: context.tracks),
               let track = context.tracks.first(where: { $0.index == index }) else {
@@ -853,7 +853,7 @@ final class AudioPlayerViewModel {
         let previousGlobalTime = currentTime
         let clampedTarget = clampGlobal(resolvedGlobalTime)
         setPlayhead(clampedTarget)
-        if sleepTimer.isEndOfChapter {
+        if isExplicitSeek, sleepTimer.isEndOfChapter {
             reanchorEndOfChapterSleep(at: clampedTarget)
         }
         if abs(clampedTarget - previousGlobalTime) > AudioPlayheadTickFilter.backwardJitterTolerance {
@@ -1159,6 +1159,24 @@ final class AudioPlayerViewModel {
               let activeTrackIndex,
               let current = context.tracks.first(where: { $0.index == activeTrackIndex }) else { return }
         let nextStart = current.startOffsetSeconds + current.durationSeconds + 0.01
+        if sleepTimer.isEndOfChapter, let targetID = sleepEndOfChapterID {
+            let nextChapterID = AudioPlaybackTimeline.chapter(at: clampGlobal(nextStart), in: chapters)?.id
+            if case .fire = AudioEndOfChapterSleepPolicy.evaluate(
+                currentTime: clampGlobal(nextStart),
+                currentChapterID: nextChapterID,
+                targetChapterID: targetID,
+                chapters: chapters,
+                totalDuration: duration,
+                playbackRate: playbackRate
+            ) {
+                sleepEndOfChapterID = nil
+                sleepTimer.triggerEndOfChapter()
+                setPlayhead(clampGlobal(nextStart))
+                pushNowPlaying()
+                await syncNow()
+                return
+            }
+        }
         if AudioPlaybackTimeline.trackIndex(at: nextStart, tracks: context.tracks) != activeTrackIndex,
            nextStart < duration {
             // The advance replaces any in-flight seek load, so that seek's

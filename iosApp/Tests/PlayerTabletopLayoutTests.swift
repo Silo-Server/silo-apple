@@ -221,11 +221,13 @@ final class PlayerTabletopLayoutTests: XCTestCase {
         )
 
         // Exiting video while Tent Mode landscape is active preserves the propped
-        // device orientation instead of snapping back to portrait.
+        // device orientation instead of snapping back to portrait; covering the
+        // player on iPad preserves `.allButUpsideDown` without rotating to portrait.
         XCTAssertEqual(
             PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
                 allowsTentLandscape: true,
                 deviceOrientation: .landscapeLeft,
+                preferPortrait: true,
                 browsingOrientations: .portrait
             ),
             .landscapeLeft
@@ -234,9 +236,19 @@ final class PlayerTabletopLayoutTests: XCTestCase {
             PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
                 allowsTentLandscape: false,
                 deviceOrientation: .landscapeLeft,
+                preferPortrait: true,
                 browsingOrientations: .portrait
             ),
             .portrait
+        )
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
+                allowsTentLandscape: false,
+                deviceOrientation: .landscapeLeft,
+                preferPortrait: false,
+                browsingOrientations: .allButUpsideDown
+            ),
+            .allButUpsideDown
         )
     }
 
