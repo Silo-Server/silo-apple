@@ -88,6 +88,49 @@ final class PersonalListsAPITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testSavedListReadCannotRestoreARemovedCard() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        for kind in [APIv2PersonalListKind.favorites, .watchlist] {
+            stub.reply(200, page(["movie:removed", "movie:kept"], next: nil))
+            stub.hold()
+            let read = Task { try await kind.fetchItems(api: api) }
+            await stub.waitUntilHeld()
+            // A successful card action invalidates the list while the view
+            // removes the card. The pending refresh still has the old page.
+            ResponseCache.shared.remove(kind == .favorites ? CacheKey.favorites : CacheKey.watchlist)
+            stub.release()
+
+            do {
+                let stale = try await read.value
+                XCTFail("\(kind) returned \(stale.items.map(\.contentId)) after removal")
+            } catch is CancellationError {}
+
+            stub.reply(200, page(["movie:kept"], next: nil))
+            let current = try await kind.fetchItems(api: api)
+            XCTAssertEqual(current.items.map(\.contentId), ["movie:kept"])
+        }
+    }
+
+    @MainActor
+    func testColdSavedListReadRetriesOnceAfterInvalidation() async throws {
+        let stub = APIv2TestStub()
+        let (api, _) = try await client(stub: stub)
+        stub.sequence([.json(200, page(["movie:old"], next: nil)), .json(200, page(["movie:new"], next: nil))])
+        stub.hold()
+        let read = Task {
+            try await APIv2PersonalListKind.favorites.fetchItems(api: api, retryIfInvalidated: true)
+        }
+        await stub.waitUntilHeld()
+        ResponseCache.shared.remove(CacheKey.favorites)
+        stub.release()
+
+        let response = try await read.value
+        XCTAssertEqual(response.items.map(\.contentId), ["movie:new"])
+        XCTAssertEqual(stub.requests.count, 2)
+    }
+
     func testProfileSwitchDuringTheReadDiscardsTheList() async throws {
         let stub = APIv2TestStub()
         let (api, tokens) = try await client(stub: stub)

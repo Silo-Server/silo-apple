@@ -334,29 +334,43 @@ enum StartupContentPrefetcher {
 
     static func prefetchRecommendations() {
         Task {
-            _ = try? await fetchRecommendations()
+            _ = try? await fetchRecommendations { try await SiloAPI.shared.recommendationsDiscover() }
         }
     }
 
-    static func fetchRecommendations() async throws -> SectionsResponse {
+    static func fetchRecommendations(
+        using read: @escaping @MainActor () async throws -> SectionsResponse
+    ) async throws -> SectionsResponse {
         let generation = profileScopedGeneration
-        let prefetch = Prefetch("recommendations", sharing: recommendations) {
-            try await SiloAPI.shared.recommendationsDiscover()
+        let cache = ResponseCache.shared
+        let key = CacheKey.recommendations
+        for _ in 0..<2 {
+            try Task.checkCancellation()
+            let prefetch = Prefetch("recommendations", sharing: recommendations, start: read)
+            do {
+                let response = try await prefetch.task.value
+                try validateProfileScopedGeneration(generation)
+                guard !prefetch.task.isCancelled, !cache.wasInvalidated(key, after: prefetch.writeToken) else {
+                    throw CancellationError()
+                }
+                if prefetch.finish() {
+                    cache.set(response, for: key, fetchedAt: prefetch.writeToken)
+                    prefetchSectionArtwork(for: response, maxCount: maxSectionArtworkURLs)
+                    #if os(tvOS)
+                    prefetchRecommendationLogos(for: response)
+                    #endif
+                }
+                return response
+            } catch {
+                prefetch.finish(error: error)
+                try validateProfileScopedGeneration(generation)
+                // A personal-state change can cancel the fetch or race a completed
+                // response. Use the newer rows if available, otherwise rejoin once.
+                guard cache.wasInvalidated(key, after: prefetch.writeToken) else { throw error }
+                if let fresh: SectionsResponse = cache.get(key) { return fresh }
+            }
         }
-        do {
-            let response = try await prefetch.task.value
-            try validateProfileScopedGeneration(generation)
-            prefetch.finish()
-            ResponseCache.shared.set(response, for: CacheKey.recommendations, fetchedAt: prefetch.writeToken)
-            prefetchSectionArtwork(for: response, maxCount: maxSectionArtworkURLs)
-            #if os(tvOS)
-            prefetchRecommendationLogos(for: response)
-            #endif
-            return response
-        } catch {
-            prefetch.finish(error: error)
-            throw error
-        }
+        throw CancellationError()
     }
 
     /// The libraries the active profile browses: every library it can open,

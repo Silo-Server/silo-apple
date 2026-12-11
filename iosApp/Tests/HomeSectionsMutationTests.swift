@@ -152,6 +152,7 @@ final class HomeSectionsMutationTests: XCTestCase {
     /// title; it must not bring the card back.
     @MainActor
     func testForYouLoadStartedBeforeAMarkLeavesTheTitleOut() async throws {
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
         let target = try makeItem(contentId: "target")
         let other = try makeItem(contentId: "other")
         let staleResponse = SectionsResponse(sections: [
@@ -170,6 +171,85 @@ final class HomeSectionsMutationTests: XCTestCase {
         await load.value
 
         XCTAssertEqual(viewModel.sections.flatMap(\.items).map(\.contentId), ["other"])
+    }
+
+    @MainActor
+    func testForYouRetriesInvalidatedLoadAndRefreshWithoutPublishingOldRows() async throws {
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
+        let old = makeSection(id: "old", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "a")])
+        let fresh = makeSection(id: "fresh", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "b")])
+        for refreshing in [false, true] {
+            var calls = 0
+            let viewModel = RecommendationsViewModel(fetchRecommendations: {
+                calls += 1
+                if calls == 1 {
+                    // A personal-state change lands after the server assembled
+                    // the rows. Cancellation may or may not beat the response.
+                    if refreshing { StartupContentPrefetcher.invalidateDerivedListsInFlight() }
+                    ResponseCache.shared.remove(CacheKey.recommendations)
+                    if refreshing { throw CancellationError() }
+                    return SectionsResponse(sections: [old])
+                }
+                return SectionsResponse(sections: [fresh])
+            })
+            viewModel.sections = refreshing ? [old] : []
+            if refreshing {
+                await viewModel.refresh()
+            } else {
+                await viewModel.loadRecommendations()
+            }
+
+            XCTAssertEqual(viewModel.sections.map(\.id), ["fresh"])
+            let cached: SectionsResponse? = ResponseCache.shared.get(CacheKey.recommendations)
+            XCTAssertEqual(cached?.sections.map(\.id), ["fresh"])
+            XCTAssertNil(viewModel.error)
+            XCTAssertFalse(viewModel.isLoading)
+            XCTAssertFalse(viewModel.isRefreshing)
+            XCTAssertEqual(calls, 2)
+        }
+    }
+
+    @MainActor
+    func testForYouReusesNewerRowsWhenAnInvalidatedReadFinishesLast() async throws {
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
+        let fresh = makeSection(id: "fresh", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "b")])
+        var calls = 0
+        let viewModel = RecommendationsViewModel(fetchRecommendations: {
+            calls += 1
+            StartupContentPrefetcher.invalidateDerivedListsInFlight()
+            ResponseCache.shared.remove(CacheKey.recommendations)
+            ResponseCache.shared.set(SectionsResponse(sections: [fresh]), for: CacheKey.recommendations)
+            return SectionsResponse(sections: [])
+        })
+
+        await viewModel.loadRecommendations()
+
+        XCTAssertEqual(viewModel.sections.map(\.id), ["fresh"])
+        XCTAssertEqual(calls, 1)
+    }
+
+    @MainActor
+    func testForYouDoesNotRetryOrPublishAfterProfileReset() async throws {
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
+        let old = makeSection(id: "old", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "a")])
+        var calls = 0
+        let viewModel = RecommendationsViewModel(fetchRecommendations: {
+            calls += 1
+            if calls == 1 {
+                StartupContentPrefetcher.resetProfileScopedPrefetches()
+                ResponseCache.shared.remove(CacheKey.recommendations)
+            }
+            return SectionsResponse(sections: [old])
+        })
+        viewModel.sections = []
+
+        await viewModel.loadRecommendations()
+
+        XCTAssertTrue(viewModel.sections.isEmpty)
+        XCTAssertNil(ResponseCache.shared.get(CacheKey.recommendations, as: SectionsResponse.self))
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertNil(viewModel.error)
+        XCTAssertEqual(calls, 1)
     }
 
     @MainActor

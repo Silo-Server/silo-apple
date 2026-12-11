@@ -221,6 +221,33 @@ struct FavoritesView: View {
     }
 }
 
+extension APIv2PersonalListKind {
+    var cacheKey: String { self == .favorites ? CacheKey.favorites : CacheKey.watchlist }
+
+    @MainActor
+    func fetchItems(api: SiloAPI = .shared, retryIfInvalidated: Bool = false) async throws -> CatalogResponse {
+        let owner = HTTPRequestIdentity.activeProfile()
+        // A card action can invalidate the list without starting another load.
+        // Keep the edited grid, or retry once if there was no grid to show.
+        let attempts = retryIfInvalidated ? 2 : 1
+        for _ in 0..<attempts {
+            try Task.checkCancellation()
+            let token = ResponseCache.shared.writeToken
+            let result: Result<CatalogResponse, Error>
+            do {
+                result = .success(try await (self == .favorites ? api.favorites() : api.watchlist()))
+            } catch {
+                result = .failure(error)
+            }
+            guard !Task.isCancelled, HTTPRequestIdentity.activeProfile() == owner else { throw CancellationError() }
+            if !ResponseCache.shared.wasInvalidated(cacheKey, after: token) {
+                return try result.get()
+            }
+        }
+        throw CancellationError()
+    }
+}
+
 /// The two entry points keep separate state when switching For You pages.
 struct SavedListView: View {
     let kind: APIv2PersonalListKind
@@ -240,6 +267,7 @@ struct SavedListView: View {
     @State private var error: ErrorState?
     /// Counts loads, so a reply overtaken by a later load is dropped.
     @State private var loadGeneration = 0
+    @State private var listRevision: UInt64 = 0
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
 
@@ -376,7 +404,11 @@ struct SavedListView: View {
         }
         .siloPageBackground()
         .modifier(PersonalListNavigationChrome(title: showsNavigationTitle ? title : nil))
-        .task {
+        // A detail can edit this list while the grid stays mounted underneath.
+        .onReceive(NotificationCenter.default.publisher(for: .homeSectionsShouldRefresh)) { _ in
+            listRevision = ResponseCache.shared.invalidationToken(for: kind.cacheKey)
+        }
+        .task(id: listRevision) {
             await loadItems()
         }
         .refreshable {
@@ -534,7 +566,7 @@ struct SavedListView: View {
     private func loadItems() async {
         loadGeneration += 1
         let generation = loadGeneration
-        let cacheKey = isFavorites ? CacheKey.favorites : CacheKey.watchlist
+        let cacheKey = kind.cacheKey
         if items.isEmpty,
            let cached: CatalogResponse = ResponseCache.shared.get(cacheKey) {
             items = cached.items
@@ -544,13 +576,13 @@ struct SavedListView: View {
         }
         error = nil
         do {
-            let response = try await (isFavorites ? SiloAPI.shared.favorites() : SiloAPI.shared.watchlist())
+            let response = try await kind.fetchItems(retryIfInvalidated: items.isEmpty)
             guard generation == loadGeneration else { return }
             ResponseCache.shared.set(response, for: cacheKey)
             items = response.items
         } catch let err {
             guard generation == loadGeneration else { return }
-            if items.isEmpty {
+            if items.isEmpty, !(err is CancellationError) {
                 self.error = ErrorState(err)
             }
         }
