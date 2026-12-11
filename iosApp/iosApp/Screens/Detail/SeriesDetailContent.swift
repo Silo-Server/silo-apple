@@ -840,6 +840,8 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                         HStack {
                             Text(.detailErrorLoadEpisodes)
                             Button(.commonRetry) {
+                                // The read below runs only when the season
+                                // changes, so this is the one read again.
                                 Task {
                                     await episodeGaps.load(EpisodeGapsSeason(
                                         season: selectedSeason, series: detail, libraryId: libraryId
@@ -876,10 +878,6 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             gapEntries: gapMerge.entries,
                             gaps: episodeGaps
                         )
-                        .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
-                            guard let selectedSeason else { return }
-                            await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
-                        }
                         .episodeGapRequestErrorAlert(episodeGaps)
                         .reloadsEpisodeGapRequests(episodeGaps)
                         .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
@@ -891,6 +889,13 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             episodeGaps.listEpisodes(episodes)
                         }
                     }
+                }
+                // On the rail's container, which stays while a failed read
+                // replaces the rail: coming back to a season whose read
+                // failed reads it again, and Retry's read is the only one.
+                .task(id: selectedSeason.map { EpisodeGapsSeason(season: $0, series: detail, libraryId: libraryId) }) {
+                    guard let selectedSeason else { return }
+                    await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
                 }
             }
             // On a split page, the sections start high enough to show the
