@@ -1147,9 +1147,10 @@ struct TVItemDetailView: View {
     /// in two potentially enormous seasons. The rail loads visible art lazily.
     private func prefetchAdjacentSeriesSeasons(for detail: ItemDetail) async {
         guard detail.type == "series", let selected = viewModel.selectedSeason?.seasonNumber else { return }
+        // Another season's failure is not this rail's, library or fileless.
+        carouselLoadFailed = false
         let order = SeriesEpisodeWindow.orderedSeasons(viewModel.seasons)
         guard let selectedIndex = order.firstIndex(where: { $0.seasonNumber == selected }) else { return }
-        carouselLoadFailed = false
         viewModel.episodesBySeason = SeriesEpisodeWindow.retainedPages(
             seasons: viewModel.seasons, selected: selected, pages: viewModel.episodesBySeason
         )
