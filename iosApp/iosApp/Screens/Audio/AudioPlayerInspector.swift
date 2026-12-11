@@ -68,6 +68,9 @@ struct AudioInspectorSurface: View {
                 .padding(.vertical, 12)
         }
         .modifier(AudioConcentricGlassSurface(tintOpacity: 0.24))
+        .onChange(of: hasChapters, initial: true) {
+            if selectedTab != activeTab { selectedTab = activeTab }
+        }
     }
 
     private var segmentedBar: some View {

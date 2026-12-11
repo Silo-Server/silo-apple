@@ -466,10 +466,10 @@ struct PlayerSettingsSheet: View {
         Section {
             if !viewModel.isWatchPartyPlayback {
                 Picker(selection: Binding(
-                    get: { PlaybackSpeedOptions.nearest(to: viewModel.settings.playbackSpeed) },
+                    get: { viewModel.effectivePlaybackSpeed },
                     set: { viewModel.setPlaybackSpeed($0) }
                 )) {
-                    ForEach(PlaybackSpeedOptions.all, id: \.self) { speed in
+                    ForEach(viewModel.playbackSpeedChoices, id: \.self) { speed in
                         Text(verbatim: PlaybackSpeedOptions.label(speed)).tag(speed)
                     }
                 } label: {

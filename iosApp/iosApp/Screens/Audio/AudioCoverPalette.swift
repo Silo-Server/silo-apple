@@ -34,6 +34,7 @@ enum AudioCoverPaletteSampler {
     private static let sampleEdge = 24
     @MainActor private static var cache: [String: AudioCoverPalette] = [:]
 
+    @concurrent
     static func palette(for urlString: String?) async -> AudioCoverPalette? {
         guard let urlString, let url = URL(string: urlString) else { return nil }
         if let cached = await MainActor.run(body: { cache[url.absoluteString] }) {
@@ -43,12 +44,8 @@ enum AudioCoverPaletteSampler {
         guard let image = try? await ImagePipeline.shared.image(for: request) else {
             return nil
         }
-        let sampled = await Task.detached(priority: .utility) {
-            samplePalette(from: image)
-        }.value
-        if let sampled {
-            await MainActor.run { cache[url.absoluteString] = sampled }
-        }
+        guard !Task.isCancelled, let sampled = samplePalette(from: image), !Task.isCancelled else { return nil }
+        await MainActor.run { cache[url.absoluteString] = sampled }
         return sampled
     }
 
@@ -96,7 +93,7 @@ enum AudioCoverPaletteSampler {
     }
 }
 
-private extension HeroBackdropPalette.RGB {
+extension HeroBackdropPalette.RGB {
     /// Saturation weighted by brightness — favors colors that read as
     /// "the" cover color over both dark mud and washed-out highlights.
     var audioVividness: Double {
@@ -127,13 +124,17 @@ private extension HeroBackdropPalette.RGB {
         guard hsv.saturation >= 0.15 else {
             return HeroBackdropPalette.RGB(r: 0.93, g: 0.93, b: 0.93)
         }
-        let lum = max(luminance, 0.04)
         let target = 0.62
-        let scale = lum < target ? min(4.0, target / lum) : 1.0
+        guard luminance < target else { return self }
+        // Scaling alone clips saturated channels before dark blues reach
+        // the target. Mix in just enough white to keep black controls legible.
+        let scale = min(target / max(luminance, 0.001), 1 / max(r, g, b))
+        let lifted = HeroBackdropPalette.RGB(r: r * scale, g: g * scale, b: b * scale)
+        let white = max(0, (target - lifted.luminance) / (1 - lifted.luminance))
         return HeroBackdropPalette.RGB(
-            r: min(1, r * scale),
-            g: min(1, g * scale),
-            b: min(1, b * scale)
+            r: lifted.r + (1 - lifted.r) * white,
+            g: lifted.g + (1 - lifted.g) * white,
+            b: lifted.b + (1 - lifted.b) * white
         )
     }
 }

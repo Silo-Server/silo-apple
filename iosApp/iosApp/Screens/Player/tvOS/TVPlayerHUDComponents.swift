@@ -32,7 +32,14 @@ struct HUDScrollablePane<Content: View>: View {
     let onMoveToTabs: () -> Void
     let content: () -> Content
 
-    @State private var scrollTargetIndex: Int = 0
+    @State private var scrollTargetIndex = 0
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var scrollOffset: CGFloat = 0
+    private struct ScrollHeights: Equatable {
+        var visible: CGFloat = 0
+        var content: CGFloat = 0
+    }
+    @State private var viewport = ScrollHeights()
     @FocusState private var isFocused: Bool
 
     init(
@@ -54,6 +61,12 @@ struct HUDScrollablePane<Content: View>: View {
             ScrollView(.vertical, showsIndicators: true) {
                 content()
                     .padding(.trailing, 8)
+            }
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: ScrollHeights.self) { geometry in
+                ScrollHeights(visible: geometry.containerSize.height, content: geometry.contentSize.height)
+            } action: { _, size in
+                viewport = size
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -88,16 +101,33 @@ struct HUDScrollablePane<Content: View>: View {
     private func handleMove(_ direction: MoveCommandDirection, proxy: ScrollViewProxy) {
         guard isFocused else { return }
 
+        // Free-form overviews have no section anchors. Page by just under a
+        // screen so a line crossing the edge remains readable on the next page.
+        if scrollTargetIDs.isEmpty {
+            let step = viewport.visible * 0.85
+            let end = max(0, viewport.content - viewport.visible)
+            switch direction {
+            case .up where scrollOffset <= 0: return onMoveToTabs()
+            case .up: scrollOffset = max(0, scrollOffset - step)
+            case .down: scrollOffset = min(end, scrollOffset + step)
+            default: return
+            }
+            isAtTop = scrollOffset == 0
+            withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
+                position.scrollTo(y: scrollOffset)
+            }
+            return
+        }
+
         let nextIndex: Int
         switch direction {
         case .up:
-            guard !scrollTargetIDs.isEmpty, scrollTargetIndex > 0 else {
+            guard scrollTargetIndex > 0 else {
                 onMoveToTabs()
                 return
             }
             nextIndex = max(scrollTargetIndex - 1, 0)
         case .down:
-            guard !scrollTargetIDs.isEmpty else { return }
             nextIndex = min(scrollTargetIndex + 1, scrollTargetIDs.count - 1)
         default:
             return

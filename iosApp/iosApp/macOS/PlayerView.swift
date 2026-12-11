@@ -364,9 +364,13 @@ private struct MacPlayerScreen: View {
                 viewModel.selectIntroSkipPrompt()
             }
         case .speedDown:
-            viewModel.setPlaybackSpeed(PlaybackSpeedOptions.adjacent(to: viewModel.settings.playbackSpeed, offset: -1))
+            if let slower = viewModel.playbackSpeedChoices.last(where: { $0 < viewModel.effectivePlaybackSpeed }) {
+                viewModel.setPlaybackSpeed(slower)
+            }
         case .speedUp:
-            viewModel.setPlaybackSpeed(PlaybackSpeedOptions.adjacent(to: viewModel.settings.playbackSpeed, offset: 1))
+            if let faster = viewModel.playbackSpeedChoices.first(where: { $0 > viewModel.effectivePlaybackSpeed }) {
+                viewModel.setPlaybackSpeed(faster)
+            }
         case .volumeUp, .volumeDown:
             viewModel.stepVolume(by: command == .volumeUp ? 0.1 : -0.1)
             viewModel.revealControls()

@@ -1481,7 +1481,15 @@ class PlayerViewModel {
     var isWatchPartyPlayback: Bool { watchPartyAdapter?.context != nil }
     var canRequestPlayPause: Bool { !isWatchPartyPlayback || watchPartyAdapter?.canPlayPause == true }
     var canRequestSeek: Bool { !isWatchPartyPlayback || watchPartyAdapter?.canSeek == true }
-    var effectivePlaybackSpeed: Double { isWatchPartyPlayback ? watchPartyCorrectionRate : settings.playbackSpeed }
+    private var maximumPlaybackSpeed: Double { Double(aetherPlaybackController.engine.maxSupportedRate) }
+
+    var effectivePlaybackSpeed: Double {
+        isWatchPartyPlayback ? watchPartyCorrectionRate : min(settings.playbackSpeed, maximumPlaybackSpeed)
+    }
+
+    var playbackSpeedChoices: [Double] {
+        PlaybackSpeedOptions.choices(current: effectivePlaybackSpeed, maximum: maximumPlaybackSpeed)
+    }
     /// The speed to quote to the viewer. A party plays at 1x, so its momentary
     /// drift corrections never move a displayed finish time.
     var nominalPlaybackSpeed: Double { isWatchPartyPlayback ? 1 : settings.playbackSpeed }
@@ -5807,7 +5815,7 @@ class PlayerViewModel {
 
     func setPlaybackSpeed(_ rate: Double) {
         guard !isWatchPartyPlayback else { return }
-        settings.setPlaybackSpeed(rate)
+        settings.setPlaybackSpeed(min(rate, maximumPlaybackSpeed))
         aetherPlaybackController.setSpeed(effectivePlaybackSpeed)
         scheduleHideControls()
     }

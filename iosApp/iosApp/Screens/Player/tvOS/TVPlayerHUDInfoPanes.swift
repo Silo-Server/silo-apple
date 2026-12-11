@@ -10,21 +10,13 @@ struct HUDInfoPane: View {
 
     @Environment(\.locale) private var locale
 
-    private static let topAnchor = "info.top"
-    private static let bottomAnchor = "info.bottom"
-
     var body: some View {
         HUDScrollablePane(
             accessibilityLabel: .playerHudInfoDetails,
-            // Top/bottom anchors so Down can page a long overview to its end
-            // and Up returns to the top, then to the tabs. Without any targets
-            // the pane was a dead focus stop that couldn't scroll at all.
-            scrollTargetIDs: [Self.topAnchor, Self.bottomAnchor],
             isAtTop: $isAtTop,
             onMoveToTabs: onMoveToTabs
         ) {
             VStack(alignment: .leading, spacing: 0) {
-                Color.clear.frame(height: 0).id(Self.topAnchor)
                 HStack(alignment: .top, spacing: 48) {
                 HUDPaneColumn(.playerHudTitle) {
                     if let series = viewModel.metadata.seriesTitle, !series.isEmpty {
@@ -64,7 +56,6 @@ struct HUDInfoPane: View {
                     HUDInfoCurrentChapterRow(viewModel: viewModel)
                 }
                 }
-                Color.clear.frame(height: 0).id(Self.bottomAnchor)
             }
         }
     }

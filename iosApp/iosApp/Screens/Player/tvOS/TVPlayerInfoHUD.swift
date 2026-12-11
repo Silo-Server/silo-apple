@@ -20,6 +20,7 @@ struct TVPlayerInfoHUD: View {
     @Binding var activeTab: Tab
     @State private var readOnlyPaneIsAtTop = true
     @State private var subtitleOverlayActive = false
+    @State private var videoPicker: HUDPickerPresentation?
     @State private var showSubtitleSearchMenu = false
     @State private var showAITranslateMenu = false
 
@@ -94,6 +95,7 @@ struct TVPlayerInfoHUD: View {
             repairActiveTabIfUnavailable()
         }
         .onChange(of: activeTab) { _, _ in
+            videoPicker = nil
             readOnlyPaneIsAtTop = true
         }
         .onExitCommand(perform: onDismiss)
@@ -144,7 +146,7 @@ struct TVPlayerInfoHUD: View {
         // paged below its top anchor, remove the rail from the focus graph so
         // an Up press cannot both page the pane and escape to the active tab.
         // The pane re-enables the rail when it reaches the top again.
-        .disabled(isReadOnlyPaneScrolled || subtitleOverlayActive)
+        .disabled(isReadOnlyPaneScrolled || subtitleOverlayActive || videoPicker != nil)
         // Rail: moving Up from the panel must land on the *active* pill, not
         // the geometrically nearest one — with focus-driven selection a
         // nearest-pill landing would switch panes as a side effect.
@@ -168,7 +170,7 @@ struct TVPlayerInfoHUD: View {
                     isAtTop: $readOnlyPaneIsAtTop,
                     onMoveToTabs: focusActiveTab
                 )
-            case .video:     HUDVideoPane(viewModel: viewModel)
+            case .video:     HUDVideoPane(viewModel: viewModel, activePicker: $videoPicker)
             case .audio:     HUDAudioPane(viewModel: viewModel)
             case .subtitles:
                 HUDSubtitlesPane(

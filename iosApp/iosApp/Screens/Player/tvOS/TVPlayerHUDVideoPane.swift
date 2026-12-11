@@ -12,7 +12,7 @@ struct HUDVideoPane: View {
 
     @Environment(\.locale) private var locale
 
-    @State private var activePicker: HUDPickerPresentation?
+    @Binding var activePicker: HUDPickerPresentation?
     @State private var pickerReturnField: Field?
     @FocusState private var focusedField: Field?
 
@@ -77,13 +77,13 @@ struct HUDVideoPane: View {
                         // for the room. The sleep timer stays: it is this
                         // viewer's own, and at zero it leaves the party.
                         if !viewModel.isWatchPartyPlayback {
-                            HUDSettingRow(label: .playerSettingsSpeed, value: Self.speedLabel(viewModel.settings.playbackSpeed)) {
+                            HUDSettingRow(label: .playerSettingsSpeed, value: PlaybackSpeedOptions.label(viewModel.effectivePlaybackSpeed)) {
                                 presentPicker(
                                     for: .speed,
                                     HUDPickerPresentation(
                                         title: .playerHudPickerPlaybackSpeed,
-                                        options: Self.speedOptions,
-                                        selection: speedID(PlaybackSpeedOptions.nearest(to: viewModel.settings.playbackSpeed)),
+                                        options: speedOptions,
+                                        selection: speedID(viewModel.effectivePlaybackSpeed),
                                         onSelect: { value in
                                             if let speed = Double(value) {
                                                 viewModel.setPlaybackSpeed(speed)
@@ -180,16 +180,11 @@ struct HUDVideoPane: View {
         String(format: "%.2f", value)
     }
 
-    /// "1.0×", "1.25×", in the app's language ("1,25×").
-    private static func speedLabel(_ value: Double) -> String {
-        LocaleFormat.decimal(value, fractionDigits: value == 1.0 ? 1 : 2) + "×"
-    }
-
     /// Computed on each read, so the labels follow the app's language. The
     /// ids stay "1.25" in every language.
-    private static var speedOptions: [HUDDropdownOption] {
-        PlaybackSpeedOptions.all.map { value in
-            HUDDropdownOption(id: String(format: "%.2f", value), label: speedLabel(value))
+    private var speedOptions: [HUDDropdownOption] {
+        viewModel.playbackSpeedChoices.map { value in
+            HUDDropdownOption(id: speedID(value), label: PlaybackSpeedOptions.label(value))
         }
     }
 

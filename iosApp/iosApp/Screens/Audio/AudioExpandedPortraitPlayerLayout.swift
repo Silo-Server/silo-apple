@@ -55,9 +55,7 @@ struct ExpandedPortraitAudioPlayerLayout: View {
                     AudioInspectorSurface(
                         player: player,
                         selectedTab: Binding(
-                            get: {
-                                AudioFullPlayerLayout.resolvedInspectorTab(activeTab, hasChapters: hasChapters)
-                            },
+                            get: { activeTab },
                             set: { newTab in
                                 openInspectorTab = newTab
                             }
@@ -68,24 +66,17 @@ struct ExpandedPortraitAudioPlayerLayout: View {
                     .padding(.bottom, 20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
-                    stageView(coverSide: coverSide(for: proxy.size))
-                        .transition(.opacity)
+                    ScrollView {
+                        stageView(coverSide: coverSide(for: proxy.size))
+                            .frame(minHeight: proxy.size.height)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: openInspectorTab == nil)
-        .onChange(of: hasChapters) { _, currentHasChapters in
-            if let openInspectorTab {
-                let resolved = AudioFullPlayerLayout.resolvedInspectorTab(
-                    openInspectorTab,
-                    hasChapters: currentHasChapters
-                )
-                if resolved != openInspectorTab {
-                    self.openInspectorTab = resolved
-                }
-            }
-        }
     }
 
     private func stageView(coverSide: CGFloat) -> some View {

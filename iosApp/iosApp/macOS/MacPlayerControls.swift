@@ -116,7 +116,7 @@ struct MacPlayerControls: View {
         let elapsed = PlayerTimeFormatter.formatHMS(viewModel.currentTime)
         guard viewModel.duration > 0 else { return [Text(verbatim: elapsed)] }
         let remaining = max(0, viewModel.duration - viewModel.currentTime)
-        let speed = max(viewModel.settings.playbackSpeed, 0.1)
+        let speed = max(viewModel.effectivePlaybackSpeed, 0.1)
         let endsAt = Date().addingTimeInterval(remaining / speed)
             .formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(locale))
         return [
@@ -331,10 +331,10 @@ struct MacPlayerControls: View {
     private var speedMenu: some View {
         Menu {
             Picker(selection: Binding(
-                get: { PlaybackSpeedOptions.nearest(to: viewModel.settings.playbackSpeed) },
+                get: { viewModel.effectivePlaybackSpeed },
                 set: { viewModel.setPlaybackSpeed($0) }
             )) {
-                ForEach(PlaybackSpeedOptions.all, id: \.self) { speed in
+                ForEach(viewModel.playbackSpeedChoices, id: \.self) { speed in
                     Text(verbatim: PlaybackSpeedOptions.label(speed)).tag(speed)
                 }
             } label: {
@@ -342,7 +342,7 @@ struct MacPlayerControls: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Text(verbatim: PlaybackSpeedOptions.label(viewModel.settings.playbackSpeed))
+            Text(verbatim: PlaybackSpeedOptions.label(viewModel.effectivePlaybackSpeed))
                 .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
                 .frame(minWidth: 40, minHeight: MacPlayerHUDStyle.iconButtonSize)

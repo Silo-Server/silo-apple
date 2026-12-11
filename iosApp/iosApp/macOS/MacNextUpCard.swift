@@ -32,10 +32,12 @@ struct MacNextUpCard: View {
                                 .font(.system(size: 13))
                                 .foregroundStyle(MacPlayerHUDStyle.ash)
                         }
-                        Text(verbatim: episode.title)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(MacPlayerHUDStyle.paper)
-                            .lineLimit(2)
+                        if let title = episode.shownTitle {
+                            Text(verbatim: title)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(MacPlayerHUDStyle.paper)
+                                .lineLimit(2)
+                        }
                     } else if viewModel.isLoadingNextUpEpisode {
                         ProgressView()
                             .controlSize(.small)

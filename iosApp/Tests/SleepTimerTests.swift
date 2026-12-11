@@ -342,6 +342,9 @@ final class SleepTimerTests: XCTestCase {
             AudioPlaybackChapter(index: 1, title: "Part 1", startSeconds: 0, endSeconds: nil, trackIndex: 0),
             AudioPlaybackChapter(index: 2, title: "Chapter 2", startSeconds: 600, endSeconds: 1_200, trackIndex: 0),
         ]
+        XCTAssertNil(AudioPlaybackTimeline.chapterIndex(at: -1, in: chapters))
+        XCTAssertEqual(AudioPlaybackTimeline.chapterIndex(at: 300, in: chapters), 0)
+        XCTAssertEqual(AudioPlaybackTimeline.chapterIndex(at: 600, in: chapters), 2)
         XCTAssertEqual(AudioPlaybackTimeline.chapterEnd(at: 0, in: chapters, totalDuration: 1_200), 600)
         XCTAssertEqual(AudioPlaybackTimeline.chapterDuration(at: 0, in: chapters, totalDuration: 1_200), 600)
         XCTAssertEqual(AudioPlaybackTimeline.chapterProgress(at: 300, in: chapters, totalDuration: 1_200), 0.5)

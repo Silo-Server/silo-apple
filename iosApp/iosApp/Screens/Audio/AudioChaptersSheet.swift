@@ -82,7 +82,7 @@ struct AudioChapterEntry: Identifiable {
         return AudioChapterEntry(
             chapter: chapter,
             number: offset + 1,
-            isCurrent: chapter.id == player.currentChapter?.id,
+            isCurrent: offset == player.currentChapterIndex,
             isCompleted: AudioPlaybackTimeline.isChapterCompleted(
                 at: offset,
                 currentChapterIndex: player.currentChapterIndex,
