@@ -727,7 +727,7 @@ struct TVSeriesDetailView: View {
                 .accessibilityHidden(!isLoadingEpisodes)
                 .accessibilityLabel(Text(.detailSeasonsLoading))
             } else {
-                modeRow
+                modeRow(gapMerge)
             }
             episodeBody(gapMerge)
             if let hierarchyError, !episodeWindow.episodes.isEmpty {
@@ -775,12 +775,12 @@ struct TVSeriesDetailView: View {
         }
     }
 
-    private var modeRow: some View {
+    private func modeRow(_ gapMerge: EpisodeGapMerge) -> some View {
         TVSeriesSeasonRow(
             tabs: episodeGaps.seasonPicker(SeriesEpisodeWindow.orderedSeasons(seasons)).map(seasonTab),
             selectedId: selectedModeId,
             scrollsToSelection: selectedSeason != nil,
-            handsDownToSupporting: railItemsAreEmpty && hierarchyError == nil,
+            handsDownToSupporting: railIsEmpty(gapMerge) && hierarchyError == nil,
             onSelect: { id in
                 userNavigated = true
                 if let season = pickerSeason(id) {
@@ -862,8 +862,13 @@ struct TVSeriesDetailView: View {
         episodeGaps.strandedSelectionFallback(library: seasons, selected: selectedSeason, opening: openingSeasonNumber)
     }
 
-    private var railItemsAreEmpty: Bool {
-        episodeWindow.episodes.isEmpty && selectedFilelessSeason == nil
+    /// The rail has no card to move down to: Down from the season row goes
+    /// on to the supporting rails. A fileless season's rail is empty while
+    /// its read loads and when it has no cards; after a failed read, its
+    /// Retry takes focus instead.
+    private func railIsEmpty(_ gapMerge: EpisodeGapMerge) -> Bool {
+        guard selectedFilelessSeason != nil else { return episodeWindow.episodes.isEmpty }
+        return filelessGapRead != .failed && gapMerge.items.isEmpty
     }
 
     private func modeFocusChanged(_ focusedId: String?) {
