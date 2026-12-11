@@ -500,24 +500,27 @@ final class EpisodeGapGroupingTests: XCTestCase {
     }
 
     /// A request changed elsewhere whose re-read fails leaves the season
-    /// with neither its old Requested nor an offer, until a read of its own
-    /// answers: coming back to the season reads it again.
+    /// with neither its old Requested (or Notify me) nor an offer, and not
+    /// Requesting… either: nobody on this page is requesting. Coming back
+    /// to the season reads it again.
     func testASeasonWhoseReadFailedAfterARequestChangedElsewhereIsReadAgainOnReturn() async throws {
-        let server = RequestServer(answers: ["season-1": Self.requested(1)])
-        let store = requestsStore(server)
-        await load(store, "season-1")
-        let gap = try gap("s1e2", in: store)
-        XCTAssertEqual(store.requestState(for: gap), .requested)
+        for answer in [Self.requested(1), Self.requestedBy(viewer: false, 1)] {
+            let server = RequestServer(answers: ["season-1": answer])
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            let gap = try gap("s1e2", in: store)
+            XCTAssertNotEqual(store.requestState(for: gap), .none, answer)
 
-        server.readsFail = true
-        await store.reloadRequestStates()
-        XCTAssertEqual(store.requestState(for: gap), .pending)
+            server.readsFail = true
+            await store.reloadRequestStates()
+            XCTAssertEqual(store.requestState(for: gap), .none, answer)
 
-        server.readsFail = false
-        server.answers["season-1"] = Self.requestable(1)
-        await store.retryRequestState(for: "season-1")
-        XCTAssertEqual(server.reads.count, 3)
-        XCTAssertEqual(store.requestState(for: gap), .requestable)
+            server.readsFail = false
+            server.answers["season-1"] = Self.requestable(1)
+            await store.retryRequestState(for: "season-1")
+            XCTAssertEqual(server.reads.count, 3, answer)
+            XCTAssertEqual(store.requestState(for: gap), .requestable, answer)
+        }
     }
 
     /// After a request, the requested card's season is read first, then the
@@ -1021,21 +1024,6 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
         XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifying)
         XCTAssertNil(store.requestError)
-    }
-
-    /// A request changed elsewhere outdates every season's answer. A season
-    /// already Requested, or offering Notify me, shows no chip until its
-    /// read answers again, never Requesting…: nobody on this page is
-    /// requesting.
-    func testARequestedSeasonOutdatedElsewhereShowsNoChipRatherThanRequesting() async throws {
-        for answer in [Self.requested(1), Self.requestedBy(viewer: false, 1)] {
-            let server = RequestServer(answers: ["season-1": answer])
-            let store = requestsStore(server)
-            await load(store, "season-1")
-            server.readsFail = true
-            await store.reloadRequestStates()
-            XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .none, answer)
-        }
     }
 
     /// A follow goes out for the profile whose read offered Notify me, not
