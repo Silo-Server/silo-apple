@@ -522,6 +522,10 @@ final class EpisodeGapsStore {
     private(set) var unavailableSeasons: [UnavailableSeason] = []
     /// Seasons whose gap read failed; nothing of theirs is kept.
     private var failedSeasons: Set<String> = []
+    /// Each season's gap read under way, by season and library. Every
+    /// load of it waits for that read, which alone publishes the answer;
+    /// a caller leaving does not cancel it.
+    private var gapReads: [String: Task<Void, Never>] = [:]
     /// The series whose unavailable seasons were read on this page.
     private var unavailableSeasonsSeries: String?
     /// The page's read of that series' unavailable seasons while it is
@@ -648,24 +652,39 @@ final class EpisodeGapsStore {
                 seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
             }
         } else {
-            failedSeasons.remove(season.contentId)
+            await readGaps(season)
+        }
+        guard support?.episodes == true, seasons[season.contentId] != nil else { return }
+        await retryRequestState(for: season.contentId)
+    }
+
+    /// Reads `season`'s gaps, or waits for the read of it under way: a
+    /// Retry and a return to the season before it answers ask the server
+    /// once, and the season shows that one answer.
+    private func readGaps(_ season: EpisodeGapsSeason) async {
+        let key = "\(season.contentId) \(season.libraryId.map(String.init) ?? "-")"
+        if let read = gapReads[key] {
+            await read.value
+            return
+        }
+        failedSeasons.remove(season.contentId)
+        let read = Task { [service] in
             var episodes: [EpisodeListItem]?
             if await probeSupport()?.episodes == true {
                 // Any failure leaves the season without gap cards.
                 episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId)
             }
+            gapReads[key] = nil
             if let episodes {
                 if seasons[season.contentId] == nil {
                     seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
                 }
-            } else if !Task.isCancelled {
-                // A read cut short by the page moving on is no failure: the
-                // next load of the season reads it again.
+            } else {
                 failedSeasons.insert(season.contentId)
             }
         }
-        guard support?.episodes == true, seasons[season.contentId] != nil else { return }
-        await retryRequestState(for: season.contentId)
+        gapReads[key] = read
+        await read.value
     }
 
     /// Where a season's gap read stands: a missing or upcoming season's

@@ -599,6 +599,46 @@ final class SeasonGapTests: XCTestCase {
         XCTAssertEqual(store.merged([], today: Self.today, selectedSeasonId: "missing-2").items.map(\.contentId), ["s2e1", "s2e2"])
     }
 
+    /// A Retry and a revisit of the season before its read answers share
+    /// that read: the server is asked once, and a caller leaving does not
+    /// cancel it, so the season shows the one answer.
+    func testOverlappingLoadsOfAFilelessSeasonShareOneRead() async {
+        let reads = ListCalls()
+        let gate = SeasonReadGate()
+        let aired = (1...2).map { Self.episode("s2e\($0)", season: 2, number: $0, airDate: "2026-01-08") }
+        let requests = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: true, missingSeasonsRequestable: false)
+        })
+        let store = EpisodeGapsStore(
+            service: EpisodeGapsService(
+                support: { .all },
+                unavailableEpisodes: { id, _ in
+                    reads.calls.append(id)
+                    await gate.wait()
+                    return aired
+                },
+                requestState: { _, _ in throw CancellationError() },
+                createRequest: { _, _ in throw CancellationError() },
+                isCurrentOwner: { _ in true },
+                unavailableSeasons: { _, _, _ in [Self.missing(2, aired: 2)] }
+            ),
+            requests: requests
+        )
+        await store.loadUnavailableSeasons(seriesId: "series", libraryId: nil, today: Self.today)
+        let retry = Task { await load(store, Self.missing(2, aired: 2)) }
+        while reads.calls.isEmpty { await Task.yield() }
+        let revisit = Task { await load(store, Self.missing(2, aired: 2)) }
+        for _ in 0..<20 { await Task.yield() }
+        // The viewer leaves the season again before the read answers.
+        revisit.cancel()
+        await gate.open()
+        await retry.value
+        await revisit.value
+        XCTAssertEqual(reads.calls, ["missing-2"])
+        XCTAssertEqual(store.gapRead("missing-2"), .loaded)
+        XCTAssertEqual(store.merged([], today: Self.today, selectedSeasonId: "missing-2").items.map(\.contentId), ["s2e1", "s2e2"])
+    }
+
     // MARK: Selection
 
     /// Play and the season's actions follow the library's seasons alone: a
