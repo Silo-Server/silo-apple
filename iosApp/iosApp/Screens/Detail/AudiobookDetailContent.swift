@@ -140,16 +140,10 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
     @ToolbarContentBuilder
     private var duoToolbarRail: some ToolbarContent {
         let presentation = presentation
-        // Play's label follows the book's live session as the hero's Play
-        // does, short of its time left, which would re-render the page on
-        // every playback tick.
-        let player = audioStore.player
-        let isActiveSession = player.context?.contentId == detail.contentId
+        let isActiveSession = audioStore.player.context?.contentId == detail.contentId
         DetailDuoToolbarRail(
             scrollState: scrollState,
-            playTitle: isActiveSession
-                ? AppLanguage.string(player.isPlaying ? .detailNowPlaying : .detailResume, locale: locale)
-                : presentation.primaryLabel,
+            playTitle: isActiveSession ? activeSessionPlayTitle : presentation.primaryLabel,
             playsOnTV: false,
             canPlay: isActiveSession || !isProvisional,
             play: {
@@ -192,6 +186,22 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         } overflowItems: {
             moreMenuItems
         }
+    }
+
+    /// Play's label while this book is the live session, as the hero's Play
+    /// says it short of the time left. It reads the position only while
+    /// paused, so a playing book doesn't re-render the page on every tick.
+    private var activeSessionPlayTitle: String {
+        let player = audioStore.player
+        if player.isPlaying {
+            return AppLanguage.string(.detailNowPlaying, locale: locale)
+        }
+        let isFinished = AudiobookProgress.isFinished(
+            played: false,
+            position: player.currentTime,
+            totalDuration: player.duration
+        )
+        return AppLanguage.string(isFinished ? .detailPlayAgain : .detailResume, locale: locale)
     }
     #endif
 

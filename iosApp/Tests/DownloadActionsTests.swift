@@ -7,9 +7,15 @@ import XCTest
 /// finished, or after another download replaced it, deletes nothing.
 @MainActor
 final class DownloadActionsTests: XCTestCase {
-    private func record(_ status: LocalDownloadStatus, id: String, bytes: Int64 = 512) -> DownloadRecord {
+    private func record(
+        _ status: LocalDownloadStatus,
+        id: String,
+        contentId: String = "movie-1",
+        episodeId: String? = nil,
+        bytes: Int64 = 512
+    ) -> DownloadRecord {
         DownloadRecord(
-            id: id, contentId: "movie-1", episodeId: nil, batchId: nil, mediaFileId: "101", format: "original",
+            id: id, contentId: contentId, episodeId: episodeId, batchId: nil, mediaFileId: "101", format: "original",
             serverStatus: "ready", localStatus: status, fileSize: 1_000, bytesDownloaded: bytes,
             mediaFilename: nil, manifestFilename: nil, posterFilename: nil, backdropFilename: nil,
             logoFilename: nil, subtitleFilenames: [:], title: "Title", subtitle: nil, type: "movie",
@@ -19,14 +25,15 @@ final class DownloadActionsTests: XCTestCase {
         )
     }
 
-    func testConfirmingACancelDeletesOnlyTheSameRunningDownload() throws {
+    private func target(_ json: String) throws -> DownloadTarget {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let detail = try decoder.decode(
-            ItemDetail.self,
-            from: Data(#"{"content_id":"movie-1","type":"movie","title":"Title"}"#.utf8)
-        )
-        let target = DownloadTarget(detail: detail, versions: [], selectedVersionFileId: nil, selectedEditionId: nil)
+        let detail = try decoder.decode(ItemDetail.self, from: Data(json.utf8))
+        return DownloadTarget(detail: detail, versions: [], selectedVersionFileId: nil, selectedEditionId: nil)
+    }
+
+    func testConfirmingACancelDeletesOnlyTheSameRunningDownload() throws {
+        let target = try target(#"{"content_id":"movie-1","type":"movie","title":"Title"}"#)
         var current: DownloadRecord? = record(.downloading, id: "dl-1")
         var deleted: [String] = []
         let actions = DownloadActions(lookupRecord: { _ in current }, deleteRecord: { deleted.append($0) })
@@ -50,6 +57,22 @@ final class DownloadActionsTests: XCTestCase {
         current = record(.paused, id: "dl-2")
         actions.confirmCancel()
         XCTAssertEqual(deleted, ["dl-2"])
+    }
+
+    /// An episode's record can carry its series id; the prompt finds the
+    /// download again by the episode, as the page looked it up.
+    func testConfirmingAnEpisodeCancelFindsItByTheEpisode() throws {
+        let target = try target(#"{"content_id":"ep-1","type":"episode","title":"Pilot","series_id":"series-1"}"#)
+        let current = record(.downloading, id: "dl-1", contentId: "series-1", episodeId: "ep-1")
+        var deleted: [String] = []
+        let actions = DownloadActions(
+            lookupRecord: { $0 == "ep-1" ? current : nil },
+            deleteRecord: { deleted.append($0) }
+        )
+
+        actions.requestCancel(current, for: target)
+        actions.confirmCancel()
+        XCTAssertEqual(deleted, ["dl-1"])
     }
 }
 #endif
