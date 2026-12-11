@@ -392,7 +392,7 @@ struct PhoneDetailPage<Hero: View, SidebarExtras: View, BelowOverview: View, Bel
                     let spacing: CGFloat = (horizontalSizeClass == .regular || pose != .other) ? 16 : 32
                     VStack(alignment: .leading, spacing: spacing) {
                         hero(nil)
-                        PhoneDetailBelowFold(spacing: spacing) { belowFold() }
+                        belowFold()
                     }
                     .padding(.bottom, 40)
                 }
@@ -884,15 +884,12 @@ private struct SplitPageArtwork<Artwork: View>: View {
     }
 }
 
-/// The sections under a single-column detail page's hero, in a lazy stack:
-/// the frame that opens the page builds and lays out only the sections it
-/// shows, and the rest join as they scroll into view.
+/// Keep each rail a direct child so it lays out as it approaches the viewport.
 struct PhoneDetailBelowFold<Content: View>: View {
-    let spacing: CGFloat
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: spacing) {
+        LazyVStack(alignment: .leading, spacing: 36) {
             content()
         }
     }

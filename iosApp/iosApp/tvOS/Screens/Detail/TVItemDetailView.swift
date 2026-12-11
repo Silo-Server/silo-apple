@@ -163,8 +163,8 @@ struct TVItemDetailView: View {
                 // An edition is picked per visit. The cached model keeps it
                 // across a trip to the player, but a new visit opens on the
                 // last-played cut again.
-                preferredEditionId = nil
-                preferredNextUpEditionId = nil
+                viewModel.selection.editionId = nil
+                viewModel.nextUpSelection.editionId = nil
             }
             if let seasonNumber = entryContext?.seasonNumber {
                 viewModel.prepareInitialSeriesSeason(
@@ -193,24 +193,6 @@ struct TVItemDetailView: View {
         }
     }
 
-    // Selection state lives on the cached view model so a pushed player route
-    // or a temporary navigation away from this item cannot discard it. These
-    // nonmutating proxies keep the existing selector callbacks concise.
-    private var preferredVersionFileId: Int? {
-        get { viewModel.selection.versionFileId }
-        nonmutating set { viewModel.selection.versionFileId = newValue }
-    }
-
-    private var preferredEditionId: String? {
-        get { viewModel.selection.editionId }
-        nonmutating set { viewModel.selection.editionId = newValue }
-    }
-
-    private var preferredNextUpEditionId: String? {
-        get { viewModel.nextUpSelection.editionId }
-        nonmutating set { viewModel.nextUpSelection.editionId = newValue }
-    }
-
     private func takePlaybackReturn() -> SeriesPlaybackReturn? {
         guard awaitsPlaybackReturn,
               let playback = SeriesPlaybackReturnInbox.take(seriesContentId: contentId) else { return nil }
@@ -226,47 +208,6 @@ struct TVItemDetailView: View {
         viewModel.activateLoadedSeriesEpisode(episodeId)
         activeSeriesEpisodeContentId = episodeId
         seriesEpisodeSelectionRequest &+= 1
-    }
-
-    private var preferredAudioTrackIndex: Int? {
-        get { viewModel.selection.audioTrackIndex }
-        nonmutating set { viewModel.selection.audioTrackIndex = newValue }
-    }
-
-    private var preferredSubtitleTrackIndex: Int? {
-        get { viewModel.selection.subtitleTrackIndex }
-        nonmutating set { viewModel.selection.subtitleTrackIndex = newValue }
-    }
-
-    private var preferredNextUpFileId: Int? {
-        get { viewModel.nextUpSelection.versionFileId }
-        nonmutating set { viewModel.nextUpSelection.versionFileId = newValue }
-    }
-
-    private var preferredNextUpAudioTrackIndex: Int? {
-        get { viewModel.nextUpSelection.audioTrackIndex }
-        nonmutating set { viewModel.nextUpSelection.audioTrackIndex = newValue }
-    }
-
-    private var preferredSubtitleTrackWasManuallySelected: Bool {
-        get { viewModel.selection.subtitleWasManuallySelected }
-        nonmutating set { viewModel.selection.subtitleWasManuallySelected = newValue }
-    }
-
-    private var preferredNextUpSubtitleTrackWasManuallySelected: Bool {
-        get { viewModel.nextUpSelection.subtitleWasManuallySelected }
-        nonmutating set { viewModel.nextUpSelection.subtitleWasManuallySelected = newValue }
-    }
-
-    /// The file the selected episode's subtitle index was picked on.
-    private var nextUpSubtitlePickFileId: Int? {
-        get { viewModel.nextUpSelection.subtitleFileId }
-        nonmutating set { viewModel.nextUpSelection.subtitleFileId = newValue }
-    }
-
-    private var preferredNextUpSubtitleTrackIndex: Int? {
-        get { viewModel.nextUpSelection.subtitleTrackIndex }
-        nonmutating set { viewModel.nextUpSelection.subtitleTrackIndex = newValue }
     }
 
     // MARK: - Trailers & extras
@@ -353,10 +294,10 @@ struct TVItemDetailView: View {
                 isLoadingEpisodes: viewModel.isLoadingSeriesHierarchy,
                 hierarchyError: viewModel.seriesLoadErrorMessage,
                 onRetryHierarchy: { await viewModel.retrySeriesHierarchy() },
-                selectedNextUpFileId: preferredNextUpFileId,
-                selectedNextUpEditionId: preferredNextUpEditionId,
-                selectedNextUpAudioTrackIndex: preferredNextUpAudioTrackIndex,
-                selectedNextUpSubtitleTrackIndex: preferredNextUpSubtitleTrackIndex,
+                selectedNextUpFileId: viewModel.nextUpSelection.versionFileId,
+                selectedNextUpEditionId: viewModel.nextUpSelection.editionId,
+                selectedNextUpAudioTrackIndex: viewModel.nextUpSelection.audioTrackIndex,
+                selectedNextUpSubtitleTrackIndex: viewModel.nextUpSelection.subtitleTrackIndex,
                 nextUpPlaybackDetail: nextUpPlaybackDetail,
                 nextUpCatalogDetail: nextUpCatalogDetail,
                 nextUpSubtitleOverrideCleared: didClearNextUpSubtitleOverride,
@@ -435,33 +376,33 @@ struct TVItemDetailView: View {
                 onSelectNextUpVersion: { selectNextUpVersion($0) },
                 onSelectNextUpEdition: { selectNextUpEdition($0) },
                 onSelectNextUpAudioTrack: { index in
-                    preferredNextUpAudioTrackIndex = sanitizedAudioTrackIndex(
+                    viewModel.nextUpSelection.audioTrackIndex = sanitizedAudioTrackIndex(
                         for: nextUpPlaybackDetail,
-                        versionFileId: preferredNextUpFileId,
+                        versionFileId: viewModel.nextUpSelection.versionFileId,
                         candidate: index
                     )
                     DetailPlaybackSelection.persistAudio(
                         prefKey: DetailPlaybackSelection.prefKey(for: nextUpPlaybackDetail),
-                        version: effectiveVersion(for: nextUpPlaybackDetail, versionFileId: preferredNextUpFileId),
+                        version: effectiveVersion(for: nextUpPlaybackDetail, versionFileId: viewModel.nextUpSelection.versionFileId),
                         requested: index,
-                        sanitized: preferredNextUpAudioTrackIndex
+                        sanitized: viewModel.nextUpSelection.audioTrackIndex
                     )
                 },
                 onSelectNextUpSubtitleTrack: { index in
                     nextUpSubtitlePickCount &+= 1
-                    nextUpSubtitlePickFileId = effectiveVersion(for: nextUpPlaybackDetail, versionFileId: preferredNextUpFileId)?.fileId
+                    viewModel.nextUpSelection.subtitleFileId = effectiveVersion(for: nextUpPlaybackDetail, versionFileId: viewModel.nextUpSelection.versionFileId)?.fileId
                     didClearNextUpSubtitleOverride = (index == nil)
-                    preferredNextUpSubtitleTrackWasManuallySelected = true
-                    preferredNextUpSubtitleTrackIndex = sanitizedSubtitleTrackIndex(
+                    viewModel.nextUpSelection.subtitleWasManuallySelected = true
+                    viewModel.nextUpSelection.subtitleTrackIndex = sanitizedSubtitleTrackIndex(
                         for: nextUpPlaybackDetail,
-                        versionFileId: preferredNextUpFileId,
+                        versionFileId: viewModel.nextUpSelection.versionFileId,
                         candidate: index
                     )
                     DetailPlaybackSelection.persistSubtitle(
                         prefKey: DetailPlaybackSelection.prefKey(for: nextUpPlaybackDetail),
-                        version: effectiveVersion(for: nextUpPlaybackDetail, versionFileId: preferredNextUpFileId),
+                        version: effectiveVersion(for: nextUpPlaybackDetail, versionFileId: viewModel.nextUpSelection.versionFileId),
                         requested: index,
-                        sanitized: preferredNextUpSubtitleTrackIndex
+                        sanitized: viewModel.nextUpSelection.subtitleTrackIndex
                     )
                 },
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
@@ -515,10 +456,10 @@ struct TVItemDetailView: View {
                 isWatched: viewModel.isWatched,
                 boxSet: viewModel.boxSet,
                 itemCollections: viewModel.itemCollections,
-                selectedVersionFileId: preferredVersionFileId,
-                selectedEditionId: preferredEditionId,
-                selectedAudioTrackIndex: preferredAudioTrackIndex,
-                selectedSubtitleTrackIndex: preferredSubtitleTrackIndex,
+                selectedVersionFileId: viewModel.selection.versionFileId,
+                selectedEditionId: viewModel.selection.editionId,
+                selectedAudioTrackIndex: viewModel.selection.audioTrackIndex,
+                selectedSubtitleTrackIndex: viewModel.selection.subtitleTrackIndex,
                 subtitleOverrideCleared: didClearSubtitleOverride,
                 trailerEntries: trailerEntries(for: detail),
                 onSelectTrailer: playTrailer,
@@ -526,7 +467,7 @@ struct TVItemDetailView: View {
                     // Version and track picks are read at the press, not
                     // after the watch-state read.
                     let resolveStart = playbackStart(for: detail, startFromBeginning: startFromBeginning)
-                    let pinsVersion = preferredVersionFileId != nil
+                    let pinsVersion = viewModel.selection.versionFileId != nil
                     playWithFreshResumePosition(
                         contentId: contentId,
                         startFromBeginning: startFromBeginning,
@@ -561,31 +502,31 @@ struct TVItemDetailView: View {
                 onSelectVersion: { selectVersion($0, in: detail) },
                 onSelectEdition: { selectEdition($0, in: detail) },
                 onSelectAudioTrack: { index in
-                    preferredAudioTrackIndex = sanitizedAudioTrackIndex(
+                    viewModel.selection.audioTrackIndex = sanitizedAudioTrackIndex(
                         for: detail,
-                        versionFileId: preferredVersionFileId,
+                        versionFileId: viewModel.selection.versionFileId,
                         candidate: index
                     )
                     DetailPlaybackSelection.persistAudio(
                         prefKey: DetailPlaybackSelection.prefKey(for: detail),
-                        version: effectiveVersion(for: detail, versionFileId: preferredVersionFileId),
+                        version: effectiveVersion(for: detail, versionFileId: viewModel.selection.versionFileId),
                         requested: index,
-                        sanitized: preferredAudioTrackIndex
+                        sanitized: viewModel.selection.audioTrackIndex
                     )
                 },
                 onSelectSubtitleTrack: { index in
                     didClearSubtitleOverride = (index == nil)
-                    preferredSubtitleTrackWasManuallySelected = true
-                    preferredSubtitleTrackIndex = sanitizedSubtitleTrackIndex(
+                    viewModel.selection.subtitleWasManuallySelected = true
+                    viewModel.selection.subtitleTrackIndex = sanitizedSubtitleTrackIndex(
                         for: detail,
-                        versionFileId: preferredVersionFileId,
+                        versionFileId: viewModel.selection.versionFileId,
                         candidate: index
                     )
                     DetailPlaybackSelection.persistSubtitle(
                         prefKey: DetailPlaybackSelection.prefKey(for: detail),
-                        version: effectiveVersion(for: detail, versionFileId: preferredVersionFileId),
+                        version: effectiveVersion(for: detail, versionFileId: viewModel.selection.versionFileId),
                         requested: index,
-                        sanitized: preferredSubtitleTrackIndex
+                        sanitized: viewModel.selection.subtitleTrackIndex
                     )
                 },
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
@@ -789,11 +730,11 @@ struct TVItemDetailView: View {
         guard let nextUp = seriesNextUpEpisode(for: detail) else {
             nextUpPlaybackDetail = nil
             nextUpCatalogDetail = nil
-            preferredNextUpFileId = nil
-            preferredNextUpEditionId = nil
-            preferredNextUpAudioTrackIndex = nil
-            preferredNextUpSubtitleTrackIndex = nil
-            preferredNextUpSubtitleTrackWasManuallySelected = false
+            viewModel.nextUpSelection.versionFileId = nil
+            viewModel.nextUpSelection.editionId = nil
+            viewModel.nextUpSelection.audioTrackIndex = nil
+            viewModel.nextUpSelection.subtitleTrackIndex = nil
+            viewModel.nextUpSelection.subtitleWasManuallySelected = false
             didClearNextUpSubtitleOverride = false
             return
         }
@@ -804,14 +745,14 @@ struct TVItemDetailView: View {
         let usableCached = cached?.versions?.isEmpty == false ? cached : nil
         nextUpPlaybackDetail = usableCached
         nextUpCatalogDetail = nil
-        preferredNextUpFileId = nil
-        preferredNextUpEditionId = nil
-        preferredNextUpAudioTrackIndex = nil
-        preferredNextUpSubtitleTrackIndex = nil
-        preferredNextUpSubtitleTrackWasManuallySelected = false
+        viewModel.nextUpSelection.versionFileId = nil
+        viewModel.nextUpSelection.editionId = nil
+        viewModel.nextUpSelection.audioTrackIndex = nil
+        viewModel.nextUpSelection.subtitleTrackIndex = nil
+        viewModel.nextUpSelection.subtitleWasManuallySelected = false
         didClearNextUpSubtitleOverride = false
         if let usableCached {
-            preferredNextUpSubtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
+            viewModel.nextUpSelection.subtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
                 version: effectiveVersion(for: usableCached, versionFileId: nil),
                 signature: usableCached.effectiveSubtitleTrackSignature,
                 mode: usableCached.effectiveSubtitleMode,
@@ -855,20 +796,20 @@ struct TVItemDetailView: View {
                 // the page shows.
                 let keepsPick = nextUpSubtitlePickCount != subtitlePickCountAtLoad
                     && DetailPlaybackFormatting.keepsManualSubtitlePick(
-                        preferredNextUpSubtitleTrackIndex,
-                        pickedFileId: nextUpSubtitlePickFileId,
-                        reloadedFileId: effectiveVersion(for: resolved, versionFileId: preferredNextUpFileId)?.fileId
+                        viewModel.nextUpSelection.subtitleTrackIndex,
+                        pickedFileId: viewModel.nextUpSelection.subtitleFileId,
+                        reloadedFileId: effectiveVersion(for: resolved, versionFileId: viewModel.nextUpSelection.versionFileId)?.fileId
                     ) { index in
                         sanitizedSubtitleTrackIndex(
                             for: resolved,
-                            versionFileId: preferredNextUpFileId,
+                            versionFileId: viewModel.nextUpSelection.versionFileId,
                             candidate: index
                         ) != nil
                     }
                 if !keepsPick {
-                    preferredNextUpSubtitleTrackWasManuallySelected = false
-                    preferredNextUpSubtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
-                        version: effectiveVersion(for: resolved, versionFileId: preferredNextUpFileId),
+                    viewModel.nextUpSelection.subtitleWasManuallySelected = false
+                    viewModel.nextUpSelection.subtitleTrackIndex = DetailPlaybackFormatting.launchPreferredSubtitleIndex(
+                        version: effectiveVersion(for: resolved, versionFileId: viewModel.nextUpSelection.versionFileId),
                         signature: resolved.effectiveSubtitleTrackSignature,
                         mode: resolved.effectiveSubtitleMode,
                         showForced: resolved.showsForcedSubtitles,

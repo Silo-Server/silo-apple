@@ -335,7 +335,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         let audioParts = AudiobookPlaybackContext.audioParts(of: detail)
         let chapters = displayChapters(in: audioParts)
         let credits = creditMembers
-        return VStack(alignment: .leading, spacing: 36) {
+        return PhoneDetailBelowFold {
             if !chapters.isEmpty {
                 chaptersSection(chapters)
                     .padding(.horizontal, SiloTheme.safePadding)

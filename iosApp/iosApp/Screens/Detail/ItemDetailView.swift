@@ -616,52 +616,6 @@ private struct ItemDetailPhoneContent: View {
     /// cleared preference from the server.
     @State private var didClearSubtitleOverride = false
 
-    // The selector callbacks read and write the picks by these names.
-    private var preferredVersionFileId: Int? {
-        get { selection.versionFileId }
-        nonmutating set { selection.versionFileId = newValue }
-    }
-    private var preferredEditionId: String? {
-        get { selection.editionId }
-        nonmutating set { selection.editionId = newValue }
-    }
-    private var preferredAudioTrackIndex: Int? {
-        get { selection.audioTrackIndex }
-        nonmutating set { selection.audioTrackIndex = newValue }
-    }
-    private var preferredSubtitleTrackIndex: Int? {
-        get { selection.subtitleTrackIndex }
-        nonmutating set { selection.subtitleTrackIndex = newValue }
-    }
-    private var preferredSubtitleTrackWasManuallySelected: Bool {
-        get { selection.subtitleWasManuallySelected }
-        nonmutating set { selection.subtitleWasManuallySelected = newValue }
-    }
-    private var preferredSubtitleTrackFileId: Int? {
-        get { selection.subtitleFileId }
-        nonmutating set { selection.subtitleFileId = newValue }
-    }
-    private var preferredNextUpFileId: Int? {
-        get { nextUpSelection.versionFileId }
-        nonmutating set { nextUpSelection.versionFileId = newValue }
-    }
-    private var preferredNextUpEditionId: String? {
-        get { nextUpSelection.editionId }
-        nonmutating set { nextUpSelection.editionId = newValue }
-    }
-    private var preferredNextUpAudioTrackIndex: Int? {
-        get { nextUpSelection.audioTrackIndex }
-        nonmutating set { nextUpSelection.audioTrackIndex = newValue }
-    }
-    private var preferredNextUpSubtitleTrackIndex: Int? {
-        get { nextUpSelection.subtitleTrackIndex }
-        nonmutating set { nextUpSelection.subtitleTrackIndex = newValue }
-    }
-    private var preferredNextUpSubtitleTrackWasManuallySelected: Bool {
-        get { nextUpSelection.subtitleWasManuallySelected }
-        nonmutating set { nextUpSelection.subtitleWasManuallySelected = newValue }
-    }
-
     @State private var nextUpWatchDetail: WatchDetail?
     /// Set when the viewer picks Auto for the selected episode, until the
     /// next episode load.
@@ -798,17 +752,17 @@ private struct ItemDetailPhoneContent: View {
             let isReturning = hasStartedDetailLoad
             hasStartedDetailLoad = true
             didClearSubtitleOverride = false
-            preferredVersionFileId = nil
-            preferredEditionId = nil
-            preferredAudioTrackIndex = nil
+            selection.versionFileId = nil
+            selection.editionId = nil
+            selection.audioTrackIndex = nil
             // A subtitle picked in the selector on this visit, Off included,
             // stays when the viewer returns from the player, as on tvOS.
             // `reseedSubtitleOverride` drops it only if the reloaded version
             // no longer has that track.
-            if !isReturning || !preferredSubtitleTrackWasManuallySelected {
-                preferredSubtitleTrackIndex = nil
-                preferredSubtitleTrackWasManuallySelected = false
-                preferredSubtitleTrackFileId = nil
+            if !isReturning || !selection.subtitleWasManuallySelected {
+                selection.subtitleTrackIndex = nil
+                selection.subtitleWasManuallySelected = false
+                selection.subtitleFileId = nil
             }
             if isReturning {
                 if let playback = takePlaybackReturn() {
@@ -1121,7 +1075,7 @@ private struct ItemDetailPhoneContent: View {
                     subtitleTrackIndex: start.subtitleTrackIndex,
                     startFromBeginning: false,
                     resumePosition: start.resumePosition,
-                    pinsVersion: preferredVersionFileId != nil
+                    pinsVersion: selection.versionFileId != nil
                 ))
             }
         case .showRemote:
@@ -1190,10 +1144,10 @@ private struct ItemDetailPhoneContent: View {
                 isLoadingEpisodes: viewModel.isLoadingSeriesHierarchy,
                 hierarchyError: viewModel.seriesLoadErrorMessage,
                 onRetryHierarchy: { await viewModel.retrySeriesHierarchy() },
-                selectedNextUpFileId: preferredNextUpFileId,
-                selectedNextUpEditionId: preferredNextUpEditionId,
-                selectedNextUpAudioTrackIndex: preferredNextUpAudioTrackIndex,
-                selectedNextUpSubtitleTrackIndex: preferredNextUpSubtitleTrackIndex,
+                selectedNextUpFileId: nextUpSelection.versionFileId,
+                selectedNextUpEditionId: nextUpSelection.editionId,
+                selectedNextUpAudioTrackIndex: nextUpSelection.audioTrackIndex,
+                selectedNextUpSubtitleTrackIndex: nextUpSelection.subtitleTrackIndex,
                 nextUpWatchDetail: nextUpWatchDetail,
                 nextUpSubtitleOverrideCleared: didClearNextUpSubtitleOverride,
                 isLoadingSelectedEpisodePlayback: isLoadingNextUpWatchDetail,
@@ -1237,31 +1191,31 @@ private struct ItemDetailPhoneContent: View {
                 onSelectNextUpVersion: { selectNextUpVersion($0) },
                 onSelectNextUpEdition: { selectNextUpEdition($0) },
                 onSelectNextUpAudioTrack: { index in
-                    preferredNextUpAudioTrackIndex = sanitizedAudioTrackIndex(
+                    nextUpSelection.audioTrackIndex = sanitizedAudioTrackIndex(
                         for: nextUpWatchDetail,
-                        versionFileId: preferredNextUpFileId,
+                        versionFileId: nextUpSelection.versionFileId,
                         candidate: index
                     )
                     DetailPlaybackSelection.persistAudio(
                         prefKey: DetailPlaybackSelection.prefKey(for: nextUpWatchDetail),
-                        version: effectiveVersion(for: nextUpWatchDetail, versionFileId: preferredNextUpFileId),
+                        version: effectiveVersion(for: nextUpWatchDetail, versionFileId: nextUpSelection.versionFileId),
                         requested: index,
-                        sanitized: preferredNextUpAudioTrackIndex
+                        sanitized: nextUpSelection.audioTrackIndex
                     )
                 },
                 onSelectNextUpSubtitleTrack: { index in
                     didClearNextUpSubtitleOverride = (index == nil)
-                    preferredNextUpSubtitleTrackWasManuallySelected = true
-                    preferredNextUpSubtitleTrackIndex = sanitizedSubtitleTrackIndex(
+                    nextUpSelection.subtitleWasManuallySelected = true
+                    nextUpSelection.subtitleTrackIndex = sanitizedSubtitleTrackIndex(
                         for: nextUpWatchDetail,
-                        versionFileId: preferredNextUpFileId,
+                        versionFileId: nextUpSelection.versionFileId,
                         candidate: index
                     )
                     DetailPlaybackSelection.persistSubtitle(
                         prefKey: DetailPlaybackSelection.prefKey(for: nextUpWatchDetail),
-                        version: effectiveVersion(for: nextUpWatchDetail, versionFileId: preferredNextUpFileId),
+                        version: effectiveVersion(for: nextUpWatchDetail, versionFileId: nextUpSelection.versionFileId),
                         requested: index,
-                        sanitized: preferredNextUpSubtitleTrackIndex
+                        sanitized: nextUpSelection.subtitleTrackIndex
                     )
                 },
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
@@ -1309,10 +1263,10 @@ private struct ItemDetailPhoneContent: View {
                 isWatched: viewModel.isWatched,
                 boxSet: viewModel.boxSet,
                 itemCollections: viewModel.itemCollections,
-                selectedVersionFileId: preferredVersionFileId,
-                selectedEditionId: preferredEditionId,
-                selectedAudioTrackIndex: preferredAudioTrackIndex,
-                selectedSubtitleTrackIndex: preferredSubtitleTrackIndex,
+                selectedVersionFileId: selection.versionFileId,
+                selectedEditionId: selection.editionId,
+                selectedAudioTrackIndex: selection.audioTrackIndex,
+                selectedSubtitleTrackIndex: selection.subtitleTrackIndex,
                 subtitleOverrideCleared: didClearSubtitleOverride,
                 onPlay: { startFromBeginning, resumePosition, watchState in
                     // Track picks only travel with the file they were made on.
@@ -1325,7 +1279,7 @@ private struct ItemDetailPhoneContent: View {
                     presentPlayerFromDetail(
                         contentId: contentId,
                         fileId: start.fileId,
-                        pinsVersion: preferredVersionFileId != nil,
+                        pinsVersion: selection.versionFileId != nil,
                         audioTrackIndex: start.audioTrackIndex,
                         subtitleTrackIndex: start.subtitleTrackIndex,
                         startFromBeginning: startFromBeginning,
@@ -1336,35 +1290,35 @@ private struct ItemDetailPhoneContent: View {
                 onSelectVersion: { selectVersion($0, in: detail) },
                 onSelectEdition: { selectEdition($0, in: detail) },
                 onSelectAudioTrack: { index in
-                    preferredAudioTrackIndex = sanitizedAudioTrackIndex(
+                    selection.audioTrackIndex = sanitizedAudioTrackIndex(
                         for: detail,
-                        versionFileId: preferredVersionFileId,
+                        versionFileId: selection.versionFileId,
                         candidate: index
                     )
                     DetailPlaybackSelection.persistAudio(
                         prefKey: DetailPlaybackSelection.prefKey(for: detail),
-                        version: effectiveVersion(for: detail, versionFileId: preferredVersionFileId),
+                        version: effectiveVersion(for: detail, versionFileId: selection.versionFileId),
                         requested: index,
-                        sanitized: preferredAudioTrackIndex
+                        sanitized: selection.audioTrackIndex
                     )
                 },
                 onSelectSubtitleTrack: { index in
                     didClearSubtitleOverride = (index == nil)
-                    preferredSubtitleTrackWasManuallySelected = true
-                    preferredSubtitleTrackIndex = sanitizedSubtitleTrackIndex(
+                    selection.subtitleWasManuallySelected = true
+                    selection.subtitleTrackIndex = sanitizedSubtitleTrackIndex(
                         for: detail,
-                        versionFileId: preferredVersionFileId,
+                        versionFileId: selection.versionFileId,
                         candidate: index
                     )
-                    preferredSubtitleTrackFileId = effectiveVersion(
+                    selection.subtitleFileId = effectiveVersion(
                         for: detail,
-                        versionFileId: preferredVersionFileId
+                        versionFileId: selection.versionFileId
                     )?.fileId
                     DetailPlaybackSelection.persistSubtitle(
                         prefKey: DetailPlaybackSelection.prefKey(for: detail),
-                        version: effectiveVersion(for: detail, versionFileId: preferredVersionFileId),
+                        version: effectiveVersion(for: detail, versionFileId: selection.versionFileId),
                         requested: index,
-                        sanitized: preferredSubtitleTrackIndex
+                        sanitized: selection.subtitleTrackIndex
                     )
                 },
                 onToggleFavorite: { Task { await viewModel.toggleFavorite() } },
@@ -1465,27 +1419,27 @@ private struct ItemDetailPhoneContent: View {
     /// open page. Track picks made on the old file name streams of that file,
     /// so they're dropped and reseeded as on a reload.
     private func reconcileTracksAfterConnectionChange(previousTier: PlaybackNetworkTier) {
-        if preferredVersionFileId == nil, let detail = viewModel.detail,
+        if selection.versionFileId == nil, let detail = viewModel.detail,
            let before = effectiveVersion(for: detail, versionFileId: nil, networkTier: previousTier) {
             // The connection never changes the cut: keep the one shown.
-            if preferredEditionId == nil {
-                preferredEditionId = PlaybackEditions.edition(forFileId: before.fileId, in: detail.versions ?? [])?.id
+            if selection.editionId == nil {
+                selection.editionId = PlaybackEditions.edition(forFileId: before.fileId, in: detail.versions ?? [])?.id
             }
             if before.fileId != effectiveVersion(for: detail, versionFileId: nil)?.fileId {
-                preferredAudioTrackIndex = nil
+                selection.audioTrackIndex = nil
                 reseedSubtitleOverride()
             }
         }
-        if preferredNextUpFileId == nil, let nextUpWatchDetail,
+        if nextUpSelection.versionFileId == nil, let nextUpWatchDetail,
            let before = effectiveVersion(for: nextUpWatchDetail, versionFileId: nil, networkTier: previousTier) {
-            if preferredNextUpEditionId == nil {
-                preferredNextUpEditionId = PlaybackEditions.edition(forFileId: before.fileId, in: nextUpWatchDetail.versions)?.id
+            if nextUpSelection.editionId == nil {
+                nextUpSelection.editionId = PlaybackEditions.edition(forFileId: before.fileId, in: nextUpWatchDetail.versions)?.id
             }
             if before.fileId != effectiveVersion(for: nextUpWatchDetail, versionFileId: nil)?.fileId {
-                preferredNextUpAudioTrackIndex = nil
-                preferredNextUpSubtitleTrackWasManuallySelected = false
-                preferredNextUpSubtitleTrackIndex = DetailPlaybackFormatting.subtitleIndexAfterFileChange(
-                    preferredNextUpSubtitleTrackIndex
+                nextUpSelection.audioTrackIndex = nil
+                nextUpSelection.subtitleWasManuallySelected = false
+                nextUpSelection.subtitleTrackIndex = DetailPlaybackFormatting.subtitleIndexAfterFileChange(
+                    nextUpSelection.subtitleTrackIndex
                 ) { launchSubtitleIndex(for: nextUpWatchDetail) }
             }
         }
@@ -1551,24 +1505,24 @@ private struct ItemDetailPhoneContent: View {
     /// picked one on this visit and the reloaded page still shows it: the
     /// same file, which still offers that track.
     private func reseedSubtitleOverride() {
-        if preferredSubtitleTrackWasManuallySelected {
+        if selection.subtitleWasManuallySelected {
             guard let detail = viewModel.detail else { return }
             let keepsPick = DetailPlaybackFormatting.keepsManualSubtitlePick(
-                preferredSubtitleTrackIndex,
-                pickedFileId: preferredSubtitleTrackFileId,
-                reloadedFileId: effectiveVersion(for: detail, versionFileId: preferredVersionFileId)?.fileId
+                selection.subtitleTrackIndex,
+                pickedFileId: selection.subtitleFileId,
+                reloadedFileId: effectiveVersion(for: detail, versionFileId: selection.versionFileId)?.fileId
             ) { index in
                 sanitizedSubtitleTrackIndex(
                     for: detail,
-                    versionFileId: preferredVersionFileId,
+                    versionFileId: selection.versionFileId,
                     candidate: index
                 ) != nil
             }
             if keepsPick { return }
-            preferredSubtitleTrackWasManuallySelected = false
-            preferredSubtitleTrackFileId = nil
+            selection.subtitleWasManuallySelected = false
+            selection.subtitleFileId = nil
         }
-        preferredSubtitleTrackIndex = nil
+        selection.subtitleTrackIndex = nil
         seedSubtitleOverrideIfNeeded()
     }
 
@@ -1607,29 +1561,29 @@ private struct ItemDetailPhoneContent: View {
 
     private func loadNextUpWatchDetail(for detail: ItemDetail) async {
         didClearNextUpSubtitleOverride = false
-        preferredNextUpSubtitleTrackWasManuallySelected = false
+        nextUpSelection.subtitleWasManuallySelected = false
         guard let nextUp = playbackEpisode(for: detail) else {
             nextUpWatchDetail = nil
             isLoadingNextUpWatchDetail = false
-            preferredNextUpFileId = nil
-            preferredNextUpEditionId = nil
-            preferredNextUpAudioTrackIndex = nil
-            preferredNextUpSubtitleTrackIndex = nil
+            nextUpSelection.versionFileId = nil
+            nextUpSelection.editionId = nil
+            nextUpSelection.audioTrackIndex = nil
+            nextUpSelection.subtitleTrackIndex = nil
             return
         }
 
         let requestedContentId = nextUp.contentId
         let cacheKey = CacheKey.itemWatchDetail(requestedContentId, libraryId: libraryId)
         let cached: WatchDetail? = ResponseCache.shared.get(cacheKey)
-        preferredNextUpFileId = nil
-        preferredNextUpEditionId = nil
-        preferredNextUpAudioTrackIndex = nil
+        nextUpSelection.versionFileId = nil
+        nextUpSelection.editionId = nil
+        nextUpSelection.audioTrackIndex = nil
         // A cached episode paints its selectors at once; only a miss shows
         // the skeleton while the request runs.
         nextUpWatchDetail = cached
-        preferredNextUpSubtitleTrackIndex = cached.flatMap { launchSubtitleIndex(for: $0) }
+        nextUpSelection.subtitleTrackIndex = cached.flatMap { launchSubtitleIndex(for: $0) }
         isLoadingNextUpWatchDetail = cached == nil
-        let seededSubtitleIndex = preferredNextUpSubtitleTrackIndex
+        let seededSubtitleIndex = nextUpSelection.subtitleTrackIndex
 
         defer {
             // A cancelled request may finish after the user has already
@@ -1651,14 +1605,14 @@ private struct ItemDetailPhoneContent: View {
                   playbackEpisode(for: detail)?.contentId == requestedContentId else { return }
             ResponseCache.shared.set(watchDetail, for: cacheKey, fetchedAt: writeToken)
             // Keep any pick made on the cached selectors while this ran.
-            let isUntouched = preferredNextUpFileId == nil
-                && preferredNextUpEditionId == nil
-                && preferredNextUpAudioTrackIndex == nil
-                && preferredNextUpSubtitleTrackIndex == seededSubtitleIndex
-                && !preferredNextUpSubtitleTrackWasManuallySelected
+            let isUntouched = nextUpSelection.versionFileId == nil
+                && nextUpSelection.editionId == nil
+                && nextUpSelection.audioTrackIndex == nil
+                && nextUpSelection.subtitleTrackIndex == seededSubtitleIndex
+                && !nextUpSelection.subtitleWasManuallySelected
             nextUpWatchDetail = watchDetail
             if isUntouched {
-                preferredNextUpSubtitleTrackIndex = launchSubtitleIndex(for: watchDetail)
+                nextUpSelection.subtitleTrackIndex = launchSubtitleIndex(for: watchDetail)
             }
         } catch {
             guard !Task.isCancelled,

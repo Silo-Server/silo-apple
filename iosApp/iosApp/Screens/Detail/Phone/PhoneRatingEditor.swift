@@ -122,7 +122,7 @@ final class PhoneRatingController {
     @ObservationIgnored var send: (Int?) -> Void = { _ in }
 
     /// The named coordinate space the page and the open row share.
-    static let pageSpace = "phone-rating-page"
+    nonisolated static let pageSpace = "phone-rating-page"
 
     func open(saved: RatingScore) {
         // Unknown until the row lays out; page taps wait for it.

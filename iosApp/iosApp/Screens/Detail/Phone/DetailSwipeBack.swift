@@ -198,45 +198,20 @@ final class DetailSwipeBackCoordinator: NSObject, UIGestureRecognizerDelegate {
     @MainActor
     func dismissHorizontally() {
         guard !isDismissing else { return }
-        guard let card, let window = card.window, !UIAccessibility.isReduceMotionEnabled else {
+        guard let card, card.window != nil, !UIAccessibility.isReduceMotionEnabled else {
             dismiss()
             return
         }
         isDismissing = true
-        let swipeDirection = direction
-        let rounds = roundsCardWhileDragging
-        // Let the navigation bar button's touch cycle finish cleanly before
-        // tearing down the presented hosting controller.
-        DispatchQueue.main.async { [weak self, weak card, weak window] in
+        // Let the navigation bar button finish handling the tap.
+        DispatchQueue.main.async { [weak self, weak card] in
             guard let self else { return }
-            guard let card, let window,
-                  let snapshot = card.snapshotView(afterScreenUpdates: false) else {
-                self.isDismissing = false
-                self.dismiss()
+            guard let card else {
+                self.dismissWithoutAnimation()
                 return
             }
-            let frameInWindow = card.convert(card.bounds, to: window)
-            snapshot.frame = frameInWindow
-            snapshot.isUserInteractionEnabled = false
-            if rounds {
-                snapshot.layer.cornerRadius = 28
-                snapshot.layer.cornerCurve = .continuous
-                snapshot.clipsToBounds = true
-            }
-            window.addSubview(snapshot)
-            card.alpha = 0
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction, self.dismiss)
-
-            let distance = swipeDirection > 0
-                ? max(window.bounds.maxX - frameInWindow.minX, 1)
-                : max(frameInWindow.maxX - window.bounds.minX, 1)
-            UIView.animate(withDuration: 0.25, delay: 0, options: .curveEaseOut) {
-                snapshot.transform = CGAffineTransform(translationX: distance * swipeDirection, y: 0)
-            } completion: { _ in
-                snapshot.removeFromSuperview()
-            }
+            self.prepareCardForDrag(card)
+            self.slideAway(card, axis: .horizontal, velocityPoint: .zero)
         }
     }
 
@@ -245,30 +220,21 @@ final class DetailSwipeBackCoordinator: NSObject, UIGestureRecognizerDelegate {
             existing.layer.removeAllAnimations()
             return
         }
-        // Snapshot the card and slide the snapshot rather than transforming
-        // live SwiftUI hosting subviews, which would invalidate safe-area
-        // insets and fold divisions on every drag frame.
-        if let snapshot = card.snapshotView(afterScreenUpdates: false) {
-            let visibleSubviews = card.subviews.filter { !$0.isHidden }
-            snapshot.frame = card.bounds
-            snapshot.isUserInteractionEnabled = false
-            if roundsCardWhileDragging {
-                snapshot.layer.cornerRadius = 28
-                snapshot.layer.cornerCurve = .continuous
-                snapshot.clipsToBounds = true
-            }
-            for subview in visibleSubviews {
-                subview.isHidden = true
-            }
-            hiddenCardSubviews = visibleSubviews
-            card.addSubview(snapshot)
-            dragSnapshot = snapshot
-        } else if roundsCardWhileDragging {
-            setDragCornerRadius(card, radius: 28)
+        // Transforming live hosting views invalidates safe areas and fold
+        // geometry on every frame. Leave them alone if capture fails.
+        guard let snapshot = card.snapshotView(afterScreenUpdates: false) else { return }
+        snapshot.frame = card.bounds
+        snapshot.isUserInteractionEnabled = false
+        if roundsCardWhileDragging {
+            snapshot.layer.cornerRadius = 28
+            snapshot.layer.cornerCurve = .continuous
+            snapshot.clipsToBounds = true
         }
-        // The card's container paints a background that stays put while
-        // its contents move; hide it so the page underneath shows.
-        if cardBackground == nil { cardBackground = card.backgroundColor }
+        hiddenCardSubviews = card.subviews.filter { !$0.isHidden }
+        hiddenCardSubviews.forEach { $0.isHidden = true }
+        card.addSubview(snapshot)
+        dragSnapshot = snapshot
+        cardBackground = card.backgroundColor
         card.backgroundColor = .clear
     }
 
@@ -282,14 +248,15 @@ final class DetailSwipeBackCoordinator: NSObject, UIGestureRecognizerDelegate {
         case .began:
             prepareCardForDrag(card)
         case .changed:
+            guard let dragSnapshot else { return }
             switch activeAxis {
             case .horizontal:
                 let translation = max(0, translationPoint.x * direction)
-                offset(card, x: translation * direction, y: 0)
+                dragSnapshot.transform = CGAffineTransform(translationX: translation * direction, y: 0)
                 reveal(min(translation / width, 1))
             case .vertical:
                 let translation = max(0, translationPoint.y)
-                offset(card, x: 0, y: translation)
+                dragSnapshot.transform = CGAffineTransform(translationX: 0, y: translation)
                 reveal(min(translation / height, 1))
             }
         case .ended:
@@ -318,25 +285,6 @@ final class DetailSwipeBackCoordinator: NSObject, UIGestureRecognizerDelegate {
         }
     }
 
-    /// Moves the drag snapshot when available (leaving live SwiftUI subviews
-    /// untransformed), or falls back to moving card subviews directly.
-    private func offset(_ card: UIView, x: CGFloat, y: CGFloat) {
-        let transform = CGAffineTransform(translationX: x, y: y)
-        if let dragSnapshot {
-            dragSnapshot.transform = transform
-        } else {
-            card.subviews.forEach { $0.transform = transform }
-        }
-    }
-
-    private func setDragCornerRadius(_ card: UIView, radius: CGFloat) {
-        for subview in card.subviews {
-            subview.layer.cornerRadius = radius
-            subview.layer.cornerCurve = .continuous
-            subview.clipsToBounds = radius > 0
-        }
-    }
-
     /// Lightens the dimming the system puts over the presenting page as
     /// the card moves aside.
     private func reveal(_ fraction: CGFloat) {
@@ -352,49 +300,22 @@ final class DetailSwipeBackCoordinator: NSObject, UIGestureRecognizerDelegate {
     /// system animation, which would first put the card back in place.
     private func slideAway(_ card: UIView, axis: DetailSwipeBackAxis, velocityPoint: CGPoint) {
         isDismissing = true
-        let swipeDirection = direction
-        if let snapshot = dragSnapshot, let window = card.window {
-            let currentFrameInWindow = snapshot.convert(snapshot.bounds, to: window)
-            snapshot.transform = .identity
-            snapshot.frame = currentFrameInWindow
-            snapshot.isUserInteractionEnabled = false
-            window.addSubview(snapshot)
-            dragSnapshot = nil
-            hiddenCardSubviews.removeAll()
-
-            card.alpha = 0
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction, self.dismiss)
-
-            let remaining: CGFloat
-            let velocity: CGFloat
-            let targetX: CGFloat
-            let targetY: CGFloat
-            switch axis {
-            case .horizontal:
-                velocity = abs(velocityPoint.x)
-                remaining = swipeDirection > 0
-                    ? max(window.bounds.maxX - currentFrameInWindow.minX, 1)
-                    : max(currentFrameInWindow.maxX - window.bounds.minX, 1)
-                targetX = remaining * swipeDirection
-                targetY = 0
-            case .vertical:
-                velocity = abs(velocityPoint.y)
-                remaining = max(window.bounds.maxY - currentFrameInWindow.minY, 1)
-                targetX = 0
-                targetY = remaining
-            }
-            let duration = min(max(TimeInterval(remaining / max(velocity, 1)), 0.12), 0.25)
-            UIView.animate(withDuration: duration, delay: 0, options: .curveEaseOut) {
-                snapshot.transform = CGAffineTransform(translationX: targetX, y: targetY)
-            } completion: { _ in
-                snapshot.removeFromSuperview()
-            }
+        guard let snapshot = dragSnapshot, let window = card.window else {
+            if dragSnapshot != nil { restoreCard(card) }
+            dismissWithoutAnimation()
             return
         }
+        let swipeDirection = direction
+        let currentFrameInWindow = snapshot.convert(snapshot.bounds, to: window)
+        snapshot.transform = .identity
+        snapshot.frame = currentFrameInWindow
+        window.addSubview(snapshot)
+        dragSnapshot = nil
+        hiddenCardSubviews.removeAll()
 
-        let currentTransform = card.subviews.first?.transform ?? .identity
+        card.alpha = 0
+        dismissWithoutAnimation()
+
         let remaining: CGFloat
         let velocity: CGFloat
         let targetX: CGFloat
@@ -402,48 +323,49 @@ final class DetailSwipeBackCoordinator: NSObject, UIGestureRecognizerDelegate {
         switch axis {
         case .horizontal:
             velocity = abs(velocityPoint.x)
-            remaining = max(card.bounds.width - abs(currentTransform.tx), 1)
-            targetX = (card.window?.bounds.width ?? card.bounds.width) * swipeDirection
+            remaining = swipeDirection > 0
+                ? max(window.bounds.maxX - currentFrameInWindow.minX, 1)
+                : max(currentFrameInWindow.maxX - window.bounds.minX, 1)
+            targetX = remaining * swipeDirection
             targetY = 0
         case .vertical:
             velocity = abs(velocityPoint.y)
-            remaining = max(card.bounds.height - abs(currentTransform.ty), 1)
+            remaining = max(window.bounds.maxY - currentFrameInWindow.minY, 1)
             targetX = 0
-            targetY = card.window?.bounds.height ?? card.bounds.height
+            targetY = remaining
         }
         let duration = min(max(TimeInterval(remaining / max(velocity, 1)), 0.12), 0.25)
         UIView.animate(withDuration: duration, delay: 0, options: .curveEaseOut) {
-            self.offset(card, x: targetX, y: targetY)
-            self.presentingDimming.forEach { $0.alpha = 0 }
+            snapshot.transform = CGAffineTransform(translationX: targetX, y: targetY)
         } completion: { _ in
-            card.alpha = 0
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction, self.dismiss)
+            snapshot.removeFromSuperview()
         }
     }
 
+    private func dismissWithoutAnimation() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, dismiss)
+    }
+
     private func springBack(_ card: UIView) {
+        guard let snapshot = dragSnapshot else { return }
         UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0) {
-            self.offset(card, x: 0, y: 0)
-            self.presentingDimming.forEach { $0.alpha = 1 }
-        } completion: { _ in
-            guard self.cardPan.state == .possible, !self.isDismissing else { return }
-            if let snapshot = self.dragSnapshot {
-                snapshot.removeFromSuperview()
-                self.dragSnapshot = nil
-                for subview in self.hiddenCardSubviews {
-                    subview.isHidden = false
-                }
-                self.hiddenCardSubviews.removeAll()
-            } else if self.roundsCardWhileDragging {
-                self.setDragCornerRadius(card, radius: 0)
-            }
-            if let background = self.cardBackground {
-                card.backgroundColor = background
-                self.cardBackground = nil
-            }
+            snapshot.transform = .identity
+            self.reveal(0)
+        } completion: { finished in
+            guard finished, self.cardPan.state == .possible, !self.isDismissing else { return }
+            self.restoreCard(card)
         }
+    }
+
+    private func restoreCard(_ card: UIView) {
+        dragSnapshot?.removeFromSuperview()
+        dragSnapshot = nil
+        hiddenCardSubviews.forEach { $0.isHidden = false }
+        hiddenCardSubviews.removeAll()
+        card.backgroundColor = cardBackground
+        cardBackground = nil
     }
 
     /// Sliders (such as the TV remote's scrubber and volume controls) own
@@ -462,6 +384,13 @@ final class DetailSwipeBackCoordinator: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer === cardPan else { return true }
+        // During spring-back the snapshot covers the real rails and sliders.
+        // Restore hit testing before deciding who owns the next drag.
+        if cardPan.state == .possible, let dragSnapshot, let card, !isDismissing {
+            dragSnapshot.layer.removeAllAnimations()
+            restoreCard(card)
+            reveal(0)
+        }
         return !Self.isInteractiveSliderTouch(touch.view, within: card)
     }
 

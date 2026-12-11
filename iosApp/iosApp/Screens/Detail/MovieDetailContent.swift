@@ -486,7 +486,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
     // MARK: - Below the fold
 
     private var belowFold: some View {
-        VStack(alignment: .leading, spacing: 36) {
+        PhoneDetailBelowFold {
             if let cast = detail.cast, !cast.isEmpty {
                 castSection(cast: cast)
             }

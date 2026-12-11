@@ -150,7 +150,7 @@ enum DetailHeroMetadata {
             guard !directors.isEmpty else { return nil }
             return AppLanguage.string(.detailDirectedBy(directors.prefix(2).joined(separator: ", ")), locale: locale)
         }
-        if detail.type == "episode", !includesEpisodeCast { return nil }
+        if SiloMediaType.isEpisode(detail.type), !includesEpisodeCast { return nil }
         guard let cast = detail.cast, !cast.isEmpty else { return nil }
         return AppLanguage.string(.detailStarring(cast.prefix(3).map(\.name).joined(separator: ", ")), locale: locale)
     }
