@@ -36,6 +36,20 @@ enum AudioPlayerPresentation {
         }
         return liveCoversWindow
     }
+
+    /// Guards sheet/fullScreenCover dismissal callbacks against stale bindings
+    /// from a retired presentation style after another presentation took over.
+    static func shouldDismiss(
+        forCoversWindow presenterCoversWindow: Bool,
+        currentCoversWindow: Bool,
+        capturedToken: UUID,
+        currentToken: UUID,
+        isTopmostHost: Bool
+    ) -> Bool {
+        presenterCoversWindow == currentCoversWindow
+            && capturedToken == currentToken
+            && isTopmostHost
+    }
 }
 
 /// Presents the full audiobook player from whichever surface is on top: the
@@ -52,6 +66,7 @@ struct AudioPlayerPresentationModifier: ViewModifier {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var statusColumn: StatusColumnLayout?
     @State private var latchedCoversWindow: Bool?
+    @State private var presentationToken = UUID()
 
     private var isTopmostHost: Bool {
         router.presentedItemDetail?.id == detailPresentationID
@@ -81,6 +96,7 @@ struct AudioPlayerPresentationModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         let covers = effectiveCoversWindow
+        let activeToken = presentationToken
         content
             .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
                 StatusColumnLayout(safeArea: proxy.safeAreaInsets)
@@ -93,21 +109,32 @@ struct AudioPlayerPresentationModifier: ViewModifier {
                 if presented {
                     if latchedCoversWindow == nil {
                         latchedCoversWindow = liveCoversWindow
+                        presentationToken = UUID()
                     }
                 } else {
                     latchedCoversWindow = nil
+                    presentationToken = UUID()
                 }
             }
             .sheet(isPresented: Binding(
                 get: { isPresented && !covers },
                 set: { newValue in
-                    if !newValue, !covers, isTopmostHost {
+                    if !newValue,
+                       AudioPlayerPresentation.shouldDismiss(
+                           forCoversWindow: false,
+                           currentCoversWindow: effectiveCoversWindow,
+                           capturedToken: activeToken,
+                           currentToken: presentationToken,
+                           isTopmostHost: isTopmostHost
+                       ) {
                         audioStore.dismissFullPlayer()
                     }
                 }
             ), onDismiss: {
-                // The window may have changed shape under the player.
-                router.refitItemDetail()
+                // Defer detail refit until no full player presentation owns the window.
+                if !audioStore.isShowingFullPlayer {
+                    router.refitItemDetail()
+                }
             }) {
                 AudioFullPlayerView()
                     // The iPad app on a Mac doesn't pass the store into this
@@ -120,12 +147,21 @@ struct AudioPlayerPresentationModifier: ViewModifier {
             .fullScreenCover(isPresented: Binding(
                 get: { isPresented && covers },
                 set: { newValue in
-                    if !newValue, covers, isTopmostHost {
+                    if !newValue,
+                       AudioPlayerPresentation.shouldDismiss(
+                           forCoversWindow: true,
+                           currentCoversWindow: effectiveCoversWindow,
+                           capturedToken: activeToken,
+                           currentToken: presentationToken,
+                           isTopmostHost: isTopmostHost
+                       ) {
                         audioStore.dismissFullPlayer()
                     }
                 }
             ), onDismiss: {
-                router.refitItemDetail()
+                if !audioStore.isShowingFullPlayer {
+                    router.refitItemDetail()
+                }
             }) {
                 AudioFullPlayerView()
                     .environment(audioStore)

@@ -219,6 +219,25 @@ final class PlayerTabletopLayoutTests: XCTestCase {
             ),
             .landscapeLeft
         )
+
+        // Exiting video while Tent Mode landscape is active preserves the propped
+        // device orientation instead of snapping back to portrait.
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
+                allowsTentLandscape: true,
+                deviceOrientation: .landscapeLeft,
+                browsingOrientations: .portrait
+            ),
+            .landscapeLeft
+        )
+        XCTAssertEqual(
+            PlayerOrientationCoordinator.nonPlayerPreferredOrientation(
+                allowsTentLandscape: false,
+                deviceOrientation: .landscapeLeft,
+                browsingOrientations: .portrait
+            ),
+            .portrait
+        )
     }
 
     func testAudioPlayerPresentationCoversWindowAndLatchesAcrossTransitions() {
@@ -262,6 +281,31 @@ final class PlayerTabletopLayoutTests: XCTestCase {
             isPresented: false,
             liveCoversWindow: false,
             latchedCoversWindow: true
+        ))
+
+        // Stale sheet callback from an earlier presentation cannot dismiss an active fullScreenCover.
+        let staleToken = UUID()
+        let activeToken = UUID()
+        XCTAssertFalse(AudioPlayerPresentation.shouldDismiss(
+            forCoversWindow: false,
+            currentCoversWindow: true,
+            capturedToken: staleToken,
+            currentToken: activeToken,
+            isTopmostHost: true
+        ))
+        XCTAssertFalse(AudioPlayerPresentation.shouldDismiss(
+            forCoversWindow: true,
+            currentCoversWindow: true,
+            capturedToken: staleToken,
+            currentToken: activeToken,
+            isTopmostHost: true
+        ))
+        XCTAssertTrue(AudioPlayerPresentation.shouldDismiss(
+            forCoversWindow: true,
+            currentCoversWindow: true,
+            capturedToken: activeToken,
+            currentToken: activeToken,
+            isTopmostHost: true
         ))
     }
 

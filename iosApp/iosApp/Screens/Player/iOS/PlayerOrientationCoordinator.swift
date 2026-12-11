@@ -157,6 +157,21 @@ final class PlayerOrientationCoordinator {
         return requested.isEmpty ? allowed : requested
     }
 
+    /// Preferred orientation when returning to browsing (video player dismissed
+    /// or covered). Preserves the propped device orientation while Tent Mode
+    /// allows landscape instead of snapping the browsing view back to portrait.
+    static func nonPlayerPreferredOrientation(
+        allowsTentLandscape: Bool,
+        deviceOrientation: UIInterfaceOrientationMask,
+        browsingOrientations: UIInterfaceOrientationMask? = nil
+    ) -> UIInterfaceOrientationMask {
+        if allowsTentLandscape {
+            return deviceOrientation
+        }
+        let defaults = browsingOrientations ?? appDefaultOrientations
+        return defaults.contains(.portrait) ? .portrait : defaults
+    }
+
     private init() {}
 
     func activatePlayer(owner: AnyObject) {
@@ -177,8 +192,10 @@ final class PlayerOrientationCoordinator {
         guard activeOwner == nil || activeOwner === owner else { return }
         activeOwner = nil
         rotationState.deactivate()
-        updateOrientationPolicy(preferredOrientation: Self.appDefaultOrientations.contains(.portrait)
-            ? .portrait : Self.appDefaultOrientations)
+        updateOrientationPolicy(preferredOrientation: Self.nonPlayerPreferredOrientation(
+            allowsTentLandscape: allowsTentLandscape,
+            deviceOrientation: deviceOrientationMask()
+        ))
     }
 
     /// A browsing panel can cover a retained player without ending playback.
@@ -187,7 +204,10 @@ final class PlayerOrientationCoordinator {
         rotationState.setPlayerCovered(covered)
         updateOrientationPolicy(preferredOrientation: isPlayerActive
             ? rotationState.lockedOrientation ?? deviceOrientationMask()
-            : Self.appDefaultOrientations)
+            : Self.nonPlayerPreferredOrientation(
+                allowsTentLandscape: allowsTentLandscape,
+                deviceOrientation: deviceOrientationMask()
+            ))
     }
 
     /// Unlocks landscape rotation across the app while an iPhone Duo is propped

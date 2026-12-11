@@ -256,6 +256,32 @@ final class SleepTimerTests: XCTestCase {
             .ignore
         )
     }
+
+    func testChapterEndHonorsExplicitEndSecondsWithGapsAndEarlyFinalEnd() {
+        let chapters = [
+            AudioPlaybackChapter(index: 0, title: "Ch 1", startSeconds: 0, endSeconds: 500, trackIndex: 0),
+            AudioPlaybackChapter(index: 1, title: "Ch 2", startSeconds: 600, endSeconds: 1_100, trackIndex: 0),
+        ]
+        // Gap between 500 and 600: chapter 1 ends at 500, not 600.
+        XCTAssertEqual(AudioPlaybackTimeline.chapterEnd(at: 0, in: chapters, totalDuration: 1_500), 500)
+        XCTAssertEqual(AudioPlaybackTimeline.chapterDuration(at: 0, in: chapters, totalDuration: 1_500), 500)
+        // Early final chapter end before totalDuration (1500): ends at 1100, not 1500.
+        XCTAssertEqual(AudioPlaybackTimeline.chapterEnd(at: 1, in: chapters, totalDuration: 1_500), 1_100)
+        XCTAssertEqual(AudioPlaybackTimeline.chapterDuration(at: 1, in: chapters, totalDuration: 1_500), 500)
+
+        // End-of-Chapter sleep fires at chapter 1's explicit end (500), not waiting until 600.
+        XCTAssertEqual(
+            AudioEndOfChapterSleepPolicy.evaluate(
+                currentTime: 499.9,
+                currentChapterID: chapters[0].id,
+                targetChapterID: chapters[0].id,
+                chapters: chapters,
+                totalDuration: 1_500,
+                playbackRate: 1.0
+            ),
+            .fire
+        )
+    }
 }
 
 /// What the player does when the sleep timer runs out.

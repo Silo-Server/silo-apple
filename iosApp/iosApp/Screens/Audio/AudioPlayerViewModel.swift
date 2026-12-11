@@ -461,9 +461,15 @@ final class AudioPlayerViewModel {
                 // superseded this load (close, scope/owner change, or an
                 // automatic part advance) abandoned the target, so later skips
                 // must start from the playhead again.
+                if seekSequence == sequence, sleepTimer.isEndOfChapter {
+                    reanchorEndOfChapterSleep(at: currentTime)
+                }
                 releasePendingSeek(sequence)
                 return
             } catch {
+                if seekSequence == sequence, sleepTimer.isEndOfChapter {
+                    reanchorEndOfChapterSleep(at: currentTime)
+                }
                 releasePendingSeek(sequence)
                 handlePlaybackError(error)
             }
@@ -575,7 +581,12 @@ final class AudioPlayerViewModel {
     }
 
     private func evaluateEndOfChapterSleepBoundary() {
-        guard sleepTimer.isEndOfChapter, let targetID = sleepEndOfChapterID else { return }
+        // Suppress boundary evaluation while an asynchronous seek is still in
+        // flight so old-chapter engine ticks cannot fire the timer after
+        // `seek(to:)` re-anchored `sleepEndOfChapterID` to the destination.
+        guard pendingSeekTarget == nil,
+              sleepTimer.isEndOfChapter,
+              let targetID = sleepEndOfChapterID else { return }
         switch AudioEndOfChapterSleepPolicy.evaluate(
             currentTime: currentTime,
             currentChapterID: currentChapter?.id,
@@ -842,6 +853,9 @@ final class AudioPlayerViewModel {
         let previousGlobalTime = currentTime
         let clampedTarget = clampGlobal(resolvedGlobalTime)
         setPlayhead(clampedTarget)
+        if sleepTimer.isEndOfChapter {
+            reanchorEndOfChapterSleep(at: clampedTarget)
+        }
         if abs(clampedTarget - previousGlobalTime) > AudioPlayheadTickFilter.backwardJitterTolerance {
             armSeekFilter(origin: previousGlobalTime, target: clampedTarget)
         } else {

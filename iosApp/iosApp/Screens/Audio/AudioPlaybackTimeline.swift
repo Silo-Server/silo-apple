@@ -55,17 +55,27 @@ enum AudioPlaybackTimeline {
         return chapters.firstIndex(where: { $0.id == active.id })
     }
 
-    /// Global end time of the chapter at `index`.
+    /// Global end time of the chapter at `index`, honoring an explicit
+    /// `endSeconds` when valid (for books with inter-chapter gaps or trailing
+    /// silence after the final chapter).
     static func chapterEnd(
         at index: Int,
         in chapters: [AudioPlaybackChapter],
         totalDuration: Double
     ) -> Double {
         guard chapters.indices.contains(index) else { return max(0, totalDuration) }
-        if index + 1 < chapters.count {
-            return max(chapters[index].startSeconds, chapters[index + 1].startSeconds)
+        let start = chapters[index].startSeconds
+        let fallbackEnd: Double = if index + 1 < chapters.count {
+            max(start, chapters[index + 1].startSeconds)
+        } else {
+            max(start, totalDuration)
         }
-        return max(chapters[index].startSeconds, totalDuration)
+        if let explicitEnd = chapters[index].endSeconds,
+           explicitEnd.isFinite,
+           explicitEnd > start {
+            return min(explicitEnd, fallbackEnd)
+        }
+        return fallbackEnd
     }
 
     /// Raw audio duration of the chapter at `index`.
