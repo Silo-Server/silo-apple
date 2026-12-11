@@ -3,6 +3,52 @@ import XCTest
 @testable import Silo
 
 final class ProfileHomeLayoutTests: XCTestCase {
+    @MainActor
+    private func makeLayoutAPI(
+        serverId: String,
+        serverURL: String,
+        profileId: String = "profile-one"
+    ) async throws -> (APIv2TestStub, SiloAPI, HTTPRequestIdentity) {
+        let stub = APIv2TestStub()
+        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        let tokens = TokenStore(
+            keychain: SharedKeychain(service: name, accessGroup: nil),
+            defaults: SharedDefaults(suite: suite, standard: suite)
+        )
+        await tokens.switchActiveServer(serverId: serverId)
+        await tokens.setServerUrl(serverURL)
+        await tokens.setProfileId(profileId)
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let identity = HTTPRequestIdentity(
+            serverId: serverId, serverURL: serverURL, profileId: profileId, clientFamily: "ios"
+        )
+        return (stub, api, identity)
+    }
+
+    @MainActor
+    private func makeReorderEditor(
+        stub: APIv2TestStub,
+        api: SiloAPI,
+        identity: HTTPRequestIdentity
+    ) async -> HomeSectionsEditorModel {
+        let settingsJSON = """
+        {"items":[
+          {"id":"sec-a","section_type":"recently_added","title":"A","default_title":"A","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":0},
+          {"id":"sec-b","section_type":"recently_added","title":"B","default_title":"B","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":1},
+          {"id":"sec-c","section_type":"recently_added","title":"C","default_title":"C","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":2}
+        ]}
+        """
+        stub.reply(path: "/api/v2/profile/sections/settings", 200, settingsJSON)
+        stub.reply(path: "/api/v2/profile/sections", 200, #"{"items":[]}"#)
+
+        let editor = HomeSectionsEditorModel(scope: .home, api: api, requestIdentity: { identity })
+        let loaded = await editor.load()
+        XCTAssertTrue(loaded)
+        return editor
+    }
+
     private func makeRow(
         id: String,
         type: String = "recently_added",
@@ -215,23 +261,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testMoveToBottomOnLastVisibleRowIsNoOpAndSendsNoSave() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "layout-test")
-        await tokens.setServerUrl("https://layout.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "layout-test",
-            serverURL: "https://layout.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "layout-test", serverURL: "https://layout.example"
         )
 
         let settingsJSON = """
@@ -367,23 +398,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testUncertainLayoutSavePreservesAndRebasesNewerQueuedEdit() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "layout-test")
-        await tokens.setServerUrl("https://layout.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "layout-test",
-            serverURL: "https://layout.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "layout-test", serverURL: "https://layout.example"
         )
 
         let initialSettings = """
@@ -449,24 +465,10 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testPerformQuickActionAbortsWhenIdentityChanges() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "layout-test", serverURL: "https://layout.example"
         )
-        await tokens.switchActiveServer(serverId: "layout-test")
-        await tokens.setServerUrl("https://layout.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        var currentIdentity = HTTPRequestIdentity(
-            serverId: "layout-test",
-            serverURL: "https://layout.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
-        )
+        var currentIdentity = identity
         let settingsJSON = """
         {"items":[
           {"id":"sec-a","section_type":"recently_added","title":"A","default_title":"A","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":0}
@@ -587,23 +589,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testAddToCollectionWaitForPendingMutationsKeepsSheetOpenOnceOnFailure() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "collection-test")
-        await tokens.setServerUrl("https://collection.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "collection-test",
-            serverURL: "https://collection.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "collection-test", serverURL: "https://collection.example"
         )
 
         let collectionsJSON = """
@@ -680,23 +667,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testForegroundLoadDoesNotDropInFlightQuickAction() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "quick-action-test")
-        await tokens.setServerUrl("https://quick.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "quick-action-test",
-            serverURL: "https://quick.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "quick-action-test", serverURL: "https://quick.example"
         )
 
         let settingsJSON = """
@@ -736,38 +708,11 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testReplayingQueuedMovePreservesOriginalSwapTargetWhenFirstPutFails() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "move-replay-test")
-        await tokens.setServerUrl("https://move.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "move-replay-test",
-            serverURL: "https://move.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "move-replay-test", serverURL: "https://move.example"
         )
 
-        let settingsJSON = """
-        {"items":[
-          {"id":"sec-a","section_type":"recently_added","title":"A","default_title":"A","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":0},
-          {"id":"sec-b","section_type":"recently_added","title":"B","default_title":"B","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":1},
-          {"id":"sec-c","section_type":"recently_added","title":"C","default_title":"C","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":2}
-        ]}
-        """
-        stub.reply(path: "/api/v2/profile/sections/settings", 200, settingsJSON)
-        stub.reply(path: "/api/v2/profile/sections", 200, #"{"items":[]}"#)
-
-        let editor = HomeSectionsEditorModel(scope: .home, api: api, requestIdentity: { identity })
-        let loaded = await editor.load()
-        XCTAssertTrue(loaded)
+        let editor = await makeReorderEditor(stub: stub, api: api, identity: identity)
 
         // PUT #1 (moving A down past B) is definitely rejected (500).
         stub.sequence(path: "/api/v2/profile/sections", [
@@ -805,38 +750,11 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     private func verifyReplayingDrag(usesListMove: Bool) async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "drag-replay-test")
-        await tokens.setServerUrl("https://drag.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "drag-replay-test",
-            serverURL: "https://drag.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "drag-replay-test", serverURL: "https://drag.example"
         )
 
-        let settingsJSON = """
-        {"items":[
-          {"id":"sec-a","section_type":"recently_added","title":"A","default_title":"A","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":0},
-          {"id":"sec-b","section_type":"recently_added","title":"B","default_title":"B","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":1},
-          {"id":"sec-c","section_type":"recently_added","title":"C","default_title":"C","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":2}
-        ]}
-        """
-        stub.reply(path: "/api/v2/profile/sections/settings", 200, settingsJSON)
-        stub.reply(path: "/api/v2/profile/sections", 200, #"{"items":[]}"#)
-
-        let editor = HomeSectionsEditorModel(scope: .home, api: api, requestIdentity: { identity })
-        let loaded = await editor.load()
-        XCTAssertTrue(loaded)
+        let editor = await makeReorderEditor(stub: stub, api: api, identity: identity)
 
         // PUT #1 (moving C to top) is rejected; PUT #2 (replaying drag of B above A) succeeds.
         stub.sequence(path: "/api/v2/profile/sections", [
@@ -883,38 +801,11 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testReversedDragClearsDraftAndDoesNotSaveOnDropAfterRejectedPriorReorder() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "drag-reverse-test")
-        await tokens.setServerUrl("https://drag-reverse.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "drag-reverse-test",
-            serverURL: "https://drag-reverse.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "drag-reverse-test", serverURL: "https://drag-reverse.example"
         )
 
-        let settingsJSON = """
-        {"items":[
-          {"id":"sec-a","section_type":"recently_added","title":"A","default_title":"A","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":0},
-          {"id":"sec-b","section_type":"recently_added","title":"B","default_title":"B","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":1},
-          {"id":"sec-c","section_type":"recently_added","title":"C","default_title":"C","featured":false,"item_limit":20,"hidden":false,"is_custom":false,"customized":false,"position":2}
-        ]}
-        """
-        stub.reply(path: "/api/v2/profile/sections/settings", 200, settingsJSON)
-        stub.reply(path: "/api/v2/profile/sections", 200, #"{"items":[]}"#)
-
-        let editor = HomeSectionsEditorModel(scope: .home, api: api, requestIdentity: { identity })
-        let loaded = await editor.load()
-        XCTAssertTrue(loaded)
+        let editor = await makeReorderEditor(stub: stub, api: api, identity: identity)
 
         // PUT #1 (move C to top) will be rejected.
         stub.sequence(path: "/api/v2/profile/sections", [
@@ -946,23 +837,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testAddToCollectionGatesMembershipOnCapabilitiesFiltersForeignSharedAndLocksUnconfirmedRows() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "cap-test")
-        await tokens.setServerUrl("https://cap.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "cap-test",
-            serverURL: "https://cap.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "cap-test", serverURL: "https://cap.example"
         )
 
         // 1) Server advertises contains_item: single /api/v2/collections?contains_item= read,
@@ -1063,23 +939,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testCollectionPlacementGatesSharingOnLoginSharingAndCreator() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "share-gate-test")
-        await tokens.setServerUrl("https://share.example")
-        await tokens.setProfileId("profile-owner")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "share-gate-test",
-            serverURL: "https://share.example",
-            profileId: "profile-owner",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "share-gate-test", serverURL: "https://share.example", profileId: "profile-owner"
         )
 
         stub.reply(path: "/api/v2/user/libraries", 200, #"{"items":[]}"#)
@@ -1360,23 +1221,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testAddToCollectionPreservesFallbackMembershipAndMarksCountUnknownWhenPostAddRefreshFails() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "fallback-count-test")
-        await tokens.setServerUrl("https://fallback.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "fallback-count-test",
-            serverURL: "https://fallback.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "fallback-count-test", serverURL: "https://fallback.example"
         )
 
         // 1) Create-and-add before initial load completes on a server with neither
@@ -1535,23 +1381,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testAddToCollectionKeepsSameOwnerRowsOnReconciliationFailureAndResumesLoadAfterRejectedCreate() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "reconcile-keep-test")
-        await tokens.setServerUrl("https://reconcile-keep.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "reconcile-keep-test",
-            serverURL: "https://reconcile-keep.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "reconcile-keep-test", serverURL: "https://reconcile-keep.example"
         )
 
         // 1) Initial load returns rows A and B. An uncertain failure on B followed by a failed
@@ -1741,23 +1572,8 @@ final class ProfileHomeLayoutTests: XCTestCase {
 
     @MainActor
     func testCollectionPlacementSkipsPutWhenFreshLayoutAlreadyMatchesRequestedPinState() async throws {
-        let stub = APIv2TestStub()
-        let name = "ProfileHomeLayoutTests.\(UUID().uuidString)"
-        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
-        let tokens = TokenStore(
-            keychain: SharedKeychain(service: name, accessGroup: nil),
-            defaults: SharedDefaults(suite: suite, standard: suite)
-        )
-        await tokens.switchActiveServer(serverId: "noop-pin-test")
-        await tokens.setServerUrl("https://noop-pin.example")
-        await tokens.setProfileId("profile-one")
-        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let identity = HTTPRequestIdentity(
-            serverId: "noop-pin-test",
-            serverURL: "https://noop-pin.example",
-            profileId: "profile-one",
-            clientFamily: "ios"
+        let (stub, api, identity) = try await makeLayoutAPI(
+            serverId: "noop-pin-test", serverURL: "https://noop-pin.example"
         )
 
         let unpinnedSettings = #"{"items":[]}"#

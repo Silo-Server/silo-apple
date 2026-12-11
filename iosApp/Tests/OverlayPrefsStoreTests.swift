@@ -8,9 +8,9 @@ import XCTest
 @MainActor
 final class OverlayPrefsStoreTests: XCTestCase {
     private static let configPath = "/api/v2/settings/overlay-config"
-    private static let effectivePath = "/settings/values/effective"
+    nonisolated private static let effectivePath = "/settings/values/effective"
     /// A saved document that differs from the registry defaults.
-    private static let savedDocument = #"{"version":2,"preset":"minimal","order":[],"items":{}}"#
+    nonisolated private static let savedDocument = #"{"version":2,"preset":"minimal","order":[],"items":{}}"#
 
     func testServerWithoutCanonicalSettingsReportsUpdateRequired() async throws {
         let stub = StubURLProtocol.Handler()

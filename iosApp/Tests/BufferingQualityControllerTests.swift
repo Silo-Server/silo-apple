@@ -860,7 +860,7 @@ final class BufferingQualityControllerTests: XCTestCase {
 
     // MARK: - Fixtures
 
-    fileprivate static let ladder: [Controller.QualityRung] = [
+    private nonisolated static let ladder: [Controller.QualityRung] = [
         .init(label: "original", bitrateKbps: 63_000),
         .init(label: "1080p-high", bitrateKbps: 10_000),
         .init(label: "1080p-medium", bitrateKbps: 6_000),

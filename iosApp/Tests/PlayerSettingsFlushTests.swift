@@ -2775,20 +2775,17 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
 
     func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
         if let effectiveGate { await effectiveGate.waitIfBlocked() }
-        lock.lock()
-        // Run inside the lock so concurrent refresh batches do not race on
-        // mutating and reading `effectiveError` across tasks.
-        onEffectiveValues?(keys)
-        recordedEffectiveCalls.append(keys)
-        let requested = Set(keys.map(\.rawValue))
-        let settings = effective.filter { requested.contains($0.key) }
-        let error = effectiveError
-        let reportedRevision = revision
-        let alsoDefines = alsoDefines
-        lock.unlock()
+        let (settings, error, reportedRevision, additionalKeys) = lock.withLock {
+            // The callback can change effectiveError while other refresh batches run.
+            onEffectiveValues?(keys)
+            recordedEffectiveCalls.append(keys)
+            let requested = Set(keys.map(\.rawValue))
+            let values = effective.filter { requested.contains($0.key) }
+            return (values, effectiveError, revision, alsoDefines)
+        }
         if let error { throw error }
         // Like the server, refuse a batch naming a key it doesn't define.
-        if let undefined = keys.first(where: { !$0.isServed(atRevision: reportedRevision) && !alsoDefines.contains($0) }) {
+        if let undefined = keys.first(where: { !$0.isServed(atRevision: reportedRevision) && !additionalKeys.contains($0) }) {
             throw SettingsAPIError.unknownSetting(key: undefined.rawValue)
         }
         return EffectiveSettingValuesResponse(settings: settings, revision: reportedRevision)
@@ -2813,30 +2810,29 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
             profileId: profileId ?? currentProfileId?(),
             scope: scope
         )
-        lock.lock()
-        recordedWrites.append(write)
-        let shouldFail = writeFailures > 0
-        if shouldFail { writeFailures -= 1 }
-        let error = writeError
-        lock.unlock()
-
+        let error = lock.withLock { () -> SettingsAPIError? in
+            recordedWrites.append(write)
+            guard writeFailures > 0 else { return nil }
+            writeFailures -= 1
+            return writeError
+        }
         onWrite?(write)
-        if shouldFail { throw error }
+        if let error { throw error }
     }
 
     func deleteValue(key: SettingKey, scope: PlayerSettingWriteScope, profileId: String?) async throws {
         try failIfCancelled()
         await writeGate.waitIfBlocked()
         try failIfCancelled()
-        lock.lock()
         let delete = Delete(key: key, scope: scope)
-        recordedDeletes.append(delete)
-        let shouldFail = deleteFailures > 0
-        if shouldFail { deleteFailures -= 1 }
-        let error = deleteError
-        lock.unlock()
+        let error = lock.withLock { () -> SettingsAPIError? in
+            recordedDeletes.append(delete)
+            guard deleteFailures > 0 else { return nil }
+            deleteFailures -= 1
+            return deleteError
+        }
         onDelete?(delete)
-        if shouldFail { throw error }
+        if let error { throw error }
     }
 
     /// Behave the way `URLSession` does when the enclosing task is cancelled.

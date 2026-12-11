@@ -30,7 +30,7 @@ final class AsyncImageViewRetryTests: XCTestCase {
     }
 
     func testFailingLoadRetriesAfterTwoThenFiveSeconds() async throws {
-        show(AsyncImageView(url: posterURL(), targetSize: CGSize(width: 60, height: 90)))
+        try show(AsyncImageView(url: posterURL(), targetSize: CGSize(width: 60, height: 90)))
         try await waitForRequests(1)
 
         // Times from the first request; each load fails within milliseconds.
@@ -50,7 +50,7 @@ final class AsyncImageViewRetryTests: XCTestCase {
     /// instead of carrying on with the backoff its last visit spent.
     func testRowBackInViewStartsTheRetryScheduleOver() async throws {
         let row = RowVisibility()
-        show(VisibilityGatedArtwork(row: row, url: posterURL()))
+        try show(VisibilityGatedArtwork(row: row, url: posterURL()))
         try await waitForRequests(1)
 
         // First visit: the load and its 2 s retry fail; the next retry would
@@ -97,9 +97,8 @@ final class AsyncImageViewRetryTests: XCTestCase {
         }
     }
 
-    private func show(_ view: some View) {
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 180))
-        window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    private func show(_ view: some View) throws {
+        let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 120, height: 180))
         window.rootViewController = UIHostingController(rootView: view.frame(width: 60, height: 90))
         window.isHidden = false
         window.layoutIfNeeded()

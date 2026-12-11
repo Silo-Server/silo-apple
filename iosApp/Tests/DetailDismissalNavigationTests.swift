@@ -374,7 +374,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         }
         await fulfillment(of: [seasonStarted, episodesStarted], timeout: 2)
         await gate.open()
-        await load.value
+        _ = await load.value
         XCTAssertEqual(model.selectedSeason?.seasonNumber, 3)
         XCTAssertEqual(model.episodes.map(\.episodeNumber), [1, 2])
     }
@@ -476,7 +476,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         await fulfillment(of: [started], timeout: 2)
         await model.selectSeason(manualSeason)
         await gate.open()
-        await load.value
+        _ = await load.value
         XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
         XCTAssertTrue(model.episodes.isEmpty)
         XCTAssertNil(model.initialResumeSeasonNumber)
@@ -515,7 +515,7 @@ final class DetailDismissalNavigationTests: XCTestCase {
         await fulfillment(of: [started], timeout: 2)
         load.cancel()
         await gate.open()
-        await load.value
+        _ = await load.value
         XCTAssertTrue(cancelledModel.seasons.isEmpty)
         XCTAssertTrue(cancelledModel.episodes.isEmpty)
         XCTAssertNil(cancelledModel.selectedSeason)

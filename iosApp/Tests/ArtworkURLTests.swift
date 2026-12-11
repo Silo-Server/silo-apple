@@ -133,8 +133,7 @@ final class ArtworkURLTests: XCTestCase {
             loaded.assertForOverFulfill = false
             let view = AsyncImageView(url: value, onImageLoaded: { loaded.fulfill() })
                 .frame(width: 120, height: 180)
-            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 240, height: 240))
-            window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 240, height: 240))
             window.rootViewController = UIHostingController(rootView: view)
             window.isHidden = false
             window.layoutIfNeeded()

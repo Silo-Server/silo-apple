@@ -659,10 +659,13 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
     /// slow earlier answer never replaces a later one.
     func testDirectPlayPushesRotatedHeadersInTheOrderAsked() async throws {
         let resolver = ScriptedHeaderResolver()
+        let resolve: HTTPRequestAuthorization.Resolver = { _, rejected in
+            await resolver.ask(rejected)
+        }
         let spec = try directPlaySpec(
             videoCodec: "h264",
-            requestAuthorization: HTTPRequestAuthorization(resolver: resolver.resolve),
-            requestHeaderResolver: resolver.resolve
+            requestAuthorization: HTTPRequestAuthorization(resolver: resolve),
+            requestHeaderResolver: resolve
         )
         let controller = try AetherPlaybackController()
         defer { controller.stop() }
@@ -692,11 +695,7 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         private var pending: [Int: CheckedContinuation<[String: String], Never>] = [:]
         var pendingCount: Int { pending.count }
 
-        nonisolated func resolve(_ url: URL, _ rejected: [String: String]?) async throws -> [String: String] {
-            await ask(rejected)
-        }
-
-        private func ask(_ rejectedHeaders: [String: String]?) async -> [String: String] {
+        func ask(_ rejectedHeaders: [String: String]?) async -> [String: String] {
             let index = rejected.count
             rejected.append(rejectedHeaders)
             return await withCheckedContinuation { pending[index] = $0 }
