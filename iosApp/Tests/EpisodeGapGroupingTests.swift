@@ -1371,11 +1371,66 @@ final class EpisodeGapGroupingTests: XCTestCase {
         async let toggle: Void = store.toggleFollow(tapped)
         await server.untilRead("season-2", count: 2)
         await store.reloadRequestStates()
+        // Season 1 answers again for the reload held until the follow settles.
+        server.failingSeasons = []
         reading.open()
         await toggle
         XCTAssertNil(store.requestError)
+        XCTAssertEqual(server.reads.filter { $0 == "season-1" }.count, 3)
         XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
         XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifying)
+    }
+
+    /// A request change heard while a follow sends is not dropped: once the
+    /// follow settles, every loaded season is read again. Here the follow
+    /// lands and Season 1 is already read again when the request is
+    /// withdrawn; without that, it kept showing Notifying.
+    func testARequestChangeHeardAfterAFollowsOwnReadIsReadOnceItSettles() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        let reading = Gate()
+        server.followAction = { on in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+            server.answers["season-2"] = Self.requestedBy(viewer: false, following: on, 2)
+            server.heldReads["season-2"] = reading
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let tapped = try gap("s1e2", in: store)
+        async let toggle: Void = store.toggleFollow(tapped)
+        await server.untilRead("season-1", count: 2)
+        await server.untilRead("season-2", count: 2)
+        while server.inFlight > 1 { await Task.yield() }
+        for _ in 0..<10 { await Task.yield() }
+        server.answers["season-1"] = Self.withdrawn(1)
+        server.answers["season-2"] = Self.withdrawn(2)
+        await store.reloadRequestStates()
+        reading.open()
+        await toggle
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .none)
+        XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .none)
+    }
+
+    /// The same when the follow fails outright, which reads nothing itself.
+    func testARequestChangeHeardWhileAFollowFailsIsReadOnceItSettles() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        server.followAction = { _ in
+            server.answers["season-1"] = Self.withdrawn(1)
+            await store.reloadRequestStates()
+            throw HTTPError.http(statusCode: 503, body: nil)
+        }
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(server.reads, ["season-1", "season-1"])
+        XCTAssertEqual(store.requestState(for: gap), .none)
+    }
+
+    /// A season whose request was withdrawn or declined: nothing to follow.
+    private static func withdrawn(_ number: Int) -> String {
+        #"{"state":"none","season_number":\#(number),"following":false}"#
     }
 
     /// An unfollow whose answer was lost is confirmed only by a read that

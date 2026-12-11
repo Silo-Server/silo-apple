@@ -534,6 +534,9 @@ final class EpisodeGapsStore {
     /// A follow or unfollow of the title is sending, or the reads after it
     /// are under way: every Notify me / Notifying chip waits.
     private var isFollowSending = false
+    /// A request change was heard while a follow sent: its reload waits
+    /// until the follow settles.
+    private var isReloadHeldForFollow = false
     /// The follow this page last told the request screens about. Heard
     /// back from the requests event bus, it needs nothing.
     private var publishedTitleState: RequestTitleStateUpdate?
@@ -836,7 +839,19 @@ final class EpisodeGapsStore {
               let tmdbId = read.answer.followableTmdbId else { return }
         let follow = state == .notifyMe
         isFollowSending = true
-        defer { isFollowSending = false }
+        await sendFollow(follow, tmdbId: tmdbId, from: gap, read: read)
+        isFollowSending = false
+        // A request change heard meanwhile may postdate the follow's own
+        // reads, or the follow read nothing: read every season again now.
+        guard isReloadHeldForFollow else { return }
+        isReloadHeldForFollow = false
+        guard await service.isCurrentOwner(read.owner) else { return }
+        await reloadRequestStates()
+    }
+
+    private func sendFollow(
+        _ follow: Bool, tmdbId: Int, from gap: EpisodeGap, read: EpisodeGapSeasonRead
+    ) async {
         requestError = nil
         let answered: RequestState?
         do {
@@ -970,10 +985,12 @@ final class EpisodeGapsStore {
     }
 
     /// Reads every loaded season's request state again, for a request
-    /// changed elsewhere. Skipped while this page's own request or follow
-    /// sends (its reads follow, and settle a follow whose answer was lost)
-    /// and after a profile change cut one off.
+    /// changed elsewhere. Skipped while this page's own request sends (its
+    /// reads follow) and after a profile change cut one off; held while a
+    /// follow sends (its reads settle a follow whose answer was lost) until
+    /// the follow settles.
     func reloadRequestStates() async {
+        if isFollowSending { isReloadHeldForFollow = true }
         guard !isSending, !isFollowSending, !isUnconfirmedForGood else { return }
         outdateSeasonAnswers()
         await readRequestStates()
