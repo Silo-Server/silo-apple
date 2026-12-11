@@ -25,6 +25,9 @@ enum ArtworkSurface: Sendable {
     case lists
     /// A series' seasons.
     case seasons
+    /// A series' seasons read for its detail page, whose missing and
+    /// upcoming cards fall back to the season posters.
+    case seriesSeasons
     /// Watch detail, read when playback starts; it draws no artwork.
     case watch
     /// Shuffle picks, shown only as Now Playing and the blurred Up Next
@@ -83,10 +86,13 @@ enum ArtworkSurface: Sendable {
         case .lists:
             ArtworkSlotWidths(poster: SiloTheme.Skyline.densePosterCardWidth, backdrop: Self.tvHeroBackdropWidth)
         case .seasons:
+            // tvOS season lists draw no artwork; the Watch Party room shows a
+            // season poster at the Browse card's size.
+            ArtworkSlotWidths(poster: 260)
+        case .seriesSeasons:
             // The season row draws no artwork. Missing and upcoming cards, and
             // the header while one has focus, fall back to the season poster,
-            // so it comes at the series poster's width; the Watch Party room
-            // shows it too.
+            // so it comes at the series poster's width.
             ArtworkSlotWidths(poster: 460)
         case .watch:
             ArtworkSlotWidths()
@@ -121,7 +127,7 @@ enum ArtworkSurface: Sendable {
             return ArtworkSlotWidths(still: 240)
         case .similar, .cards, .lists:
             return ArtworkSlotWidths(poster: 185)
-        case .seasons:
+        case .seasons, .seriesSeasons:
             return ArtworkSlotWidths(poster: 130)
         case .watch:
             return ArtworkSlotWidths()
@@ -160,7 +166,7 @@ enum ArtworkSurface: Sendable {
         case .cards where display.isPad:
             // Width-fitted grid cards reach about 216 pt.
             return ArtworkSlotWidths(poster: 216)
-        case .similar, .cards, .lists, .seasons:
+        case .similar, .cards, .lists, .seasons, .seriesSeasons:
             return ArtworkSlotWidths(poster: 120)
         case .watch:
             return ArtworkSlotWidths()
