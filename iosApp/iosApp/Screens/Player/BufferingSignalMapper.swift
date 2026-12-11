@@ -57,7 +57,7 @@ struct BufferingSignalMapper {
         case waiting(BufferingQualityController.WaitCause)
         case paused
         /// The media reached its end: a pause that keeps the clean window
-        /// (``BufferingQualityController/paused(atEnd:)``).
+        /// (``BufferingQualityController/PauseCause/end``).
         case ended
     }
 

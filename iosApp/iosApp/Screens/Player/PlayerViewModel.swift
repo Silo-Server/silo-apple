@@ -6074,7 +6074,12 @@ class PlayerViewModel {
             recordCurrentPlaybackMutation()
             // Solo playback cannot run this plan again: its summary goes
             // while the postroll counts down, so the next start finds it sent.
-            if refusesSeekAtEndOfFile { sendBufferingPlanSummaryNow() }
+            // The controller hears of the end first, which keeps the clean
+            // window AVPlayer's pause at the end of its item left open.
+            if refusesSeekAtEndOfFile {
+                syncBufferingQualitySignals()
+                sendBufferingPlanSummaryNow()
+            }
 
             // Aether has already delivered the native terminal event, so
             // publish the terminal position now rather than waiting for the
@@ -12202,7 +12207,8 @@ extension PlayerViewModel {
             playing: aetherPlaybackController.nativeTransport?.status == .playing,
             clock: aetherPlaybackController.engine.currentTime
         )
-        let calls = bufferingSignals.update(bufferingSignalSnapshot)
+        let snapshot = bufferingSignalSnapshot
+        let calls = bufferingSignals.update(snapshot)
         if bufferingSignals.state == .playing {
             bufferingReloadEpoch = nil
             // The plan played: its start is over.
@@ -12228,9 +12234,9 @@ extension PlayerViewModel {
                 let startedAgoMs = cause == .network ? playheadFrozenMs ?? 0 : 0
                 bufferingQuality.waiting(cause: cause, startedAgoMs: startedAgoMs)
             case .paused:
-                bufferingQuality.paused()
+                bufferingQuality.paused(by: snapshot.wantsToPlay ? .player : .viewer)
             case .ended:
-                bufferingQuality.paused(atEnd: true)
+                bufferingQuality.paused(by: .end)
             }
         }
         syncStartDeadline()

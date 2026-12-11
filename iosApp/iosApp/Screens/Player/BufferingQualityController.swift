@@ -242,6 +242,18 @@ final class BufferingQualityController {
         var cleanPlayedMs: Int? = nil
     }
 
+    /// Why playback stopped (``paused(by:)``).
+    enum PauseCause: Equatable {
+        /// The viewer paused, or an audio interruption holds playback.
+        case viewer
+        /// The media reached its end.
+        case end
+        /// The player stopped while the viewer means to play: AVPlayer
+        /// pausing as its item ends, before the end is reported, or the
+        /// engine tearing the video down in the background.
+        case player
+    }
+
     enum Output: Equatable {
         case replan(ReplanRequest)
         /// A pill came on screen: first, or again after a higher-priority pill
@@ -270,10 +282,10 @@ final class BufferingQualityController {
     /// The clean window restarted: `clean_played_ms` counts again from 0, and
     /// the host restarts the headroom meters' tallies with it, so no time or
     /// bytes from before count. A window opens with each plan and restarts
-    /// at a counted stall, a stall a source reload ended, the viewer's pause
-    /// (resuming plays in the new window; reaching the end is no such pause)
-    /// and the start of transport trouble (an outage, failing media requests
-    /// or a silent link).
+    /// at a counted stall, a stall a source reload ended, a pause (resuming
+    /// plays in the new window; reaching the end is no pause, see
+    /// ``paused(by:)``) and the start of transport trouble (an outage,
+    /// failing media requests or a silent link).
     @ObservationIgnored var onCleanWindowRestart: (() -> Void)?
     /// What the playing plan's media has measurably arrived at so far, in
     /// kbps, or nil when the player has no figure for it. Read when a
@@ -429,6 +441,7 @@ final class BufferingQualityController {
 
     func playing() {
         let now = nowMs
+        if current?.cleanWindowRestartsOnResume == true { restartCleanWindow() }
         isPaused = false
         rendererWaiting = false
         // The plan ran again: a reload that ended its stall did not end it.
@@ -474,17 +487,23 @@ final class BufferingQualityController {
         refreshPill()
     }
 
-    /// Playback stopped: the viewer paused, or the media reached its end
-    /// (`atEnd`). Only the viewer's pause restarts the clean window. The end
-    /// keeps it, so the summary the plan sends before the next item starts
-    /// still carries its clean playing time and headroom.
-    func paused(atEnd: Bool = false) {
+    /// Playback stopped. Reaching the end keeps the clean window, so the
+    /// summary the plan sends before the next item starts still carries its
+    /// clean playing time and headroom. The viewer's pause restarts it. A
+    /// stop the player made itself restarts it only once playback resumes:
+    /// AVPlayer pauses as its item ends before the end is reported, and the
+    /// end that follows keeps the window.
+    func paused(by cause: PauseCause = .viewer) {
         let now = nowMs
         rendererWaiting = false
         leavePlaying(at: now)
         endStall(at: now, resumed: false)
         isPaused = true
-        if !atEnd { restartCleanWindow() }
+        switch cause {
+        case .viewer: restartCleanWindow()
+        case .end: current?.cleanWindowRestartsOnResume = false
+        case .player: current?.cleanWindowRestartsOnResume = true
+        }
         refreshPill()
     }
 
@@ -976,6 +995,7 @@ final class BufferingQualityController {
         guard current != nil else { return }
         current?.cleanPlayedMs = 0
         current?.cleanWindowFrom = nowMs
+        current?.cleanWindowRestartsOnResume = false
         onCleanWindowRestart?()
     }
 
@@ -1190,6 +1210,9 @@ final class BufferingQualityController {
         /// last restarted at `cleanWindowFrom` (0 until it first does).
         var cleanPlayedMs = 0
         var cleanWindowFrom = 0
+        /// The player stopped on its own (``PauseCause/player``): the window
+        /// restarts if playback resumes rather than reaching the end.
+        var cleanWindowRestartsOnResume = false
         var stallCount = 0
         /// A source reload ended a stall that had reached `STALL_MIN_MS`, and
         /// the plan has not run since.

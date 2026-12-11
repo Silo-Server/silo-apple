@@ -346,7 +346,8 @@ final class BufferingSignalMapperTests: XCTestCase {
     /// Reaching the end of the media stops playback as a pause does, but the
     /// clean window and the headroom meters keep what it played: the summary
     /// the plan sends before the next item starts (autoplay, Up Next) still
-    /// carries its clean playing time and headroom. A viewer's pause
+    /// carries its clean playing time and headroom, also when AVPlayer pauses
+    /// at the end of its item before the end is reported. A viewer's pause
     /// restarts both. The calls go to the controller as the player sends them.
     @MainActor
     func testReachingTheEndKeepsTheCleanWindowAndItsHeadroom() {
@@ -361,12 +362,14 @@ final class BufferingSignalMapperTests: XCTestCase {
                 case .transportTroubleChanged(let trouble): controller.transportTroubleChanged(trouble)
                 case .playing: controller.playing()
                 case .waiting(let cause): controller.waiting(cause: cause)
-                case .paused: controller.paused()
-                case .ended: controller.paused(atEnd: true)
+                case .paused: controller.paused(by: snapshot.wantsToPlay ? .player : .viewer)
+                case .ended: controller.paused(by: .end)
                 }
             }
         }
-        func playTwoMinutesAndTen(load: UInt64) {
+        var load: UInt64 = 0
+        func playTwoMinutesAndTen() {
+            load += 1
             controller.planAdopted(.init(
                 id: "p\(load)", deliveredKbps: 8_000, quality: "auto", availableQualities: [],
                 qualityReductionUnavailable: false
@@ -382,17 +385,25 @@ final class BufferingSignalMapperTests: XCTestCase {
             )
             clock.advance(to: clock.nowMs + 130_000)
         }
+        func assertKeepsItsWindow(_ message: String, line: UInt = #line) {
+            let summary = controller.runningSummary
+            XCTAssertEqual(summary?.cleanPlayedMs, 130_000, message, line: line)
+            XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: summary?.cleanPlayedMs ?? 0), 16_000,
+                           "0.4 x 40 Mbps: \(message)", line: line)
+        }
 
-        playTwoMinutesAndTen(load: 1)
+        playTwoMinutesAndTen()
         update(Self.snapshot(native: Self.avPlaying, end: true))
-        let ended = controller.runningSummary
-        XCTAssertEqual(ended?.cleanPlayedMs, 130_000)
-        XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: ended?.cleanPlayedMs ?? 0), 16_000, "0.4 x 40 Mbps")
+        assertKeepsItsWindow("the end reported at once")
 
-        playTwoMinutesAndTen(load: 2)
+        playTwoMinutesAndTen()
+        update(Self.snapshot(native: Self.avPaused))
+        update(Self.snapshot(play: false, native: Self.avPaused, end: true))
+        assertKeepsItsWindow("AVPlayer paused at the end of its item first")
+
+        playTwoMinutesAndTen()
         update(Self.snapshot(play: false, native: Self.avPaused))
-        let paused = controller.runningSummary
-        XCTAssertEqual(paused?.cleanPlayedMs, 0, "the viewer paused")
+        XCTAssertEqual(controller.runningSummary?.cleanPlayedMs, 0, "the viewer paused")
         XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 130_000), "the meters restarted with the window")
     }
 

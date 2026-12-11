@@ -323,6 +323,22 @@ final class BufferingQualityControllerTests: XCTestCase {
         XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 30_000, "only what played since the resume")
     }
 
+    /// A stop the player made itself, such as the engine tearing the video
+    /// down in the background, restarts the window once playback resumes.
+    func testAStopThePlayerMadeRestartsTheCleanWindowOnResume() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(130_000) { $0.paused(by: .player) }
+        XCTAssertEqual(restarts, [])
+        XCTAssertEqual(h.controller.runningSummary?.cleanPlayedMs, 130_000)
+        h.at(140_000) { $0.playing() }
+        XCTAssertEqual(restarts, [140_000])
+        h.at(150_000) { $0.planEnded() }
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 10_000)
+    }
+
     /// The window restarts as transport trouble begins: what plays on from
     /// the buffer through the outage counts, nothing from before it.
     func testTheCleanWindowRestartsWhenTransportTroubleBegins() {
