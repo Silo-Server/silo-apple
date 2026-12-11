@@ -335,10 +335,12 @@ private struct TVEpisodeGapRequestChip: View {
         case .notifying:
             chip(systemImage: "bell.and.waves.left.and.right.fill", text: followText(true), highlighted: highlighted)
         case .notifyPending(let following):
-            // Plain text: a focused card's "Hold to…" would invite a long
-            // press whose menu has nothing to offer until the toggle settles.
+            // A spinner, and the short label: a focused card's "Hold to…"
+            // would invite a long press whose menu has nothing to offer
+            // until the toggle settles.
             chip(
-                systemImage: nil,
+                systemImage: following ? "bell.and.waves.left.and.right.fill" : "bell",
+                showsProgress: true,
                 text: following ? .detailMissingNotifying : .detailMissingNotifyMe,
                 highlighted: highlighted
             )
@@ -354,18 +356,21 @@ private struct TVEpisodeGapRequestChip: View {
         }
     }
 
-    /// With no image, a spinner: the toggle is sending.
-    private func chip(systemImage: String?, text: LocalizedStringResource, highlighted: Bool) -> some View {
+    /// `showsProgress` puts a spinner in place of the image: the toggle is
+    /// sending.
+    private func chip(
+        systemImage: String, showsProgress: Bool = false, text: LocalizedStringResource, highlighted: Bool
+    ) -> some View {
         HStack(spacing: 7) {
-            if let systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: 16, weight: .bold))
-            } else {
+            if showsProgress {
                 ProgressView()
                     .controlSize(.small)
                     .tint(highlighted ? Color.black : Color.white)
                     .scaleEffect(0.7)
                     .frame(width: 20, height: 20)
+            } else {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .bold))
             }
             Text(text)
         }
