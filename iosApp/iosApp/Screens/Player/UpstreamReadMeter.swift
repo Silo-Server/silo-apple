@@ -134,6 +134,7 @@ struct UpstreamReadMeter {
         receivingMs = 0
         cleanReceivedBytes = 0
         cleanReceivingMs = 0
+        cleanRestartedSinceTick = false
         arrivedBytes = 0
         arrivingMs = 0
         sharedDeviceBytes = 0
@@ -351,6 +352,7 @@ struct RelayPlanThroughput {
         cleanSegmentBytes = 0
         cleanSegmentReceivingMs = 0
         cleanSegmentCount = 0
+        cleanRestartedSinceTick = false
         networkKey = key
         networkChanged = false
     }

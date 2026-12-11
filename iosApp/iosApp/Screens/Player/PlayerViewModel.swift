@@ -12207,8 +12207,7 @@ extension PlayerViewModel {
             playing: aetherPlaybackController.nativeTransport?.status == .playing,
             clock: aetherPlaybackController.engine.currentTime
         )
-        let snapshot = bufferingSignalSnapshot
-        let calls = bufferingSignals.update(snapshot)
+        let calls = bufferingSignals.update(bufferingSignalSnapshot)
         if bufferingSignals.state == .playing {
             bufferingReloadEpoch = nil
             // The plan played: its start is over.
@@ -12234,7 +12233,9 @@ extension PlayerViewModel {
                 let startedAgoMs = cause == .network ? playheadFrozenMs ?? 0 : 0
                 bufferingQuality.waiting(cause: cause, startedAgoMs: startedAgoMs)
             case .paused:
-                bufferingQuality.paused(by: snapshot.wantsToPlay ? .player : .viewer)
+                bufferingQuality.paused(by: .viewer)
+            case .stopped:
+                bufferingQuality.paused(by: .player)
             case .ended:
                 bufferingQuality.paused(by: .end)
             }

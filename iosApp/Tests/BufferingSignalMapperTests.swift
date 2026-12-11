@@ -69,9 +69,9 @@ final class BufferingSignalMapperTests: XCTestCase {
             ("new plan starting", Self.snapshot(phase: .loading), [.waiting(.network)]),
             ("new plan starting before AVPlayer rolls",
              Self.snapshot(phase: .loading, native: Self.avPaused), [.waiting(.network)]),
-            ("AVPlayer paused under play intent", Self.snapshot(phase: .paused, native: Self.avPaused), [.paused]),
-            ("idle", Self.snapshot(phase: .idle), [.paused]),
-            ("error", Self.snapshot(phase: .error("failed")), [.paused]),
+            ("AVPlayer paused under play intent", Self.snapshot(phase: .paused, native: Self.avPaused), [.stopped]),
+            ("idle", Self.snapshot(phase: .idle), [.stopped]),
+            ("error", Self.snapshot(phase: .error("failed")), [.stopped]),
             // Media requests failing: trouble first, then the wait it explains.
             ("source stalled",
              Self.snapshot(phase: .stalled(reconnecting: true)), [.transportTroubleChanged(true), .waiting(.network)]),
@@ -392,7 +392,8 @@ final class BufferingSignalMapperTests: XCTestCase {
                 case .transportTroubleChanged(let trouble): controller.transportTroubleChanged(trouble)
                 case .playing: controller.playing()
                 case .waiting(let cause): controller.waiting(cause: cause)
-                case .paused: controller.paused(by: snapshot.wantsToPlay ? .player : .viewer)
+                case .paused: controller.paused(by: .viewer)
+                case .stopped: controller.paused(by: .player)
                 case .ended: controller.paused(by: .end)
                 }
             }
@@ -435,6 +436,16 @@ final class BufferingSignalMapperTests: XCTestCase {
         update(Self.snapshot(play: false, native: Self.avPaused))
         XCTAssertEqual(controller.runningSummary?.cleanPlayedMs, 0, "the viewer paused")
         XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 130_000), "the meters restarted with the window")
+
+        // The viewer pausing after the player stopped on its own still
+        // restarts the window at once.
+        playTwoMinutesAndTen()
+        update(Self.snapshot(native: Self.avPaused))
+        XCTAssertEqual(controller.runningSummary?.cleanPlayedMs, 130_000, "a stop of the player's own")
+        XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: 130_000), 16_000)
+        update(Self.snapshot(play: false, native: Self.avPaused))
+        XCTAssertEqual(controller.runningSummary?.cleanPlayedMs, 0, "then the viewer paused")
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 130_000))
     }
 
     /// Segment headroom needs 8 completed segments and at least 100 ms of
@@ -698,7 +709,7 @@ final class BufferingSignalMapperTests: XCTestCase {
         mapper.noteItemStalled()
         XCTAssertEqual(mapper.update(Self.snapshot(native: Self.avPaused)), [.waiting(.network)])
         let tornDown = Transport(status: .paused, waitingReason: nil, hasItem: false)
-        XCTAssertEqual(mapper.update(Self.snapshot(phase: .paused, native: tornDown)), [.paused])
+        XCTAssertEqual(mapper.update(Self.snapshot(phase: .paused, native: tornDown)), [.stopped])
         XCTAssertEqual(
             mapper.update(Self.snapshot(native: Self.avPaused)), [],
             "the old item's stall does not carry over to the rebuilt one"
@@ -708,11 +719,11 @@ final class BufferingSignalMapperTests: XCTestCase {
     func testAnItemStallCountsUntilPlaybackRuns() {
         var mapper = BufferingSignalMapper()
         let held = Self.snapshot(phase: .playing, native: Self.avPaused)
-        XCTAssertEqual(mapper.update(held), [.paused])
+        XCTAssertEqual(mapper.update(held), [.stopped])
         mapper.noteItemStalled()
         XCTAssertEqual(mapper.update(held), [.waiting(.network)])
         XCTAssertEqual(mapper.update(Self.snapshot(native: Self.avPlaying)), [.playing])
-        XCTAssertEqual(mapper.update(held), [.paused], "playing cleared the stall")
+        XCTAssertEqual(mapper.update(held), [.stopped], "playing cleared the stall")
     }
 
     /// The spec's renderer wait: a wait that begins with more than a second

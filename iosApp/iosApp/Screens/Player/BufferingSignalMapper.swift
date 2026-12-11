@@ -55,9 +55,13 @@ struct BufferingSignalMapper {
         case transportTroubleChanged(Bool)
         case playing
         case waiting(BufferingQualityController.WaitCause)
+        /// The viewer paused (``BufferingQualityController/PauseCause/viewer``).
         case paused
-        /// The media reached its end: a pause that keeps the clean window
-        /// (``BufferingQualityController/PauseCause/end``).
+        /// Playback stopped while the viewer means to play, such as AVPlayer
+        /// pausing as its item ends or the engine tearing the video down
+        /// (``BufferingQualityController/PauseCause/player``).
+        case stopped
+        /// The media reached its end (``BufferingQualityController/PauseCause/end``).
         case ended
     }
 
@@ -65,6 +69,7 @@ struct BufferingSignalMapper {
         case playing
         case waiting(BufferingQualityController.WaitCause)
         case paused
+        case stopped
         case ended
     }
 
@@ -175,6 +180,7 @@ struct BufferingSignalMapper {
         case .playing: calls.append(.playing)
         case .waiting(let cause): calls.append(.waiting(cause))
         case .paused: calls.append(.paused)
+        case .stopped: calls.append(.stopped)
         case .ended: calls.append(.ended)
         }
         return calls
@@ -254,7 +260,7 @@ struct BufferingSignalMapper {
         if s.reloadInProgress || reason == .noItemToPlay { return reloadWait }
         // The engine tore the video down, as it does when the app leaves the
         // foreground: playback stopped, so a stall in progress ends uncounted.
-        if s.nativeTransport?.hasItem == false { return .paused }
+        if s.nativeTransport?.hasItem == false { return .stopped }
         if reason == .waitingForCoordinatedPlayback || reason == .interstitialEvent { return .waiting(.pause) }
         if s.nativeTransport?.status == .waitingToPlayAtSpecifiedRate || itemStalledSincePlaying || s.playheadFrozen {
             return .waiting(.network)
@@ -267,7 +273,7 @@ struct BufferingSignalMapper {
         case .playing where s.engineBuffering || s.playheadFrozen:
             return .waiting(.network)
         case .idle, .playing, .paused, .seeking, .ended, .error:
-            return .paused
+            return .stopped
         }
     }
 }
