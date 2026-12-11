@@ -1264,6 +1264,31 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertNil(store.requestError)
     }
 
+    /// The inverse: the tapped season's read fails, but another season the
+    /// same request covers answers from this reconciliation's reads with the
+    /// follow. That confirms it on every season, and the request screens hear.
+    func testALostFollowConfirmedOnlyByASiblingSeasonShowsOnEverySeasonOfTheTitle() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        server.followAction = { on in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+            server.answers["season-2"] = Self.requestedBy(viewer: false, following: on, 2)
+            server.failingSeasons = ["season-1"]
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        await store.toggleFollow(try gap("s1e2", in: store))
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
+        XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifying)
+        XCTAssertNil(store.requestError)
+        XCTAssertEqual(bus.lastTitleState?.request.following, true)
+    }
+
     /// An unfollow whose answer was lost is confirmed only by a read that
     /// still offers the title to follow, not followed. A request closed
     /// meanwhile answers `none` with `following: false` by default: that

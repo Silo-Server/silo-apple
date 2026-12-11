@@ -507,6 +507,8 @@ final class EpisodeGapsStore {
     /// The read of each season under way, shared by whoever asks for it in
     /// the same generation.
     private var seasonReads: [String: (generation: Int, task: Task<Void, Never>)] = [:]
+    /// The generation whose read last answered each season.
+    private var answeredGenerations: [String: Int] = [:]
     private var seriesTmdbId: Int?
     /// A request for the title is sending, or has ended and no read since
     /// has answered. Every Request chip of the title waits: the server
@@ -848,10 +850,12 @@ final class EpisodeGapsStore {
             // A toggle that may have landed shows no failure until the
             // read says it did not.
             readGeneration += 1
+            let generation = readGeneration
             await readRequestStates()
             guard await service.isCurrentOwner(read.owner),
-                  let fresh = seasonRequests[gap.seasonId],
-                  fresh.owner.sameCredentialIdentity(as: read.owner) else {
+                  let fresh = reconciliationAnswer(
+                      for: gap.seasonId, tmdbId: tmdbId, owner: read.owner, generation: generation
+                  ) else {
                 requestError = message
                 return
             }
@@ -900,6 +904,24 @@ final class EpisodeGapsStore {
         }
         readGeneration += 1
         await readRequestStates()
+    }
+
+    /// The answer that settles a toggle whose own answer was lost: the
+    /// tapped season's, if its read in `generation` answered; else another
+    /// season's that answered in `generation` and covers the same request
+    /// (one follow covers the whole title); else the tapped season's last
+    /// answer. Only answers for `owner` count.
+    private func reconciliationAnswer(
+        for seasonId: String, tmdbId: Int, owner: CapturedOrdinaryRequestAuth, generation: Int
+    ) -> EpisodeGapSeasonRead? {
+        func isFresh(_ id: String) -> Bool { answeredGenerations[id] == generation }
+        let tapped = seasonRequests[seasonId].flatMap { $0.owner.sameCredentialIdentity(as: owner) ? $0 : nil }
+        if tapped != nil, isFresh(seasonId) { return tapped }
+        let sibling = seasonRequests.keys.sorted().lazy
+            .filter { $0 != seasonId && isFresh($0) }
+            .compactMap { self.seasonRequests[$0] }
+            .first { $0.owner.sameCredentialIdentity(as: owner) && $0.answer.followableTmdbId == tmdbId }
+        return sibling ?? tapped
     }
 
     private func setFollowing(_ following: Bool, forTitle tmdbId: Int) {
@@ -1038,6 +1060,7 @@ final class EpisodeGapsStore {
         if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
         guard generation == readGeneration, let answer else { return }
         seasonRequests[seasonId] = answer
+        answeredGenerations[seasonId] = generation
         staleSeasons.remove(seasonId)
         if !isSending, !isUnconfirmedForGood {
             isUnconfirmed = false
