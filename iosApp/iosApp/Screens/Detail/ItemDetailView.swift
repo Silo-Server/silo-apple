@@ -668,7 +668,7 @@ private struct ItemDetailPhoneContent: View {
         return SeriesDetailContext(
             seriesContentId: contentId,
             episodeContentId: selectedSeriesEpisodeId,
-            seasonNumber: viewModel.selectedSeason?.seasonNumber
+            seasonNumber: viewModel.reloadSeasonNumber
         )
     }
 

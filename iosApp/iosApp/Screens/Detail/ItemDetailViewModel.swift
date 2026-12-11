@@ -1941,7 +1941,7 @@ class ItemDetailViewModel {
             if isSeries {
                 // The stale-detail reload below must keep the season on screen,
                 // not re-pick the first unwatched one.
-                initialResumeSeasonNumber = selectedSeason?.seasonNumber ?? initialResumeSeasonNumber
+                initialResumeSeasonNumber = reloadSeasonNumber ?? initialResumeSeasonNumber
             }
             #endif
             invalidateRelatedCaches(contentId: contentId)
