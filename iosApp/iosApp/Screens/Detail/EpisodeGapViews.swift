@@ -158,13 +158,12 @@ struct EpisodeGapHatch: View {
 
 /// The outlined "UPCOMING" / "MISSING" tag.
 struct EpisodeGapTag: View {
-    @Environment(\.locale) private var locale
     let kind: EpisodeGapKind
     var scale: CGFloat = 1
 
     var body: some View {
         let color = kind == .upcoming ? Color.siloPrimary : EpisodeGapStyle.amber
-        Text(kind.tagText(locale: locale))
+        Text(kind.tag)
             .textCase(.uppercase)
             .font(.system(size: 9.5 * scale, weight: .heavy))
             .tracking(0.6 * scale)

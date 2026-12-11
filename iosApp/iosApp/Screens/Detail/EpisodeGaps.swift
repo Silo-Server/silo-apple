@@ -16,8 +16,8 @@ enum EpisodeGapKind: Hashable {
     case missing
 
     /// "Upcoming" or "Missing"; cards show it in capitals.
-    func tagText(locale: Locale) -> String {
-        AppLanguage.string(self == .upcoming ? .detailUpcomingTag : .detailMissingTag, locale: locale)
+    var tag: LocalizedStringResource {
+        self == .upcoming ? .detailUpcomingTag : .detailMissingTag
     }
 }
 

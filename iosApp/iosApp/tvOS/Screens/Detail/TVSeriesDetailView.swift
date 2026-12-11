@@ -607,7 +607,7 @@ struct TVSeriesDetailView: View {
                 season: gap.episode.seasonNumber, episode: gap.episode.episodeNumber, end: nil, locale: locale
             )]
         case .stack(let stack), .fold(let stack):
-            return [gap.kind.tagText(locale: locale), season, stack.rangeCode(locale: locale)]
+            return [AppLanguage.string(gap.kind.tag, locale: locale), season, stack.rangeCode(locale: locale)]
         }
     }
 
@@ -615,7 +615,7 @@ struct TVSeriesDetailView: View {
     private func gapHeroFactsLine(_ entry: EpisodeGapEntry) -> [TVHeroFactToken] {
         guard case .gap(let gap) = entry else { return [] }
         var tokens: [TVHeroFactToken] = [.text(gap.dateText(locale: locale))]
-        tokens.append(.text(gap.relativeText(locale: locale) ?? gap.kind.tagText(locale: locale)))
+        tokens.append(.text(gap.relativeText(locale: locale) ?? AppLanguage.string(gap.kind.tag, locale: locale)))
         return tokens
     }
 
