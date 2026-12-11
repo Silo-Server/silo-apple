@@ -269,7 +269,7 @@ final class AdvisoryAgePreferenceStoreTests: XCTestCase {
 }
 
 @MainActor
-private final class FakeAdvisoryAgePreferenceTransport: AdvisoryAgePreferenceTransport, @unchecked Sendable {
+private final class FakeAdvisoryAgePreferenceTransport: ProfileScopedSettingTransport, @unchecked Sendable {
     struct Write: Equatable {
         let enabled: Bool
         let identity: HTTPRequestIdentity
@@ -292,14 +292,17 @@ private final class FakeAdvisoryAgePreferenceTransport: AdvisoryAgePreferenceTra
         return capabilities
     }
 
-    func effectiveValue(requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
+    func effectiveValues(keys: [SettingKey], requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
+        XCTAssertEqual(keys, [.catalogShowAdvisoryAge])
         readIdentities.append(requestIdentity)
         await readGate?.wait()
         if let effectiveError { throw effectiveError }
         return try advisoryEffectiveResponse(effectiveValue)
     }
 
-    func putValue(_ enabled: Bool, requestIdentity: HTTPRequestIdentity) async throws {
+    func putProfileValue(key: SettingKey, value: SettingJSONValue, requestIdentity: HTTPRequestIdentity) async throws {
+        XCTAssertEqual(key, .catalogShowAdvisoryAge)
+        guard case .bool(let enabled) = value else { return XCTFail("Expected an advisory age flag") }
         writes.append(.init(enabled: enabled, identity: requestIdentity))
         await writeGate?.wait()
         if let writeError { throw writeError }

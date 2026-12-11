@@ -451,12 +451,6 @@ private struct ShelfListRow: ViewModifier {
 // MARK: - Live Mini-Poster Filmstrip Card
 
 private struct ShelfStripCard: View {
-    private struct PreviewArtwork {
-        let url: String
-        let thumbhash: String?
-        let hidesSpoiler: Bool
-    }
-
     let row: APIv2ProfileSectionSetting
     let resolved: ResolvedSection?
     let isHidden: Bool
@@ -465,60 +459,8 @@ private struct ShelfStripCard: View {
 
     @Environment(\.locale) private var locale
 
-    private var effectiveTitle: String {
-        if let resolved {
-            let resolvedTitle = resolved.displayTitle(in: locale).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !resolvedTitle.isEmpty {
-                return resolvedTitle
-            }
-        }
-        return row.displayTitle
-    }
-
-    private var previewArtworks: [PreviewArtwork] {
-        guard let resolved else { return [] }
-        if resolved.holdsCollections {
-            return Array(resolved.collections.prefix(3)).compactMap { col in
-                guard let url = col.posterUrl, !url.isEmpty else { return nil }
-                return PreviewArtwork(url: url, thumbhash: col.posterThumbhash, hidesSpoiler: false)
-            }
-        }
-        let spoilers = EpisodeSpoilerPreferences.shared.settings
-        return Array(resolved.items.prefix(3)).compactMap { item in
-            let watchState = EpisodeWatchState(sectionItem: item)
-            if let poster = item.posterUrl, !poster.isEmpty {
-                let hides = item.isEpisodeItem && spoilers.hidesImage(for: watchState, isEpisodeStill: item.posterIsEpisodeStill)
-                return PreviewArtwork(
-                    url: poster,
-                    thumbhash: hides ? nil : item.posterThumbhash,
-                    hidesSpoiler: hides
-                )
-            }
-            if let backdrop = item.backdropUrl, !backdrop.isEmpty {
-                let hides = item.isEpisodeItem && spoilers.hidesImage(for: watchState, isEpisodeStill: item.backdropIsEpisodeStill)
-                return PreviewArtwork(
-                    url: backdrop,
-                    thumbhash: hides ? nil : item.backdropThumbhash,
-                    hidesSpoiler: hides
-                )
-            }
-            return nil
-        }
-    }
-
-    private var itemCountText: String? {
-        guard let resolved else { return nil }
-        let count = resolved.holdsCollections
-            ? resolved.collections.count
-            : (resolved.totalCount ?? resolved.items.count)
-        guard count > 0 else { return nil }
-        return AppLanguage.string(
-            .collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)),
-            locale: locale
-        )
-    }
-
     var body: some View {
+        let effectiveTitle = row.previewTitle(resolved: resolved, locale: locale)
         HStack(spacing: 12) {
             filmstripPreview
 
@@ -542,7 +484,7 @@ private struct ShelfStripCard: View {
                             )
                         )
 
-                    if let count = itemCountText {
+                    if let count = resolved?.previewItemCountText(locale: locale) {
                         Text(verbatim: count)
                             .font(.caption2)
                             .foregroundStyle(Color.siloSecondaryText)
@@ -584,7 +526,7 @@ private struct ShelfStripCard: View {
 
     @ViewBuilder
     private var filmstripPreview: some View {
-        let art = previewArtworks
+        let art = resolved?.previewArtworks(limit: 3) ?? []
         if art.isEmpty {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -946,7 +888,7 @@ struct IOSHomeSectionsSettingsView: View {
     private func loadLibrariesAndCurrentArtwork() async {
         librariesLoadGeneration += 1
         let myGen = librariesLoadGeneration
-        let startIdentity = SeekIntervalPreferences.activeRequestIdentity()
+        let startIdentity = HTTPRequestIdentity.activeProfile()
         librariesError = nil
         async let homeArtwork: Void = loadArtwork(for: .home)
         for attempt in 0..<3 {
@@ -955,7 +897,7 @@ struct IOSHomeSectionsSettingsView: View {
                 let response = try await StartupContentPrefetcher.fetchUserLibraries(reusingRecent: false)
                 guard !Task.isCancelled,
                       librariesLoadGeneration == myGen,
-                      SeekIntervalPreferences.activeRequestIdentity() == startIdentity else { break }
+                      HTTPRequestIdentity.activeProfile() == startIdentity else { break }
                 if ResponseCache.shared.wasInvalidated(CacheKey.userLibraries, after: startToken) {
                     if attempt < 2 { continue }
                     if libraries.isEmpty {
@@ -970,7 +912,7 @@ struct IOSHomeSectionsSettingsView: View {
                 guard !(error is CancellationError),
                       !Task.isCancelled,
                       librariesLoadGeneration == myGen,
-                      SeekIntervalPreferences.activeRequestIdentity() == startIdentity else { break }
+                      HTTPRequestIdentity.activeProfile() == startIdentity else { break }
                 if ResponseCache.shared.wasInvalidated(CacheKey.userLibraries, after: startToken) {
                     if attempt < 2 { continue }
                     if libraries.isEmpty {
@@ -989,7 +931,7 @@ struct IOSHomeSectionsSettingsView: View {
         if loadedSectionsByScope[scope] != nil { return }
         let myGen = (artworkLoadGeneration[scope] ?? 0) + 1
         artworkLoadGeneration[scope] = myGen
-        let startIdentity = SeekIntervalPreferences.activeRequestIdentity()
+        let startIdentity = HTTPRequestIdentity.activeProfile()
         let cacheKey: String = switch scope {
         case .home: CacheKey.homeSections
         case .library(let libraryId): CacheKey.librarySections(libraryId)
@@ -1013,7 +955,7 @@ struct IOSHomeSectionsSettingsView: View {
             }
             guard !Task.isCancelled,
                   artworkLoadGeneration[scope] == myGen,
-                  SeekIntervalPreferences.activeRequestIdentity() == startIdentity else { return }
+                  HTTPRequestIdentity.activeProfile() == startIdentity else { return }
             guard let sections else { return }
             if !ResponseCache.shared.wasInvalidated(cacheKey, after: startToken) {
                 loadedSectionsByScope[scope] = sections

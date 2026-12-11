@@ -113,7 +113,7 @@ struct CollectionDetailView: View {
     private func loadItems() async {
         loadGeneration += 1
         let myGen = loadGeneration
-        let startIdentity = SeekIntervalPreferences.activeRequestIdentity()
+        let startIdentity = HTTPRequestIdentity.activeProfile()
         let startToken = ResponseCache.shared.writeToken
         // Hydrate from cache so a return visit paints the previous grid
         // instantly while the silent revalidate runs.
@@ -135,7 +135,7 @@ struct CollectionDetailView: View {
             let response = try await SiloAPI.shared.collectionItems(collectionId: collectionId)
             guard !Task.isCancelled,
                   loadGeneration == myGen,
-                  SeekIntervalPreferences.activeRequestIdentity() == startIdentity,
+                  HTTPRequestIdentity.activeProfile() == startIdentity,
                   !ResponseCache.shared.wasInvalidated(cacheKey, after: startToken) else { return }
             ResponseCache.shared.set(response, for: cacheKey, fetchedAt: startToken)
             items = response.items
@@ -143,7 +143,7 @@ struct CollectionDetailView: View {
             guard !(err is CancellationError),
                   !Task.isCancelled,
                   loadGeneration == myGen,
-                  SeekIntervalPreferences.activeRequestIdentity() == startIdentity,
+                  HTTPRequestIdentity.activeProfile() == startIdentity,
                   !ResponseCache.shared.wasInvalidated(cacheKey, after: startToken) else { return }
             if items.isEmpty {
                 self.error = ErrorState(err)

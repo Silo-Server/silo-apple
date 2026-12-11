@@ -6,10 +6,6 @@ import SwiftUI
 /// `Shuffle` on `CollectionDetailView` and `LibraryCollectionDetailView`.
 struct CollectionPinActionBar: View {
     let collectionId: String
-    let title: String?
-    let isUserCollection: Bool
-    var sourceLibraryId: Int? = nil
-
     @State private var model: CollectionPlacementModel
     @State private var hapticCount = 0
     @Environment(\.locale) private var locale
@@ -21,9 +17,6 @@ struct CollectionPinActionBar: View {
         sourceLibraryId: Int? = nil
     ) {
         self.collectionId = collectionId
-        self.title = title
-        self.isUserCollection = isUserCollection
-        self.sourceLibraryId = sourceLibraryId
         _model = State(initialValue: CollectionPlacementModel(
             collectionId: collectionId,
             title: title,
@@ -33,29 +26,7 @@ struct CollectionPinActionBar: View {
     }
 
     var body: some View {
-        #if os(tvOS)
-        tvControls
-            .task(id: collectionId) { await model.load() }
-            .alert(
-                Text(.homeUpdateFailedTitle),
-                isPresented: Binding(
-                    get: { model.errorMessage != nil },
-                    set: { if !$0 { model.clearError() } }
-                )
-            ) {
-                if model.hasFailedLoad {
-                    Button(.commonRetry) {
-                        Task { await model.load() }
-                    }
-                }
-                Button(.homeUpdateFailedOk, role: .cancel) {}
-            } message: {
-                if let error = model.errorMessage {
-                    Text(verbatim: error)
-                }
-            }
-        #else
-        iosControls
+        controls
             .task(id: collectionId) { await model.load() }
             .alert(
                 Text(.homeUpdateFailedTitle),
@@ -78,13 +49,12 @@ struct CollectionPinActionBar: View {
             #if os(iOS)
             .sensoryFeedback(.impact(weight: .light), trigger: hapticCount)
             #endif
-        #endif
     }
 
     // MARK: - iOS / macOS
 
     #if !os(tvOS)
-    private var iosControls: some View {
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
@@ -215,7 +185,7 @@ struct CollectionPinActionBar: View {
     // MARK: - tvOS
 
     #if os(tvOS)
-    private var tvControls: some View {
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 16) {
                 Button {
@@ -328,7 +298,6 @@ struct CollectionPinActionBar: View {
 
 #if !os(tvOS)
 struct IOSAddToCollectionSheet: View {
-    let contentId: String
     let itemTitle: String?
 
     @State private var model: AddToCollectionModel
@@ -341,7 +310,6 @@ struct IOSAddToCollectionSheet: View {
     @Environment(\.locale) private var locale
 
     init(contentId: String, itemTitle: String? = nil) {
-        self.contentId = contentId
         self.itemTitle = itemTitle
         _model = State(initialValue: AddToCollectionModel(contentId: contentId))
     }

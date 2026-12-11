@@ -1,37 +1,5 @@
 import Foundation
 
-protocol AdvisoryAgePreferenceTransport: AnyObject, Sendable {
-    func contractCapabilities(requestIdentity: HTTPRequestIdentity) async -> SettingsCapabilitiesResult
-    func effectiveValue(requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse
-    func putValue(_ enabled: Bool, requestIdentity: HTTPRequestIdentity) async throws
-}
-
-final class SiloAdvisoryAgePreferenceTransport: AdvisoryAgePreferenceTransport {
-    private let api: SiloAPI
-
-    init(api: SiloAPI = .shared) { self.api = api }
-
-    func contractCapabilities(requestIdentity: HTTPRequestIdentity) async -> SettingsCapabilitiesResult {
-        await api.getContractCapabilities(requestIdentity: requestIdentity)
-    }
-
-    func effectiveValue(requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
-        try await api.getEffectiveValues(
-            keys: [.catalogShowAdvisoryAge],
-            requestIdentity: requestIdentity
-        )
-    }
-
-    func putValue(_ enabled: Bool, requestIdentity: HTTPRequestIdentity) async throws {
-        try await api.putValue(
-            key: .catalogShowAdvisoryAge,
-            scope: .profile,
-            value: .bool(enabled),
-            requestIdentity: requestIdentity
-        )
-    }
-}
-
 /// Profile-scoped display choice for advisory ages on item detail.
 ///
 /// The server sends advisory metadata independently of this setting. Matching
@@ -53,7 +21,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     @Published private(set) var isSaving = false
     @Published private(set) var writeError: String?
 
-    private let transport: AdvisoryAgePreferenceTransport
+    private let transport: ProfileScopedSettingTransport
     private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     private var hasHydrated = false
     private var hydrationTask: Task<Void, Never>?
@@ -68,9 +36,9 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
     private var confirmedValue = false
 
     init(
-        transport: AdvisoryAgePreferenceTransport = SiloAdvisoryAgePreferenceTransport(),
+        transport: ProfileScopedSettingTransport = SiloSettingTransport(),
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? =
-            AdvisoryAgePreferenceStore.activeRequestIdentity
+            HTTPRequestIdentity.activeProfile
     ) {
         self.transport = transport
         self.requestIdentity = requestIdentity
@@ -129,7 +97,7 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
             }
 
             do {
-                let response = try await self.transport.effectiveValue(requestIdentity: identity)
+                let response = try await self.transport.effectiveValues(keys: [.catalogShowAdvisoryAge], requestIdentity: identity)
                 // A write that succeeded while this read ran is newer than its answer.
                 guard self.canApply(generation: currentGeneration, identity: identity),
                       self.localMutationRevision == mutationRevision else { return }
@@ -165,7 +133,9 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
             }
         }
         do {
-            try await transport.putValue(enabled, requestIdentity: identity)
+            try await transport.putProfileValue(
+                key: .catalogShowAdvisoryAge, value: .bool(enabled), requestIdentity: identity
+            )
             guard canApply(generation: currentGeneration, identity: identity) else { return }
             localMutationRevision &+= 1
             confirmedValue = enabled
@@ -205,9 +175,5 @@ final class AdvisoryAgePreferenceStore: ObservableObject {
         default:
             return "The server didn't save Show Advisory Age. Try again."
         }
-    }
-
-    private static func activeRequestIdentity() -> HTTPRequestIdentity? {
-        HTTPRequestIdentity.activeProfile()
     }
 }

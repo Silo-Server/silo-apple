@@ -137,9 +137,9 @@ final class EpisodeSpoilerPreferences {
 
     init(
         defaults: SharedDefaults = .shared,
-        transport: ProfileScopedSettingTransport = SiloProfileScopedSettingTransport(),
+        transport: ProfileScopedSettingTransport = SiloSettingTransport(),
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? =
-            SeekIntervalPreferences.activeRequestIdentity
+            HTTPRequestIdentity.activeProfile
     ) {
         self.defaults = defaults
         self.transport = transport
