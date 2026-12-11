@@ -757,11 +757,13 @@ struct MainTabView: View {
     /// iPhone) with zero shell teardown on fold/rotate, while iPad gets a
     /// native collapsible sidebar with direct library sections.
     private var iOSTabLayout: some View {
-        let directLibraries = usesSidebarCapableIdiom ? iPadSidebarLibraryDestinations : []
+        let compactPad = usesSidebarCapableIdiom && hSize == .compact
+        let showsSidebar = usesSidebarCapableIdiom && !compactPad
+        let directLibraries = showsSidebar ? iPadSidebarLibraryDestinations : []
         return TabView(selection: $router.activeDestinationID) {
             tabItem(for: .app(.home))
 
-            if usesSidebarCapableIdiom && !directLibraries.isEmpty {
+            if !directLibraries.isEmpty {
                 tabItem(for: .app(.libraries))
                     .defaultVisibility(.hidden, for: .sidebar)
             } else {
@@ -775,7 +777,7 @@ struct MainTabView: View {
                 tabItem(for: .app(.downloads))
             }
 
-            if usesSidebarCapableIdiom {
+            if showsSidebar {
                 if !directLibraries.isEmpty {
                     TabSection(AppLanguage.string(.shellSidebarSectionLibraries, locale: locale)) {
                         ForEach(directLibraries) { destination in
@@ -796,9 +798,9 @@ struct MainTabView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .modifier(AdaptiveTabBarPlacementModifier(prefersSidebar: usesSidebarCapableIdiom))
+        .modifier(AdaptiveTabBarPlacementModifier(prefersSidebar: showsSidebar))
         .tabViewSidebarHeader {
-            if usesSidebarCapableIdiom {
+            if showsSidebar {
                 HStack(spacing: 10) {
                     SiloWordmarkView(width: 68)
                     Spacer(minLength: 0)
@@ -806,6 +808,10 @@ struct MainTabView: View {
                 .padding(.vertical, 4)
             }
         }
+        // UIKit cannot rebuild an existing compact tab bar with sidebar-only
+        // entries. Recreate just the iPad tab controller across that boundary.
+        // The router owns the stacks, and iPhone/Duo keep a single controller.
+        .id(compactPad)
         .siloTabBarMinimizeOnScroll(isEnabled: tabBarExpansionHost.tabBarMinimizesOnScroll)
         .modifier(NowPlayingShelfAttachment(showsCard: false))
         .environment(tabBarExpansionHost)
