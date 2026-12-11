@@ -310,7 +310,6 @@ struct TVRatingHintLine: View {
     let hint: TVRatingEditor.Hint?
 
     @Environment(\.locale) private var locale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let slotHeight: CGFloat = 34
 

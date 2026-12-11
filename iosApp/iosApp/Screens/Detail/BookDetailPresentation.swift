@@ -7,44 +7,20 @@ enum BookDetailKind {
     case audiobook
 
     /// Width ÷ height of the format's cover art.
-    var coverAspectRatio: CGFloat {
-        switch self {
-        case .audiobook: 1
-        }
-    }
+    var coverAspectRatio: CGFloat { 1 }
 
-    var placeholderSymbol: String {
-        switch self {
-        case .audiobook: ArtworkPlaceholderSymbol.audiobook
-        }
-    }
+    var placeholderSymbol: String { ArtworkPlaceholderSymbol.audiobook }
 
     /// Short label above the title in the wide (iPad/Mac) hero.
-    var eyebrow: LocalizedStringResource {
-        switch self {
-        case .audiobook: .detailTypeAudiobook
-        }
-    }
+    var eyebrow: LocalizedStringResource { .detailTypeAudiobook }
 
     /// The watchlist action, in the format's own verb.
-    var queueLabel: LocalizedStringResource {
-        switch self {
-        case .audiobook: .detailAudiobookWantToListen
-        }
-    }
+    var queueLabel: LocalizedStringResource { .detailAudiobookWantToListen }
 
     /// Spoken labels for adding to and removing from the format's queue.
-    var queueAddLabel: LocalizedStringResource {
-        switch self {
-        case .audiobook: .detailAudiobookWantToListenAdd
-        }
-    }
+    var queueAddLabel: LocalizedStringResource { .detailAudiobookWantToListenAdd }
 
-    var queueRemoveLabel: LocalizedStringResource {
-        switch self {
-        case .audiobook: .detailAudiobookWantToListenRemove
-        }
-    }
+    var queueRemoveLabel: LocalizedStringResource { .detailAudiobookWantToListenRemove }
 
     /// The watched action. Books are finished, not watched.
     var finishedLabel: LocalizedStringResource { .detailAudiobookFinished }

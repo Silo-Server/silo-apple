@@ -519,34 +519,21 @@ struct DetailRemoteToolbarButton: View {
 /// the target item has a playable offline copy; carries the original
 /// streaming parameters so "Stream" resumes exactly the tap that was
 /// interrupted.
-private struct OfflinePlayChoice: Identifiable {
+private struct OfflinePlayChoice {
     let downloadId: String
     /// Leaf id (episode id / movie content id) offline progress is keyed by.
     let leafContentId: String
     /// e.g. "Play Downloaded (10 Mbps · 2.1 GB)"
     let downloadedLabel: String
-    let contentId: String
-    let fileId: Int?
-    let pinsVersion: Bool
-    let audioTrackIndex: Int?
-    let subtitleTrackIndex: Int?
-    let startFromBeginning: Bool
-    let resumePosition: Double?
-    var id: String { downloadId }
+    let request: DetailPlayRequest
 }
 
-/// A streaming play attempt intercepted because the server is unreachable and
-/// no local copy exists. Held so the confirmation alert's "Try Anyway" can
-/// replay the exact request.
-private struct UnreachablePlayRequest: Identifiable {
+/// Retain the chosen file, tracks and position through source selection and retry alerts.
+private struct DetailPlayRequest {
     let contentId: String
-    let fileId: Int?
+    let start: DetailVersionSelection.PageStart
     let pinsVersion: Bool
-    let audioTrackIndex: Int?
-    let subtitleTrackIndex: Int?
     let startFromBeginning: Bool
-    let resumePosition: Double?
-    var id: String { contentId }
 }
 
 private struct ItemDetailPhoneContent: View {
@@ -636,7 +623,7 @@ private struct ItemDetailPhoneContent: View {
     /// so the reload after it closes waits for that player's final write.
     @State private var playerCleanupGeneration: Int?
     @State private var offlinePlayChoice: OfflinePlayChoice?
-    @State private var unreachablePlayRequest: UnreachablePlayRequest?
+    @State private var unreachablePlayRequest: DetailPlayRequest?
     @State private var detailScrollState = PhoneDetailScrollState()
     /// The movie or series rating control's open row, draft and Undo toast.
     @State private var ratingController = PhoneRatingController()
@@ -859,20 +846,12 @@ private struct ItemDetailPhoneContent: View {
                 router.presentOfflinePlayer(
                     downloadId: choice.downloadId,
                     contentId: choice.leafContentId,
-                    startFromBeginning: choice.startFromBeginning,
-                    resumePosition: choice.resumePosition
+                    startFromBeginning: choice.request.startFromBeginning,
+                    resumePosition: choice.request.start.resumePosition
                 )
             }
             Button(.detailOfflineChoiceStream) {
-                presentStreamingPlayer(
-                    contentId: choice.contentId,
-                    fileId: choice.fileId,
-                    pinsVersion: choice.pinsVersion,
-                    audioTrackIndex: choice.audioTrackIndex,
-                    subtitleTrackIndex: choice.subtitleTrackIndex,
-                    startFromBeginning: choice.startFromBeginning,
-                    resumePosition: choice.resumePosition
-                )
+                presentStreamingPlayer(choice.request)
             }
             Button(.commonCancel, role: .cancel) {}
         } message: { _ in
@@ -891,15 +870,7 @@ private struct ItemDetailPhoneContent: View {
             // back), so always leave an escape hatch to attempt the stream.
             Button(.detailUnreachableTryAnyway) {
                 Task { await ConnectionMonitor.shared.probeServer() }
-                presentStreamingPlayer(
-                    contentId: request.contentId,
-                    fileId: request.fileId,
-                    pinsVersion: request.pinsVersion,
-                    audioTrackIndex: request.audioTrackIndex,
-                    subtitleTrackIndex: request.subtitleTrackIndex,
-                    startFromBeginning: request.startFromBeginning,
-                    resumePosition: request.resumePosition
-                )
+                presentStreamingPlayer(request)
             }
             Button(.commonCancel, role: .cancel) {}
         } message: { _ in
@@ -1123,7 +1094,7 @@ private struct ItemDetailPhoneContent: View {
                 scrollState: detailScrollState,
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
-                belowOverview: { translationView(for: detail) }
+                belowOverview: { DescriptionTranslationView(viewModel: viewModel) }
             )
         } else if detail.type == "season" || detail.type == "episode" {
             SeriesDetailResolutionView(detail: detail, onResolve: onResolveSeries) {
@@ -1168,16 +1139,13 @@ private struct ItemDetailPhoneContent: View {
                             startFromBeginning: startFromBeginning,
                             resumePosition: resumePosition,
                             watchState: watchState
-                        ) : nil
+                        ) : .unresolved(resumePosition: resumePosition)
                     presentPlayerFromDetail(
                         contentId: id,
-                        fileId: start?.fileId,
-                        // `fileId` is set only by a version picked for this episode.
+                        start: start,
+                        // Only an explicit version pick on this episode pins a file.
                         pinsVersion: usesSelectedEpisodeControls && fileId != nil,
-                        audioTrackIndex: start?.audioTrackIndex,
-                        subtitleTrackIndex: start?.subtitleTrackIndex,
-                        startFromBeginning: startFromBeginning,
-                        resumePosition: start.map(\.resumePosition) ?? resumePosition
+                        startFromBeginning: startFromBeginning
                     )
                 },
                 refreshResumeState: { id in await refreshedResumeState(contentId: id) },
@@ -1250,7 +1218,7 @@ private struct ItemDetailPhoneContent: View {
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
                 ratingSlot: ratingSlot,
-                belowOverview: { translationView(for: detail) }
+                belowOverview: { DescriptionTranslationView(viewModel: viewModel) }
             )
             .task(id: playbackEpisode(for: detail)?.contentId) {
                 await loadNextUpWatchDetail(for: detail)
@@ -1278,12 +1246,9 @@ private struct ItemDetailPhoneContent: View {
                     )
                     presentPlayerFromDetail(
                         contentId: contentId,
-                        fileId: start.fileId,
+                        start: start,
                         pinsVersion: selection.versionFileId != nil,
-                        audioTrackIndex: start.audioTrackIndex,
-                        subtitleTrackIndex: start.subtitleTrackIndex,
-                        startFromBeginning: startFromBeginning,
-                        resumePosition: start.resumePosition
+                        startFromBeginning: startFromBeginning
                     )
                 },
                 refreshResumeState: { await refreshedResumeState(contentId: contentId) },
@@ -1337,14 +1302,14 @@ private struct ItemDetailPhoneContent: View {
                 isProvisional: viewModel.isDetailProvisional,
                 seedArtwork: viewModel.seedArtwork,
                 ratingSlot: ratingSlot,
-                belowOverview: { translationView(for: detail) }
+                belowOverview: { DescriptionTranslationView(viewModel: viewModel) }
             )
         }
     }
 
     /// Plays a local extra from the start (extras can't be downloaded).
     private func playExtra(contentId: String) {
-        presentPlayerFromDetail(contentId: contentId, startFromBeginning: true, resumePosition: nil)
+        presentPlayerFromDetail(contentId: contentId, startFromBeginning: true)
     }
 
     /// The file and track picks Play sends (`DetailPlaybackSelection.pageStart`).
@@ -1632,19 +1597,18 @@ private struct ItemDetailPhoneContent: View {
         }
     }
 
-    private func translationView(for detail: ItemDetail) -> DescriptionTranslationView {
-        DescriptionTranslationView(viewModel: viewModel)
-    }
-
     private func presentPlayerFromDetail(
         contentId: String,
-        fileId: Int? = nil,
+        start: DetailVersionSelection.PageStart = .unresolved(resumePosition: nil),
         pinsVersion: Bool = false,
-        audioTrackIndex: Int? = nil,
-        subtitleTrackIndex: Int? = nil,
-        startFromBeginning: Bool,
-        resumePosition: Double?
+        startFromBeginning: Bool
     ) {
+        let request = DetailPlayRequest(
+            contentId: contentId,
+            start: start,
+            pinsVersion: pinsVersion,
+            startFromBeginning: startFromBeginning
+        )
         // Starting playback saves an open rating row, as Done does.
         ratingController.commit()
         #if os(iOS)
@@ -1653,15 +1617,7 @@ private struct ItemDetailPhoneContent: View {
         // the reachability alert is deliberate: a TV can't read the phone's
         // download, and the TV reaches the server on its own link.
         if siloControl.remotePlaybackEngaged {
-            presentStreamingPlayer(
-                contentId: contentId,
-                fileId: fileId,
-                pinsVersion: pinsVersion,
-                audioTrackIndex: audioTrackIndex,
-                subtitleTrackIndex: subtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePosition: resumePosition
-            )
+            presentStreamingPlayer(request)
             return
         }
         #endif
@@ -1680,7 +1636,7 @@ private struct ItemDetailPhoneContent: View {
                     downloadId: record.id,
                     contentId: record.leafMediaItemId,
                     startFromBeginning: startFromBeginning,
-                    resumePosition: resumePosition
+                    resumePosition: start.resumePosition
                 )
                 return
             }
@@ -1688,13 +1644,7 @@ private struct ItemDetailPhoneContent: View {
                 downloadId: record.id,
                 leafContentId: record.leafMediaItemId,
                 downloadedLabel: Self.downloadedOptionLabel(for: record, locale: locale),
-                contentId: contentId,
-                fileId: fileId,
-                pinsVersion: pinsVersion,
-                audioTrackIndex: audioTrackIndex,
-                subtitleTrackIndex: subtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePosition: resumePosition
+                request: request
             )
             return
         }
@@ -1702,54 +1652,30 @@ private struct ItemDetailPhoneContent: View {
         // No local copy and the server is known unreachable: surface that
         // here instead of presenting a player that will spin and fail.
         guard ConnectionMonitor.shared.isServerReachable else {
-            unreachablePlayRequest = UnreachablePlayRequest(
-                contentId: contentId,
-                fileId: fileId,
-                pinsVersion: pinsVersion,
-                audioTrackIndex: audioTrackIndex,
-                subtitleTrackIndex: subtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePosition: resumePosition
-            )
+            unreachablePlayRequest = request
             return
         }
 
-        presentStreamingPlayer(
-            contentId: contentId,
-            fileId: fileId,
-            pinsVersion: pinsVersion,
-            audioTrackIndex: audioTrackIndex,
-            subtitleTrackIndex: subtitleTrackIndex,
-            startFromBeginning: startFromBeginning,
-            resumePosition: resumePosition
-        )
+        presentStreamingPlayer(request)
     }
 
-    private func presentStreamingPlayer(
-        contentId: String,
-        fileId: Int?,
-        pinsVersion: Bool,
-        audioTrackIndex: Int?,
-        subtitleTrackIndex: Int?,
-        startFromBeginning: Bool,
-        resumePosition: Double?
-    ) {
+    private func presentStreamingPlayer(_ request: DetailPlayRequest) {
         playerCleanupGeneration = PlayerCleanupBarrier.beginPlayback()
         // Pass the artwork URLs we already loaded into the detail view so
         // PlayerViewModel.pushNowPlayingArtwork can publish lock-screen art
         // without re-fetching the catalog item. The hints are best-effort —
         // when the play target differs from the visible detail (e.g. a
         // related episode tap), the player falls back to its own fetch.
-        let isOwnDetail = viewModel.detail?.contentId == contentId
+        let isOwnDetail = viewModel.detail?.contentId == request.contentId
         router.presentPlayer(
-            contentId: contentId,
+            contentId: request.contentId,
             libraryId: libraryId,
-            fileId: fileId,
-            pinsVersion: pinsVersion,
-            audioTrackIndex: audioTrackIndex,
-            subtitleTrackIndex: subtitleTrackIndex,
-            startFromBeginning: startFromBeginning,
-            resumePosition: resumePosition,
+            fileId: request.start.fileId,
+            pinsVersion: request.pinsVersion,
+            audioTrackIndex: request.start.audioTrackIndex,
+            subtitleTrackIndex: request.start.subtitleTrackIndex,
+            startFromBeginning: request.startFromBeginning,
+            resumePosition: request.start.resumePosition,
             posterURL: isOwnDetail ? viewModel.detail?.posterUrl : nil,
             backdropURL: isOwnDetail ? viewModel.detail?.backdropUrl : nil
         )

@@ -10,8 +10,7 @@ final class SeriesHeroSeasonCountTests: XCTestCase {
         XCTAssertEqual(try [season(0)].librarySeasonCount, 0)
     }
 
-#if !os(tvOS)
-    func testPhoneFactsLineUsesLibrarySeasonsOverProviderTotal() throws {
+    func testFactsLineUsesLibrarySeasonsOverProviderTotal() throws {
         let detail = try seriesDetail(seasonCount: 5)
         let seasons = try [season(0, isSpecials: true), season(1), season(2)]
         XCTAssertEqual(
@@ -24,40 +23,19 @@ final class SeriesHeroSeasonCountTests: XCTestCase {
         )
     }
 
-    func testPhoneFactsLineOmitsCountUntilSeasonsLoad() throws {
+    func testFactsLineOmitsCountUntilSeasonsLoad() throws {
         let detail = try seriesDetail(seasonCount: 5)
         XCTAssertEqual(DetailHeroMetadata.seriesFactsLine(from: detail, seasons: []), [.text("2008")])
     }
 
     /// The year uses the format locale's digits, like the count beside it (D77).
-    func testPhoneFactsLineWritesTheYearInTheLocalesDigits() throws {
+    func testFactsLineWritesTheYearInTheLocalesDigits() throws {
         let detail = try seriesDetail(seasonCount: 5)
         XCTAssertEqual(
             DetailHeroMetadata.seriesFactsLine(from: detail, seasons: [], locale: Locale(identifier: "ar_EG")),
             [.text("٢٠٠٨")]
         )
     }
-
-#else
-    func testTVFactsLineUsesLibrarySeasonsOverProviderTotal() throws {
-        let detail = try seriesDetail(seasonCount: 5)
-        let seasons = try [season(0, isSpecials: true), season(1), season(2)]
-        XCTAssertEqual(
-            DetailHeroMetadata.seriesFactsLine(from: detail, seasons: seasons),
-            [.text("2008"), .text("2 Seasons")]
-        )
-    }
-
-    /// The year uses the format locale's digits, like the count beside it (D77).
-    func testTVFactsLineWritesTheYearInTheLocalesDigits() throws {
-        let detail = try seriesDetail(seasonCount: 5)
-        XCTAssertEqual(
-            DetailHeroMetadata.seriesFactsLine(from: detail, seasons: [], locale: Locale(identifier: "ar_EG")),
-            [.text("٢٠٠٨")]
-        )
-    }
-
-#endif
 
     /// Builds a season the way the seasons read does: the server's
     /// snake_case JSON through the production decoder and projection.

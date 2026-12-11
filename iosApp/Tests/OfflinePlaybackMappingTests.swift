@@ -82,6 +82,19 @@ final class OfflinePlaybackMappingTests: XCTestCase {
     }]
     """
 
+    func testLegacyDownloadQualitySurvivesResaving() throws {
+        let legacy = Data("""
+        {"downloadId":"d1","contentId":"c1","type":"movie","title":"Old download",
+         "mediaFileId":"42","format":"5mbps"}
+        """.utf8)
+        let restored = try JSONDecoder().decode(OfflineManifest.self, from: legacy)
+        XCTAssertEqual(restored.quality, "5mbps")
+        let saved = try JSONEncoder().encode(restored)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        XCTAssertEqual(fields["quality"] as? String, "5mbps")
+        XCTAssertNil(fields["format"])
+    }
+
     // MARK: - Markers
 
     /// Offline playback honours every occurrence, from the server's manifest

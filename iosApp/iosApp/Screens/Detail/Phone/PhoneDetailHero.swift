@@ -642,7 +642,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.detailSplitCoverSlot) private var splitCoverSlot
     @Environment(\.detailPageTopSafeArea) private var detailPageTopSafeArea
     @Environment(\.detailUsesCenteredColumn) private var detailUsesCenteredColumn
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize

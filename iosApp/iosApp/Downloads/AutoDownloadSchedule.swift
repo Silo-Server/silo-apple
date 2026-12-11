@@ -180,16 +180,17 @@ final class AutoDownloadSchedule {
         calendar: Calendar
     ) -> [String: [UpcomingEpisode]] {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
-        let dates = AirDateParser(calendar: calendar)
+        let localDay = dayFormatter(calendar: calendar)
         var bySeries: [String: [UpcomingEpisode]] = [:]
         for day in response.events {
             for event in day.items where event.type == "episode" || event.type == "season_premiere" {
                 guard let seriesId = event.seriesId?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !seriesId.isEmpty,
                       let seasonNumber = event.seasonNumber,
-                      let episodeNumber = event.episodeNumber ?? (event.type == "season_premiere" ? 1 : nil),
-                      let airDate = dates.airDate(of: event),
-                      airDate >= (dates.exactAirTime(of: event) == nil ? tomorrow : now) else { continue }
+                      let episodeNumber = event.episodeNumber ?? (event.type == "season_premiere" ? 1 : nil) else { continue }
+                let exactTime = event.airAt.flatMap(DateFormatters.parseRFC3339)
+                guard let airDate = exactTime ?? (event.localAirDate ?? event.airDate).flatMap(localDay.date(from:)),
+                      airDate >= (exactTime == nil ? tomorrow : now) else { continue }
                 bySeries[seriesId, default: []].append(UpcomingEpisode(
                     contentId: event.contentId,
                     seriesId: seriesId,
@@ -203,38 +204,11 @@ final class AutoDownloadSchedule {
         return bySeries
     }
 
-    /// Reads calendar air dates with formatters built once per parse.
-    private struct AirDateParser {
-        let day: DateFormatter
-        let exact = ISO8601DateFormatter()
-        let exactFractional: ISO8601DateFormatter = {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            return formatter
-        }()
-
-        init(calendar: Calendar) {
-            day = AutoDownloadSchedule.dayFormatter(calendar: calendar)
-        }
-
-        /// The exact airing when the server knows it, else the viewer-local day.
-        func airDate(of event: CalendarEvent) -> Date? {
-            if let exactTime = exactAirTime(of: event) { return exactTime }
-            guard let date = event.localAirDate ?? event.airDate else { return nil }
-            return day.date(from: date)
-        }
-
-        func exactAirTime(of event: CalendarEvent) -> Date? {
-            guard let airAt = event.airAt else { return nil }
-            return exact.date(from: airAt) ?? exactFractional.date(from: airAt)
-        }
-    }
-
     nonisolated private static func dayString(_ date: Date, calendar: Calendar) -> String {
         dayFormatter(calendar: calendar).string(from: date)
     }
 
-    nonisolated fileprivate static func dayFormatter(calendar: Calendar) -> DateFormatter {
+    nonisolated private static func dayFormatter(calendar: Calendar) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")

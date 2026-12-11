@@ -1177,13 +1177,6 @@ final class DownloadManager {
         await refreshSavedSubtitles()
     }
 
-    /// Sign-out: stop active transfers and drop in-memory state. On-disk
-    /// files are intentionally preserved (the user may sign back in).
-    func clearForSignOut() {
-        cancelActiveTasks()
-        deactivate()
-    }
-
     // MARK: - Whole accounts
 
     /// Accounts whose downloads were deleted in this process, keyed by
@@ -1265,16 +1258,6 @@ final class DownloadManager {
         transferRates.removeAll()
         totalBytesUsed = 0
         appliedProgressItemIds.removeAll()
-    }
-
-    private func cancelActiveTasks() {
-        let servers = attributionServers
-        for record in file.records.values where record.localStatus == .downloading {
-            if let taskId = record.taskIdentifier, let owner = ownedTag(recordId: record.id) {
-                intentionalCancels.insert(IntentionalCancel(taskId: taskId, owner: owner))
-                sessionDelegate.cancel(taskId: taskId, expecting: owner, servers: servers)
-            }
-        }
     }
 
     // MARK: - Background relaunch
@@ -4058,10 +4041,6 @@ final class DownloadManager {
                 profileId: scope.profileId
             )
         }
-    }
-
-    func progressOwner() -> ProgressOwner? {
-        loadedScope.map(ProgressOwner.init)
     }
 
     /// The loaded scope's owner when it belongs to `scope`, and nil for any

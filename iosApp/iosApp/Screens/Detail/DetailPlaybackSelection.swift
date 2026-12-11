@@ -73,10 +73,14 @@ struct DetailPlaybackSelection: Equatable {
         versionFileId: Int?? = nil,
         quality: String
     ) -> Int? {
-        guard let candidate,
-              let version = displayVersion(in: source, versionFileId: versionFileId, quality: quality)
-        else { return nil }
-        return (version.audioTracks ?? []).indices.contains(candidate) ? candidate : nil
+        guard let candidate else { return nil }
+        let version = displayVersion(in: source, versionFileId: versionFileId, quality: quality)
+        return Self.validAudioIndex(candidate, on: version)
+    }
+
+    private static func validAudioIndex(_ candidate: Int?, on version: FileVersion?) -> Int? {
+        guard let candidate, version?.audioTracks?.indices.contains(candidate) == true else { return nil }
+        return candidate
     }
 
     /// `candidate` when the shown file offers that subtitle and the server
@@ -88,15 +92,13 @@ struct DetailPlaybackSelection: Equatable {
         versionFileId: Int?? = nil,
         quality: String
     ) -> Int? {
-        guard let candidate else { return nil }
-        if candidate < 0 { return candidate }
-        guard let version = displayVersion(in: source, versionFileId: versionFileId, quality: quality) else {
-            return nil
-        }
-        let available = version.subtitleTracks?
-            .filter { !$0.hasUnsupportedFormat }
-            .compactMap(\.selectionIndex) ?? []
-        return available.contains(candidate) ? candidate : nil
+        Self.validSubtitleIndex(candidate, on: displayVersion(in: source, versionFileId: versionFileId, quality: quality))
+    }
+
+    private static func validSubtitleIndex(_ candidate: Int?, on version: @autoclosure () -> FileVersion?) -> Int? {
+        guard let candidate, candidate >= 0 else { return candidate }
+        let available = version()?.subtitleTracks?.contains { !$0.hasUnsupportedFormat && $0.selectionIndex == candidate }
+        return available == true ? candidate : nil
     }
 
     // MARK: - Picks
@@ -111,12 +113,9 @@ struct DetailPlaybackSelection: Equatable {
             editionId = PlaybackEditions.edition(forFileId: fileId, in: source.selectableVersions)?.id
         }
         versionFileId = fileId
-        if displayVersion(in: source, quality: quality)?.fileId != previous?.fileId {
-            audioTrackIndex = nil
-        } else {
-            audioTrackIndex = sanitizedAudioTrackIndex(audioTrackIndex, in: source, quality: quality)
-        }
-        carrySubtitle(in: source, from: previous, quality: quality)
+        let next = displayVersion(in: source, quality: quality)
+        audioTrackIndex = next?.fileId == previous?.fileId ? Self.validAudioIndex(audioTrackIndex, on: next) : nil
+        carrySubtitle(in: source, from: previous, to: next)
     }
 
     /// An Edition pick: Version returns to Auto in that edition. When that
@@ -126,24 +125,24 @@ struct DetailPlaybackSelection: Equatable {
         let previous = displayVersion(in: source, quality: quality)
         editionId = id
         versionFileId = nil
-        guard displayVersion(in: source, quality: quality)?.fileId != previous?.fileId else { return }
+        let next = displayVersion(in: source, quality: quality)
+        guard next?.fileId != previous?.fileId else { return }
         audioTrackIndex = nil
-        carrySubtitle(in: source, from: previous, quality: quality)
+        carrySubtitle(in: source, from: previous, to: next)
     }
 
     /// After a Version or Edition pick moved the page off `previous`: a
     /// subtitle index names a stream of that file, so it becomes the shown
     /// file's matching track. The moved track no longer belongs to the file
     /// it was picked on, so a reload reseeds it from the saved preference.
-    private mutating func carrySubtitle(in source: DetailPlaybackSource, from previous: FileVersion?, quality: String) {
-        let next = displayVersion(in: source, quality: quality)
+    private mutating func carrySubtitle(in source: DetailPlaybackSource, from previous: FileVersion?, to next: FileVersion?) {
         subtitleFileId = DetailPlaybackFormatting.subtitlePickFileAfterVersionPick(
             subtitleFileId,
             index: subtitleTrackIndex,
             movingFrom: previous,
             to: next
         )
-        subtitleTrackIndex = sanitizedSubtitleTrackIndex(
+        subtitleTrackIndex = Self.validSubtitleIndex(
             DetailPlaybackFormatting.subtitleIndexAfterVersionPick(
                 subtitleTrackIndex,
                 movingFrom: previous,
@@ -154,8 +153,7 @@ struct DetailPlaybackSelection: Equatable {
                 showForced: source.showsForcedSubtitles,
                 usesDeviceSettings: PlayerSettings.shared.subtitleMatchesSystemAppearance
             ),
-            in: source,
-            quality: quality
+            on: next
         )
     }
 

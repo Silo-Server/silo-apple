@@ -579,7 +579,7 @@ private struct TVHeroTitle: View {
     let title: String
 
     var body: some View {
-        let parts = split(title)
+        let parts = DetailHeroMetadata.splitTitle(title)
         VStack(alignment: .leading, spacing: 4) {
             Text(parts.primary.uppercased())
                 .font(primaryFont)
@@ -601,20 +601,6 @@ private struct TVHeroTitle: View {
 
     private let primaryFont = Font.system(size: 92, weight: .black).width(.compressed)
     private let subtitleFont = Font.system(size: 40, weight: .heavy).width(.compressed)
-
-    private func split(_ raw: String) -> (primary: String, subtitle: String?) {
-        let separators: [String] = [": ", " — ", " – ", " - "]
-        for sep in separators {
-            if let range = raw.range(of: sep) {
-                let head = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let tail = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if !head.isEmpty, !tail.isEmpty {
-                    return (head, tail)
-                }
-            }
-        }
-        return (raw, nil)
-    }
 }
 
 /// Keeps the text identity on screen until server logo artwork has actually

@@ -337,31 +337,12 @@ struct TVItemDetailView: View {
                     ) { resumePosition, watchState in
                         awaitsPlaybackReturn = true
                         SeriesPlaybackReturnInbox.discardPending()
-                        let start = resolveStart(resumePosition, watchState)
-                        if let playbackFileId = start.fileId {
-                            router.navigate(
-                                to: .playerWithFile(
-                                    contentId: id,
-                                    fileId: playbackFileId,
-                                    // `fileId` is set only by a version picked for this episode.
-                                    pinsVersion: fileId != nil,
-                                    audioTrackIndex: start.audioTrackIndex,
-                                    subtitleTrackIndex: start.subtitleTrackIndex,
-                                    startFromBeginning: startFromBeginning,
-                                    resumePosition: start.resumePosition,
-                                    libraryId: libraryId
-                                )
-                            )
-                        } else {
-                            router.navigate(
-                                to: .player(
-                                    contentId: id,
-                                    startFromBeginning: startFromBeginning,
-                                    resumePosition: start.resumePosition,
-                                    libraryId: libraryId
-                                )
-                            )
-                        }
+                        presentPlayer(
+                            contentId: id,
+                            start: resolveStart(resumePosition, watchState),
+                            pinsVersion: fileId != nil,
+                            startFromBeginning: startFromBeginning
+                        )
                     }
                 },
                 onSetEpisodeWatched: { id, played in
@@ -473,30 +454,12 @@ struct TVItemDetailView: View {
                         startFromBeginning: startFromBeginning,
                         cached: detail.userData
                     ) { resumePosition, watchState in
-                        let start = resolveStart(resumePosition, watchState)
-                        if let fileId = start.fileId {
-                            router.navigate(
-                                to: .playerWithFile(
-                                    contentId: contentId,
-                                    fileId: fileId,
-                                    pinsVersion: pinsVersion,
-                                    audioTrackIndex: start.audioTrackIndex,
-                                    subtitleTrackIndex: start.subtitleTrackIndex,
-                                    startFromBeginning: startFromBeginning,
-                                    resumePosition: start.resumePosition,
-                                    libraryId: libraryId
-                                )
-                            )
-                        } else {
-                            router.navigate(
-                                to: .player(
-                                    contentId: contentId,
-                                    startFromBeginning: startFromBeginning,
-                                    resumePosition: start.resumePosition,
-                                    libraryId: libraryId
-                                )
-                            )
-                        }
+                        presentPlayer(
+                            contentId: contentId,
+                            start: resolveStart(resumePosition, watchState),
+                            pinsVersion: pinsVersion,
+                            startFromBeginning: startFromBeginning
+                        )
                     }
                 },
                 onSelectVersion: { selectVersion($0, in: detail) },
@@ -555,6 +518,37 @@ struct TVItemDetailView: View {
     private var translateDescriptionAction: (() -> Void)? {
         guard viewModel.offersDescriptionTranslation else { return nil }
         return { viewModel.translateDescriptions() }
+    }
+
+    private func presentPlayer(
+        contentId: String,
+        start: DetailVersionSelection.PageStart,
+        pinsVersion: Bool,
+        startFromBeginning: Bool
+    ) {
+        if let fileId = start.fileId {
+            router.navigate(
+                to: .playerWithFile(
+                    contentId: contentId,
+                    fileId: fileId,
+                    pinsVersion: pinsVersion,
+                    audioTrackIndex: start.audioTrackIndex,
+                    subtitleTrackIndex: start.subtitleTrackIndex,
+                    startFromBeginning: startFromBeginning,
+                    resumePosition: start.resumePosition,
+                    libraryId: libraryId
+                )
+            )
+        } else {
+            router.navigate(
+                to: .player(
+                    contentId: contentId,
+                    startFromBeginning: startFromBeginning,
+                    resumePosition: start.resumePosition,
+                    libraryId: libraryId
+                )
+            )
+        }
     }
 
     /// The file and track picks Play sends (`DetailPlaybackSelection.pageStart`).

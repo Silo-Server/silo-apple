@@ -1874,19 +1874,6 @@ class ItemDetailViewModel {
         }
     }
 
-    /// Series overview action: mutate the season currently selected in the
-    /// pill row, not the whole series. The server already fans a season
-    /// mutation out to its episodes; refreshing the season + episode payloads
-    /// keeps every checkmark and next-up calculation consistent afterward.
-    func toggleSelectedSeasonWatched() async {
-        guard let selectedSeason else { return }
-        let outcome = await setSeasonWatched(
-            selectedSeason,
-            played: !(selectedSeason.userData?.played ?? false)
-        )
-        personalStateNotice = PersonalStateNotice(outcome)
-    }
-
     /// Capture the menu's season rather than consulting selection after the
     /// request: the user can keep browsing while a watched update is in flight.
     func setSeasonWatched(_ season: Season, played: Bool) async -> PersonalStateOutcome {

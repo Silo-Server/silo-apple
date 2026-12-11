@@ -607,9 +607,6 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
                 contentStart: contentTop / max(artworkHeight, 1),
                 artwork: paneArtwork
             )
-            // Between the floating buttons and the sections, where a book
-            // cover stays whole instead of running under the text.
-            .environment(\.detailSplitCoverSlot, paneTop...max(paneTop, contentTop - 24))
             .offset(x: -page.leadingInset)
         }
     }
@@ -821,20 +818,12 @@ private struct SplitPageArtwork<Artwork: View>: View {
     let artwork: () -> Artwork
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    /// The artwork is a cover that ends above the sections (see
-    /// `detailSplitCoverSlot`), which the lower shade must not darken.
-    @State private var hasCoverAboveSections = false
 
     var body: some View {
         let progress = scroll.progress
-        // The lower shade reaches full strength just above the sections, or
-        // just below where they start when a cover ends above them.
-        let shadeStart = hasCoverAboveSections ? contentStart : max(contentStart - 0.26, 0.05)
-        let shadeFull = hasCoverAboveSections
-            ? min(contentStart + 0.06, 1)
-            : max(contentStart - 0.04, shadeStart + 0.01)
+        let shadeStart = max(contentStart - 0.26, 0.05)
+        let shadeFull = max(contentStart - 0.04, shadeStart + 0.01)
         artwork()
-            .onPreferenceChange(SplitCoverAboveSectionsKey.self) { hasCoverAboveSections = $0 }
             .frame(width: size.width, height: size.height)
             .clipped()
             // Shifted right, the artwork leaves the window's leading edge
@@ -900,10 +889,6 @@ extension EnvironmentValues {
     /// that extend beneath it.
     @Entry var detailPageTopSafeArea: CGFloat = 0
 
-    /// The vertical span of a split page's artwork, from its top, that the
-    /// sections leave clear. Nil outside a split page's artwork.
-    @Entry var detailSplitCoverSlot: ClosedRange<CGFloat>? = nil
-
     /// The width a detail page is presented at, known before its views
     /// measure themselves. Zero when the presenter does not set it.
     @Entry var detailPageWidthHint: CGFloat = 0
@@ -944,16 +929,6 @@ extension View {
 /// Set by a split sidebar that embeds the cover itself (audiobooks), so the
 /// right pane starts near the top instead of leaving backdrop runway.
 struct SplitSidebarOwnsCoverKey: PreferenceKey {
-    static let defaultValue = false
-
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
-    }
-}
-
-/// Set by artwork that draws a cover in `detailSplitCoverSlot`, so the split
-/// page keeps its lower shade off the cover.
-struct SplitCoverAboveSectionsKey: PreferenceKey {
     static let defaultValue = false
 
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
