@@ -89,6 +89,59 @@ final class TVLibraryGridViewModelTests: XCTestCase {
         XCTAssertEqual(model.filter.namePrefix, "Z")
     }
 
+    func testLetterSelectionPagesDisjointRunsAndStopsAtEachBoundary() async throws {
+        let index = ##"""
+        {"total":104,"letters":[{"letter":"#","count":1,"position":0},
+          {"letter":"E","count":102,"position":1},{"letter":"F","count":1,"position":102}],
+         "runs":[{"letter":"#","position":0},{"letter":"E","position":1},
+          {"letter":"F","position":102},{"letter":"E","position":103}]}
+        """##
+        let first = (0..<100).map { "movie:eagle-\($0)" }
+        stub.sequence([.json(200, index), page(first, nextCursor: "ignored"), page(["movie:earth"]),
+                       page(["movie:Élite"]), page(["movie:2-fast"]), page(["movie:all"])])
+        let model = TVLibraryGridViewModel(
+            libraryId: 990_107, libraryType: "mixed", mediaScope: .movie, api: try await api()
+        )
+        await model.loadLetterIndex()
+        XCTAssertEqual(model.availableLetters, ["#", "E", "F"])
+        await model.jumpToPrefix("E")
+        XCTAssertTrue(model.hasMore)
+        await model.loadMoreIfNeeded()
+        XCTAssertTrue(model.hasMore)
+        await model.loadMoreIfNeeded()
+        XCTAssertEqual(model.items.map(\.contentId), first + ["movie:earth", "movie:Élite"])
+        XCTAssertFalse(model.hasMore)
+
+        await model.jumpToPrefix("#")
+        XCTAssertEqual(model.items.map(\.contentId), ["movie:2-fast"])
+        XCTAssertFalse(model.hasMore)
+        let queries = stub.requests.dropFirst().map(\.query)
+        XCTAssertEqual(queries.map { $0["seek"] }, ["1", "101", "103", nil])
+        XCTAssertEqual(queries.map { $0["limit"] }, ["100", "1", "1", "1"])
+        for query in queries {
+            XCTAssertEqual(query["type"], "movie")
+            XCTAssertEqual(query["library_id"], "990107")
+            XCTAssertNil(query["name_prefix"])
+            XCTAssertNil(query["cursor"])
+        }
+        await model.jumpToPrefix(nil)
+        XCTAssertEqual(model.items.map(\.contentId), ["movie:all"])
+        XCTAssertNil(stub.requests.last?.query["seek"])
+        XCTAssertNil(model.filter.namePrefix)
+    }
+
+    func testOlderServerUsesLiteralLettersAndNeverRequestsLiteralHash() async throws {
+        stub.sequence([.json(404, "{}"), page(["movie:eagle"])])
+        let model = TVLibraryGridViewModel(libraryId: 990_108, libraryType: "movies", api: try await api())
+        await model.loadLetterIndex()
+        XCTAssertNil(model.availableLetters)
+        await model.jumpToPrefix("#")
+        XCTAssertEqual(stub.requests.count, 1)
+        await model.jumpToPrefix("E")
+        XCTAssertEqual(stub.requests.last?.query["name_prefix"], "E")
+        XCTAssertEqual(model.items.map(\.contentId), ["movie:eagle"])
+    }
+
     func testCachedFirstPageIsRefetchedWhenTheGridOpens() async throws {
         stub.reply(page(["movie:new", "movie:old"]))
         let model = try cachedGrid(["movie:old"], libraryId: 990_101, hasMore: false, api: try await api())

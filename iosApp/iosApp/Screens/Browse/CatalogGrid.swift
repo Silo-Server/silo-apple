@@ -52,13 +52,13 @@ struct CatalogGrid: View {
     }
 
     var body: some View {
-        let widthOverride = cardWidthOverride
         let columns = columns
         let laidOutColumns = Self.laidOutColumnCount(columns, width: gridWidth)
+        let widthOverride = cardWidthOverride(columnCount: laidOutColumns)
         LazyVGrid(columns: columns, spacing: 12) {
             if items.isEmpty && isLoading {
                 // First page still loading: the grid's own shape, unfilled.
-                ForEach(0..<(columns.count * 4), id: \.self) { _ in
+                ForEach(0..<(laidOutColumns * 4), id: \.self) { _ in
                     PosterSkeletonCard()
                 }
             }
@@ -116,12 +116,16 @@ struct CatalogGrid: View {
         )?.columnCount ?? 1
     }
 
-    private var cardWidthOverride: CGFloat? {
+    private func cardWidthOverride(columnCount: Int) -> CGFloat? {
         #if os(iOS)
-        metrics.cardWidth / uiCustomization.cardPresentation.posterSize.scale
+        let width = metrics.cardWidth
         #else
-        nil
+        guard gridWidth > 0 else { return nil }
+        let width = AdaptiveColumns.fittedPosterWidth(
+            containerWidth: gridWidth, columnCount: columnCount, spacing: 8, maximumWidth: gridWidth
+        )
         #endif
+        return width / uiCustomization.cardPresentation.posterSize.scale
     }
 }
 

@@ -29,16 +29,10 @@ final class LibraryDockModel {
     var library: Library?
     /// Every library the switcher menu offers, in the tab's order.
     var libraries: [Library] = []
-    /// Bumped on every segment selection, for selection haptics.
-    private(set) var feedbackCount = 0
 
     @ObservationIgnored var onSelect: (LibraryPageTab) -> Void = { _ in }
     @ObservationIgnored var onScrollToTop: (LibraryPageTab) -> Void = { _ in }
     @ObservationIgnored var onPickLibrary: (Int) -> Void = { _ in }
-
-    /// With one library the library switcher section is hidden.
-    var canSwitchLibrary: Bool { libraries.count > 1 }
-    var allTabs: [LibraryPageTab] { LibraryPageTab.allCases }
 
     /// Recommended, Browse, Collections: the order the menu shows them.
     var visibleTabs: [LibraryPageTab] {
@@ -52,7 +46,6 @@ final class LibraryDockModel {
 
     /// A section was chosen: show its page, or scroll the active page back to top.
     func select(_ tab: LibraryPageTab) {
-        feedbackCount += 1
         if tab == selectedTab {
             onScrollToTop(tab)
         } else {
@@ -63,14 +56,6 @@ final class LibraryDockModel {
 }
 
 extension LibraryPageTab {
-    var dockIcon: String {
-        switch self {
-        case .recommended: return "sparkles"
-        case .library: return "square.grid.3x3"
-        case .collections: return "square.stack.3d.up"
-        }
-    }
-
     /// The menu's name for the page; the Library page reads as Browse there.
     var dockTitle: LocalizedStringResource {
         self == .library ? .libraryBrowse : title
@@ -101,13 +86,13 @@ struct LibraryDockLibraryMenu: View {
                         .tag(library.id)
                     }
                 } label: {
-                    Text(verbatim: entry.group.title)
+                    Text(entry.group.title)
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
             } header: {
                 if groups.count > 1 {
-                    Text(verbatim: entry.group.title)
+                    Text(entry.group.title)
                 }
             }
         }
@@ -132,11 +117,11 @@ private enum LibraryDockLibraryGroup: CaseIterable, Hashable {
         }
     }
 
-    var title: String {
+    var title: LocalizedStringResource {
         switch self {
-        case .watch: return LibraryDockPendingText.watchHeading
-        case .listen: return LibraryDockPendingText.listenHeading
-        case .read: return LibraryDockPendingText.readHeading
+        case .watch: return .librarySwitcherWatch
+        case .listen: return .librarySwitcherListen
+        case .read: return .librarySwitcherRead
         }
     }
 
@@ -164,14 +149,5 @@ func libraryCountLabel(_ count: Int, library: Library, scope: LibraryVideoScope?
     if library.isSeriesLibrary { return .libraryCollectionCardShows(count: count, text) }
     if library.isMovieLibrary && !library.isMixedLibrary { return .libraryCollectionCardMovies(count: count, text) }
     return .libraryTitleCount(count: count, text)
-}
-
-/// English for the iPhone Libraries menu's new text, until silo-translations
-/// carries keys for it. Each line names the key it should become.
-enum LibraryDockPendingText {
-    static let watchHeading = "Watch" // i18n-ignore: pending key library.switcher.watch
-    static let listenHeading = "Listen" // i18n-ignore: pending key library.switcher.listen
-    static let readHeading = "Read" // i18n-ignore: pending key library.switcher.read
-    static let sectionsLabel = "Sections" // i18n-ignore: pending key library.page.a11ySections
 }
 #endif

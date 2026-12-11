@@ -1,15 +1,8 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Right-edge A–Z jump rail for tvOS. Holding the remote's direction pad
-/// through 100k items is not a real navigation strategy — this rail lets the
-/// user jump directly to a title prefix.
-///
-/// The server supports `name_prefix` as a LIKE-pattern match on `sort_title`
-/// (see `Silo/internal/catalog/browse.go`). "#" jumps to titles whose
-/// sort-title begins with a non-alpha character (numeric titles, punctuation).
-/// On a server with a letter index, the rail shows the letters with titles.
-/// Older servers keep the full alphabet.
+/// The server index groups accented initials with their base letters and
+/// puts digits and symbols under "#". Older servers match literal A–Z only.
 struct TVAlphabetRail: View {
     /// Currently-selected prefix, or nil when no filter is applied.
     let selected: String?
@@ -72,18 +65,11 @@ struct TVAlphabetRail: View {
     }
 
     private var letters: [String] {
-        guard let availableLetters else { return Self.fallbackLetters }
-        let available = Set(availableLetters)
-        // Keep a selected prefix and the current focus target mounted across
-        // a refresh so the next native move still has a starting point.
-        // Skip `#` from `catalogLetters`: the letter index buckets digits and
-        // non-Latin titles under `#`, whereas `name_prefix` matches literal
-        // prefixes, so advertising `#` would land on an empty grid.
-        return Self.fallbackLetters.filter {
-            $0 == Self.allEntry
-                || $0 == selected
-                || $0 == focusedLetter
-                || ($0 != "#" && available.contains($0))
+        let available = availableLetters.map { Set($0) }
+        // Preserve native focus and the selection while the index refreshes.
+        return Self.fallbackLetters.filter { letter in
+            if letter == Self.allEntry || letter == selected || letter == focusedLetter { return true }
+            return available?.contains(letter) ?? (letter != "#")
         }
     }
 

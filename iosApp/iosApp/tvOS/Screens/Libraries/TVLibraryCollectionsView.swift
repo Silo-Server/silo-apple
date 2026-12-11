@@ -58,7 +58,10 @@ struct TVLibraryCollectionsView: View {
             }
         }
         .onChange(of: isTopMenuFocused) { _, menuOwnsFocus in
-            if menuOwnsFocus { hasPendingFocusClaim = false }
+            if menuOwnsFocus {
+                hasPendingFocusClaim = false
+                contentFocusToken = 0
+            }
         }
         .onDisappear { hasPendingFocusClaim = false }
     }
@@ -175,7 +178,7 @@ struct TVLibraryCollectionsView: View {
             return
         }
         hasPendingFocusClaim = false
-        contentFocusToken += 1
+        contentFocusToken = lastShellFocusRequest
     }
 
     // MARK: - Data

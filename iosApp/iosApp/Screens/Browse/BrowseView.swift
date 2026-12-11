@@ -29,8 +29,8 @@ struct BrowseView: View {
     @State private var jumpedLetter = JumpedLetter()
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
-    @Environment(\.libraryPageFilteredCount) private var reportFilteredCount
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
+    @Environment(\.libraryPageFilteredCount) private var filteredCount
 
     @ViewBuilder
     var body: some View {
@@ -100,7 +100,7 @@ struct BrowseView: View {
         }
         .refreshable {
             await viewModel.refresh()
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
         // The iPhone Libraries tab keeps this page alive under its others
         // and asks for a reload when it comes back after a title changed.
@@ -108,7 +108,7 @@ struct BrowseView: View {
             Task { await viewModel.refresh() }
         }
         .onChange(of: viewModel.filteredTotal, initial: true) {
-            reportFilteredCount?(viewModel.filteredTotal)
+            filteredCount?.wrappedValue = viewModel.filteredTotal
         }
     }
 
@@ -190,7 +190,7 @@ struct BrowseView: View {
             },
             onRefresh: {
                 await viewModel.refresh()
-                pageDidRefresh?()
+                pageRefreshCount?.wrappedValue += 1
             },
             onUserScroll: { [jumpedLetter] in jumpedLetter.letter = nil }
         )
@@ -691,7 +691,7 @@ struct LibraryRecommendedView: View {
     #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -771,7 +771,7 @@ struct LibraryRecommendedView: View {
         }
         .refreshable {
             await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope)
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
         // The Libraries tab keeps this page alive under its others, so a
         // title marked watched elsewhere would otherwise keep its old card

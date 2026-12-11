@@ -98,7 +98,7 @@ struct TVLibraryGridView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .focusSection()
 
-                if showsAlphabetRail {
+                if showsAlphabetRail, viewModel.filter.sort == .title {
                     TVAlphabetRail(
                         selected: viewModel.filter.namePrefix,
                         availableLetters: viewModel.availableLetters
@@ -131,7 +131,7 @@ struct TVLibraryGridView: View {
             await viewModel.loadFacetsIfNeeded()
         }
         .task(id: viewModel.letterIndexQuery) {
-            guard showsAlphabetRail else { return }
+            guard showsAlphabetRail, viewModel.filter.namePrefix == nil else { return }
             await viewModel.loadLetterIndex()
         }
         .onDisappear { viewModel.cancelPosterPrefetch() }

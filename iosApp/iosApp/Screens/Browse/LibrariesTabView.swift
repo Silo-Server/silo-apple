@@ -320,8 +320,8 @@ struct LibrariesTabView: View {
             .id("\(activeLibrary.id):\(videoScope(for: activeLibrary)?.rawValue ?? "all")")
             .environment(chromeScrollState)
             #if os(iOS)
-            .environment(\.libraryPageDidRefresh) { countRefreshes += 1 }
-            .environment(\.libraryPageFilteredCount, filteredCountReporter(for: selectedTab, library: activeLibrary))
+            .environment(\.libraryPageRefreshCount, $countRefreshes)
+            .environment(\.libraryPageFilteredCount, filteredCountBinding(for: selectedTab, library: activeLibrary))
             .siloRootLeadingTitleMenu(
                 activeLibrary.name,
                 subtitle: dockCaption(for: activeLibrary),
@@ -491,7 +491,7 @@ struct LibrariesTabView: View {
                         .tag(tab)
                     }
                 } label: {
-                    Text(verbatim: LibraryDockPendingText.sectionsLabel)
+                    Text(.libraryPageA11YSections)
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
@@ -535,8 +535,8 @@ struct LibrariesTabView: View {
                         .environment(pageChromeStates[tab] ?? chromeScrollState)
                         .environment(\.libraryPageScrollToTopRequest, scrollToTopRequests[tab, default: 0])
                         .environment(\.libraryPageReloadRequest, tab == .library ? browseReloadRequests : nil)
-                        .environment(\.libraryPageDidRefresh) { countRefreshes += 1 }
-                        .environment(\.libraryPageFilteredCount, filteredCountReporter(for: tab, library: activeLibrary))
+                        .environment(\.libraryPageRefreshCount, $countRefreshes)
+                        .environment(\.libraryPageFilteredCount, filteredCountBinding(for: tab, library: activeLibrary))
                         .opacity(isSelected ? 1 : 0)
                         .allowsHitTesting(isSelected)
                         .accessibilityHidden(!isSelected)
@@ -567,13 +567,12 @@ struct LibrariesTabView: View {
         return .libraryTypeGeneric
     }
 
-    private func filteredCountReporter(
+    private func filteredCountBinding(
         for tab: LibraryPageTab,
         library: Library
-    ) -> (@MainActor (BrowseViewModel.FilteredTotal?) -> Void)? {
+    ) -> Binding<BrowseViewModel.FilteredTotal?>? {
         guard tab == .library else { return nil }
-        let key = countKey(for: library)
-        return { filteredCounts[key] = $0 }
+        return $filteredCounts[countKey(for: library)]
     }
 
     /// Names a count by the acting server and profile as well as the library
