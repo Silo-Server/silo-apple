@@ -44,16 +44,17 @@ struct TVEpisodeGapCard: View {
 
 extension View {
     /// What VoiceOver says a gap's request control does, on the rail's card
-    /// and on the header's main button alike.
+    /// and on the header's main button alike. Both stay focusable while a
+    /// request or follow sends, but Select does nothing then: they read as
+    /// neither a button nor a toggle, and as changing, until it settles.
     func accessibilityEpisodeGapAction(_ state: EpisodeGapRequestState, season: Int, locale: Locale) -> some View {
-        // A sending follow keeps the traits of the state it started from.
-        let traits: EpisodeGapRequestState = switch state.showsFollowing {
-        case true?: .notifying
-        case false?: .notifyMe
-        case nil: state
+        let isSending = switch state {
+        case .pending, .notifyPending: true
+        case .none, .requestable, .requested, .notifyMe, .notifying: false
         }
         return accessibilityHint(EpisodeGapAccessibility.hint(for: state, season: season, locale: locale))
-            .accessibilityAddTraits(EpisodeGapAccessibility.traits(for: traits))
+            .accessibilityAddTraits(isSending ? .updatesFrequently : EpisodeGapAccessibility.traits(for: state))
+            .accessibilityRemoveTraits(isSending ? .isButton : [])
     }
 }
 
