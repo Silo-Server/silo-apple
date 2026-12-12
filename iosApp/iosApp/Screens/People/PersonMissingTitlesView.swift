@@ -538,10 +538,17 @@ final class PersonMissingTitlesModel {
     }
 
     /// Whether the poster opens the request page. Not while the title's
-    /// create is out or held: the page would offer Request again from the
+    /// create is out or held, nor for a card shown in the library with no
+    /// library item to open: the page would offer Request again from the
     /// stale card.
     func opensRequestPage(_ title: PersonMissingTitle, access: PersonMissingRequestsAccess) -> Bool {
-        access.opensRequestPage && !isHeld(title) && !isRequesting(title)
+        access.opensRequestPage && !isHeld(title) && !isRequesting(title) && !Self.isInLibraryWithoutItem(title.result)
+    }
+
+    private static func isInLibraryWithoutItem(_ result: RequestMediaResult) -> Bool {
+        guard let state = RequestDisplayState(availability: result.availability, request: result.request),
+              state == .inLibrary else { return false }
+        return state.libraryItemToOpen(contentId: result.libraryContentId) == nil
     }
 
     /// Whether the card offers its one-tap Request.

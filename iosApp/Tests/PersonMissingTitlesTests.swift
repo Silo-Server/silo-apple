@@ -789,6 +789,7 @@ final class PersonMissingTitlesTests: XCTestCase {
     /// A detail that still calls the title missing and requestable.
     private static let requestableDetail = availableDetail
         .replacingOccurrences(of: #""availability":"available""#, with: #""availability":"missing""#)
+        .replacingOccurrences(of: #""library_content_id":"movie:title-1","#, with: "")
         .replacingOccurrences(of: #""requestable":false,"reason":"already_available""#, with: #""requestable":true"#)
 
     /// A conflict whose detail shows the library item keeps the card in the
@@ -809,6 +810,25 @@ final class PersonMissingTitlesTests: XCTestCase {
         let shown = try XCTUnwrap(model.list?.items.first)
         XCTAssertEqual(shown.cardProgress?.display, .inLibrary)
         XCTAssertEqual(shown.result.libraryContentId, "movie:title-1")
+    }
+
+    /// A card shown in the library after a conflict, with no library item
+    /// to open, does not open the request page: it would offer Request
+    /// again.
+    @MainActor
+    func testAnInLibraryCardWithoutAnItemDoesNotOpenTheRequestPage() async throws {
+        let model = PersonMissingTitlesModel(api: try await api(), features: enabledFeatures())
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.createPath, 409, conflict("The media is already available in the library."))
+        stub.reply(path: Self.detailPath, 200, Self.requestableDetail)
+
+        await model.request(title)
+
+        let shown = try XCTUnwrap(model.list?.items.first)
+        XCTAssertEqual(shown.cardProgress?.display, .inLibrary)
+        XCTAssertFalse(model.opensRequestPage(shown, access: model.requestsAccess))
     }
 
 
