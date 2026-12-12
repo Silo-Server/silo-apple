@@ -579,4 +579,31 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(stub.requests.dropFirst(sent).map { $0.query["cursor"] }, ["d1", "d2", "d3"])
         XCTAssertTrue(model.moreFailed)
     }
+
+    /// Losing the capability on a refresh, while Not in library shows a
+    /// filter the library lacks, lands on In library with a filter it has.
+    @MainActor
+    func testLosingTheCapabilityReturnsToALibraryFilterWithTitles() async throws {
+        let viewModel = try await personPage(view: .missing)
+        stub.reply(path: Self.path, 200, try page([1]))
+        await viewModel.applyFilter(.series)
+        let creditsPage = Self.creditsPage
+        let emptyCredits = #"{"items":[],"page":{"has_more":false},"total":0,"total_exact":true,"window_cursor":"w"}"#
+        let unavailable = fixture("get_person_missing_titles_capability_ok", setting: ["state": "unconfigured"])
+        let missingPage = try page([1])
+        stub.handler.reset()
+        stub.handler.route(StubURLProtocol.any) { request in
+            switch request.path {
+            case Self.creditsPath: .json(request.query["type"] == "series" ? emptyCredits : creditsPage)
+            case "/api/v2/capabilities/person-missing-titles": .json(unavailable)
+            default: .json(missingPage)
+            }
+        }
+
+        await viewModel.reload()
+
+        XCTAssertEqual(viewModel.activeView, .library)
+        XCTAssertEqual(viewModel.selectedFilter, .all)
+        XCTAssertEqual(viewModel.items.map(\.contentId), ["movie:heat"])
+    }
 }

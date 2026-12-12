@@ -124,11 +124,17 @@ final class PersonDetailViewModel {
         guard view != filmographyView else { return }
         filmographyView = view
         missingTitles.clearRequestError()
-        if activeView == .library {
-            if !availableFilters.contains(selectedFilter) { selectedFilter = .all }
-            if selectedFilter != libraryFilter { await reloadLibraryCredits() }
-        }
+        await settleLibraryFilterIfShown()
         await loadMissingTitlesIfShown()
+    }
+
+    /// In library offers only the types the library has: a filter picked
+    /// under Not in library falls back to All, and the credits are read
+    /// again when their filter moved.
+    private func settleLibraryFilterIfShown() async {
+        guard activeView == .library else { return }
+        if !availableFilters.contains(selectedFilter) { selectedFilter = .all }
+        if selectedFilter != libraryFilter { await reloadLibraryCredits() }
     }
 
     func reloadMissingTitles() async {
@@ -180,6 +186,8 @@ final class PersonDetailViewModel {
         if let available = await missingCapability {
             missingTitlesAvailable = available
         }
+        // Losing the capability moves the page to In library.
+        await settleLibraryFilterIfShown()
         await loadMissingTitlesIfShown(force: true)
     }
 
