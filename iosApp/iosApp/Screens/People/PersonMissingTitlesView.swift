@@ -42,13 +42,16 @@ struct PersonMissingRequestsAccess {
 
     /// `refreshFailed`: the titles on screen could not be read again, so
     /// their request states may be stale. Cards stay inert and no note
-    /// repeats what they said.
+    /// repeats what they said. `revalidating`: the page is reading the
+    /// capability and the status again for a list it shows again, and the
+    /// cards stay inert until both answered.
     @MainActor
-    init(features: RequestsFeatureStore, list: PersonMissingTitles?, refreshFailed: Bool = false) {
+    init(features: RequestsFeatureStore, list: PersonMissingTitles?, refreshFailed: Bool = false,
+         revalidating: Bool = false) {
         let listSaysOff = list?.items.contains {
             $0.result.request.reason == RequestState.requestsDisabledReason
         } ?? false
-        isUsable = features.isEnabled && !listSaysOff && !refreshFailed
+        isUsable = features.isEnabled && !listSaysOff && !refreshFailed && !revalidating
         showsOffNote = !refreshFailed && ((features.isResolved && features.isSwitchedOff) || listSaysOff)
     }
 
@@ -159,6 +162,12 @@ final class PersonMissingTitlesModel {
     /// current one, the model forgets the list instead.
     private var owner: CapturedOrdinaryRequestAuth?
 
+    /// The page's re-read of the capability and the status for the list it
+    /// shows again (`beginRevalidation()`); the cards stay inert meanwhile.
+    private var revalidationsStarted = 0
+    private var activeRevalidation: Int?
+    var isRevalidating: Bool { activeRevalidation != nil }
+
     /// Called after the server refused the list to this profile (403) and
     /// the list was dropped: the page hides the view and asks again.
     var onAccessLost: (@MainActor () async -> Void)?
@@ -191,6 +200,23 @@ final class PersonMissingTitlesModel {
     var showsEmptyState: Bool {
         guard let list, !refreshFailed else { return false }
         return !list.tmdbLinked || list.items.isEmpty
+    }
+
+    /// Keeps the cards inert while the page reads the capability and the
+    /// status again for the list it shows again. Returns the token that
+    /// ends it.
+    func beginRevalidation() -> Int {
+        revalidationsStarted &+= 1
+        activeRevalidation = revalidationsStarted
+        return revalidationsStarted
+    }
+
+    /// Ends the revalidation `token` started. False when a later one, a new
+    /// first page or a dropped list took over: its answer then frees no card.
+    func endRevalidation(_ token: Int) -> Bool {
+        guard activeRevalidation == token else { return false }
+        activeRevalidation = nil
+        return true
     }
 
     /// Whether the owner of the displayed list is still the current one.
@@ -233,6 +259,7 @@ final class PersonMissingTitlesModel {
         restartPending = false
         readCursors = []
         emptyPagesInARow = 0
+        activeRevalidation = nil
         clearRequestError()
     }
 
@@ -266,7 +293,8 @@ final class PersonMissingTitlesModel {
     }
 
     var requestsAccess: PersonMissingRequestsAccess {
-        PersonMissingRequestsAccess(features: features, list: list, refreshFailed: refreshFailed)
+        PersonMissingRequestsAccess(features: features, list: list, refreshFailed: refreshFailed,
+                                    revalidating: isRevalidating)
     }
 
     /// Loads the first page for `mediaType` unless that list is already
@@ -292,6 +320,8 @@ final class PersonMissingTitlesModel {
         }
         generation += 1
         let current = generation
+        // This read brings its own status and access answers.
+        activeRevalidation = nil
         // A forced reload of the same list keeps the cards on screen until
         // the first page replaces them, as the library credits do: each
         // title can cost the server TMDB lookups, so it reads one page.

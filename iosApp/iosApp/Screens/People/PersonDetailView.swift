@@ -205,13 +205,31 @@ final class PersonDetailViewModel {
         guard view != filmographyView else { return }
         filmographyView = view
         missingTitles.clearRequestError()
-        // Back on a list already read: read the capability again, for a
-        // block or unblock the requests status cannot show while it is off.
         if view == .missing, missingTitles.shows(personId: personId, mediaType: selectedFilter.requestMediaType) {
-            await recheckMissingTitles()
+            await revalidateMissingTitles()
+            return
         }
         await settleLibraryFilterIfShown()
         await loadMissingTitlesIfShown()
+    }
+
+    /// Back on a list already read: reads the capability (for a block or
+    /// unblock the requests status cannot show while it is off) and the
+    /// requests status together, with the cards inert until both answered.
+    /// Only the revalidation still current for Not in library frees them.
+    private func revalidateMissingTitles() async {
+        let token = missingTitles.beginRevalidation()
+        async let capability = probeMissingTitles()
+        async let status: Void = features.refresh()
+        let answer = await capability
+        await status
+        if let answer { await applyMissingTitlesAvailability(answer) }
+        guard missingTitles.endRevalidation(token), activeView == .missing else { return }
+        if missingTitles.refreshFailed {
+            await loadMissingTitlesIfShown()
+        } else {
+            await missingTitles.reloadIfRequestsTurnedOn()
+        }
     }
 
     /// In library offers only the types the library has: a filter picked

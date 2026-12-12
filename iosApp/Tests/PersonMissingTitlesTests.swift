@@ -1176,4 +1176,29 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(ids(model), [1, 2, 3])
         XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
     }
+
+    /// Going back to a list already read keeps its cards inert until the
+    /// capability and the requests status have answered.
+    @MainActor
+    func testReturningToTheListKeepsCardsInertUntilTheReadsAnswer() async throws {
+        let viewModel = try await personPage(view: .library)
+        stub.reply(path: Self.path, 200, try page([1]))
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok"))
+        await viewModel.selectView(.missing)
+        let model = viewModel.missingTitles
+        let title = try XCTUnwrap(model.list?.items.first)
+        XCTAssertTrue(model.offersRequest(title, access: model.requestsAccess))
+        await viewModel.selectView(.library)
+        stub.hold(path: Self.capabilityPath)
+
+        let returning = Task { await viewModel.selectView(.missing) }
+        await stub.waitUntilHeld()
+        XCTAssertFalse(model.offersRequest(title, access: model.requestsAccess))
+        XCTAssertFalse(model.opensRequestPage(title, access: model.requestsAccess))
+        stub.release()
+        await returning.value
+
+        XCTAssertTrue(model.offersRequest(title, access: model.requestsAccess))
+    }
 }
