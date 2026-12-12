@@ -109,15 +109,24 @@ final class PersonDetailViewModel {
     }
 
     private func missingTitlesAccessLost() async {
-        missingTitlesAvailable = false
-        await settleLibraryFilterIfShown()
+        await applyMissingTitlesAvailability(false)
         await recheckMissingTitles()
     }
 
     private func recheckMissingTitles() async {
         guard let available = await api.personMissingTitlesAvailable() else { return }
+        await applyMissingTitlesAvailability(available)
+    }
+
+    /// Shows or hides the Not in library toggle. Losing it drops the list
+    /// and selects In library, so the toggle comes back on In library and
+    /// choosing Not in library then reads the list afresh.
+    private func applyMissingTitlesAvailability(_ available: Bool) async {
         missingTitlesAvailable = available
-        if !available { missingTitles.drop() }
+        if !available {
+            missingTitles.drop()
+            filmographyView = .library
+        }
         await settleLibraryFilterIfShown()
     }
 
@@ -219,11 +228,10 @@ final class PersonDetailViewModel {
         // A failed probe keeps the toggle as it was rather than moving the
         // viewer off Not in library.
         if let available = await missingCapability {
-            missingTitlesAvailable = available
-            if !available { missingTitles.drop() }
+            await applyMissingTitlesAvailability(available)
+        } else {
+            await settleLibraryFilterIfShown()
         }
-        // Losing the capability moves the page to In library.
-        await settleLibraryFilterIfShown()
         await loadMissingTitlesIfShown(force: true)
     }
 

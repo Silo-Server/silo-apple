@@ -898,11 +898,16 @@ final class PersonMissingTitlesTests: XCTestCase {
         await viewModel.requestsStatusChanged()
         XCTAssertFalse(viewModel.showsViewToggle)
         XCTAssertEqual(viewModel.activeView, .library)
+        XCTAssertEqual(viewModel.filmographyView, .library)
         XCTAssertNil(viewModel.missingTitles.list)
 
         stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok"))
         await viewModel.requestsStatusChanged()
         XCTAssertTrue(viewModel.showsViewToggle)
+        XCTAssertEqual(viewModel.activeView, .library, "the toggle comes back without a jump")
+
+        await viewModel.selectView(.missing)
+        XCTAssertEqual(viewModel.missingTitles.list.map { $0.items.map(\.result.tmdbId) }, [1])
     }
 
     /// The list refused for this profile (403) is an access loss: the list
