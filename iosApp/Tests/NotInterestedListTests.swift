@@ -303,6 +303,25 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertFalse(model.hasMore)
     }
 
+    func testRefreshThatReadsPastTheFailedPageResumesPrefetch() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "c2"))
+        let model = model(server)
+        await model.loadIfNeeded()
+        await model.loadMore()
+        XCTAssertTrue(model.loadMoreFailed)
+
+        // The first page now has one visible row. Covering both rows during
+        // refresh reads the failed page successfully and exposes a new row.
+        server.pages[""] = .success(.init(items: [item("b")], nextCursor: "c2"))
+        server.pages["c2"] = .success(.init(items: [item("c")], nextCursor: "c3"))
+        await model.refresh()
+        XCTAssertEqual(ids(model), ["b", "c"])
+        XCTAssertEqual(model.nextCursor, "c3")
+        XCTAssertFalse(model.loadMoreFailed, "The new last row can trigger prefetch")
+        XCTAssertEqual(server.reads, [nil, "c2", nil, "c2"])
+    }
+
     func testRefreshRetiresRetryWhenTheListEnds() async {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a")], nextCursor: "old"))

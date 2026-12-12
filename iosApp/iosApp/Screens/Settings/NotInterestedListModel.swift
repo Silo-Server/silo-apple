@@ -249,13 +249,13 @@ final class NotInterestedListModel {
                 cursor = page.nextCursor
                 pages += 1
             } while cursor != nil && loaded.count < shown && pages < Self.refreshPageBudget
+            // The same last row may still hold focus, so it won't trigger
+            // prefetch again. A new last row and cursor can page normally.
+            let keepRetry = loadMoreFailed && (cursor == nextCursor || loaded.last?.contentId == items.last?.contentId)
+            let exhaustedEmptyBatch = loaded.isEmpty && pages == Self.refreshPageBudget
             items = loaded
             nextCursor = cursor
-            // Refreshing the visible rows doesn't retry a failed continuation.
-            // Focus may stay on the last row, so keep Retry until paging starts
-            // or the list ends. An empty batch also needs a way to continue.
-            let exhaustedEmptyBatch = loaded.isEmpty && pages == Self.refreshPageBudget
-            loadMoreFailed = hasMore && (loadMoreFailed || exhaustedEmptyBatch)
+            loadMoreFailed = hasMore && (keepRetry || exhaustedEmptyBatch)
             phase = .loaded
             if let failed = restoreFailedId, !loaded.contains(where: { $0.contentId == failed }) {
                 restoreFailedId = nil
