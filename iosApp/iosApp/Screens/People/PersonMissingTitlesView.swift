@@ -148,6 +148,13 @@ final class PersonMissingTitlesModel {
     }
     private var heldSince: [String: Int] = [:]
 
+    /// The owner (account, profile, credentials) of the read that displayed
+    /// the list. Later pages, Request, its detail reads and the poster's
+    /// request page act for this owner only (docs/native-api-v2.md,
+    /// "Displayed reads authorize card actions"); once it is no longer the
+    /// current one, the model forgets the list instead.
+    private var owner: CapturedOrdinaryRequestAuth?
+
     /// Called after the server refused the list to this profile (403) and
     /// the list was dropped: the page hides the view and asks again.
     var onAccessLost: (@MainActor () async -> Void)?
@@ -173,6 +180,32 @@ final class PersonMissingTitlesModel {
     /// Whether this person's list for `mediaType` has been read and shows.
     func shows(personId: String, mediaType: RequestMediaType) -> Bool {
         loaded == ListKey(personId: personId, mediaType: mediaType) && list != nil
+    }
+
+    /// Whether the owner of the displayed list is still the current one.
+    /// When it is not, the list is forgotten: its cards act for nobody.
+    func ownerIsCurrent() async -> Bool {
+        guard let owner else { return false }
+        if await api.isCurrentOwner(owner) { return true }
+        invalidate()
+        return false
+    }
+
+    /// Forgets the list and everything done to it, for an owner that is no
+    /// longer the current one.
+    private func invalidate() {
+        drop()
+        owner = nil
+        unconfirmed = []
+        mutatedStates = [:]
+        actionError = nil
+    }
+
+    private static func isOwnerChange(_ error: Error) -> Bool {
+        switch error {
+        case HTTPError.authorityChanged, HTTPError.requestIdentityChanged: true
+        default: false
+        }
     }
 
     /// Forgets the list, for a profile that may no longer read it. Reads
@@ -267,10 +300,13 @@ final class PersonMissingTitlesModel {
         // inert until a read succeeds.
         async let statusRead: Void = features.refresh()
         let startedAt = mutationRevision
+        let readOwner = await api.captureOrdinaryRequestAuth()
         var read: PersonMissingTitles?
         var refused = false
         do {
-            read = try await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: Self.pageSize)
+            guard let readOwner else { throw HTTPError.requestIdentityChanged }
+            read = try await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: Self.pageSize,
+                                                     auth: readOwner)
         } catch {
             refused = Self.isAccessRefusal(error)
         }
@@ -286,6 +322,12 @@ final class PersonMissingTitlesModel {
             return false
         }
         refreshFailed = false
+        if let owner, let readOwner, !owner.sameCredentialIdentity(as: readOwner) {
+            // Read for another owner: nothing done for the old one applies.
+            unconfirmed = []
+            mutatedStates = [:]
+        }
+        owner = readOwner
         page.items = settled(page.items, readStartedAt: startedAt)
         list = page
         restartPending = false
@@ -318,7 +360,7 @@ final class PersonMissingTitlesModel {
             await restart(loaded)
             return
         }
-        guard let cursor = list.nextCursor else { return }
+        guard let cursor = list.nextCursor, let owner else { return }
         readCursors.insert(cursor)
         let current = generation
         isLoadingMore = true
@@ -326,7 +368,8 @@ final class PersonMissingTitlesModel {
         let startedAt = mutationRevision
         do {
             let page = try await api.personMissingTitles(
-                personId: loaded.personId, mediaType: loaded.mediaType, limit: Self.pageSize, cursor: cursor
+                personId: loaded.personId, mediaType: loaded.mediaType, limit: Self.pageSize, cursor: cursor,
+                auth: owner
             )
             guard current == generation, var shown = self.list else { return }
             let read = settled(page.items, readStartedAt: startedAt)
@@ -367,6 +410,10 @@ final class PersonMissingTitlesModel {
             return
         } catch {
             guard current == generation else { return }
+            if Self.isOwnerChange(error) {
+                invalidate()
+                return
+            }
             if Self.isAccessRefusal(error) {
                 await loseAccess()
                 return
@@ -436,6 +483,9 @@ final class PersonMissingTitlesModel {
         clearRequestError()
         let sentFrom = loaded
         defer { requesting.remove(title.id) }
+        // The list was read for one owner; a create never goes out for
+        // another (a profile switched since).
+        guard let owner, await ownerIsCurrent() else { return }
         do {
             let record = try await api.createRequest(CreateRequestInput(
                 mediaType: result.mediaType,
@@ -447,7 +497,7 @@ final class PersonMissingTitlesModel {
                 overview: result.overview,
                 posterPath: result.posterPath,
                 backdropPath: result.backdropPath
-            ))
+            ), auth: owner)
             RequestsEventBus.shared.publish(record)
             applyRequestUpdate(record)
         } catch where RequestMutationFailure.isUncertain(error) {
@@ -497,7 +547,9 @@ final class PersonMissingTitlesModel {
     /// shows: its request state, and whether and as what the library holds
     /// it. Nil when the read failed.
     private func showDetail(of result: RequestMediaResult) async -> RequestMediaDetail? {
-        guard let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId) else {
+        guard let owner,
+              let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId, auth: owner)
+        else {
             return nil
         }
         patch(TitlePatch(request: detail.request, library: (detail.availability, detail.libraryContentId)),
@@ -667,7 +719,12 @@ struct PersonMissingTitlesSection: View {
 
     private func card(_ title: PersonMissingTitle, width: CGFloat, access: PersonMissingRequestsAccess) -> RequestMediaCard {
         RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
-            if model.opensRequestPage(title, access: access) { router.openRequestResult(title.result) }
+            guard model.opensRequestPage(title, access: access) else { return }
+            Task {
+                // The request page reads for the current owner: only open it
+                // while that is still the one the list was read for.
+                if await model.ownerIsCurrent() { router.openRequestResult(title.result) }
+            }
         })
         .cardWidth(width)
         .detail(title.rolesLine)

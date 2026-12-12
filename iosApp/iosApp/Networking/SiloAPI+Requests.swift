@@ -37,15 +37,20 @@ extension SiloAPI {
         }
     }
 
-    func requestsDetail(mediaType: RequestMediaType, tmdbId: Int) async throws -> RequestMediaDetail {
+    /// `auth`: the owner of the read that displayed the title, when the
+    /// caller holds one.
+    func requestsDetail(mediaType: RequestMediaType, tmdbId: Int,
+                        auth: CapturedOrdinaryRequestAuth? = nil) async throws -> RequestMediaDetail {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.requestMediaDetail(mediaType: mediaType, tmdbId: tmdbId)
+            try await apiV2Client.requestMediaDetail(mediaType: mediaType, tmdbId: tmdbId, auth: auth)
         }
     }
 
-    func createRequest(_ input: CreateRequestInput) async throws -> MediaRequest {
+    /// `auth`: the owner of the read that displayed the title, when the
+    /// caller holds one; the create then goes out under it or not at all.
+    func createRequest(_ input: CreateRequestInput, auth: CapturedOrdinaryRequestAuth? = nil) async throws -> MediaRequest {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.createRequest(input)
+            try await apiV2Client.createRequest(input, auth: auth)
         }
     }
 
@@ -92,8 +97,10 @@ extension SiloAPI {
     /// Not wrapped in the requests re-probe: the list stays readable with
     /// requests off.
     func personMissingTitles(personId: String, mediaType: RequestMediaType, limit: Int,
-                             cursor: String? = nil) async throws -> PersonMissingTitles {
-        try await apiV2Client.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit, cursor: cursor)
+                             cursor: String? = nil,
+                             auth: CapturedOrdinaryRequestAuth? = nil) async throws -> PersonMissingTitles {
+        try await apiV2Client.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit,
+                                                  cursor: cursor, auth: auth)
     }
 
     /// A requests call refused because the capability is off or the account

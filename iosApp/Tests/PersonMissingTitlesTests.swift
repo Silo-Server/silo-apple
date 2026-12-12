@@ -15,6 +15,10 @@ final class PersonMissingTitlesTests: XCTestCase {
     }
 
     private func api() async throws -> SiloAPI {
+        try await apiAndTokens().0
+    }
+
+    private func apiAndTokens() async throws -> (SiloAPI, TokenStore) {
         let name = "PersonMissingTitlesTests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
@@ -24,7 +28,7 @@ final class PersonMissingTitlesTests: XCTestCase {
         await tokens.setServerUrl("https://silo.example")
         _ = await tokens.saveTokens(accessToken: "access", refreshToken: "refresh")
         await tokens.setProfileId("profile-one")
-        return SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        return (SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens), tokens)
     }
 
     private func fixture(_ name: String, setting members: [String: Any] = [:]) -> String {
@@ -1091,5 +1095,22 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(model.requestsAccess.showsOffNote)
         XCTAssertFalse(model.requestsAccess.isUsable)
         XCTAssertTrue(model.refreshFailed)
+    }
+
+    /// A Request tapped after a profile switch is not sent for the new
+    /// profile: the list belongs to the profile it was read for.
+    @MainActor
+    func testARequestAfterAProfileSwitchIsNotSent() async throws {
+        let (api, tokens) = try await apiAndTokens()
+        let model = PersonMissingTitlesModel(api: api)
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        await tokens.setProfileId("profile-two")
+
+        await model.request(title)
+
+        XCTAssertFalse(stub.requests.contains { $0.method == "POST" })
+        XCTAssertNil(model.list)
     }
 }
