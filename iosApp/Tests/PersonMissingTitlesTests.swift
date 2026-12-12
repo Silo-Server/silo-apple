@@ -1047,4 +1047,26 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertFalse(viewModel.showsViewToggle)
     }
+
+    /// A held title that a later page returns again takes that page's
+    /// request state, though the duplicate card is not added.
+    @MainActor
+    func testAHeldTitleOnALaterPageTakesItsState() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1, 2], next: "c1"))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.sequence(path: Self.createPath, [.failure(URLError(.timedOut))])
+        await model.request(title)
+        XCTAssertTrue(model.isHeld(title))
+        let requested = #"{"media_type":"movie","tmdb_id":1,"title":"Title 1","availability":"missing","in_watchlist":false,"roles":[],"request":{"requestable":false,"status":"pending","reason":"already_requested"}}"#
+        let later = #"{"media_type":"movie","tmdb_id":3,"title":"Title 3","availability":"missing","in_watchlist":false,"roles":[],"request":{"requestable":true}}"#
+        stub.sequence(path: Self.path, [.json(200, #"{"tmdb_linked":true,"items":[\#(requested),\#(later)],"page":{"has_more":false}}"#)])
+
+        await model.loadMore()
+
+        XCTAssertEqual(ids(model), [1, 2, 3])
+        XCTAssertFalse(model.isHeld(title))
+        XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
+    }
 }

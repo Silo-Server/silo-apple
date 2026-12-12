@@ -316,8 +316,15 @@ final class PersonMissingTitlesModel {
                 personId: loaded.personId, mediaType: loaded.mediaType, limit: Self.pageSize, cursor: cursor
             )
             guard current == generation, var shown = self.list else { return }
-            let ids = Set(shown.items.map(\.id))
-            let fresh = settled(page.items, readStartedAt: startedAt).filter { !ids.contains($0.id) }
+            let read = settled(page.items, readStartedAt: startedAt)
+            // The list pages live, so a title already shown can come back.
+            // Its card stays where it is, with the newer request state (a
+            // held title's confirmation among them).
+            let positions = Dictionary(shown.items.indices.map { (shown.items[$0].id, $0) }) { first, _ in first }
+            for item in read {
+                if let index = positions[item.id] { shown.items[index].result = item.result }
+            }
+            let fresh = read.filter { positions[$0.id] == nil }
             shown.items += fresh
             shown.page = page.page
             self.list = shown
