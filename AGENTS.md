@@ -14,12 +14,12 @@ target, source layout or signing changes. Preserve bundle IDs and keychain
 groups. Keep local signing overrides, keys, team identifiers and Match
 URLs out of git.
 
-Use [mac-builder](docs/mac-builder.md) for builds and simulator work.
+On a Mac, follow the [Xcode instructions](CONTRIBUTING.md#validate-your-change).
+From Linux, use [mac-builder](docs/mac-builder.md).
 Reuse the task’s simulator and signing entitlements. Unsigned builds prove
 compilation only. Resolve routine build problems and ask before risking
-protected state or choosing an ambiguous target. Follow the
-[build and XCTest gate](CONTRIBUTING.md#validate-your-change) for affected
-platforms.
+protected state or choosing an ambiguous target. Build and run focused
+XCTest checks for affected platforms.
 
 Read [tvOS focus](docs/tvos-focus.md) before editing tvOS navigation, menus,
 grids or custom controls. Use a stable native focus graph or a single
