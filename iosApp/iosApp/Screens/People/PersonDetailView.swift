@@ -104,9 +104,17 @@ final class PersonDetailViewModel {
 
     /// The app came back to the foreground. With requests switched off the
     /// status reads the same for every profile, so only the capability can
-    /// tell that this profile was blocked or unblocked meanwhile.
+    /// tell that this profile was blocked or unblocked meanwhile. A Not in
+    /// library list on screen also reads the status again, with its cards
+    /// inert until both answered: the app may not have refreshed it (a Mac
+    /// app switched away rarely reaches the background).
     func returnedToForeground() async {
-        await recheckMissingTitles()
+        if activeView == .missing,
+           missingTitles.shows(personId: personId, mediaType: selectedFilter.requestMediaType) {
+            await revalidateMissingTitles()
+        } else {
+            await recheckMissingTitles()
+        }
     }
 
     /// Requests opened, closed or turned to a refusal for this profile: the

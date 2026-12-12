@@ -1055,17 +1055,40 @@ final class PersonMissingTitlesTests: XCTestCase {
     }
 
     /// Coming back to the app reads the capability again, so a profile
-    /// unblocked while requests are off gets the toggle back.
+    /// unblocked while requests are off gets the toggle back, and the
+    /// requests status, so a list on screen follows the requests switch.
     @MainActor
     func testComingBackToTheAppReadsTheCapabilityAgain() async throws {
-        let viewModel = try await requestsOffPersonPage()
-        viewModel.missingTitlesAvailable = false
+        @MainActor final class RequestsSwitch { var on = false }
+        let requests = RequestsSwitch()
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: requests.on, state: "available", allowed: requests.on)
+        })
+        let viewModel = PersonDetailViewModel(personId: "7", api: try await api(), features: features)
+        viewModel.person = Person(id: "7", name: "Al Pacino", bio: nil, birthDate: nil, deathDate: nil,
+            birthplace: nil, photoThumbhash: nil, tmdbId: "1158", imdbId: nil, tvdbId: nil)
+        viewModel.availableFilters = [.all, .movies]
         stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
         stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok"))
 
         await viewModel.returnedToForeground()
 
         XCTAssertTrue(viewModel.showsViewToggle)
+
+        // Only the requests switch moves while the app is away: the cards
+        // of the Not in library list on screen follow it both ways.
+        requests.on = true
+        stub.reply(path: Self.path, 200, try page([1]))
+        await viewModel.selectView(.missing)
+        let model = viewModel.missingTitles
+        let title = try XCTUnwrap(model.list?.items.first)
+        XCTAssertTrue(model.offersRequest(title, access: model.requestsAccess))
+        requests.on = false
+        await viewModel.returnedToForeground()
+        XCTAssertFalse(model.offersRequest(title, access: model.requestsAccess))
+        requests.on = true
+        await viewModel.returnedToForeground()
+        XCTAssertTrue(model.offersRequest(title, access: model.requestsAccess))
     }
 
     /// A reload's capability answer that a newer probe overtook while the
