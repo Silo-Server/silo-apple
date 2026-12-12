@@ -73,7 +73,9 @@ final class PersonMissingTitlesModel {
     /// Titles whose create may have reached the server. The contract marks
     /// a create non-retryable, so Request stays held until a read shows the
     /// title's state (docs/requests-api-v2.md, "Create and cancel").
-    private(set) var unconfirmed: Set<String> = []
+    private(set) var unconfirmed: Set<String> = [] {
+        didSet { heldSince = heldSince.filter { unconfirmed.contains($0.key) } }
+    }
     /// Why the last Request failed, shown above the grid.
     private(set) var actionError: String?
 
@@ -101,6 +103,14 @@ final class PersonMissingTitlesModel {
     private var readCursors: Set<String> = []
     private var emptyPagesInARow = 0
     private static let maxEmptyPagesInARow = 3
+
+    /// Request states changed here (a request, its confirmation, another
+    /// page's update) and holds placed, numbered as they happen. A list read
+    /// that started before one keeps it when it lands rather than bringing
+    /// back the state from before it.
+    private var mutationRevision = 0
+    private var mutatedStates: [String: (revision: Int, state: RequestState)] = [:]
+    private var heldSince: [String: Int] = [:]
 
     init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.api = api
@@ -163,20 +173,37 @@ final class PersonMissingTitlesModel {
         // can predate an admin's change, and an unknown one keeps cards
         // inert until a read succeeds.
         async let statusRead: Void = features.refresh()
-        let page = try? await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit)
+        let startedAt = mutationRevision
+        let read = try? await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit)
         await statusRead
         guard current == generation else { return false }
         isLoading = false
-        guard let page else {
+        guard var page = read else {
             if list == nil { failed = true }
             return false
         }
+        page.items = settled(page.items, readStartedAt: startedAt)
         list = page
         restartPending = false
         readCursors = []
         emptyPagesInARow = 0
-        unconfirmed.subtract(page.items.map(\.id))
         return true
+    }
+
+    /// Titles from a list read, with the request states changed here since
+    /// the read started kept over the server's older answer. The read
+    /// confirms the holds placed before it started.
+    private func settled(_ items: [PersonMissingTitle], readStartedAt revision: Int) -> [PersonMissingTitle] {
+        items.map { item in
+            var item = item
+            if let mutated = mutatedStates[item.id], mutated.revision > revision {
+                item.result.request = mutated.state
+            }
+            if let held = heldSince[item.id], held <= revision {
+                unconfirmed.remove(item.id)
+            }
+            return item
+        }
     }
 
     /// Reads the next page, when the grid nears its end or the viewer
@@ -192,13 +219,14 @@ final class PersonMissingTitlesModel {
         let current = generation
         isLoadingMore = true
         moreFailed = false
+        let startedAt = mutationRevision
         do {
             let page = try await api.personMissingTitles(
                 personId: loaded.personId, mediaType: loaded.mediaType, limit: Self.pageSize, cursor: cursor
             )
             guard current == generation, var shown = self.list else { return }
             let ids = Set(shown.items.map(\.id))
-            let fresh = page.items.filter { !ids.contains($0.id) }
+            let fresh = settled(page.items.filter { !ids.contains($0.id) }, readStartedAt: startedAt)
             shown.items += fresh
             shown.page = page.page
             self.list = shown
@@ -295,7 +323,9 @@ final class PersonMissingTitlesModel {
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold Request until a fresh read shows whether the
             // server created it.
+            mutationRevision += 1
             unconfirmed.insert(title.id)
+            heldSince[title.id] = mutationRevision
             actionError = RequestErrorCopy.unconfirmedSubmitMessage
             if !RequestMutationFailure.isOwnerChanged(error) {
                 await confirm(title)
@@ -333,6 +363,8 @@ final class PersonMissingTitlesModel {
     }
 
     private func patchRequest(_ state: RequestState, mediaType: RequestMediaType, tmdbId: Int) {
+        mutationRevision += 1
+        mutatedStates["\(mediaType.rawValue):\(tmdbId)"] = (mutationRevision, state)
         guard var list else { return }
         for index in list.items.indices
         where list.items[index].result.mediaType == mediaType && list.items[index].result.tmdbId == tmdbId {

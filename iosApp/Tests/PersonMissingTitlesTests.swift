@@ -606,4 +606,35 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(viewModel.selectedFilter, .all)
         XCTAssertEqual(viewModel.items.map(\.contentId), ["movie:heat"])
     }
+
+    private static let minePath = "/api/v2/requests/mine"
+
+    private static let noOwnRequests = #"{"items":[],"page":{"has_more":false}}"#
+
+    private static func ownRecord(tmdbId: Int, status: String, state: String? = nil) -> String {
+        let stateMember = state.map { #","state":"\#($0)""# } ?? ""
+        return #"{"id":"request-\#(tmdbId)","provider":"tmdb","media_type":"movie","tmdb_id":\#(tmdbId),"title":"Title \#(tmdbId)","status":"\#(status)"\#(stateMember),"outcome":"active","is_anime":false,"targets":[],"created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T03:04:05.000Z"}"#
+    }
+
+    /// A list read that started before a request must not bring back the
+    /// state from before it when it lands.
+    @MainActor
+    func testAReadStartedBeforeARequestKeepsTheRequestedState() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
+        stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.hold(path: Self.path)
+        let refresh = Task { await model.load(personId: "7", mediaType: .all, force: true) }
+        await stub.waitUntilHeld()
+        stub.sequence(path: Self.createPath, [.json(201, Self.ownRecord(tmdbId: 1, status: "pending"))])
+
+        await model.request(title)
+        XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
+        stub.release()
+        await refresh.value
+
+        XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
+    }
 }
