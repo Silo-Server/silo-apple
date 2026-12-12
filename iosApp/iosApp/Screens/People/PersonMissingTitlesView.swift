@@ -747,14 +747,20 @@ struct PersonMissingTitlesSection: View {
             icon: "exclamationmark.triangle",
             title: AppLanguage.string(.personMissingError, locale: locale)
         ) {
-            Button(action: onRetry) {
-                Label(.commonRetry, systemImage: "arrow.clockwise")
-            }
-            #if !os(tvOS)
-            .buttonStyle(.bordered)
-            #endif
+            retryButton
         }
         .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
+    }
+
+    /// Reads the list again; disabled while a read is already out.
+    private var retryButton: some View {
+        Button(action: onRetry) {
+            Label(.commonRetry, systemImage: "arrow.clockwise")
+        }
+        #if !os(tvOS)
+        .buttonStyle(.bordered)
+        #endif
+        .disabled(model.isLoading)
     }
 
     /// Below the grid while a later page loads, or to try a failed one
@@ -779,14 +785,7 @@ struct PersonMissingTitlesSection: View {
     private var refreshFailedNotice: some View {
         HStack(spacing: 12) {
             note(AppLanguage.string(.personMissingError, locale: locale), isError: true)
-            Button(action: onRetry) {
-                Label(.commonRetry, systemImage: "arrow.clockwise")
-            }
-            #if !os(tvOS)
-            .buttonStyle(.bordered)
-            #endif
-            // A retry is already reading the list.
-            .disabled(model.isLoading)
+            retryButton
         }
     }
 
