@@ -80,10 +80,10 @@ final class PersonDetailViewModel {
 
     private let api: SiloAPI
 
-    init(personId: String, api: SiloAPI = .shared) {
+    init(personId: String, api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.personId = personId
         self.api = api
-        self.missingTitles = PersonMissingTitlesModel(api: api)
+        self.missingTitles = PersonMissingTitlesModel(api: api, features: features)
     }
 
     /// Cancel the manually-spawned refresh poll when this page leaves the

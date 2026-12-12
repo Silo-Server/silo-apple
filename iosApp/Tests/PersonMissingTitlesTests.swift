@@ -151,10 +151,7 @@ final class PersonMissingTitlesTests: XCTestCase {
         stub.sequence(path: Self.path, [
             .json(200, try page([1], next: "c1")),
             .json(200, try page([2], next: "s1")),
-            .json(400, fixture("list_person_missing_titles_not_found", setting: [
-                "type": "https://siloserver.org/docs/api/v2/problems/invalid_cursor", "title": "Invalid cursor",
-                "status": 400, "detail": "cursor does not match this request",
-            ])),
+            .json(400, refusedCursor),
             .json(200, try page([2, 3])),
         ])
         await model.load(personId: "7", mediaType: .movie)
@@ -175,15 +172,11 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testARefusedCursorRestartsOnceInARow() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        let refused = fixture("list_person_missing_titles_not_found", setting: [
-            "type": "https://siloserver.org/docs/api/v2/problems/invalid_cursor", "title": "Invalid cursor",
-            "status": 400, "detail": "cursor does not match this request",
-        ])
         stub.sequence(path: Self.path, [
             .json(200, try page([1], next: "c1")),
-            .json(400, refused),
+            .json(400, refusedCursor),
             .json(200, try page([1], next: "c2")),
-            .json(400, refused),
+            .json(400, refusedCursor),
             .json(200, try page([2])),
         ])
         await model.load(personId: "7", mediaType: .all)
@@ -437,7 +430,10 @@ final class PersonMissingTitlesTests: XCTestCase {
 
     @MainActor
     private func personPage(view: PersonFilmographyView) async throws -> PersonDetailViewModel {
-        let viewModel = PersonDetailViewModel(personId: "7", api: try await api())
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
+        })
+        let viewModel = PersonDetailViewModel(personId: "7", api: try await api(), features: features)
         viewModel.person = Person(id: "7", name: "Al Pacino", bio: nil, birthDate: nil, deathDate: nil,
             birthplace: nil, photoThumbhash: nil, tmdbId: "1158", imdbId: nil, tvdbId: nil)
         viewModel.missingTitlesAvailable = true
