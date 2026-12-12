@@ -65,7 +65,6 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(heat.result.mediaType, .movie)
         XCTAssertTrue(heat.result.request.requestable)
         XCTAssertEqual(heat.rolesLine, "Lead Detective, Producer")
-        XCTAssertFalse(list.requestsOff)
         XCTAssertNil(list.nextCursor)
 
         _ = try await api.personMissingTitles(personId: "7", mediaType: .all, limit: 60, cursor: "c1")
@@ -236,17 +235,46 @@ final class PersonMissingTitlesTests: XCTestCase {
 
     /// With requests off every card would carry the same badge; the list
     /// says so once instead, and other reasons keep their badges.
-    func testRequestsOffIsOneNoteRatherThanABadgeOnEveryCard() throws {
-        let off = try title(reason: "requests_disabled", requestable: false)
-        XCTAssertNil(off.cardProgress)
-        XCTAssertTrue(PersonMissingTitles(tmdbLinked: true, items: [off]).requestsOff)
-
+    func testRequestsOffShowsNoBadgeWhileOtherReasonsKeepTheirs() throws {
+        XCTAssertNil(try title(reason: "requests_disabled", requestable: false).cardProgress)
         let limited = try title(reason: "quota_exceeded", requestable: false)
         XCTAssertEqual(limited.cardProgress?.display, .unavailable(reason: "quota_exceeded"))
-        XCTAssertFalse(PersonMissingTitles(tmdbLinked: true, items: [limited]).requestsOff)
-
         let pending = try title(reason: "already_requested", requestable: false, status: "pending")
         XCTAssertEqual(pending.cardProgress?.display, .pending)
         XCTAssertNil(try title(reason: nil, requestable: true).cardProgress)
+    }
+
+    /// The app's requests status, not the titles' reasons, decides whether
+    /// requests are off: a title with an active request never reads
+    /// `requests_disabled`, so a page of requested titles would not tell.
+    /// While requests are off the request page answers 409, so no card opens
+    /// it or offers Request; until the status is known, cards stay inert.
+    @MainActor
+    func testRequestsStatusDecidesTheNoteAndWhatACardDoes() async throws {
+        let requested = try title(reason: nil, requestable: false, status: "pending")
+        let open = try title(reason: nil, requestable: true)
+        var status = RequestsFeatureStatus(requestsEnabled: false, state: "disabled", allowed: true)
+        let store = RequestsFeatureStore(probe: { status })
+
+        XCTAssertEqual(PersonMissingRequestsAccess(store), .unknown)
+        for title in [requested, open] {
+            XCTAssertFalse(title.opensRequestPage(.unknown))
+            XCTAssertFalse(title.offersRequest(.unknown))
+        }
+
+        await store.refresh()
+        XCTAssertEqual(PersonMissingRequestsAccess(store), .off)
+        for title in [requested, open] {
+            XCTAssertFalse(title.opensRequestPage(.off))
+            XCTAssertFalse(title.offersRequest(.off))
+        }
+
+        status = RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
+        await store.refresh()
+        XCTAssertEqual(PersonMissingRequestsAccess(store), .on)
+        XCTAssertTrue(requested.opensRequestPage(.on))
+        XCTAssertFalse(requested.offersRequest(.on))
+        XCTAssertTrue(open.opensRequestPage(.on))
+        XCTAssertTrue(open.offersRequest(.on))
     }
 }

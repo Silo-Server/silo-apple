@@ -233,12 +233,6 @@ struct PersonMissingTitles: Decodable {
         guard let page, page.hasMore, let next = page.nextCursor, !next.isEmpty else { return nil }
         return next
     }
-
-    /// Requests are off on the server. The list still shows, nothing can be
-    /// requested, and the page says so once instead of on every card.
-    var requestsOff: Bool {
-        items.contains { $0.result.request.reason == RequestState.requestsDisabledReason }
-    }
 }
 
 /// One title of `PersonMissingTitles`: a discovery result plus the roles the
@@ -263,6 +257,18 @@ struct PersonMissingTitle: Decodable, Identifiable, Hashable {
     var rolesLine: String? {
         let named = roles.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         return named.isEmpty ? nil : named.joined(separator: ", ")
+    }
+
+    /// Whether the card opens the title's request page. While requests are
+    /// off that page answers 409, and before the status is known the card
+    /// stays inert rather than guess.
+    func opensRequestPage(_ access: PersonMissingRequestsAccess) -> Bool {
+        access == .on
+    }
+
+    /// Whether the card offers one-tap Request.
+    func offersRequest(_ access: PersonMissingRequestsAccess) -> Bool {
+        access == .on && result.request.requestable
     }
 
     /// The card's request badge. "Requests are off" is said once above the

@@ -23,6 +23,28 @@ enum PersonFilmographyView: String, CaseIterable, Identifiable {
     }
 }
 
+/// What the app's requests status (`RequestsFeatureStore`, read from
+/// `GET /api/v2/requests/status`) lets the Not in library view do. The
+/// titles' own `requests_disabled` reasons cannot tell: a title with an
+/// active request never carries one.
+enum PersonMissingRequestsAccess: Equatable {
+    /// No answer yet: the titles show, and cards neither open nor request.
+    case unknown
+    /// Requests are off, or this profile may not use them: the titles show
+    /// under one note, without the request page or Request.
+    case off
+    case on
+
+    @MainActor
+    init(_ store: RequestsFeatureStore) {
+        if !store.isResolved {
+            self = .unknown
+        } else {
+            self = store.isEnabled ? .on : .off
+        }
+    }
+}
+
 /// The Not in library view's list, read page by page as the viewer
 /// scrolls, and its one-tap requests.
 @Observable
@@ -187,8 +209,19 @@ struct PersonMissingTitlesSection: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
 
+    private var requestsAccess: PersonMissingRequestsAccess {
+        PersonMissingRequestsAccess(RequestsFeatureStore.shared)
+    }
+
     var body: some View {
         content
+            .task {
+                // Cards stay inert until the status is known; ask for it if
+                // no probe has answered this session.
+                if !RequestsFeatureStore.shared.isResolved {
+                    await RequestsFeatureStore.shared.refresh()
+                }
+            }
             .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
                 if let update { model.applyRequestUpdate(update) }
             }
@@ -209,7 +242,7 @@ struct PersonMissingTitlesSection: View {
                 .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
             } else {
                 VStack(alignment: .leading, spacing: noteSpacing) {
-                    if list.requestsOff {
+                    if requestsAccess == .off {
                         note(AppLanguage.string(.personMissingRequestsOff, locale: locale), isError: false)
                     }
                     if let error = model.actionError {
@@ -267,13 +300,14 @@ struct PersonMissingTitlesSection: View {
     }
 
     private func card(_ title: PersonMissingTitle, width: CGFloat) -> RequestMediaCard {
-        RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
-            router.openRequestResult(title.result)
+        let access = requestsAccess
+        return RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
+            if title.opensRequestPage(access) { router.openRequestResult(title.result) }
         })
         .cardWidth(width)
         .detail(title.rolesLine)
         .requestAction(
-            title.result.request.requestable ? { onRequest(title) } : nil,
+            title.offersRequest(access) ? { onRequest(title) } : nil,
             isRequesting: model.isRequesting(title)
         )
     }
