@@ -124,22 +124,35 @@ final class PersonDetailViewModel {
     }
 
     private func recheckMissingTitles() async {
-        guard let available = await probeMissingTitles() else { return }
-        await applyMissingTitlesAvailability(available)
+        guard let answer = await probeMissingTitles() else { return }
+        await applyMissingTitlesAvailability(answer)
+    }
+
+    /// One Not in library capability answer, numbered by when its probe
+    /// started.
+    private struct CapabilityAnswer {
+        let ordinal: Int
+        let available: Bool
     }
 
     /// Reads the Not in library capability. Probes are numbered as they
-    /// start and only an answer newer than the last one applied counts, as
-    /// in `RequestsFeatureStore`: an older answer that lands late cannot
-    /// undo a newer one. Nil for a failed or outdated probe.
-    private func probeMissingTitles() async -> Bool? {
+    /// start, as in `RequestsFeatureStore`: an older answer that lands late
+    /// cannot undo a newer one. Nil for a failed or outdated probe.
+    private func probeMissingTitles() async -> CapabilityAnswer? {
         capabilityProbesStarted &+= 1
         let ordinal = capabilityProbesStarted
         guard let available = await api.personMissingTitlesAvailable(), ordinal > newestCapabilityAnswer else {
             return nil
         }
         newestCapabilityAnswer = ordinal
-        return available
+        return CapabilityAnswer(ordinal: ordinal, available: available)
+    }
+
+    /// Applies a capability answer unless a newer probe answered since,
+    /// for example while a reload waited on the credits.
+    private func applyMissingTitlesAvailability(_ answer: CapabilityAnswer) async {
+        guard answer.ordinal == newestCapabilityAnswer else { return }
+        await applyMissingTitlesAvailability(answer.available)
     }
 
     /// Shows or hides the Not in library toggle. Losing it drops the list
@@ -256,8 +269,8 @@ final class PersonDetailViewModel {
         await availability
         // A failed or outdated probe keeps the toggle as it was rather than
         // moving the viewer off Not in library.
-        if let available = await missingCapability {
-            await applyMissingTitlesAvailability(available)
+        if let answer = await missingCapability {
+            await applyMissingTitlesAvailability(answer)
         } else {
             await settleLibraryFilterIfShown()
         }

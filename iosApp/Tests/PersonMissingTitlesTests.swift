@@ -1025,4 +1025,26 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertTrue(viewModel.showsViewToggle)
     }
+
+    /// A reload's capability answer that a newer probe overtook while the
+    /// reload waited on the credits is not applied.
+    @MainActor
+    func testAReloadDoesNotApplyAnOvertakenCapabilityAnswer() async throws {
+        let viewModel = try await personPage(view: .library)
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok"))
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        stub.hold(path: Self.creditsPath)
+        let reload = Task { await viewModel.reload() }
+        await stub.waitUntilHeld()
+        while !stub.requests.contains(where: { $0.path == Self.capabilityPath }) { await Task.yield() }
+        for _ in 0..<50 { await Task.yield() }
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false]))
+        await viewModel.requestsStatusChanged()
+        XCTAssertFalse(viewModel.showsViewToggle)
+
+        stub.release()
+        await reload.value
+
+        XCTAssertFalse(viewModel.showsViewToggle)
+    }
 }
