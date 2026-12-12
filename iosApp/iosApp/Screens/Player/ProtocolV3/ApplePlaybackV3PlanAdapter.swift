@@ -25,6 +25,11 @@ extension PreparedPlaybackV3 {
     var advertisesPlanSummary: Bool {
         serverFeatures.contains(PlaybackProtocolV3.planSummaryFeature)
     }
+
+    /// The server accepts post-stall recovery diagnostics on `plan_summary`.
+    var advertisesConnectionRecovery: Bool {
+        serverFeatures.contains(PlaybackProtocolV3.connectionRecoveryFeature)
+    }
 }
 
 /// A subtitle rendition of a server HLS stream that a picker row selects: the

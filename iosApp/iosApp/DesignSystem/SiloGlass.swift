@@ -13,7 +13,12 @@ extension View {
                 in: shape
             )
         } else {
-            self.background(.ultraThinMaterial, in: shape)
+            self.background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    if let tint { shape.fill(tint) }
+                }
+            }
         }
         #else
         self.glassEffect(
@@ -49,7 +54,12 @@ extension View {
         }
         #else
         if DevicePower.isLowPowerAppleTV {
-            self.background(shape.fill(Color(white: 0.10).opacity(0.88)))
+            self.background {
+                ZStack {
+                    shape.fill(Color(white: 0.10).opacity(0.88))
+                    if let tint { shape.fill(tint) }
+                }
+            }
         } else {
             self.siloGlass(in: shape, tint: tint, interactive: interactive)
         }

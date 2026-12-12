@@ -69,6 +69,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @Environment(\.locale) private var locale
     #if os(iOS)
     @Environment(AppRouter.self) private var router
+    @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
     #endif
     /// The position the resume prompt offers; non-nil while it is shown.
     @State private var pendingResumePosition: Double?
@@ -76,8 +77,9 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @State private var pendingResumeWatchState: LeafItemUserData?
     /// The Play tap's in-flight watch-state read. A second tap replaces it.
     @State private var resumeLookupTask: Task<Void, Never>?
-    /// The download options sheet, opened from the More menu.
-    @State private var showDownloadOptions = false
+    /// The page's download actions and the prompts they raise, shared by
+    /// the action row's Download control and the open Duo's More menu.
+    @State private var downloads = DownloadActions()
     /// Personal collection quick-add half-sheet.
     @State private var isShowingAddToCollection = false
     #if os(iOS)
@@ -104,6 +106,20 @@ struct MovieDetailContent<BelowOverview: View>: View {
         } belowFold: {
             belowFold
         }
+        #if os(iOS)
+        .toolbar {
+            if usesDuoLandscapeCanvas {
+                duoToolbarRail
+            }
+        }
+        .downloadActionsHost(
+            downloads,
+            target: showsDownloadButton ? downloadTarget : nil,
+            alertsStartFailure: usesDuoLandscapeCanvas
+        )
+        #else
+        .downloadActionsHost(downloads, target: showsDownloadButton ? downloadTarget : nil)
+        #endif
         .siloResumePlaybackAlert(
             isPresented: Binding(
                 get: { pendingResumePosition != nil },
@@ -169,8 +185,127 @@ struct MovieDetailContent<BelowOverview: View>: View {
             fallbackPosterUrl: seedArtwork?.poster,
             // A card seed's rating is unknown until the detail loads.
             personalRating: isProvisional ? nil : ratingSlot,
-            actions: { actionStack },
-            belowOverview: { heroExtras }
+            actions: {
+                if pane == .duoCanvas {
+                    duoCanvasActionStack
+                } else {
+                    actionStack
+                }
+            },
+            belowOverview: {
+                if pane == .duoCanvas {
+                    belowOverview()
+                } else {
+                    heroExtras
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var duoCanvasActionStack: some View {
+        #if os(iOS)
+        VStack(alignment: .leading, spacing: 12) {
+            DuoCanvasPlayRow {
+                PhoneVideoPlayButton(title: playTitle, action: handlePlayTap, fullWidth: false)
+                    .disabled(isProvisional)
+            } selectors: {
+                if isProvisional || effectiveVersion != nil {
+                    PhonePlaybackSelectorPill(
+                        versions: availableVersions,
+                        variants: detail.playbackVariants,
+                        currentVersion: effectiveVersion,
+                        selectedVersionFileId: selectedVersionFileId,
+                        selectedAudioTrackIndex: selectedAudioTrackIndex,
+                        selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
+                        previewsAutoSubtitle: !subtitleOverrideCleared && detail.hasWatchDetailSubtitlePolicy == true,
+                        subtitleLanguage: detail.effectiveSubtitleLanguage,
+                        subtitleMode: detail.effectiveSubtitleMode,
+                        subtitleSignature: detail.effectiveSubtitleTrackSignature,
+                        showForcedSubtitles: detail.showsForcedSubtitles,
+                        isLoading: isProvisional,
+                        onSelectVersion: onSelectVersion,
+                        onSelectEdition: onSelectEdition,
+                        onSelectAudioTrack: onSelectAudioTrack,
+                        onSelectSubtitleTrack: onSelectSubtitleTrack
+                    )
+                }
+            }
+
+            if let trailerStatusMessage {
+                PhoneTrailerStatusPill(
+                    message: trailerStatusMessage,
+                    isFetching: isFindingTrailers,
+                    onAutoDismiss: onTrailerStatusShown
+                )
+            }
+        }
+        .animation(.easeInOut(duration: 0.18), value: trailerStatusMessage)
+        #else
+        actionStack
+        #endif
+    }
+
+    #if os(iOS)
+    @ToolbarContentBuilder
+    private var duoToolbarRail: some ToolbarContent {
+        DetailDuoToolbarRail(
+            scrollState: scrollState,
+            playTitle: playTitle,
+            canPlay: !isProvisional,
+            play: handlePlayTap,
+            ratingSlot: ratingSlot,
+            toggles: [
+                DetailDuoMenuToggle(
+                    title: .detailFavorite,
+                    systemImage: "heart",
+                    isOn: isFavorite,
+                    action: onToggleFavorite
+                ),
+                DetailDuoMenuToggle(
+                    title: .detailWatchlist,
+                    systemImage: "bookmark",
+                    isOn: inWatchlist,
+                    action: onToggleWatchlist
+                ),
+                DetailDuoMenuToggle(
+                    title: .detailWatched,
+                    systemImage: "checkmark.circle",
+                    isOn: isWatched,
+                    action: onToggleWatched
+                ),
+            ],
+            isProvisional: isProvisional
+        ) {
+            if showsDownloadButton {
+                DownloadMenuItems(actions: downloads, target: downloadTarget)
+            } else if showsUnavailableDownload {
+                Button { downloads.showsRestrictedReason = true } label: {
+                    Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
+                }
+            }
+        } overflowItems: {
+            if hasOverflowMenu {
+                overflowMenuItems
+            }
+        }
+    }
+    #endif
+
+    /// Play's title: a seed has no watch state, so neither Play nor Resume
+    /// is known yet.
+    private var playTitle: String {
+        isProvisional
+            ? AppLanguage.string(.commonLoading, locale: locale)
+            : DetailPlayLabel.item(detail.userData, shown: effectiveVersion, in: availableVersions)
+    }
+
+    private var downloadTarget: DownloadTarget {
+        DownloadTarget(
+            detail: detail,
+            versions: availableVersions,
+            selectedVersionFileId: selectedVersionFileId,
+            selectedEditionId: selectedEditionId
         )
     }
 
@@ -189,14 +324,8 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @ViewBuilder
     private var actionStack: some View {
         VStack(spacing: 14) {
-            PhoneVideoPlayButton(
-                // A seed has no watch state, so neither Play nor Resume is known.
-                title: isProvisional
-                    ? AppLanguage.string(.commonLoading, locale: locale)
-                    : DetailPlayLabel.item(detail.userData, shown: effectiveVersion, in: availableVersions),
-                action: handlePlayTap
-            )
-            .disabled(isProvisional)
+            PhoneVideoPlayButton(title: playTitle, action: handlePlayTap)
+                .disabled(isProvisional)
 
             PhoneLabeledActionRow {
                 PhoneLabeledAction(
@@ -233,13 +362,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
                     action: onToggleWatched
                 )
                 if showsDownloadButton {
-                    DownloadActionButton(
-                        detail: detail,
-                        versions: availableVersions,
-                        selectedVersionFileId: selectedVersionFileId,
-                        selectedEditionId: selectedEditionId,
-                        showOptions: $showDownloadOptions
-                    )
+                    DownloadActionButton(actions: downloads, target: downloadTarget)
                 } else if showsUnavailableDownload {
                     DownloadUnavailableButton()
                 }
@@ -346,7 +469,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
         }
         if showsDownloadButton {
             Button {
-                showDownloadOptions = true
+                downloads.showsOptions = true
             } label: {
                 Label(.detailMoreDownloadOptions, systemImage: "slider.horizontal.3")
             }

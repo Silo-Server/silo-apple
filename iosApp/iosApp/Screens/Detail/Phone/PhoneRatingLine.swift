@@ -160,6 +160,67 @@ struct PhoneRatingLine: View {
     }
 }
 
+#if os(iOS)
+/// The rating control in the open iPhone Duo's trailing toolbar rail. It
+/// stays a plain `Button` so iOS keeps it grouped in the rail's glass pill;
+/// the open rating row shows in a popover anchored to it. Done and Clear
+/// work as on the hero line, and dismissing the popover commits the draft
+/// like a tap outside the row.
+struct PhoneRatingToolbarButton: View {
+    let slot: PhoneRatingSlot
+
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var isPresented = false
+
+    private var controller: PhoneRatingController { slot.controller }
+    private var shownScore: RatingScore { controller.editor.shown(saved: slot.score) }
+    private var isRated: Bool { shownScore.isRated }
+
+    var body: some View {
+        Button {
+            controller.open(saved: shownScore)
+            isPresented = true
+        } label: {
+            Label {
+                Text(isRated ? shownScore.display(locale: locale) : AppLanguage.string(.detailRatingRate, locale: locale))
+            } icon: {
+                Image(systemName: isRated ? "star.fill" : "star")
+                    .foregroundStyle(isRated ? Color.siloRatingStar : Color.primary)
+            }
+        }
+        .tint(isRated ? Color.siloRatingStar : nil)
+        .accessibilityLabel(
+            isRated
+                ? Text(.detailRatingA11YYours(shownScore.display(locale: locale)))
+                : Text(.detailRatingA11YRateThis)
+        )
+        .accessibilityHint(isRated ? Text(.detailRatingA11YChange) : Text(verbatim: ""))
+        .popover(isPresented: $isPresented) {
+            PhoneRatingRow(
+                controller: controller,
+                fit: PhoneRatingRowFit(width: 0, stacked: dynamicTypeSize.isAccessibilitySize),
+                stacked: dynamicTypeSize.isAccessibilitySize,
+                starSpace: nil
+            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .presentationCompactAdaptation(.popover)
+        }
+        // Done, Clear and Escape close the editor; the popover follows.
+        .onChange(of: controller.editor.isOpen) { _, isOpen in
+            if !isOpen { isPresented = false }
+        }
+        .onChange(of: isPresented) { _, presented in
+            if !presented { controller.commit() }
+        }
+        .onChange(of: slot.score) { _, _ in controller.savedRatingChanged() }
+        .sensoryFeedback(.impact(weight: .medium), trigger: controller.savedCount)
+        .sensoryFeedback(.impact(weight: .light), trigger: controller.removedCount)
+    }
+}
+#endif
+
 /// The open row's measurements: the design's 332pt row, with star cells
 /// shrinking from 36pt to 28pt on a narrower line, then the readout dropping.
 struct PhoneRatingRowFit: Equatable {

@@ -6,6 +6,11 @@ enum DiagnosticsDestinationChoice: String, Codable, CaseIterable, Sendable {
     case hosted
     case selfHosted = "self_hosted"
 
+    func allowsReports(isChild: Bool?, explicitChoice: Self?) -> Bool {
+        guard let isChild else { return false }
+        return !isChild || (self == .selfHosted && explicitChoice == .selfHosted)
+    }
+
     var title: LocalizedStringResource {
         switch self {
         case .hosted:
@@ -19,31 +24,41 @@ enum DiagnosticsDestinationChoice: String, Codable, CaseIterable, Sendable {
 final class DiagnosticsDestinationStore: Sendable {
     static let shared = DiagnosticsDestinationStore()
 
-    private static let selectedDestinationKey = "diagnostics.destination.v1"
     private let defaults: SharedDefaults
-    /// In-memory copy of the choice, because the log gate reads it on every
-    /// line. Loaded on first read and written through by `select`; no other
-    /// process writes the key.
     private let selection = Mutex<DiagnosticsDestinationChoice?>(nil)
 
     init(defaults: SharedDefaults = .shared) {
         self.defaults = defaults
     }
 
-    var selectedDestination: DiagnosticsDestinationChoice {
-        selection.withLock { selection in
-            if let selection { return selection }
-            let stored = defaults.string(forKey: Self.selectedDestinationKey)
-                .flatMap(DiagnosticsDestinationChoice.init(rawValue:)) ?? .hosted
-            selection = stored
-            return stored
-        }
+    // The log gate reads this on every line. Profile and account switches
+    // invalidate the gate before it can reopen with the new account's choice.
+    var cachedSelection: DiagnosticsDestinationChoice {
+        selection.withLock { $0 } ?? selectedDestination
     }
 
-    func select(_ destination: DiagnosticsDestinationChoice) {
-        // Outside the lock: a defaults write posts its change notification
-        // synchronously, and an observer that logs would re-enter the getter.
-        defaults.set(destination.rawValue, forKey: Self.selectedDestinationKey)
+    // Earlier keys include device preferences and inferred choices. Only
+    // an adult's explicit selection for this account can enable child reports.
+    var accountScope: AccountScope? { AccountScope.current(defaults: defaults) }
+
+    private func key(for scope: AccountScope) -> String {
+        return "diagnostics.destination.v3.\(scope.serverId).\(scope.localAccountId)"
+    }
+
+    var explicitChoice: DiagnosticsDestinationChoice? {
+        accountScope.flatMap { defaults.string(forKey: key(for: $0)) }.flatMap(DiagnosticsDestinationChoice.init(rawValue:))
+    }
+
+    var selectedDestination: DiagnosticsDestinationChoice {
+        let choice = explicitChoice ?? defaults.string(forKey: "diagnostics.destination.v1")
+            .flatMap(DiagnosticsDestinationChoice.init(rawValue:)) ?? .hosted
+        selection.withLock { $0 = choice }
+        return choice
+    }
+
+    func select(_ destination: DiagnosticsDestinationChoice, for expected: AccountScope? = nil) {
+        guard let scope = accountScope, expected == nil || scope == expected else { return }
+        defaults.set(destination.rawValue, forKey: key(for: scope))
         selection.withLock { $0 = destination }
     }
 }

@@ -44,6 +44,9 @@ struct PendingReportBinding: Codable, Equatable {
     let capturedAt: String
     let type: ReportType
     let fingerprint: String
+    // Older crash records used the destination at delivery, so they cannot
+    // establish that the original session was eligible for hosted reporting.
+    var sourceDestination: DiagnosticsDestinationChoice? = nil
 
     enum CodingKeys: String, CodingKey {
         case serverInstanceID = "server_instance_id"
@@ -52,6 +55,7 @@ struct PendingReportBinding: Codable, Equatable {
         case capturedAt = "captured_at"
         case type
         case fingerprint
+        case sourceDestination = "source_destination"
     }
 
     var binding: DiagnosticsBinding {
@@ -71,7 +75,9 @@ struct PendingReport: Identifiable, Equatable {
     let state: PendingReportState
 
     func isUploadable(to binding: DiagnosticsBinding) -> Bool {
-        self.binding.binding == binding
+        guard self.binding.binding == binding else { return false }
+        return binding.destinationChoice == .selfHosted || self.binding.type == .manual
+            || self.binding.sourceDestination == .hosted
     }
 }
 
@@ -367,10 +373,12 @@ final class PendingReportStore {
     }
 
     @discardableResult
-    func save(_ capture: PendingReportCapture) throws -> PendingReport {
+    func save(_ capture: PendingReportCapture, canCommit: () -> Bool = { true }) throws -> PendingReport {
         lock.lock()
         defer { lock.unlock() }
 
+        // Validate delayed captures under the same lock as both purge paths.
+        guard canCommit() else { throw CancellationError() }
         try ensureDirectory(rootDirectory)
         if capture.binding.destinationChoice == .hosted {
             // Do not create newly uploadable hosted evidence while existing
@@ -386,7 +394,8 @@ final class PendingReportStore {
             profileID: capture.profileID,
             capturedAt: DiagnosticsTimestamp.string(from: capture.capturedAt),
             type: capture.type,
-            fingerprint: capture.fingerprint
+            fingerprint: capture.fingerprint,
+            sourceDestination: capture.binding.destinationChoice
         )
         if wouldEvictOnArrivalLocked(binding) {
             // Writing it only to delete it again would leave the caller

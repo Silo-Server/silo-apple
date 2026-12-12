@@ -21,9 +21,13 @@ struct TVItemDetailLoadingView: View {
                 cinematicLayout
             }
         }
-        .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(accessibilityLabel))
+        .tvPageFocusOwner(
+            focusRequest: 0,
+            isTopMenuFocused: false,
+            accessibilityLabel: AppLanguage.string(accessibilityLabel),
+            onMoveUp: nil
+        )
     }
 
     // MARK: - Movie / series / episode

@@ -37,6 +37,12 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
 
     @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
+    #endif
+    /// The book's download actions and the prompts they raise, shared by the
+    /// action row's Download control and the open Duo's More menu.
+    @State private var downloads = DownloadActions()
     @State private var showAllChapters = false
 
     private let kind = BookDetailKind.audiobook
@@ -62,6 +68,16 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         } belowFold: {
             belowFold
         }
+        #if os(iOS)
+        .toolbar {
+            if usesDuoLandscapeCanvas {
+                duoToolbarRail
+            }
+        }
+        .downloadActionsHost(downloads, target: downloadTarget, alertsStartFailure: usesDuoLandscapeCanvas)
+        #else
+        .downloadActionsHost(downloads, target: downloadTarget)
+        #endif
         // A downloaded book imported from the registry has no author on its
         // row until a detail names one.
         .task(id: "\(detail.contentId)|\(isProvisional)") {
@@ -99,8 +115,107 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             pane: pane,
             fallbackArtworkUrl: seedArtwork?.hero,
             fallbackPosterUrl: seedArtwork?.poster,
-            actions: { actionStack(presentation) },
+            actions: {
+                if pane == .duoCanvas {
+                    DuoCanvasPlayRow {
+                        AudiobookPrimaryButton(
+                            contentId: detail.contentId,
+                            presentation: presentation,
+                            isProvisional: isProvisional,
+                            fullWidth: false,
+                            startPlayback: { restart, position in
+                                startPlayback(restart: restart, startPosition: position)
+                            }
+                        )
+                    }
+                } else {
+                    actionStack(presentation)
+                }
+            },
             belowOverview: { belowOverview() }
+        )
+    }
+
+    #if os(iOS)
+    @ToolbarContentBuilder
+    private var duoToolbarRail: some ToolbarContent {
+        let presentation = presentation
+        let isActiveSession = audioStore.player.context?.contentId == detail.contentId
+        DetailDuoToolbarRail(
+            scrollState: scrollState,
+            playTitle: isActiveSession ? activeSessionPlayTitle : presentation.primaryLabel,
+            playsOnTV: false,
+            canPlay: isActiveSession || !isProvisional,
+            play: {
+                AudiobookPrimaryTapDecision.resolve(
+                    contentId: detail.contentId,
+                    player: audioStore.player,
+                    fallbackAction: presentation.primaryAction
+                )
+                .perform(audioStore: audioStore) { restart, position in
+                    startPlayback(restart: restart, startPosition: position)
+                }
+            },
+            ratingSlot: nil,
+            toggles: [
+                DetailDuoMenuToggle(
+                    title: .detailFavorite,
+                    systemImage: "heart",
+                    isOn: isFavorite,
+                    action: onToggleFavorite
+                ),
+                DetailDuoMenuToggle(
+                    title: kind.queueLabel,
+                    systemImage: "bookmark",
+                    isOn: inWatchlist,
+                    action: onToggleWatchlist
+                ),
+                DetailDuoMenuToggle(
+                    title: kind.finishedLabel,
+                    systemImage: "checkmark.circle",
+                    isOn: isWatched,
+                    action: onToggleWatched
+                ),
+            ],
+            isProvisional: isProvisional
+        ) {
+            if let downloadTarget {
+                DownloadMenuItems(actions: downloads, target: downloadTarget)
+            } else if downloadablePart != nil, DownloadManager.shared.downloadsRestricted {
+                Button { downloads.showsRestrictedReason = true } label: {
+                    Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
+                }
+            }
+        } overflowItems: {
+            moreMenuItems
+        }
+    }
+
+    /// Play's label while this book is the live session, as the hero's Play
+    /// says it short of the time left. It reads the position only while
+    /// paused, so a playing book doesn't re-render the page on every tick.
+    private var activeSessionPlayTitle: String {
+        let player = audioStore.player
+        if player.isPlaying {
+            return AppLanguage.string(.detailNowPlaying, locale: locale)
+        }
+        let isFinished = AudiobookProgress.isFinished(
+            played: false,
+            position: player.currentTime,
+            totalDuration: player.duration
+        )
+        return AppLanguage.string(isFinished ? .detailPlayAgain : .detailResume, locale: locale)
+    }
+    #endif
+
+    /// The book, when downloads are on and it is stored as one file.
+    private var downloadTarget: DownloadTarget? {
+        guard DownloadManager.shared.downloadsEnabled, let part = downloadablePart else { return nil }
+        return DownloadTarget(
+            audiobook: detail,
+            part: part,
+            title: presentation.title,
+            author: presentation.playerSubtitle
         )
     }
 
@@ -152,17 +267,10 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                     ),
                     action: onToggleWatched
                 )
-                if let part = downloadablePart {
-                    if DownloadManager.shared.downloadsEnabled {
-                        DownloadActionButton(
-                            audiobook: detail,
-                            part: part,
-                            title: presentation.title,
-                            author: presentation.playerSubtitle
-                        )
-                    } else if DownloadManager.shared.downloadsRestricted {
-                        DownloadUnavailableButton()
-                    }
+                if let downloadTarget {
+                    DownloadActionButton(actions: downloads, target: downloadTarget)
+                } else if downloadablePart != nil, DownloadManager.shared.downloadsRestricted {
+                    DownloadUnavailableButton()
                 }
                 PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
                     moreMenuItems
@@ -576,16 +684,90 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
 
 // MARK: - Live player controls
 
-/// The primary play control. While this book is the active session it
-/// reflects the live player instead of the (stale) detail payload: it reopens
-/// the player when playing, resumes and reopens it when paused, and restarts
-/// the book once the session has reached the end. It reads the player itself,
-/// so playback-time ticks re-render this button rather than the whole hero.
+/// What the primary play control does. While this book is the active session
+/// it follows the live player instead of the (stale) detail payload: it
+/// reopens the player when playing, resumes and reopens it when paused, and
+/// restarts the book once the session has reached the end. Otherwise it
+/// plays, resumes or restarts as the page's presentation says.
+enum AudiobookPrimaryTapDecision: Equatable {
+    case showFullPlayer
+    case resumeAndShowFullPlayer
+    case startPlayback(restart: Bool)
+
+    static func resolve(
+        contentId: String,
+        activeContentId: String?,
+        isActivePlaying: Bool,
+        activeCurrentTime: Double,
+        activeDuration: Double,
+        fallbackAction: BookDetailPresentation.PrimaryAction
+    ) -> Self {
+        if activeContentId == contentId {
+            if isActivePlaying {
+                return .showFullPlayer
+            }
+            // The session reached the end. Playing from there would stop
+            // at once, so restart the book like the finished state does.
+            if AudiobookProgress.isFinished(played: false, position: activeCurrentTime, totalDuration: activeDuration) {
+                return .startPlayback(restart: true)
+            }
+            return .resumeAndShowFullPlayer
+        }
+        // Audiobooks resume where the listener left off without the movie
+        // page's resume prompt; Start Over lives in the More menu. The
+        // player picks the resume point: the server's, or this device's
+        // newer one for a downloaded book whose listening hasn't reached the
+        // server yet. The page's copy can be stale.
+        switch fallbackAction {
+        case .resume, .play:
+            return .startPlayback(restart: false)
+        case .playAgain:
+            return .startPlayback(restart: true)
+        }
+    }
+
+    @MainActor
+    static func resolve(
+        contentId: String,
+        player: AudioPlayerViewModel,
+        fallbackAction: BookDetailPresentation.PrimaryAction
+    ) -> Self {
+        resolve(
+            contentId: contentId,
+            activeContentId: player.context?.contentId,
+            isActivePlaying: player.isPlaying,
+            activeCurrentTime: player.currentTime,
+            activeDuration: player.duration,
+            fallbackAction: fallbackAction
+        )
+    }
+
+    @MainActor
+    func perform(
+        audioStore: AudioPlaybackStore,
+        startPlayback: (_ restart: Bool, _ startPosition: Double?) -> Void
+    ) {
+        switch self {
+        case .showFullPlayer:
+            audioStore.showFullPlayer()
+        case .resumeAndShowFullPlayer:
+            audioStore.player.play()
+            audioStore.showFullPlayer()
+        case .startPlayback(let restart):
+            startPlayback(restart, nil)
+        }
+    }
+}
+
+/// The primary play control, labeled for what `AudiobookPrimaryTapDecision`
+/// says a tap does. It reads the player itself, so playback-time ticks
+/// re-render this button rather than the whole hero.
 private struct AudiobookPrimaryButton: View {
     let contentId: String
     let presentation: BookDetailPresentation
     /// The page shows the card's seed, which has no listening progress.
     let isProvisional: Bool
+    var fullWidth: Bool = true
     let startPlayback: (_ restart: Bool, _ startPosition: Double?) -> Void
 
     @Environment(AudioPlaybackStore.self) private var audioStore
@@ -593,39 +775,37 @@ private struct AudiobookPrimaryButton: View {
 
     var body: some View {
         let player = audioStore.player
+        let decision = AudiobookPrimaryTapDecision.resolve(
+            contentId: contentId,
+            player: player,
+            fallbackAction: presentation.primaryAction
+        )
+        let action = { decision.perform(audioStore: audioStore, startPlayback: startPlayback) }
         if player.context?.contentId == contentId {
             let fraction = player.duration > 0 ? min(1, max(0, player.currentTime / player.duration)) : nil
-            if player.isPlaying {
+            switch decision {
+            case .showFullPlayer:
                 PhonePrimaryPillButton(
                     icon: "waveform",
                     title: AppLanguage.string(.detailNowPlaying, locale: locale),
-                    action: { audioStore.showFullPlayer() },
-                    fullWidth: true,
+                    action: action,
+                    fullWidth: fullWidth,
                     progress: fraction
                 )
-            } else if AudiobookProgress.isFinished(
-                played: false,
-                position: player.currentTime,
-                totalDuration: player.duration
-            ) {
-                // The session reached the end. Playing from there would stop
-                // at once, so restart the book like the finished state does.
+            case .startPlayback:
                 PhonePrimaryPillButton(
                     icon: "arrow.counterclockwise",
                     title: AppLanguage.string(.detailPlayAgain, locale: locale),
-                    action: { startPlayback(true, nil) },
-                    fullWidth: true
+                    action: action,
+                    fullWidth: fullWidth
                 )
-            } else {
+            case .resumeAndShowFullPlayer:
                 let left = PlayerTimeFormatter.formatRuntime(max(0, player.duration - player.currentTime))
                 PhonePrimaryPillButton(
                     icon: "play.fill",
                     title: AppLanguage.string(left.isEmpty ? .detailResume : .detailResumeTimeLeft(left), locale: locale),
-                    action: {
-                        player.play()
-                        audioStore.showFullPlayer()
-                    },
-                    fullWidth: true,
+                    action: action,
+                    fullWidth: fullWidth,
                     progress: fraction
                 )
             }
@@ -635,33 +815,17 @@ private struct AudiobookPrimaryButton: View {
                 icon: "play.fill",
                 title: AppLanguage.string(.commonLoading, locale: locale),
                 action: {},
-                fullWidth: true
+                fullWidth: fullWidth
             )
             .disabled(true)
         } else {
             PhonePrimaryPillButton(
                 icon: presentation.primaryIcon,
                 title: presentation.primaryLabel,
-                action: { performPrimaryAction(presentation.primaryAction) },
-                fullWidth: true,
+                action: action,
+                fullWidth: fullWidth,
                 progress: presentation.resumeFraction
             )
-        }
-    }
-
-    /// Audiobooks resume where the listener left off without the movie
-    /// page's resume prompt; Start Over lives in the More menu.
-    private func performPrimaryAction(_ action: BookDetailPresentation.PrimaryAction) {
-        switch action {
-        case .resume:
-            // The player picks the resume point: the server's, or this
-            // device's newer one for a downloaded book whose listening
-            // hasn't reached the server yet. The page's copy can be stale.
-            startPlayback(false, nil)
-        case .playAgain:
-            startPlayback(true, nil)
-        case .play:
-            startPlayback(false, nil)
         }
     }
 }

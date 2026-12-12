@@ -67,11 +67,11 @@ final class SelectedMediaRuntimeTests: XCTestCase {
 
         XCTAssertEqual(
             PhoneHeroMetadata.movieFactsLine(from: detail, version: versions[0]),
-            [.text("3h 49m"), .chip("HD")]
+            [.text("3h 49m")]
         )
         XCTAssertEqual(
             PhoneHeroMetadata.movieFactsLine(from: detail, version: versions[1]),
-            [.text("4h 11m"), .chip("4K"), .chip("DOLBY VISION"), .chip("7.1"), .chip("CC")]
+            [.text("4h 11m")]
         )
         XCTAssertEqual(DetailPlaybackFormatting.versionShortLabel(versions[0]), "1080p · H.264 · AAC")
         XCTAssertEqual(DetailPlaybackFormatting.versionShortLabel(versions[1]), "2160p · HEVC · DV · TrueHD")

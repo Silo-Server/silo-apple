@@ -25,7 +25,7 @@ struct DiagnosticsReportDetailView: View {
                         dismiss()
                     }
                 }
-                .disabled(!model.featureState.isUploadAvailable || model.isWorking)
+                .disabled(!model.canSend(report) || model.isWorking)
 
                 Button(.diagnosticsReportDelete, systemImage: "trash", role: .destructive) {
                     Task {

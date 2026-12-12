@@ -209,7 +209,6 @@ struct TVMainTabView: View {
     /// Local, per-profile Audiobooks opt-in for the bar's Audiobooks tab.
     /// Kept here so `.task` can `refresh()` it for the now-known profile.
     @State private var navPrefs = AppNavPreferences.shared
-    @State private var uiCustomization = UICustomizationPreferences.shared
     /// Visible libraries for the active profile; drives which type tabs
     /// exist and which library each type tab scopes to. Seeded from the
     /// startup prefetch so all type tabs are in the bar's first frame —
@@ -467,7 +466,6 @@ struct TVMainTabView: View {
             // refresh below so a slow server can't hold it back; a later
             // menu change leaves the pushed Search in place.
             openRequestedSearch()
-            await uiCustomization.refresh()
             controlReceiver.start(router: router)
             await loadCurrentProfile()
         }

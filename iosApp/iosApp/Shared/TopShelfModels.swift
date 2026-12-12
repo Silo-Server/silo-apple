@@ -18,7 +18,7 @@ enum TopShelfRow {
         return type == "continue_watching" || type == "in_progress"
     }
 
-    /// Matches the next-up half of the home screen's `SectionRow.isEpisodeRow`.
+    /// Next Up and the books' Next in Series row (`next_in_series`).
     static func isNextUp(_ sectionType: String) -> Bool {
         sectionType.lowercased().contains("next")
     }

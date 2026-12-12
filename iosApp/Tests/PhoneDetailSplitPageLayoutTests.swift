@@ -124,4 +124,38 @@ private struct SplitPaneLeadEndProbe: View {
         }
     }
 }
+final class PhoneDetailDuoLandscapeCanvasTests: XCTestCase {
+    /// Only the flat open iPhone Duo in landscape, beside its vertical bar,
+    /// trades the split sidebar for the canvas. Book posture, portrait, the
+    /// folded Duo and iPad keep their layouts.
+    func testOnlyTheFlatOpenDuoInLandscapeUsesTheCanvas() throws {
+        let duoLandscape = CGSize(width: 875, height: 669)
+        func usesCanvas(
+            phone: Bool = true,
+            size: CGSize = duoLandscape,
+            verticalBar: Bool = true,
+            fold: ActiveFoldDivision? = nil
+        ) -> Bool {
+            PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
+                isPhoneIdiom: phone,
+                pageSize: size,
+                verticalSizeClass: .regular,
+                hasVerticalEdgeBar: verticalBar,
+                activeFold: fold
+            )
+        }
+        let bookFold = try XCTUnwrap(ActiveFoldDivision(
+            containerSize: duoLandscape,
+            foldFrame: CGRect(x: 418, y: 0, width: 40, height: 669),
+            isActive: true
+        ))
+
+        XCTAssertTrue(usesCanvas())
+        XCTAssertFalse(usesCanvas(fold: bookFold))
+        XCTAssertFalse(usesCanvas(size: CGSize(width: 669, height: 951)))
+        XCTAssertFalse(usesCanvas(size: CGSize(width: 382, height: 678)))
+        XCTAssertFalse(usesCanvas(phone: false, size: CGSize(width: 1210, height: 802), verticalBar: false))
+        XCTAssertFalse(usesCanvas(verticalBar: false))
+    }
+}
 #endif

@@ -14,6 +14,7 @@ enum TVAudiobookStyle {
 /// so the three views stay consistent and carry no timeline math of their own.
 struct TVAudiobookViewModel {
     let detail: ItemDetail
+    let isMarkedFinished: Bool
 
     /// Stitched at init: `AudiobookPlaybackContext(detail:)` walks every part
     /// and chapter, so computing it per property access would make nearly the
@@ -25,8 +26,9 @@ struct TVAudiobookViewModel {
     let parts: [FileVersion]
 
     @MainActor
-    init(detail: ItemDetail) {
+    init(detail: ItemDetail, isMarkedFinished: Bool? = nil) {
         self.detail = detail
+        self.isMarkedFinished = isMarkedFinished ?? (detail.userData?.played ?? false)
         let timeline = Timeline.resolve(for: detail)
         self.context = timeline.context
         self.parts = timeline.parts
@@ -70,16 +72,24 @@ struct TVAudiobookViewModel {
     var tracks: [AudioPlaybackTrack] { context?.tracks ?? [] }
 
     var totalDuration: Double {
-        if let context, context.totalDurationSeconds > 0 { return context.totalDurationSeconds }
-        if let total = detail.audiobook?.totalDurationSeconds, total > 0 { return Double(total) }
-        if let duration = detail.userData?.durationSeconds, duration > 0 { return duration }
-        return parts.reduce(0) { $0 + AudiobookPlaybackContext.partDuration($1) }
+        let partTotal = parts.reduce(0) { $0 + AudiobookPlaybackContext.partDuration($1) }
+        if let context, context.totalDurationSeconds > 0 { return max(context.totalDurationSeconds, partTotal) }
+        if let total = detail.audiobook?.totalDurationSeconds, total > 0 { return max(Double(total), partTotal) }
+        if let duration = detail.userData?.durationSeconds, duration > 0 { return max(duration, partTotal) }
+        return partTotal
     }
 
     var position: Double { max(0, detail.userData?.positionSeconds ?? 0) }
 
+    /// Finished was switched on from this page before the payload caught up;
+    /// that choice beats any saved resume position.
+    private var wasJustMarkedFinished: Bool {
+        isMarkedFinished && detail.userData?.played != true
+    }
+
     var resumePosition: Double? {
-        AudiobookProgress.resumePosition(
+        guard !wasJustMarkedFinished else { return nil }
+        return AudiobookProgress.resumePosition(
             position: detail.userData?.positionSeconds,
             totalDuration: totalDuration
         )
@@ -87,7 +97,7 @@ struct TVAudiobookViewModel {
 
     var isFinished: Bool {
         AudiobookProgress.isFinished(
-            played: detail.userData?.played ?? false,
+            played: isMarkedFinished,
             position: position,
             totalDuration: totalDuration
         )

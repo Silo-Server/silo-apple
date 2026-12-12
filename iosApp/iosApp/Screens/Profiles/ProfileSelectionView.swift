@@ -486,7 +486,7 @@ struct ProfileSelectionView: View {
             spacing: rowSpacing
         ) {
             ForEach(viewModel.profiles) { profile in
-                TVProfileTile(
+                ProfileTile(
                     profile: profile,
                     isRemembered: profile.id == rememberedProfileID
                 ) {
