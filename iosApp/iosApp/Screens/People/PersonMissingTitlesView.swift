@@ -140,10 +140,11 @@ final class PersonMissingTitlesModel {
     private struct TitlePatch {
         let request: RequestState
         var library: (availability: RequestAvailability, contentId: String?)?
-        /// Kept over every later list read, not only reads that started
-        /// before it: a refused create settled here (the server would list
-        /// the title as requestable again).
-        var keepsOverReads = false
+        /// Also kept over later list reads that call the title requestable:
+        /// a title shown in the library after a refused create, which the
+        /// server keeps listing as missing and requestable. A later read
+        /// with another state (requested, requests turned off) still shows.
+        var keepsOverRequestableReads = false
 
         func apply(to result: inout RequestMediaResult) {
             result.request = request
@@ -408,7 +409,8 @@ final class PersonMissingTitlesModel {
     private func settled(_ items: [PersonMissingTitle], readStartedAt revision: Int) -> [PersonMissingTitle] {
         items.map { item in
             var item = item
-            if let mutated = mutatedStates[item.id], mutated.revision > revision || mutated.patch.keepsOverReads {
+            if let mutated = mutatedStates[item.id],
+               mutated.revision > revision || (mutated.patch.keepsOverRequestableReads && item.result.request.requestable) {
                 mutated.patch.apply(to: &item.result)
             }
             if let held = heldSince[item.id], held <= revision {
@@ -594,22 +596,24 @@ final class PersonMissingTitlesModel {
 
     /// The server refused the create because the title is already requested
     /// or in the library. The card shows what the title's detail says. A
-    /// detail that still calls it requestable shows it as in the library: a
-    /// series the library holds under the same TVDB ID but another TMDB ID
-    /// reads as missing and requestable, and the create is refused every
-    /// time. Without a detail the card only stops offering Request: the
-    /// conflict alone does not say which of the two it is.
+    /// detail that still calls it requestable shows it as in the library,
+    /// also over later reads that do: a series the library holds under the
+    /// same TVDB ID but another TMDB ID reads as missing and requestable,
+    /// and the create is refused every time. Without a detail the card only
+    /// stops offering Request until the next read: the conflict alone does
+    /// not say which of the two it is.
     private func settleConflict(_ title: PersonMissingTitle) async {
         let result = title.result
-        let state: RequestState
-        if let detail = await showDetail(of: result) {
-            guard detail.request.requestable else { return }
-            state = RequestState(status: nil, state: .available, requestable: false,
-                                 reason: "already_available", requestId: nil)
-        } else {
-            state = RequestState(status: nil, state: nil, requestable: false, reason: nil, requestId: nil)
+        guard let detail = await showDetail(of: result) else {
+            patchRequest(RequestState(status: nil, state: nil, requestable: false, reason: nil, requestId: nil),
+                         mediaType: result.mediaType, tmdbId: result.tmdbId)
+            return
         }
-        patch(TitlePatch(request: state, keepsOverReads: true), mediaType: result.mediaType, tmdbId: result.tmdbId)
+        guard detail.request.requestable else { return }
+        let inLibrary = RequestState(status: nil, state: .available, requestable: false,
+                                     reason: "already_available", requestId: nil)
+        patch(TitlePatch(request: inLibrary, keepsOverRequestableReads: true),
+              mediaType: result.mediaType, tmdbId: result.tmdbId)
     }
 
     /// Reads the title's detail and shows it on the card wherever it

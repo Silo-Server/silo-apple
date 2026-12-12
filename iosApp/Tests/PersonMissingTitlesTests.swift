@@ -773,10 +773,7 @@ final class PersonMissingTitlesTests: XCTestCase {
             "type": "https://siloserver.org/docs/api/v2/problems/conflict",
             "status": 409, "title": "Conflict", "detail": "The media is already available in the library.",
         ]))
-        // The detail still calls the title missing and requestable.
-        stub.reply(path: Self.detailPath, 200, Self.availableDetail
-            .replacingOccurrences(of: #""availability":"available""#, with: #""availability":"missing""#)
-            .replacingOccurrences(of: #""requestable":false,"reason":"already_available""#, with: #""requestable":true"#))
+        stub.reply(path: Self.detailPath, 200, Self.requestableDetail)
 
         await model.request(title)
 
@@ -788,6 +785,49 @@ final class PersonMissingTitlesTests: XCTestCase {
     private static let availableDetail = #"{"media_type":"movie","tmdb_id":1,"title":"Title 1","genres":[],"production_companies":[],"networks":[],"cast":[],"creators":[],"recommendations":[],"availability":"available","library_content_id":"movie:title-1","request":{"requestable":false,"reason":"already_available"}}"#
 
     private static let detailPath = "/api/v2/requests/detail/movie/1"
+
+    /// A detail that still calls the title missing and requestable.
+    private static let requestableDetail = availableDetail
+        .replacingOccurrences(of: #""availability":"available""#, with: #""availability":"missing""#)
+        .replacingOccurrences(of: #""requestable":false,"reason":"already_available""#, with: #""requestable":true"#)
+
+    /// A conflict whose detail could not be read settles nothing for later
+    /// reads: a refresh shows the request the server reports.
+    @MainActor
+    func testARefreshAfterAnUnreadConflictShowsTheServersState() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.createPath, 409, conflict("The media already has an active request."))
+        stub.reply(path: Self.detailPath, 503, fixture("not_found", setting: ["status": 503]))
+        await model.request(title)
+        let pending = #"{"tmdb_linked":true,"items":[{"media_type":"movie","tmdb_id":1,"title":"Title 1","availability":"missing","in_watchlist":false,"roles":[],"request":{"requestable":false,"status":"pending","reason":"already_requested"}}],"page":{"has_more":false}}"#
+        stub.sequence(path: Self.path, [.json(200, pending)])
+
+        await model.load(personId: "7", mediaType: .all, force: true)
+
+        XCTAssertEqual(model.list?.items.first?.result.request.reason, "already_requested")
+    }
+
+    /// A title shown in the library after a conflict stays so only over
+    /// reads that call it requestable again: requests turned off shows.
+    @MainActor
+    func testAnAlreadyAvailableConflictYieldsToALaterRefusal() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.createPath, 409, conflict("The media is already available in the library."))
+        stub.reply(path: Self.detailPath, 200, Self.requestableDetail)
+        await model.request(title)
+        XCTAssertEqual(model.list?.items.first?.result.request.reason, "already_available")
+        stub.sequence(path: Self.path, [.json(200, Self.requestsOffPage)])
+
+        await model.load(personId: "7", mediaType: .all, force: true)
+
+        XCTAssertEqual(model.list?.items.first?.result.request.reason, RequestState.requestsDisabledReason)
+    }
 
     private func conflict(_ detail: String) -> String {
         fixture("not_found", setting: [
@@ -1177,16 +1217,16 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(model.refreshFailed)
     }
 
-    /// A later page repeating a title whose conflict was settled here keeps
-    /// the settled state.
+    /// A later page that lists a title shown in the library after a
+    /// conflict as requestable again keeps it in the library.
     @MainActor
     func testALaterPageKeepsAConflictSettledHere() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
         stub.sequence(path: Self.path, [.json(200, try page([1, 2], next: "c1"))])
         await model.load(personId: "7", mediaType: .all)
         let title = try XCTUnwrap(model.list?.items.first)
-        stub.reply(path: Self.createPath, 409, conflict("The media already has an active request."))
-        stub.reply(path: Self.detailPath, 503, fixture("not_found", setting: ["status": 503]))
+        stub.reply(path: Self.createPath, 409, conflict("The media is already available in the library."))
+        stub.reply(path: Self.detailPath, 200, Self.requestableDetail)
         await model.request(title)
         XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
         stub.sequence(path: Self.path, [.json(200, try page([1, 3]))])
