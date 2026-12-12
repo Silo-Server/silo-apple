@@ -1133,4 +1133,27 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertTrue(model.refreshFailed)
         XCTAssertFalse(model.showsEmptyState)
     }
+
+    /// After a failed refresh, the stale cursor is not read, and coming
+    /// back to the list reads it again.
+    @MainActor
+    func testAFailedRefreshStopsPagingAndReloadsOnReturn() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1], next: "c1")),
+            .json(503, fixture("not_found", setting: ["status": 503, "title": "Service Unavailable"])),
+            .json(200, try page([1])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+        await model.load(personId: "7", mediaType: .all, force: true)
+        XCTAssertTrue(model.refreshFailed)
+
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.filter { $0.path == Self.path }.count, 2)
+        XCTAssertFalse(model.moreFailed)
+
+        await model.load(personId: "7", mediaType: .all)
+        XCTAssertEqual(stub.requests.filter { $0.path == Self.path }.count, 3)
+        XCTAssertFalse(model.refreshFailed)
+    }
 }

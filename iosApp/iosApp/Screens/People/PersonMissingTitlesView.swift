@@ -280,7 +280,7 @@ final class PersonMissingTitlesModel {
         let key = ListKey(personId: personId, mediaType: mediaType)
         let isSameList = loaded == key
         if !isSameList || force { clearRequestError() }
-        guard force || !isSameList || failed else {
+        guard force || !isSameList || failed || refreshFailed else {
             // Coming back to a list already shown still reads the requests
             // status: it may have changed while the list was out of view.
             await features.refresh()
@@ -362,7 +362,9 @@ final class PersonMissingTitlesModel {
     /// Reads the next page, when the grid nears its end or the viewer
     /// retries a failed one.
     func loadMore() async {
-        guard let loaded, let list, !isLoading, !isLoadingMore else { return }
+        // After a failed refresh the cursor belongs to titles that may be
+        // stale: Retry reads the first page instead.
+        guard let loaded, let list, !isLoading, !isLoadingMore, !refreshFailed else { return }
         if restartPending {
             await restart(loaded)
             return
