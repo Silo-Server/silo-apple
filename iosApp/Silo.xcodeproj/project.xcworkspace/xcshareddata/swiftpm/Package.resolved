@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Silo-Server/AetherEngine",
       "state" : {
-        "revision" : "aea82226cafc60ca790d8a2814d5d91127088c16"
+        "revision" : "4ad80a709abf9a9392386a513d809b9d323ee5ae"
       }
     },
     {
