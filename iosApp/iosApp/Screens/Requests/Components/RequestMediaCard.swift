@@ -170,7 +170,7 @@ struct RequestMediaCard: View {
         }
         .frame(width: width, height: height)
         .overlay(alignment: .bottomTrailing) {
-            if !showsStatusInCaption, let progress {
+            if !showsStatusInCaption, !showsRequestButton, let progress {
                 RequestPosterBadge(state: progress.display)
                     .padding(badgeInset)
             }
@@ -235,6 +235,17 @@ struct RequestMediaCard: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
         }
+    }
+
+    /// The poster's Request button (iPhone, iPad and Mac). It takes the
+    /// badge's place: on a narrow poster the two would overlap, and a title
+    /// offering Request again (declined, failed) says so with the button.
+    private var showsRequestButton: Bool {
+        #if os(tvOS)
+        false
+        #else
+        requestAction != nil
+        #endif
     }
 
     private var badgeInset: CGFloat {
