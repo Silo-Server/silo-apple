@@ -117,9 +117,12 @@ final class PersonMissingTitlesModel {
     private var mutatedStates: [String: (revision: Int, state: RequestState)] = [:]
     private var heldSince: [String: Int] = [:]
 
-    init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
+    private let cache: RequestDetailCache
+
+    init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared, cache: RequestDetailCache = .shared) {
         self.api = api
         self.features = features
+        self.cache = cache
     }
 
     var hasMore: Bool { list?.nextCursor != nil }
@@ -305,13 +308,35 @@ final class PersonMissingTitlesModel {
         unconfirmed.contains(title.id)
     }
 
+    /// What a one-tap Request did.
+    enum RequestOutcome: Equatable {
+        /// Sent, held, failed with a note, or settled from the viewer's
+        /// own records.
+        case handled
+        /// The viewer's own records could not be read, so nothing was sent.
+        /// The request page decides with its own reads.
+        case opensRequestPage
+    }
+
     /// Sends the request in one tap, as the request page's button does.
-    func request(_ title: PersonMissingTitle) async {
+    /// First it reads the viewer's own requests the way the request page
+    /// does, so a title already on its way is shown as such, not sent again.
+    @discardableResult
+    func request(_ title: PersonMissingTitle) async -> RequestOutcome {
         let result = title.result
-        guard result.request.requestable, !isHeld(title), requesting.insert(title.id).inserted else { return }
+        guard result.request.requestable, !isHeld(title), requesting.insert(title.id).inserted else { return .handled }
         actionError = nil
         let sentFrom = loaded
         defer { requesting.remove(title.id) }
+        guard let mine = try? await api.myRequests() else { return .opensRequestPage }
+        cache.storeOwnRecords(mine)
+        let own = RequestDetailCache.currentRecord(
+            among: mine.filter { $0.mediaType == result.mediaType && $0.tmdbId == result.tmdbId }
+        )
+        if let own, RequestDisplayState.active(own) != nil {
+            patchRequest(RequestState(from: own), mediaType: result.mediaType, tmdbId: result.tmdbId)
+            return .handled
+        }
         do {
             let record = try await api.createRequest(CreateRequestInput(
                 mediaType: result.mediaType,
@@ -340,6 +365,7 @@ final class PersonMissingTitlesModel {
             // The note belongs to the list the title was tapped on.
             if loaded?.personId == sentFrom?.personId, loaded?.mediaType == sentFrom?.mediaType { actionError = RequestErrorCopy.message(for: error) }
         }
+        return .handled
     }
 
     /// Reads the one title's request state after an uncertain create. It
@@ -383,7 +409,7 @@ final class PersonMissingTitlesModel {
 struct PersonMissingTitlesSection: View {
     let model: PersonMissingTitlesModel
     let onRetry: () -> Void
-    let onRequest: (PersonMissingTitle) -> Void
+    let onRequest: (PersonMissingTitle) async -> PersonMissingTitlesModel.RequestOutcome
 
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
@@ -456,6 +482,12 @@ struct PersonMissingTitlesSection: View {
         Task { await model.loadMore() }
     }
 
+    private func request(_ title: PersonMissingTitle) {
+        Task {
+            if await onRequest(title) == .opensRequestPage { router.openRequestResult(title.result) }
+        }
+    }
+
     private func note(_ text: String, isError: Bool) -> some View {
         Label {
             Text(text)
@@ -475,7 +507,7 @@ struct PersonMissingTitlesSection: View {
         .cardWidth(width)
         .detail(title.rolesLine)
         .requestAction(
-            access.offersRequest(for: title) && !model.isHeld(title) ? { onRequest(title) } : nil,
+            access.offersRequest(for: title) && !model.isHeld(title) ? { request(title) } : nil,
             isRequesting: model.isRequesting(title)
         )
     }

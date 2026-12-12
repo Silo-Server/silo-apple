@@ -167,14 +167,7 @@ final class RequestDetailViewModel {
         return record
     }
 
-    private var activeRecordState: RequestDisplayState? {
-        guard let record, record.outcome == .active else { return nil }
-        let state = RequestDisplayState(record: record)
-        switch state {
-        case .pending, .onTheWay: return state
-        default: return nil
-        }
-    }
+    private var activeRecordState: RequestDisplayState? { .active(record) }
 
     // MARK: Follow
 

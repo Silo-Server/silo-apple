@@ -106,6 +106,18 @@ extension RequestDisplayState {
         self.init(state: record.state, status: record.status, outcome: record.outcome, reason: record.lastError)
     }
 
+    /// The state of the user's own request when it is still pending or on
+    /// its way, the case in which Request must not be offered again. Nil
+    /// for no record, an ended one, or one already in the library.
+    static func active(_ record: MediaRequest?) -> RequestDisplayState? {
+        guard let record, record.outcome == .active else { return nil }
+        let state = RequestDisplayState(record: record)
+        switch state {
+        case .pending, .onTheWay: return state
+        default: return nil
+        }
+    }
+
     /// The server's `state` decides when present and recognized; `status`
     /// and `outcome` decide otherwise, for servers that don't send it.
     init(state: RequestUserState?, status: RequestStatus, outcome: RequestOutcome, reason: String? = nil) {

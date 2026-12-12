@@ -141,7 +141,7 @@ final class PersonDetailViewModel {
         await missingTitles.load(personId: personId, mediaType: selectedFilter.requestMediaType, force: true)
     }
 
-    func requestMissingTitle(_ title: PersonMissingTitle) async {
+    func requestMissingTitle(_ title: PersonMissingTitle) async -> PersonMissingTitlesModel.RequestOutcome {
         await missingTitles.request(title)
     }
 
@@ -489,7 +489,7 @@ private struct TVPersonDetailContent: View {
                         PersonMissingTitlesSection(
                             model: viewModel.missingTitles,
                             onRetry: { Task { await viewModel.reloadMissingTitles() } },
-                            onRequest: { title in Task { await viewModel.requestMissingTitle(title) } }
+                            onRequest: { await viewModel.requestMissingTitle($0) }
                         )
                     } else if viewModel.items.isEmpty && viewModel.isLoadingItems {
                         Color.clear
@@ -626,7 +626,7 @@ private struct PhonePersonDetailContent: View {
                         PersonMissingTitlesSection(
                             model: viewModel.missingTitles,
                             onRetry: { Task { await viewModel.reloadMissingTitles() } },
-                            onRequest: { title in Task { await viewModel.requestMissingTitle(title) } }
+                            onRequest: { await viewModel.requestMissingTitle($0) }
                         )
                         .padding(.horizontal, SiloTheme.padding)
                     } else if viewModel.items.isEmpty && viewModel.isLoadingItems {
