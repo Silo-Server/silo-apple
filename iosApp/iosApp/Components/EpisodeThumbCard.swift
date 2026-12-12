@@ -296,7 +296,8 @@ struct EpisodeThumbCard: View {
             CardWatchStatus(
                 played: isPlayed,
                 episodesLeft: nil,
-                cardWidth: cardWidth
+                cardWidth: cardWidth,
+                variant: .wide
             )
 
             #if !os(tvOS)

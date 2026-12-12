@@ -184,9 +184,7 @@ struct HomeView: View {
         .siloToolbarColorSchemeDark()
         .siloRootToolbar()
         .toolbar {
-            // Regular-width iPad already renders the Silo wordmark in
-            // `.tabViewSidebarHeader`; compact iPad (Split View / Slide Over)
-            // has no sidebar header and keeps the leading toolbar wordmark.
+            // The sidebar owns the wordmark on regular-width iPad.
             if UIDevice.current.userInterfaceIdiom != .pad || horizontalSizeClass == .compact {
                 ToolbarItem(placement: .topBarLeading) {
                     SiloWordmarkView(width: 72)

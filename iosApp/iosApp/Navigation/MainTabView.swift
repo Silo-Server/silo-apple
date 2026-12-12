@@ -228,7 +228,8 @@ struct MainTabView: View {
     @State private var librariesPresentation: LibrariesTabPresentationState?
     @State private var requestedLibrariesTabNonce = 0
     @State private var sidebarPresentationNonces: [Int: Int] = [:]
-    @State private var usesTopBar = false
+    @State private var tabPlacement: TabBarPlacement?
+    private var usesTopBar: Bool { tabPlacement == .topBar }
     @State private var foldedDirectLibrary: Int?
     @State private var lastDirectLibrary: Int?
     /// Tracks a sidebar-only Search or Requests tab folded into `.app(.home)`
@@ -809,13 +810,14 @@ struct MainTabView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .modifier(AdaptiveTabBarPlacementModifier(prefersSidebar: showsSidebar))
-        .tabViewSidebarHeader {
-            if showsSidebar {
-                HStack(spacing: 10) {
-                    SiloWordmarkView(width: 68)
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 4)
+        // The system lays out sidebar headers below the toggle. Keep the
+        // wordmark beside it without adding a row or intercepting taps.
+        .overlay(alignment: .topLeading) {
+            if showsSidebar && tabPlacement == .sidebar {
+                SiloWordmarkView(width: 68)
+                    .frame(height: 44)
+                    .padding(.leading, 24)
+                    .allowsHitTesting(false)
             }
         }
         // UIKit cannot rebuild an existing compact tab bar with sidebar-only
@@ -831,7 +833,7 @@ struct MainTabView: View {
         Tab(destination.title, systemImage: destination.icon, value: destination.id) {
             MainTabRoot(updatePlacement: { placement in
                 guard usesSidebarCapableIdiom, router.activeDestinationID == destination.id else { return }
-                usesTopBar = placement == .topBar
+                tabPlacement = placement
             }) {
                 NavigationStack(path: router.pathBinding(for: destination.id)) {
                     destinationContent(for: destination)
