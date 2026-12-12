@@ -523,6 +523,10 @@ struct PersonMissingTitlesSection: View {
 
     var body: some View {
         content
+            // Felt at the card that was tapped, as on the request page: the
+            // note can sit above a grid scrolled far down.
+            .sensoryFeedback(trigger: model.actionError) { _, message in message == nil ? nil : .error }
+            .sensoryFeedback(trigger: model.unconfirmed) { old, new in new.count > old.count ? .warning : nil }
             .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
                 if let update { model.applyRequestUpdate(update) }
             }
