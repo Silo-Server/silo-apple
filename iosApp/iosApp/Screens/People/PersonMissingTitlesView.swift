@@ -556,8 +556,9 @@ final class PersonMissingTitlesModel {
         // The list was read for one owner; a create never goes out for
         // another (a profile switched since).
         guard let owner, await ownerIsCurrent() else { return }
+        let outcome: Result<MediaRequest, Error>
         do {
-            let record = try await api.createRequest(CreateRequestInput(
+            outcome = .success(try await api.createRequest(CreateRequestInput(
                 mediaType: result.mediaType,
                 tmdbId: result.tmdbId,
                 tvdbId: nil,
@@ -567,11 +568,21 @@ final class PersonMissingTitlesModel {
                 overview: result.overview,
                 posterPath: result.posterPath,
                 backdropPath: result.backdropPath
-            ), auth: owner)
+            ), auth: owner))
+        } catch {
+            outcome = .failure(error)
+        }
+        // A list read for another owner since then shows that owner's cards
+        // and request state: the answer, and any publication of it, belongs
+        // to the owner the create went out for (docs/native-api-v2.md,
+        // "Displayed reads authorize card actions").
+        guard self.owner?.sameCredentialIdentity(as: owner) == true else { return }
+        switch outcome {
+        case .success(let record):
             bus.publish(record)
             seenUpdate = record
             applyRequestUpdate(record)
-        } catch where RequestMutationFailure.isUncertain(error) {
+        case .failure(let error) where RequestMutationFailure.isUncertain(error):
             // Never resend: hold Request until a fresh read shows whether the
             // server created it.
             mutationRevision += 1
@@ -580,7 +591,7 @@ final class PersonMissingTitlesModel {
             if !RequestMutationFailure.isOwnerChanged(error) {
                 await confirm(title)
             }
-        } catch {
+        case .failure(let error):
             if Self.isConflict(error) { await settleConflict(title) }
             // The note belongs to the list the title was tapped on.
             if loaded == sentFrom {

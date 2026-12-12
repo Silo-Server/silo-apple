@@ -1262,6 +1262,38 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertTrue(model.offersRequest(title, access: model.requestsAccess))
     }
 
+    /// A create that answers after the profile switched and the list was
+    /// read again for the new profile leaves that profile's card alone.
+    @MainActor
+    func testACreateAnsweringAfterAnOwnerSwitchLeavesTheNewList() async throws {
+        for createReply: APIv2TestStub.Reply in [
+            .json(409, conflict("The media already has an active request.")),
+            .failure(URLError(.timedOut)),
+        ] {
+            stub.reset()
+            let (api, tokens) = try await apiAndTokens()
+            let model = PersonMissingTitlesModel(api: api, bus: RequestsEventBus())
+            stub.reply(path: Self.path, 200, try page([1]))
+            await model.load(personId: "7", mediaType: .all)
+            let title = try XCTUnwrap(model.list?.items.first)
+            stub.sequence(path: Self.createPath, [createReply])
+            stub.hold(path: Self.createPath)
+            let sending = Task { await model.request(title) }
+            await stub.waitUntilHeld()
+            await tokens.setProfileId("profile-two")
+            await model.load(personId: "7", mediaType: .all, force: true)
+
+            stub.release()
+            await sending.value
+
+            let shown = try XCTUnwrap(model.list?.items.first, "\(createReply)")
+            XCTAssertFalse(model.isHeld(shown), "\(createReply)")
+            XCTAssertTrue(shown.result.request.requestable, "\(createReply)")
+            XCTAssertNil(model.actionError, "\(createReply)")
+            XCTAssertFalse(stub.requests.contains { $0.path == Self.detailPath }, "\(createReply)")
+        }
+    }
+
     /// A request change published while the list is out of view still
     /// reaches its cards.
     @MainActor
