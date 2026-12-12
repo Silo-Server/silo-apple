@@ -412,12 +412,35 @@ final class PersonMissingTitlesModel {
                 await confirm(title)
             }
         } catch {
+            if Self.isConflict(error) { await settleConflict(title) }
             // The note belongs to the list the title was tapped on.
             if loaded == sentFrom {
                 actionError = RequestErrorCopy.message(for: error)
             }
         }
         return .handled
+    }
+
+    private static func isConflict(_ error: Error) -> Bool {
+        guard case APIv2Error.problem(let problem) = error else { return false }
+        return problem.identifier == "conflict"
+    }
+
+    /// The server refused the create because the title is already requested
+    /// or in the library. The card shows what the title's detail says, or,
+    /// when the detail still calls it requestable or cannot be read, the
+    /// title as in the library: a series the library holds under the same
+    /// TVDB ID but another TMDB ID reads as missing and requestable, and
+    /// the create is refused every time.
+    private func settleConflict(_ title: PersonMissingTitle) async {
+        let result = title.result
+        var state = RequestState(status: nil, state: .available, requestable: false,
+                                 reason: "already_available", requestId: nil)
+        if let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId),
+           !detail.request.requestable {
+            state = detail.request
+        }
+        patchRequest(state, mediaType: result.mediaType, tmdbId: result.tmdbId)
     }
 
     private func readOwnActiveRequests() async throws -> [MediaRequest] {

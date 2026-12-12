@@ -860,4 +860,27 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(reads.first?.query["outcome"], "active")
         XCTAssertEqual(reads.first?.query["status"], "completed")
     }
+
+    /// A create refused as already available (a series the library holds
+    /// under the same TVDB ID but another TMDB ID) shows the title as in the
+    /// library instead of offering Request again.
+    @MainActor
+    func testAnAlreadyAvailableConflictShowsTheTitleInTheLibrary() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.createPath, 409, fixture("not_found", setting: [
+            "type": "https://siloserver.org/docs/api/v2/problems/conflict",
+            "status": 409, "title": "Conflict", "detail": "The media is already available in the library.",
+        ]))
+        stub.reply(path: "/api/v2/requests/detail/movie/1", 503, fixture("not_found", setting: ["status": 503]))
+
+        await model.request(title)
+
+        let shown = try XCTUnwrap(model.list?.items.first)
+        XCTAssertFalse(shown.result.request.requestable)
+        XCTAssertEqual(shown.cardProgress?.display, .inLibrary)
+    }
 }
