@@ -179,7 +179,12 @@ final class PersonMissingTitlesModel {
         let key = ListKey(personId: personId, mediaType: mediaType)
         let isSameList = loaded == key
         if !isSameList || force { clearRequestError() }
-        guard force || !isSameList || failed else { return false }
+        guard force || !isSameList || failed else {
+            // Coming back to a list already shown still reads the requests
+            // status: it may have changed while the list was out of view.
+            await features.refresh()
+            return false
+        }
         generation += 1
         let current = generation
         // A forced reload of the same list keeps the cards on screen until

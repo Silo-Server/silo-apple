@@ -855,4 +855,29 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(limits, ["60", "60", "60"])
         XCTAssertEqual(ids(model), Array(1...60))
     }
+
+    /// Entering Not in library reads the requests status again even when
+    /// its list is already loaded.
+    @MainActor
+    func testEnteringNotInLibraryReadsTheRequestsStatus() async throws {
+        var probes = 0
+        let features = RequestsFeatureStore(probe: {
+            probes += 1
+            return RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
+        })
+        let viewModel = PersonDetailViewModel(personId: "7", api: try await api(), features: features)
+        viewModel.person = Person(id: "7", name: "Al Pacino", bio: nil, birthDate: nil, deathDate: nil,
+            birthplace: nil, photoThumbhash: nil, tmdbId: "1158", imdbId: nil, tvdbId: nil)
+        viewModel.missingTitlesAvailable = true
+        viewModel.availableFilters = [.all, .movies]
+        stub.reply(path: Self.path, 200, try page([1]))
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        await viewModel.selectView(.missing)
+        XCTAssertEqual(probes, 1)
+        await viewModel.selectView(.library)
+
+        await viewModel.selectView(.missing)
+
+        XCTAssertEqual(probes, 2)
+    }
 }
