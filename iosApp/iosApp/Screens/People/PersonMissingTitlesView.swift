@@ -125,6 +125,14 @@ final class PersonMissingTitlesModel {
     /// showing. Returns whether a page for the list in view arrived.
     @discardableResult
     func load(personId: String, mediaType: RequestMediaType, force: Bool = false) async -> Bool {
+        await loadFirstPage(personId: personId, mediaType: mediaType, force: force, restarting: false)
+    }
+
+    /// `restarting` is the automatic restart after a refused cursor. Every
+    /// other first page (a new filter, a reload) is one the viewer started,
+    /// and gets its own automatic restart.
+    private func loadFirstPage(personId: String, mediaType: RequestMediaType, force: Bool,
+                               restarting: Bool) async -> Bool {
         let isSameList = loaded?.personId == personId && loaded?.mediaType == mediaType
         if !isSameList || force { clearRequestError() }
         guard force || !isSameList || failed else { return false }
@@ -138,10 +146,8 @@ final class PersonMissingTitlesModel {
         } else {
             list = nil
         }
-        if !isSameList {
-            restartedForRefusedCursor = false
-            restartPending = false
-        }
+        if !restarting { restartedForRefusedCursor = false }
+        if !isSameList { restartPending = false }
         loaded = (personId, mediaType)
         failed = false
         moreFailed = false
@@ -218,7 +224,8 @@ final class PersonMissingTitlesModel {
     private func restart(_ loaded: (personId: String, mediaType: RequestMediaType)) async {
         restartPending = false
         let started = generation + 1
-        let arrived = await load(personId: loaded.personId, mediaType: loaded.mediaType, force: true)
+        let arrived = await loadFirstPage(personId: loaded.personId, mediaType: loaded.mediaType, force: true,
+                                          restarting: true)
         // A newer load (a new filter, a reload) owns the list now.
         guard started == generation else { return }
         guard arrived else {

@@ -522,4 +522,31 @@ final class PersonMissingTitlesTests: XCTestCase {
             }
         }
     }
+
+    // MARK: Round 2
+
+    /// Every first page the viewer starts gets its own automatic restart.
+    @MainActor
+    func testAReloadGetsItsOwnRestartAfterARefusedCursor() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1], next: "c1")),
+            .json(400, refusedCursor),
+            .json(200, try page([1], next: "c2")),
+            .json(400, refusedCursor),
+            .json(200, try page([1], next: "c3")),
+            .json(400, refusedCursor),
+            .json(200, try page([1, 2])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+        await model.loadMore()
+        XCTAssertTrue(model.moreFailed)
+
+        await model.load(personId: "7", mediaType: .all, force: true)
+        await model.loadMore()
+
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", nil, "c2", nil, "c3", nil])
+        XCTAssertEqual(ids(model), [1, 2])
+        XCTAssertFalse(model.moreFailed)
+    }
 }
