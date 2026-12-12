@@ -188,10 +188,7 @@ final class PersonMissingTitlesTests: XCTestCase {
         ])
         await model.load(personId: "7", mediaType: .all)
 
-        await model.loadMore()
-        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", nil])
-        XCTAssertFalse(model.moreFailed)
-
+        // The restart reads on to c2, which the server refuses again.
         await model.loadMore()
         XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", nil, "c2"])
         XCTAssertTrue(model.moreFailed)
@@ -339,5 +336,59 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         await model.load(personId: "7", mediaType: .series)
         XCTAssertNil(model.actionError)
+    }
+
+    // MARK: Restarts and live paging
+
+    private var refusedCursor: String {
+        fixture("list_person_missing_titles_not_found", setting: [
+            "type": "https://siloserver.org/docs/api/v2/problems/invalid_cursor", "title": "Invalid cursor",
+            "status": 400, "detail": "cursor does not match this request",
+        ])
+    }
+
+    /// The automatic restart after a refused cursor can fail too. The grid
+    /// then offers a retry, and the retry starts from page one rather than
+    /// sending the refused cursor again.
+    @MainActor
+    func testAFailedRestartOffersARetryFromThePageOne() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1], next: "c1")),
+            .json(400, refusedCursor),
+            .failure(URLError(.timedOut)),
+            .json(200, try page([1, 2])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+
+        await model.loadMore()
+        XCTAssertTrue(model.moreFailed)
+        XCTAssertEqual(ids(model), [1])
+
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", nil, nil])
+        XCTAssertEqual(ids(model), [1, 2])
+        XCTAssertFalse(model.moreFailed)
+    }
+
+    /// A restart that brings back the same cards leaves the grid's last card
+    /// on screen, and it will not ask for the next page again: the model
+    /// reads it itself.
+    @MainActor
+    func testARestartThatLeavesMorePagesKeepsPaging() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1], next: "c1")),
+            .json(400, refusedCursor),
+            .json(200, try page([1], next: "c2")),
+            .json(200, try page([2])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+
+        await model.loadMore()
+
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", nil, "c2"])
+        XCTAssertEqual(ids(model), [1, 2])
+        XCTAssertFalse(model.hasMore)
     }
 }

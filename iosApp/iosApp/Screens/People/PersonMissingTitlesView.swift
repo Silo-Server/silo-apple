@@ -80,6 +80,10 @@ final class PersonMissingTitlesModel {
     /// instead of starting over again, so a server that keeps refusing
     /// cannot loop the grid through its first page.
     private var restartedForRefusedCursor = false
+    /// The automatic restart after a refused cursor failed. The titles stay
+    /// and the grid offers its retry, which starts over from page one
+    /// instead of sending the refused cursor again.
+    private var restartPending = false
 
     init(api: SiloAPI = .shared) {
         self.api = api
@@ -87,11 +91,13 @@ final class PersonMissingTitlesModel {
 
     var hasMore: Bool { list?.nextCursor != nil }
 
-    /// Loads the first page for `mediaType` unless that list is already showing.
-    func load(personId: String, mediaType: RequestMediaType, force: Bool = false) async {
+    /// Loads the first page for `mediaType` unless that list is already
+    /// showing. Returns whether a page for the list in view arrived.
+    @discardableResult
+    func load(personId: String, mediaType: RequestMediaType, force: Bool = false) async -> Bool {
         let isSameList = loaded?.personId == personId && loaded?.mediaType == mediaType
         if !isSameList || force { clearRequestError() }
-        guard force || !isSameList || failed else { return }
+        guard force || !isSameList || failed else { return false }
         generation += 1
         let current = generation
         // A forced reload of the same list keeps the cards on screen and
@@ -102,7 +108,10 @@ final class PersonMissingTitlesModel {
         } else {
             list = nil
         }
-        if !isSameList { restartedForRefusedCursor = false }
+        if !isSameList {
+            restartedForRefusedCursor = false
+            restartPending = false
+        }
         loaded = (personId, mediaType)
         failed = false
         moreFailed = false
@@ -110,20 +119,29 @@ final class PersonMissingTitlesModel {
         isLoading = true
         do {
             let page = try await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit)
-            guard current == generation else { return }
+            guard current == generation else { return false }
             list = page
+            restartPending = false
             unconfirmed.subtract(page.items.map(\.id))
+            isLoading = false
+            return true
         } catch {
-            guard current == generation else { return }
+            guard current == generation else { return false }
             if list == nil { failed = true }
+            isLoading = false
+            return false
         }
-        isLoading = false
     }
 
     /// Reads the next page, when the grid nears its end or the viewer
     /// retries a failed one.
     func loadMore() async {
-        guard let loaded, let list, let cursor = list.nextCursor, !isLoading, !isLoadingMore else { return }
+        guard let loaded, let list, !isLoading, !isLoadingMore else { return }
+        if restartPending {
+            await restart(loaded)
+            return
+        }
+        guard let cursor = list.nextCursor else { return }
         let current = generation
         isLoadingMore = true
         moreFailed = false
@@ -142,13 +160,34 @@ final class PersonMissingTitlesModel {
             guard current == generation else { return }
             restartedForRefusedCursor = true
             isLoadingMore = false
-            await load(personId: loaded.personId, mediaType: loaded.mediaType, force: true)
+            await restart(loaded)
             return
         } catch {
             guard current == generation else { return }
             moreFailed = true
         }
         isLoadingMore = false
+    }
+
+    /// Starts the list over from page one after the server refused a
+    /// cursor. A failed restart keeps the titles and offers the retry. A
+    /// restart that leaves more pages reads the next one at once: the grid's
+    /// last card can be the same one already on screen, which will not ask
+    /// again.
+    private func restart(_ loaded: (personId: String, mediaType: RequestMediaType)) async {
+        restartPending = false
+        let started = generation + 1
+        let arrived = await load(personId: loaded.personId, mediaType: loaded.mediaType, force: true)
+        // A newer load (a new filter, a reload) owns the list now.
+        guard started == generation else { return }
+        guard arrived else {
+            if list != nil {
+                restartPending = true
+                moreFailed = true
+            }
+            return
+        }
+        if hasMore { await loadMore() }
     }
 
     /// A failed Request's note belongs to the list it was tried on: a new
