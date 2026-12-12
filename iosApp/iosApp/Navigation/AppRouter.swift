@@ -875,6 +875,16 @@ final class AppRouter {
     }
     #endif
 
+    #if os(macOS)
+    /// Pushing another destination from the sidebar or Settings would stop playback.
+    var isPlayerOnScreen: Bool {
+        switch visiblePushedRoutes.last {
+        case .player, .playerWithFile, .offlinePlayer: return true
+        default: return false
+        }
+    }
+    #endif
+
     #if !os(tvOS)
     /// A detail page or the player is in front of the screen that offered
     /// cards to `DetailPrewarmer`, whose requests would compete with it.
@@ -883,11 +893,8 @@ final class AppRouter {
         #if os(iOS)
         return presentedItemDetail != nil
         #else
-        // The Mac pushes its player as a route.
-        switch visiblePushedRoutes.last {
-        case .itemDetail, .player, .playerWithFile, .offlinePlayer: return true
-        default: return false
-        }
+        if case .itemDetail = visiblePushedRoutes.last { return true }
+        return isPlayerOnScreen
         #endif
     }
     #endif

@@ -104,6 +104,9 @@ struct NotInterestedSettingsView: View {
 /// One marked title: poster, title, "year · kind". The poster and title
 /// open the title; the trailing button clears the mark.
 private struct NotInterestedSettingsRow: View {
+    #if os(macOS)
+    @Environment(AppRouter.self) private var router
+    #endif
     let item: BrowseItem
     let isRestoring: Bool
     let restoreFailed: Bool
@@ -134,6 +137,9 @@ private struct NotInterestedSettingsRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            #if os(macOS)
+            .disabled(router.isPlayerOnScreen)
+            #endif
             .accessibilityElement(children: .combine)
 
             Button(action: restore) {
