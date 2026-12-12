@@ -104,7 +104,8 @@ final class PersonMissingTitlesModel {
     private var restartPending = false
     /// Cursors read for the list in view, and how many pages in a row added
     /// no new title. Reading on past such pages stops at a cursor already
-    /// read or after `maxEmptyPagesInARow`, and offers the retry.
+    /// read (the one just sent included) or after `maxEmptyPagesInARow`,
+    /// and offers the retry.
     private var readCursors: Set<String> = []
     private var emptyPagesInARow = 0
     private static let maxEmptyPagesInARow = 3
@@ -244,7 +245,7 @@ final class PersonMissingTitlesModel {
             // the next page: read it now, within bounds.
             if !fresh.isEmpty {
                 emptyPagesInARow = 0
-            } else if let next = shown.nextCursor, next != cursor {
+            } else if let next = shown.nextCursor {
                 emptyPagesInARow += 1
                 if readCursors.contains(next) || emptyPagesInARow >= Self.maxEmptyPagesInARow {
                     emptyPagesInARow = 0

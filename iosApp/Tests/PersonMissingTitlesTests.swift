@@ -755,4 +755,21 @@ final class PersonMissingTitlesTests: XCTestCase {
         stub.release()
         await sending.value
     }
+
+    /// A page of titles already shown whose next cursor is the one just
+    /// sent ends in the retry instead of stalling with more to read.
+    @MainActor
+    func testAPageThatRepeatsItsCursorEndsInTheRetry() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1], next: "c1")),
+            .json(200, try page([1], next: "c1")),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+
+        await model.loadMore()
+
+        XCTAssertTrue(model.moreFailed)
+        XCTAssertEqual(stub.requests.filter { $0.path == Self.path }.count, 2)
+    }
 }
