@@ -86,6 +86,15 @@ and any downstream modifications must be published under the LGPL. The exact
 source revision linked above is that publication; keep it public for as long
 as builds that link this revision are distributed.
 
+### Anime4K
+
+AetherEngine includes the weights for Anime4K's Upscale CNN x2 (S) and
+Restore CNN (S) in its Metal shaders, even when the player uses another
+scaler. The app bundles bloc97's MIT notice in `Anime4K-MIT.txt`.
+
+- [Anime4K source](https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426)
+- [Generated shaders and license](https://github.com/Silo-Server/AetherEngine/blob/aea82226cafc60ca790d8a2814d5d91127088c16/Sources/AetherEngine/Video/Metal/LineArtShaderSource.swift)
+
 ## FFmpegBuild and its component libraries
 
 AetherEngine's `AetherEngine` product depends on FFmpegBuild's umbrella
@@ -190,7 +199,7 @@ external distribution:
 
 1. verify the release archive embeds the FFmpegBuild libraries as separate
    dynamic frameworks and does not merge or statically link them into the app
-   binary (the debug-build inventory above is not a release substitute);
+   binary;
 2. confirm the revisions in this file and in the bundled acknowledgements
    match what the release actually resolves in `Package.resolved`;
 3. if AetherEngine or any LGPL component was modified, publish the modified

@@ -23,6 +23,12 @@ AetherEngine
   Dolby Vision dual layer composition, still reshaping and FEL curves.
   LibTrueHD is not linked.
 
+Anime4K
+  AetherEngine's Metal shaders include the weights for Upscale CNN x2 (S)
+  and Restore CNN (S).
+  License: MIT, Copyright (c) 2019-2021 bloc97
+  Source: https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426
+
 FFmpegBuild and embedded media frameworks
   Revision: fa2e1f0a0eacce8aec2cfcf10d3977e83a72e338 (release 4.1.1)
   Source and rebuild script: https://github.com/superuser404notfound/FFmpegBuild/tree/fa2e1f0a0eacce8aec2cfcf10d3977e83a72e338

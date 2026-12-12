@@ -42,6 +42,7 @@ enum OpenSourceAcknowledgements {
             name: "AetherEngine-LGPL-3.0-App-Store-Exception"
         ),
         Resource(title: "GNU General Public License version 3", name: "GPL-3.0"), // i18n-ignore: license title, legal text
+        Resource(title: "Anime4K — MIT", name: "Anime4K-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "FFmpegBuild and FFmpeg — LGPL 2.1", name: "FFmpegBuild-LGPL-2.1"), // i18n-ignore: license title, legal text
         Resource(title: "dav1d — BSD 2-Clause", name: "dav1d-BSD-2-Clause"), // i18n-ignore: license title, legal text
         Resource(title: "zimg — WTFPL version 2", name: "zimg-WTFPL"), // i18n-ignore: license title, legal text
