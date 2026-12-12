@@ -795,4 +795,43 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertTrue(model.moreFailed)
         XCTAssertEqual(stub.requests.filter { $0.path == Self.path }.count, 2)
     }
+
+    /// The own-requests read refused because requests are off: nothing is
+    /// sent and the request page does not open.
+    @MainActor
+    func testARefusedOwnRequestsReadStaysPut() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.minePath, 409, fixture("not_found", setting: [
+            "type": "https://siloserver.org/docs/api/v2/problems/capability_disabled",
+            "status": 409, "title": "Capability disabled",
+        ]))
+
+        let outcome = await model.request(title)
+
+        XCTAssertEqual(outcome, .handled)
+        XCTAssertFalse(stub.requests.contains { $0.method == "POST" })
+    }
+
+    /// A transient own-requests failure after the viewer moved to another
+    /// filter does not open a request page over the new list.
+    @MainActor
+    func testAFailedOwnRequestsReadAfterAFilterChangeStaysPut() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2]))])
+        await model.load(personId: "7", mediaType: .movie)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.sequence(path: Self.minePath, [.failure(URLError(.timedOut))])
+        stub.hold(path: Self.minePath)
+
+        let sending = Task { await model.request(title) }
+        await stub.waitUntilHeld()
+        await model.load(personId: "7", mediaType: .series)
+        stub.release()
+
+        let outcome = await sending.value
+        XCTAssertEqual(outcome, .handled)
+    }
 }

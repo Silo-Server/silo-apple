@@ -123,7 +123,7 @@ final class PersonDetailViewModel {
     func selectView(_ view: PersonFilmographyView) async {
         guard view != filmographyView else { return }
         filmographyView = view
-        missingTitles.clearRequestError()
+        missingTitles.leftView()
         await settleLibraryFilterIfShown()
         await loadMissingTitlesIfShown()
     }
@@ -429,6 +429,7 @@ struct PersonDetailView: View {
             }
             .onDisappear {
                 viewModel.stopMetadataRefresh()
+                viewModel.missingTitles.leftView()
             }
     }
 
