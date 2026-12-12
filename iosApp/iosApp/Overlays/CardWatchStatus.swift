@@ -28,7 +28,8 @@ struct CardWatchStatus: View {
 
     private var checkDiameter: CGFloat {
         #if os(tvOS)
-        variant == .wide ? 40 : Self.size
+        // At the standard TV widths the two checks are about 23 and 24 points.
+        variant == .wide ? 24 : 16
         #else
         18
         #endif
