@@ -433,10 +433,7 @@ final class PersonMissingTitlesTests: XCTestCase {
 
     @MainActor
     private func personPage(view: PersonFilmographyView) async throws -> PersonDetailViewModel {
-        let features = RequestsFeatureStore(probe: {
-            RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
-        })
-        let viewModel = PersonDetailViewModel(personId: "7", api: try await api(), features: features)
+        let viewModel = PersonDetailViewModel(personId: "7", api: try await api(), features: enabledFeatures())
         viewModel.person = Person(id: "7", name: "Al Pacino", bio: nil, birthDate: nil, deathDate: nil,
             birthplace: nil, photoThumbhash: nil, tmdbId: "1158", imdbId: nil, tvdbId: nil)
         viewModel.missingTitlesAvailable = true
@@ -715,5 +712,28 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertEqual(outcome, .opensRequestPage)
         XCTAssertFalse(stub.requests.contains { $0.method == "POST" })
+    }
+
+    @MainActor
+    private func enabledFeatures() -> RequestsFeatureStore {
+        RequestsFeatureStore(probe: { RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true) })
+    }
+
+    /// While a title is held, its poster does not open the request page,
+    /// which would offer Request again from the stale card.
+    @MainActor
+    func testAHeldTitleDoesNotOpenTheRequestPage() async throws {
+        let model = PersonMissingTitlesModel(api: try await api(), features: enabledFeatures())
+        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        XCTAssertTrue(model.opensRequestPage(title, access: model.requestsAccess))
+        stub.sequence(path: Self.createPath, [.failure(URLError(.timedOut))])
+
+        await model.request(title)
+
+        XCTAssertFalse(model.opensRequestPage(title, access: model.requestsAccess))
+        XCTAssertFalse(model.offersRequest(title, access: model.requestsAccess))
     }
 }

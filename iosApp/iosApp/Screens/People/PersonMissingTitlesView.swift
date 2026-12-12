@@ -308,6 +308,17 @@ final class PersonMissingTitlesModel {
         unconfirmed.contains(title.id)
     }
 
+    /// Whether the poster opens the request page. Not while the title is
+    /// held: the page would offer Request again from the stale card.
+    func opensRequestPage(_ title: PersonMissingTitle, access: PersonMissingRequestsAccess) -> Bool {
+        access.opensRequestPage && !isHeld(title)
+    }
+
+    /// Whether the card offers its one-tap Request.
+    func offersRequest(_ title: PersonMissingTitle, access: PersonMissingRequestsAccess) -> Bool {
+        access.offersRequest(for: title) && !isHeld(title)
+    }
+
     /// What a one-tap Request did.
     enum RequestOutcome: Equatable {
         /// Sent, held, failed with a note, or settled from the viewer's
@@ -502,12 +513,12 @@ struct PersonMissingTitlesSection: View {
     private func card(_ title: PersonMissingTitle, width: CGFloat) -> RequestMediaCard {
         let access = model.requestsAccess
         return RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
-            if access.opensRequestPage { router.openRequestResult(title.result) }
+            if model.opensRequestPage(title, access: access) { router.openRequestResult(title.result) }
         })
         .cardWidth(width)
         .detail(title.rolesLine)
         .requestAction(
-            access.offersRequest(for: title) && !model.isHeld(title) ? { request(title) } : nil,
+            model.offersRequest(title, access: access) ? { request(title) } : nil,
             isRequesting: model.isRequesting(title)
         )
     }
