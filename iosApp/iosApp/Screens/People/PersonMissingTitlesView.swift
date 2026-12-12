@@ -91,7 +91,13 @@ final class PersonMissingTitlesModel {
 
     private let api: SiloAPI
     private let features: RequestsFeatureStore
-    private var loaded: (personId: String, mediaType: RequestMediaType)?
+    /// One person's list for one type filter.
+    private struct ListKey: Equatable {
+        let personId: String
+        let mediaType: RequestMediaType
+    }
+
+    private var loaded: ListKey?
     private var generation = 0
     /// The list started over after the server refused a cursor, and no
     /// later page has loaded since. A second refusal then fails the page
@@ -158,7 +164,8 @@ final class PersonMissingTitlesModel {
     /// and gets its own automatic restart.
     private func loadFirstPage(personId: String, mediaType: RequestMediaType, force: Bool,
                                restarting: Bool) async -> Bool {
-        let isSameList = loaded?.personId == personId && loaded?.mediaType == mediaType
+        let key = ListKey(personId: personId, mediaType: mediaType)
+        let isSameList = loaded == key
         if !isSameList || force { clearRequestError() }
         guard force || !isSameList || failed else { return false }
         generation += 1
@@ -173,7 +180,7 @@ final class PersonMissingTitlesModel {
         }
         if !restarting { restartedForRefusedCursor = false }
         if !isSameList { restartPending = false }
-        loaded = (personId, mediaType)
+        loaded = key
         failed = false
         moreFailed = false
         isLoadingMore = false
@@ -275,7 +282,7 @@ final class PersonMissingTitlesModel {
     /// restart that leaves more pages reads the next one at once: the grid's
     /// last card can be the same one already on screen, which will not ask
     /// again.
-    private func restart(_ loaded: (personId: String, mediaType: RequestMediaType)) async {
+    private func restart(_ loaded: ListKey) async {
         restartPending = false
         let started = generation + 1
         let arrived = await loadFirstPage(personId: loaded.personId, mediaType: loaded.mediaType, force: true,
@@ -376,7 +383,9 @@ final class PersonMissingTitlesModel {
             }
         } catch {
             // The note belongs to the list the title was tapped on.
-            if loaded?.personId == sentFrom?.personId, loaded?.mediaType == sentFrom?.mediaType { actionError = RequestErrorCopy.message(for: error) }
+            if loaded == sentFrom {
+                actionError = RequestErrorCopy.message(for: error)
+            }
         }
         return .handled
     }
