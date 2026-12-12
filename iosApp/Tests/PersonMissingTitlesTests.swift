@@ -769,7 +769,10 @@ final class PersonMissingTitlesTests: XCTestCase {
             "type": "https://siloserver.org/docs/api/v2/problems/conflict",
             "status": 409, "title": "Conflict", "detail": "The media is already available in the library.",
         ]))
-        stub.reply(path: "/api/v2/requests/detail/movie/1", 503, fixture("not_found", setting: ["status": 503]))
+        // The detail still calls the title missing and requestable.
+        stub.reply(path: Self.detailPath, 200, Self.availableDetail
+            .replacingOccurrences(of: #""availability":"available""#, with: #""availability":"missing""#)
+            .replacingOccurrences(of: #""requestable":false,"reason":"already_available""#, with: #""requestable":true"#))
 
         await model.request(title)
 
@@ -812,5 +815,24 @@ final class PersonMissingTitlesTests: XCTestCase {
             XCTAssertEqual(shown.result.libraryContentId, "movie:title-1", "\(createReply)")
             XCTAssertEqual(shown.cardProgress?.display, .inLibrary, "\(createReply)")
         }
+    }
+
+    /// A conflict whose detail cannot be read may be a duplicate request as
+    /// well as a title in the library: the card stops offering Request and
+    /// claims neither.
+    @MainActor
+    func testAConflictWithoutADetailShowsNoState() async throws {
+        let model = PersonMissingTitlesModel(api: try await api(), features: enabledFeatures())
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.createPath, 409, conflict("The media already has an active request."))
+        stub.reply(path: Self.detailPath, 503, fixture("not_found", setting: ["status": 503]))
+
+        await model.request(title)
+
+        let shown = try XCTUnwrap(model.list?.items.first)
+        XCTAssertNil(shown.cardProgress)
+        XCTAssertFalse(model.offersRequest(shown, access: model.requestsAccess))
     }
 }

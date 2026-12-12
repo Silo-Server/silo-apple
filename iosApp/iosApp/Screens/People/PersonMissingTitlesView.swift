@@ -390,17 +390,23 @@ final class PersonMissingTitlesModel {
     }
 
     /// The server refused the create because the title is already requested
-    /// or in the library. The card shows what the title's detail says, or,
-    /// when the detail still calls it requestable or cannot be read, the
-    /// title as in the library: a series the library holds under the same
-    /// TVDB ID but another TMDB ID reads as missing and requestable, and
-    /// the create is refused every time.
+    /// or in the library. The card shows what the title's detail says. A
+    /// detail that still calls it requestable shows it as in the library: a
+    /// series the library holds under the same TVDB ID but another TMDB ID
+    /// reads as missing and requestable, and the create is refused every
+    /// time. Without a detail the card only stops offering Request: the
+    /// conflict alone does not say which of the two it is.
     private func settleConflict(_ title: PersonMissingTitle) async {
         let result = title.result
-        if let detail = await showDetail(of: result), !detail.request.requestable { return }
-        patchRequest(RequestState(status: nil, state: .available, requestable: false,
-                                  reason: "already_available", requestId: nil),
-                     mediaType: result.mediaType, tmdbId: result.tmdbId)
+        let state: RequestState
+        if let detail = await showDetail(of: result) {
+            guard detail.request.requestable else { return }
+            state = RequestState(status: nil, state: .available, requestable: false,
+                                 reason: "already_available", requestId: nil)
+        } else {
+            state = RequestState(status: nil, state: nil, requestable: false, reason: nil, requestId: nil)
+        }
+        patchRequest(state, mediaType: result.mediaType, tmdbId: result.tmdbId)
     }
 
     /// Reads the title's detail and shows it on the card wherever it

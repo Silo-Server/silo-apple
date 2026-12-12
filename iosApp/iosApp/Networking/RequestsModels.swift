@@ -267,7 +267,10 @@ struct PersonMissingTitle: Decodable, Identifiable, Hashable {
     /// list, so a title that is only unrequestable for that reason shows none.
     var cardProgress: RequestProgress? {
         let request = result.request
-        if request.reason == RequestState.requestsDisabledReason, request.status == nil, request.state == nil {
+        // Requests turned off, or a refused request whose cause is unknown:
+        // no badge rather than a status the title may not have.
+        if !request.requestable, request.reason == nil || request.reason == RequestState.requestsDisabledReason,
+           request.status == nil, request.state == nil {
             return nil
         }
         return RequestProgress(availability: result.availability, request: request)
