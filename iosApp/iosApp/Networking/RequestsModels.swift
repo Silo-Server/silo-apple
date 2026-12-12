@@ -215,7 +215,9 @@ struct PersonMissingTitlesCapability: Decodable {
     let state: String
     let allowed: Bool?
 
-    var isAvailable: Bool { state == "available" && allowed != false }
+    /// The contract requires `allowed`; like `RequestsFeatureStatus`, a
+    /// response without it fails closed.
+    var isAvailable: Bool { state == "available" && allowed == true }
 }
 
 /// `GET /api/v2/catalog/people/{id}/missing-titles`: the person's movies and

@@ -220,6 +220,10 @@ final class PersonMissingTitlesTests: XCTestCase {
         stub.reply(200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false]))
         let blocked = await api.personMissingTitlesAvailable()
         XCTAssertFalse(blocked)
+        // The contract requires `allowed`; a capability without it fails closed.
+        stub.reply(200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": NSNull()]))
+        let unstated = await api.personMissingTitlesAvailable()
+        XCTAssertFalse(unstated)
         // An older server has no such capability.
         stub.reply(404, fixture("not_found"))
         let older = await api.personMissingTitlesAvailable()
