@@ -66,6 +66,10 @@ final class PersonDetailViewModel {
     /// after the last one.
     private var continuation: APIv2CatalogContinuation?
     private var generation = 0
+    /// The filter the library credits on hand were read with. Filtering the
+    /// Not in library view leaves them unread; returning to In library reads
+    /// them again only when the filter moved.
+    private var libraryFilter: PersonMediaFilter = .all
     private var metadataRefreshTask: Task<Void, Never>?
     private var autoRefreshRequestedPersonId: String?
     private var metadataRefreshExhaustedPersonId: String?
@@ -120,8 +124,9 @@ final class PersonDetailViewModel {
         guard view != filmographyView else { return }
         filmographyView = view
         missingTitles.clearRequestError()
-        if activeView == .library, !availableFilters.contains(selectedFilter) {
-            await applyFilter(.all)
+        if activeView == .library {
+            if !availableFilters.contains(selectedFilter) { selectedFilter = .all }
+            if selectedFilter != libraryFilter { await reloadLibraryCredits() }
         }
         await loadMissingTitlesIfShown()
     }
@@ -147,6 +152,7 @@ final class PersonDetailViewModel {
     func reload() async {
         generation += 1
         let currentGeneration = generation
+        libraryFilter = selectedFilter
         resetFilmography()
         error = nil
 
@@ -173,16 +179,25 @@ final class PersonDetailViewModel {
         await loadMissingTitlesIfShown(force: true)
     }
 
+    /// Filters the list in view only: the hidden library credits are read
+    /// when In library shows again.
     func applyFilter(_ filter: PersonMediaFilter) async {
         guard filter != selectedFilter else { return }
         selectedFilter = filter
+        if activeView == .missing {
+            await loadMissingTitlesIfShown()
+        } else {
+            await reloadLibraryCredits()
+        }
+    }
+
+    private func reloadLibraryCredits() async {
         generation += 1
         let currentGeneration = generation
+        libraryFilter = selectedFilter
         resetFilmography()
         error = nil
-        async let missing: Void = loadMissingTitlesIfShown()
         await fetchPage(reset: true, generation: currentGeneration)
-        await missing
     }
 
     func loadMoreIfNeeded() async {
@@ -312,10 +327,14 @@ final class PersonDetailViewModel {
         }
     }
 
+    /// A reset read supersedes one still on its way: the older answer fails
+    /// the generation check and leaves `isLoadingItems` to the newer read.
     private func fetchPage(reset: Bool, generation currentGeneration: Int) async {
-        guard hasMore, !isLoadingItems else { return }
+        guard reset || (hasMore && !isLoadingItems) else { return }
         isLoadingItems = true
-        defer { isLoadingItems = false }
+        defer {
+            if currentGeneration == generation { isLoadingItems = false }
+        }
 
         do {
             let nextPage = reset ? nil : continuation

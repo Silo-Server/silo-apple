@@ -409,4 +409,61 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", "c2"])
         XCTAssertEqual(ids(model), [1, 2, 3])
     }
+
+    // MARK: Person page
+
+    private static let creditsPath = "/api/v2/catalog"
+
+    private static let creditsPage = #"{"items":[{"content_id":"movie:heat","type":"movie","title":"Heat"}],"page":{"has_more":false},"total":1,"total_exact":true,"window_cursor":"w"}"#
+
+    @MainActor
+    private func personPage(view: PersonFilmographyView) async throws -> PersonDetailViewModel {
+        let viewModel = PersonDetailViewModel(personId: "7", api: try await api())
+        viewModel.person = Person(id: "7", name: "Al Pacino", bio: nil, birthDate: nil, deathDate: nil,
+            birthplace: nil, photoThumbhash: nil, tmdbId: "1158", imdbId: nil, tvdbId: nil)
+        viewModel.missingTitlesAvailable = true
+        viewModel.availableFilters = [.all, .movies]
+        viewModel.filmographyView = view
+        return viewModel
+    }
+
+    private func creditTypes() -> [String?] {
+        stub.requests.filter { $0.path == Self.creditsPath }.map { $0.query["type"] }
+    }
+
+    /// Filtering Not in library reads only that list; returning to In
+    /// library reads the credits again for a filter the library has.
+    @MainActor
+    func testFilteringTheMissingListLeavesTheLibraryCreditsUnread() async throws {
+        let viewModel = try await personPage(view: .library)
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        stub.reply(path: Self.path, 200, try page([1]))
+        await viewModel.applyFilter(.movies)
+        await viewModel.selectView(.missing)
+
+        await viewModel.applyFilter(.series)
+        XCTAssertEqual(creditTypes(), ["movie"])
+
+        await viewModel.selectView(.library)
+        XCTAssertEqual(viewModel.selectedFilter, .all)
+        XCTAssertEqual(creditTypes(), ["movie", nil])
+        XCTAssertEqual(viewModel.items.map(\.contentId), ["movie:heat"])
+    }
+
+    /// A new filter supersedes a credits read still on its way.
+    @MainActor
+    func testANewFilterSupersedesAnOutstandingCreditsRead() async throws {
+        let viewModel = try await personPage(view: .library)
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        stub.hold(path: Self.creditsPath)
+
+        let first = Task { await viewModel.applyFilter(.movies) }
+        await stub.waitUntilHeld()
+        await viewModel.applyFilter(.all)
+        stub.release()
+        await first.value
+
+        XCTAssertEqual(viewModel.items.map(\.contentId), ["movie:heat"])
+        XCTAssertFalse(viewModel.isLoadingItems)
+    }
 }
