@@ -607,12 +607,13 @@ final class PersonMissingTitlesModel {
 
     /// The server refused the create because the title is already requested
     /// or in the library. The card shows what the title's detail says. A
-    /// detail that still calls it requestable shows it as in the library,
-    /// also over later reads that do: a series the library holds under the
-    /// same TVDB ID but another TMDB ID reads as missing and requestable,
-    /// and the create is refused every time. Without a detail the card only
-    /// stops offering Request until the next read: the conflict alone does
-    /// not say which of the two it is.
+    /// detail that finds the library item, or still calls the title
+    /// requestable (shown as in the library), is kept over later reads that
+    /// call it requestable: a series the library holds under the same TVDB
+    /// ID but another TMDB ID reads as missing and requestable, and the
+    /// create is refused every time. Without a detail the card only stops
+    /// offering Request until the next read: the conflict alone does not say
+    /// which of the two it is.
     private func settleConflict(_ title: PersonMissingTitle) async {
         let result = title.result
         guard let detail = await showDetail(of: result) else {
@@ -620,7 +621,14 @@ final class PersonMissingTitlesModel {
                          mediaType: result.mediaType, tmdbId: result.tmdbId)
             return
         }
-        guard detail.request.requestable else { return }
+        guard detail.request.requestable else {
+            if detail.libraryContentId != nil {
+                patch(TitlePatch(request: detail.request, library: (detail.availability, detail.libraryContentId),
+                                 keepsOverRequestableReads: true),
+                      mediaType: result.mediaType, tmdbId: result.tmdbId)
+            }
+            return
+        }
         let inLibrary = RequestState(status: nil, state: .available, requestable: false,
                                      reason: "already_available", requestId: nil)
         patch(TitlePatch(request: inLibrary, keepsOverRequestableReads: true),

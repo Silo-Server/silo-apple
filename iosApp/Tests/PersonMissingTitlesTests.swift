@@ -791,6 +791,27 @@ final class PersonMissingTitlesTests: XCTestCase {
         .replacingOccurrences(of: #""availability":"available""#, with: #""availability":"missing""#)
         .replacingOccurrences(of: #""requestable":false,"reason":"already_available""#, with: #""requestable":true"#)
 
+    /// A conflict whose detail shows the library item keeps the card in the
+    /// library over a later list that calls the title requestable.
+    @MainActor
+    func testALibraryItemFoundAfterAConflictOutlastsAFilterSwitch() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.createPath, 409, conflict("The media is already available in the library."))
+        stub.reply(path: Self.detailPath, 200, Self.availableDetail)
+        await model.request(title)
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+
+        await model.load(personId: "7", mediaType: .movie)
+
+        let shown = try XCTUnwrap(model.list?.items.first)
+        XCTAssertEqual(shown.cardProgress?.display, .inLibrary)
+        XCTAssertEqual(shown.result.libraryContentId, "movie:title-1")
+    }
+
+
     /// A conflict whose detail could not be read settles nothing for later
     /// reads: a refresh shows the request the server reports.
     @MainActor
