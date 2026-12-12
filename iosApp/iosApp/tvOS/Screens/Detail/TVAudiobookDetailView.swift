@@ -67,7 +67,7 @@ struct TVAudiobookDetailView: View {
         self.onToggleFavorite = onToggleFavorite
         self.onToggleFinished = onToggleFinished
         self.onNavigateToItem = onNavigateToItem
-        self.model = TVAudiobookViewModel(detail: detail)
+        self.model = TVAudiobookViewModel(detail: detail, isMarkedFinished: isFinished)
     }
 
     var body: some View {
@@ -320,6 +320,7 @@ struct TVAudiobookDetailView: View {
             TVPrimaryPillButton(
                 icon: model.primaryIcon,
                 title: AppLanguage.string(model.primaryLabel, locale: locale),
+                progress: model.book.resumeFraction,
                 stabilizesFocusMotion: true
             ) {
                 model.performPrimary(audioStore, libraryId: libraryId)

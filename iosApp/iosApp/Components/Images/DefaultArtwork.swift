@@ -7,7 +7,7 @@ import SwiftUI
 struct DefaultArtwork: View {
     var symbol: String? = ArtworkPlaceholderSymbol.fallback
 
-    private static let base = Color(hex: "#16171C")
+    private static let base = Color.siloArtworkPlaceholder
     private static let markOpacity = 0.13
     #if os(tvOS)
     private static let markWidthRange: ClosedRange<CGFloat> = 14...64

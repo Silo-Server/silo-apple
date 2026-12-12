@@ -222,7 +222,7 @@ final class LiveSubtitleCoordinatorTests: XCTestCase {
     }
 
     func testEmptyFirstBatchDoesNotResume() {
-        let (coordinator, controls, sink, clock) = makeCoordinator(isPlaying: true, priorSelection: nil)
+        let (coordinator, controls, _, clock) = makeCoordinator(isPlaying: true, priorSelection: nil)
         coordinator.handle(started("ai-7"))
 
         // An empty-cues progress frame must not trip the resume; the timer

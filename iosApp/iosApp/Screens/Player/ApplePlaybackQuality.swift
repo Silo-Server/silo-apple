@@ -169,12 +169,6 @@ enum ApplePlaybackQuality {
         return settingsOptions.first(where: { $0.id == id })?.label ?? id
     }
 
-    static func displayNameWithBitrate(for raw: String) -> String {
-        let id = normalizeStoredId(raw)
-        if id == ultraHDId { return "4K" }
-        return settingsOptions.first(where: { $0.id == id })?.labelWithBitrate ?? id
-    }
-
     /// Build the in-player menu from the server's V3 plan. The server owns
     /// which rungs are executable for this source; showing the wider Settings
     /// catalog here would let the user request qualities the active plan never

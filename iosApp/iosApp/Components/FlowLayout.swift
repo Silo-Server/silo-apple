@@ -8,6 +8,9 @@ struct FlowLayout: Layout {
     var lineSpacing: CGFloat? = nil
     /// Where each line sits within the width the layout is given.
     var alignment: HorizontalAlignment = .leading
+    /// Offers each subview at most the layout's width, so one too wide for
+    /// a line of its own truncates instead of overflowing.
+    var clampsSubviewsToWidth = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let maxWidth = proposal.width ?? .infinity
@@ -30,7 +33,7 @@ struct FlowLayout: Layout {
             }
             subviews[index].place(
                 at: CGPoint(x: bounds.minX + offset + position.x, y: bounds.minY + position.y),
-                proposal: .unspecified
+                proposal: clampsSubviewsToWidth ? ProposedViewSize(result.sizes[index]) : .unspecified
             )
         }
     }
@@ -38,6 +41,7 @@ struct FlowLayout: Layout {
     private struct LayoutResult {
         var size: CGSize
         var positions: [CGPoint]
+        var sizes: [CGSize]
         /// The line each subview landed on, parallel to `positions`.
         var lines: [Int]
         var lineWidths: [CGFloat]
@@ -45,6 +49,7 @@ struct FlowLayout: Layout {
 
     private func computeLayout(maxWidth: CGFloat, subviews: Subviews) -> LayoutResult {
         var positions: [CGPoint] = []
+        var sizes: [CGSize] = []
         var lines: [Int] = []
         var lineWidths: [CGFloat] = []
         var x: CGFloat = 0
@@ -52,7 +57,9 @@ struct FlowLayout: Layout {
         var rowHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = clampsSubviewsToWidth && maxWidth.isFinite
+                ? subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+                : subview.sizeThatFits(.unspecified)
             if x + size.width > maxWidth, x > 0 {
                 lineWidths.append(x - spacing) // x carries trailing spacing
                 x = 0
@@ -60,6 +67,7 @@ struct FlowLayout: Layout {
                 rowHeight = 0
             }
             positions.append(CGPoint(x: x, y: y))
+            sizes.append(size)
             lines.append(lineWidths.count)
             rowHeight = max(rowHeight, size.height)
             x += size.width + spacing
@@ -70,6 +78,7 @@ struct FlowLayout: Layout {
         return LayoutResult(
             size: CGSize(width: max(0, widestRow), height: y + rowHeight),
             positions: positions,
+            sizes: sizes,
             lines: lines,
             lineWidths: lineWidths
         )

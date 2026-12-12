@@ -10,68 +10,32 @@ import SwiftUI
 /// A window-scoped monitor rather than a first responder: a control the
 /// viewer clicked or tabbed to would otherwise take Space and the arrows
 /// until something took focus back.
-struct MacPlayerKeyMonitor: NSViewRepresentable {
+struct MacPlayerKeyMonitor: View {
     /// Off while a player menu is open: the menu takes the keys.
     let isEnabled: Bool
     /// A HUD control has keyboard focus.
     var controlHasFocus = false
     let onCommand: (MacPlayerCommand) -> Void
 
-    func makeNSView(context: Context) -> MonitorView { MonitorView() }
-
-    func updateNSView(_ nsView: MonitorView, context: Context) {
-        nsView.isEnabled = isEnabled
-        nsView.controlHasFocus = controlHasFocus
-        nsView.onCommand = onCommand
-    }
-
-    static func dismantleNSView(_ nsView: MonitorView, coordinator: ()) {
-        nsView.stopMonitoring()
-    }
-
-    final class MonitorView: NSView {
-        var isEnabled = true
-        var controlHasFocus = false
-        var onCommand: (MacPlayerCommand) -> Void = { _ in }
-        private var monitor: MacLocalEventMonitor?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            stopMonitoring()
-            guard window != nil else { return }
-            monitor = MacLocalEventMonitor(matching: .keyDown) { [weak self] event in
-                guard let self, let command = self.command(for: event) else { return event }
-                // Holding a key repeats seeks and speed steps; a held toggle
-                // acts once.
-                if !event.isARepeat || command.repeatsWhileHeld {
-                    self.onCommand(command)
-                }
-                return nil
-            }
-        }
-
-        func stopMonitoring() {
-            monitor?.stop()
-            monitor = nil
-        }
-
-        private func command(for event: NSEvent) -> MacPlayerCommand? {
-            guard isEnabled, let window, event.window === window,
-                  !(window.firstResponder is NSText) else { return nil }
-            let command = MacPlayerCommand(
-                keyCode: event.keyCode,
-                characters: event.charactersIgnoringModifiers,
-                modifiers: event.modifierFlags
-            )
+    var body: some View {
+        MacWindowEventMonitor(matching: .keyDown) { event, window in
+            guard isEnabled, !(window.firstResponder is NSText),
+                  let command = MacPlayerCommand(
+                      keyCode: event.keyCode,
+                      characters: event.charactersIgnoringModifiers,
+                      modifiers: event.modifierFlags
+                  ) else { return false }
             // Only keyboard navigation focuses the HUD's controls; a click
             // never leaves Space with one.
             if controlHasFocus, NSApp.isFullKeyboardAccessEnabled,
                command == .playPause || command == .confirm {
-                return nil
+                return false
             }
-            return command
+            // Holding a key repeats seeks and speed steps, but toggles act once.
+            if !event.isARepeat || command.repeatsWhileHeld {
+                onCommand(command)
+            }
+            return true
         }
     }
 }

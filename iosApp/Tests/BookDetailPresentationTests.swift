@@ -3,6 +3,37 @@ import XCTest
 
 final class BookDetailPresentationTests: XCTestCase {
 
+    // MARK: - Primary play decision
+
+    #if !os(tvOS)
+    /// The book's live session wins over the page's stale payload: a playing
+    /// book reopens its player, a paused one resumes, a finished one
+    /// restarts. Another book's session leaves the page's own action.
+    func testPrimaryPlayFollowsTheBooksLiveSession() {
+        func decision(
+            active: String?,
+            playing: Bool = false,
+            at time: Double = 120,
+            fallback: BookDetailPresentation.PrimaryAction = .resume(at: 120)
+        ) -> AudiobookPrimaryTapDecision {
+            AudiobookPrimaryTapDecision.resolve(
+                contentId: "book-1",
+                activeContentId: active,
+                isActivePlaying: playing,
+                activeCurrentTime: time,
+                activeDuration: 3_600,
+                fallbackAction: fallback
+            )
+        }
+
+        XCTAssertEqual(decision(active: "book-1", playing: true), .showFullPlayer)
+        XCTAssertEqual(decision(active: "book-1"), .resumeAndShowFullPlayer)
+        XCTAssertEqual(decision(active: "book-1", at: 3_599), .startPlayback(restart: true))
+        XCTAssertEqual(decision(active: "book-2", playing: true, fallback: .playAgain), .startPlayback(restart: true))
+        XCTAssertEqual(decision(active: nil), .startPlayback(restart: false))
+    }
+    #endif
+
     // MARK: - Hero metadata
 
     func testSeriesBookLeadsSourceTokensWithItsSeriesPosition() throws {
@@ -125,6 +156,20 @@ final class BookDetailPresentationTests: XCTestCase {
 
         XCTAssertEqual(presentation.totalDurationSeconds, 7200)
         XCTAssertEqual(presentation.primaryAction, .resume(at: 5400))
+    }
+
+    func testStaleLongerWatchDurationDoesNotOfferResumePastPlayableParts() throws {
+        // Two 1h parts (2h playable) with no audiobook total, and a stale 3h
+        // user_data duration: a 2h05m position is at/past the playable end.
+        let detail = try audiobook(
+            title: "Book",
+            extra: #""user_data":{"played":false,"position_seconds":7500,"duration_seconds":10800},"versions":[{"file_id":1,"duration":3600,"codec_audio":"aac"},{"file_id":2,"duration":3600,"codec_audio":"aac"}],"#,
+            audiobook: ""
+        )
+        let presentation = BookDetailPresentation(detail: detail, isMarkedFinished: false)
+
+        XCTAssertEqual(presentation.totalDurationSeconds, 7200)
+        XCTAssertEqual(presentation.primaryAction, .playAgain)
     }
 
     func testPositionAtTheEndCountsAsFinished() throws {

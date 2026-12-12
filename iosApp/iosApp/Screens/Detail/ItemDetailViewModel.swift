@@ -269,20 +269,9 @@ class ItemDetailViewModel {
     // Version / Audio / Subtitle picks survive those round trips instead of
     // being reset every time the detail task restarts. The phone page keeps
     // its own per-visit copies in ItemDetailPhoneContent.
-    var preferredVersionFileId: Int?
-    /// The edition picked on the page; nil opens on the last-played one.
-    var preferredEditionId: String?
-    var preferredAudioTrackIndex: Int?
-    var preferredSubtitleTrackIndex: Int?
-    /// Distinguishes a selector choice from a server-derived launch seed so
-    /// enabling device caption settings can discard only the latter.
-    var preferredSubtitleTrackWasManuallySelected = false
-    var preferredNextUpFileId: Int?
-    var preferredNextUpEditionId: String?
-    var preferredNextUpAudioTrackIndex: Int?
-    var preferredNextUpSubtitleTrackIndex: Int?
-    /// As `preferredSubtitleTrackWasManuallySelected`, for the selected episode.
-    var preferredNextUpSubtitleTrackWasManuallySelected = false
+    var selection = DetailPlaybackSelection()
+    /// As `selection`, for the selected episode.
+    var nextUpSelection = DetailPlaybackSelection()
     #endif
 
     // Track the series contentId for season/episode loading
@@ -1892,19 +1881,6 @@ class ItemDetailViewModel {
             }
             personalStateNotice = PersonalStateNotice(outcome)
         }
-    }
-
-    /// Series overview action: mutate the season currently selected in the
-    /// pill row, not the whole series. The server already fans a season
-    /// mutation out to its episodes; refreshing the season + episode payloads
-    /// keeps every checkmark and next-up calculation consistent afterward.
-    func toggleSelectedSeasonWatched() async {
-        guard let selectedSeason else { return }
-        let outcome = await setSeasonWatched(
-            selectedSeason,
-            played: !(selectedSeason.userData?.played ?? false)
-        )
-        personalStateNotice = PersonalStateNotice(outcome)
     }
 
     /// Capture the menu's season rather than consulting selection after the

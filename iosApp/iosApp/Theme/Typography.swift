@@ -48,9 +48,6 @@ extension Font {
 
     /// Section headlines — "Continue Watching"
     static let siloHeadline = Font.title3.weight(.semibold)
-
-    /// Title of Home's featured hero.
-    static let siloHeroTitle = Font.system(size: 34, weight: .bold)
     #else
     /// Large screen titles — "Discover", "TV Shows"
     static let siloTitle = Font.title3.bold()
@@ -116,12 +113,20 @@ extension View {
 }
 
 private struct SiloScaledSystemFont: ViewModifier {
+    #if os(tvOS)
+    private let size: CGFloat
+    #else
     @ScaledMetric private var size: CGFloat
+    #endif
     private let weight: Font.Weight
     private let design: Font.Design?
 
     init(size: CGFloat, weight: Font.Weight, design: Font.Design?, textStyle: Font.TextStyle) {
+        #if os(tvOS)
+        self.size = size
+        #else
         _size = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
+        #endif
         self.weight = weight
         self.design = design
     }

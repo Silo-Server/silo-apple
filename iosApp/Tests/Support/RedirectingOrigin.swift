@@ -26,7 +26,7 @@ final class RedirectingOrigin: @unchecked Sendable {
     /// Starts listening and returns the origin, `http://127.0.0.1:<port>`.
     func start() async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async {
+            queue.async { [self] in
                 self.startContinuation = continuation
                 self.listener.stateUpdateHandler = { [weak self] state in
                     guard let self else { return }

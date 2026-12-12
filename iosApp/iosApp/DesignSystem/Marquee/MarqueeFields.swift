@@ -53,7 +53,7 @@ struct MarqueeTextField<F: Hashable>: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: systemImage)
-                .font(.system(size: MarqueeMetrics.fieldFont - 2))
+                .siloScaledFont(size: MarqueeMetrics.fieldFont - 2, relativeTo: .subheadline)
                 .foregroundStyle(Color.siloOnSurface.opacity(0.4))
                 .frame(width: 20)
                 .accessibilityHidden(true)
@@ -104,9 +104,10 @@ struct MarqueeTextField<F: Hashable>: View {
                 .accessibilityLabel(.shellFieldClear)
             }
         }
-        .font(.system(size: MarqueeMetrics.fieldFont))
+        .siloScaledFont(size: MarqueeMetrics.fieldFont, relativeTo: .body)
         .padding(.horizontal, 16)
-        .frame(height: MarqueeMetrics.fieldHeight)
+        .padding(.vertical, 6)
+        .frame(minHeight: MarqueeMetrics.fieldHeight)
         .background {
             if !grouped {
                 RoundedRectangle(cornerRadius: MarqueeMetrics.fieldCorner, style: .continuous)

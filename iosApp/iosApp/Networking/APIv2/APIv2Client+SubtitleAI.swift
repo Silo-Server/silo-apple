@@ -40,7 +40,7 @@ extension APIv2Client {
         guard let current = await tokenStore.captureOrdinaryRequestAuth(), current.sameCredentialIdentity(as: auth) else {
             throw HTTPError.requestIdentityChanged
         }
-        let data = try Self.encodeSubtitleBody(body)
+        let data = try Self.sortedSnakeCaseEncoder.encode(body)
         let raw: HTTPRawResponse
         do {
             raw = try await subtitlesRequest("POST", path: "/api/v2/subtitles/ai/translate", body: data, auth: auth)

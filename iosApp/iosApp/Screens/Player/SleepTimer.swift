@@ -2,13 +2,28 @@ import Foundation
 import SwiftUI
 
 /// Session-scoped sleep timer: pauses playback after the requested interval
-/// and exposes `remainingSeconds` for the settings countdown. Main-actor so
-/// its countdown task, and the pause it fires, run on the main thread.
+/// (or when the active audiobook chapter finishes) and exposes
+/// `remainingSeconds` for countdown displays. Main-actor so its countdown task,
+/// and the pause it fires, run on the main thread.
 @MainActor
 @Observable
 final class SleepTimer {
+    enum Mode: Equatable {
+        case off
+        case minutes(Int)
+        case endOfChapter
+    }
+
+    private(set) var mode: Mode = .off
     private(set) var isActive: Bool = false
     private(set) var remainingSeconds: Int = 0
+
+    var isEndOfChapter: Bool { mode == .endOfChapter }
+
+    var activePresetMinutes: Int? {
+        if case .minutes(let minutes) = mode { return minutes }
+        return nil
+    }
 
     private var task: Task<Void, Never>?
     private var onFire: (@MainActor () -> Void)?
@@ -22,6 +37,7 @@ final class SleepTimer {
     func start(minutes: Int) {
         cancel()
         guard minutes > 0 else { return }
+        mode = .minutes(minutes)
         isActive = true
         remainingSeconds = minutes * 60
 
@@ -31,16 +47,47 @@ final class SleepTimer {
                 if Task.isCancelled { return }
                 if self.remainingSeconds > 0 { self.remainingSeconds -= 1 }
             }
-            guard let self, self.isActive else { return }
+            guard let self, self.isActive, self.mode != .endOfChapter else { return }
             self.onFire?()
+            self.mode = .off
             self.isActive = false
             self.remainingSeconds = 0
         }
     }
 
+    /// Pause playback once the current chapter reaches its end. The owning
+    /// player refreshes `remainingSeconds` as playback progresses and invokes
+    /// `triggerEndOfChapter()` when the boundary is reached.
+    func startEndOfChapter(remainingSeconds: Int = 0) {
+        cancel()
+        mode = .endOfChapter
+        isActive = true
+        self.remainingSeconds = max(0, remainingSeconds)
+    }
+
+    /// Updates the displayed countdown while in `.endOfChapter` mode without
+    /// publishing redundant writes when the rounded second has not changed.
+    func updateEndOfChapterRemaining(_ seconds: Int) {
+        guard mode == .endOfChapter else { return }
+        let clamped = max(0, seconds)
+        if remainingSeconds != clamped {
+            remainingSeconds = clamped
+        }
+    }
+
+    /// Fires the installed pause callback and clears `.endOfChapter` state.
+    func triggerEndOfChapter() {
+        guard mode == .endOfChapter, isActive else { return }
+        mode = .off
+        isActive = false
+        remainingSeconds = 0
+        onFire?()
+    }
+
     func cancel() {
         task?.cancel()
         task = nil
+        mode = .off
         isActive = false
         remainingSeconds = 0
     }
@@ -58,10 +105,10 @@ extension SleepTimer {
         }
     }
 
-    /// The option a picker shows as chosen: Off when idle, otherwise the
-    /// shortest duration that still covers the time left.
+    /// The option a picker shows as chosen: Off when idle or in chapter mode,
+    /// otherwise the shortest duration that still covers the time left.
     var selectedDurationOption: Int {
-        guard isActive else { return 0 }
+        guard isActive, !isEndOfChapter else { return 0 }
         let minutes = (remainingSeconds + 59) / 60
         return Self.durationOptions.first { $0 >= minutes } ?? Self.durationOptions.last ?? 0
     }

@@ -29,13 +29,12 @@ struct HomeView: View {
     #if os(macOS)
     @State private var watchStateWindowVisible = false
     #endif
-    #if !os(tvOS)
-    /// Feeds the glass strip behind the floating header as rows scroll under it (macOS).
-    @State private var chromeScrollState = PageChromeScrollState()
-    #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     private var observesWatchState: Bool {
         guard scenePhase == .active, router.path.isEmpty, router.presentedPlayer == nil else { return false }
@@ -168,10 +167,6 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.2), value: isCustomizingHome)
 
-            #if os(macOS)
-            homeHeader
-            #endif
-
             if ConnectionMonitor.shared.isOffline, !viewModel.sections.isEmpty {
                 // Cached sections are painted but the server can't be
                 // reached — say so instead of silently showing stale data.
@@ -189,12 +184,15 @@ struct HomeView: View {
         .siloToolbarColorSchemeDark()
         .siloRootToolbar()
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                SiloWordmarkView(width: 72)
-                    .padding(.leading, 4)
+            // The sidebar owns the wordmark on regular-width iPad.
+            if UIDevice.current.userInterfaceIdiom != .pad || horizontalSizeClass == .compact {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloWordmarkView(width: 72)
+                        .padding(.leading, 4)
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
             }
-            .siloHorizontalOnlyAxis()
-            .siloHiddenToolbarBackground()
             ToolbarItem(placement: .principal) {
                 Color.clear.frame(width: 1, height: 1)
                     .accessibilityHidden(true)
@@ -325,7 +323,6 @@ struct HomeView: View {
         #if os(iOS)
         .siloScrollEdgeEffect()
         #endif
-        .reportsPageChromeScroll(to: chromeScrollState)
     }
 
     private var customizeHomeButton: some View {
@@ -468,33 +465,6 @@ struct HomeView: View {
     private func setWatched(_ item: SectionItem, played: Bool) async -> Bool {
         await viewModel.setWatched(item, played: played)
     }
-
-    #if os(macOS)
-    private var homeHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
-            SidebarToggleButton(chromeScrollState: chromeScrollState)
-            Spacer(minLength: 8)
-
-            // Trailing action cluster shared by every root page.
-            TabTopBarActions(
-                onSearch: { router.navigate(to: .search) },
-                onOpenSettings: { router.navigate(to: .settings) },
-                onOpenRequests: { router.navigate(to: .requestsHub) },
-                onSwitchProfile: {
-                    router.switchProfile()
-                },
-                onSignOut: { router.signOutAndReset() },
-                chromeScrollState: chromeScrollState
-            )
-        }
-        .clearsWindowControls()
-        .padding(.horizontal, SiloTheme.padding)
-        .padding(.bottom, SiloTheme.smallPadding)
-        .background {
-            PageChromeGlass(scrollState: chromeScrollState)
-        }
-    }
-    #endif
 
     #if !os(tvOS)
     private func topRunwaySpacing(topSafeAreaInset: CGFloat) -> CGFloat {

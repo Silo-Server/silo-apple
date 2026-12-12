@@ -35,9 +35,10 @@ struct EpisodeThumbCard: View {
     /// Poster Size setting scales either one.
     var baseCardWidth: CGFloat? = nil
 
+    var opensContinueWatching = false
+
     @Environment(\.browseLibraryId) private var browseLibraryId
     @Environment(\.locale) private var locale
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var personalState = MediaCardPersonalState()
     @State private var zoomSourceID = UUID()
     @EnvironmentObject private var overlayStore: OverlayPrefsStore
@@ -46,6 +47,12 @@ struct EpisodeThumbCard: View {
     #endif
     #if !os(tvOS)
     @Environment(AppRouter.self) private var router
+    @Environment(\.allowsDirectPlayback) private var allowsDirectPlayback
+    @State private var isShowingAddToCollection = false
+
+    private var showsPlayBadge: Bool {
+        !usesProvidedTapAction && allowsDirectPlayback
+    }
     #endif
 
     private var cardWidth: CGFloat { Self.artworkSize(baseWidth: baseCardWidth).width }
@@ -55,7 +62,12 @@ struct EpisodeThumbCard: View {
     static func artworkSize(baseWidth: CGFloat? = nil) -> CGSize {
         let base = baseWidth ?? SiloTheme.thumbnailCardWidth
         let width = base * UICustomizationPreferences.shared.cardPresentation.posterSize.scale
-        return CGSize(width: width, height: width * (SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth))
+        #if os(tvOS)
+        let height = width * (SiloTheme.thumbnailCardHeight / SiloTheme.thumbnailCardWidth)
+        #else
+        let height = (width * 9 / 16).rounded()
+        #endif
+        return CGSize(width: width, height: height)
     }
 
     #if os(tvOS)
@@ -78,28 +90,14 @@ struct EpisodeThumbCard: View {
         VStack(alignment: .leading, spacing: Self.captionSpacing) {
             thumbnailButton
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(displayTitle)
-                    .font(.siloPosterTitle)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .tvCardTitleFocus(isFocused: isFocused)
-                    .frame(width: cardWidth, alignment: .leading)
-
-                if let subtitle = subtitleLine {
-                    Text(subtitle)
-                        .font(.siloPosterMetadata)
-                        .tvCardSubtitleFocus(isFocused: isFocused)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(width: cardWidth, alignment: .leading)
-                        .clipped()
-                }
-            }
-            .frame(width: cardWidth, alignment: .leading)
-            .tvCardCaptionFocus(
-                isFocused: isFocused,
-                posterOverhang: TVCardOutlineButtonStyle.focusedOverhang(forHeight: cardHeight),
+            TVMediaCardCaption(
+                title: displayTitle,
+                secondLine: subtitleLine,
+                cardWidth: cardWidth,
+                cardHeight: cardHeight,
+                focusedItemId: focusedItemId,
+                itemId: item.contentId,
+                standaloneFocused: $standaloneFocused,
                 spacing: Self.captionSpacing
             )
         }
@@ -113,15 +111,7 @@ struct EpisodeThumbCard: View {
             _ = await continueWatchingMetadata.load(item: item, libraryId: browseLibraryId)
         }
         #else
-        Group {
-            if hasContextActions {
-                iosButton.contextMenu {
-                    contextActions
-                }
-            } else {
-                iosButton
-            }
-        }
+        withMenu(iosButton)
         .onChange(of: item.userState) { _, _ in
             personalState.reset()
         }
@@ -134,61 +124,153 @@ struct EpisodeThumbCard: View {
         Button {
             if usesProvidedTapAction {
                 action()
+            } else if opensContinueWatching {
+                router.presentContinueWatchingDetail(for: item, libraryId: browseLibraryId, zoomSourceID: zoomSourceID)
             } else {
                 DetailSeedStore.offer(.section(item), opening: item.contentId)
-                router.presentItemDetail(
-                    contentId: item.contentId,
-                    libraryId: browseLibraryId,
-                    zoomSourceID: zoomSourceID
-                )
+                router.presentItemDetail(contentId: item.contentId, libraryId: browseLibraryId, zoomSourceID: zoomSourceID)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 thumbnail.detailZoomSource(zoomSourceID)
-                Text(displayTitle)
-                    .font(.siloCardTitle)
-                    .foregroundStyle(Color.siloOnSurface)
-                    .lineLimit(1)
-                if let subtitle = subtitleLine {
-                    Text(subtitle)
-                        .font(.siloCardMetadata)
-                        .foregroundColor(.siloSecondaryText)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(displayTitle)
+                        .font(.siloCardTitle)
+                        .foregroundStyle(Color.siloOnSurface)
                         .lineLimit(1)
+                    Text(subtitleLine ?? "")
+                        .font(.siloCardMetadata)
+                        .foregroundStyle(Color.siloSecondaryText)
+                        .monospacedDigit()
+                        .lineLimit(1, reservesSpace: true)
+                        .accessibilityHidden(subtitleLine == nil)
+
+                    let caption = resumeCaption
+                    if reservesResumeCaption || caption != nil {
+                        // Use a real caption to reserve its scaled line height.
+                        // Empty text is shorter at accessibility sizes.
+                        Text(caption ?? AppLanguage.string(.homeTimeLeft("0m"), locale: locale))
+                            .font(.siloCardMetadata)
+                            .foregroundStyle(Color.siloSecondaryText)
+                            .lineLimit(1)
+                            .opacity(caption == nil ? 0 : 1)
+                            .accessibilityHidden(caption == nil)
+                    }
                 }
             }
+            .frame(width: cardWidth, alignment: .leading)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
+        .accessibilityActions {
+            if allowsDirectPlayback, SiloMediaType.isDirectlyPlayable(item.type) {
+                Button(action: playItem) { Text(playActionName) }
+            }
+        }
+        .overlay(alignment: .top) {
+            if showsPlayBadge {
+                Group {
+                    if SiloMediaType.isDirectlyPlayable(item.type) {
+                        Button(action: playItem) { playBadge }
+                            .buttonStyle(.plain)
+                            .accessibilityHidden(true)
+                    } else {
+                        playBadge.allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .frame(height: cardHeight)
+            }
+        }
+        .sheet(isPresented: $isShowingAddToCollection) {
+            if let addToCollectionTargetId {
+                IOSAddToCollectionSheet(contentId: addToCollectionTargetId, itemTitle: displayTitle)
+            }
+        }
+    }
+
+    private var playBadge: some View {
+        Image(systemName: "play.fill")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.9))
+            .frame(width: 36, height: 36)
+            .background(Circle().fill(.black.opacity(0.32)))
+            .overlay(Circle().stroke(.white.opacity(0.38), lineWidth: 0.75))
+    }
+
+    private var playActionName: LocalizedStringResource {
+        (item.positionSeconds ?? 0) > 0 ? .cardMenuResume : .cardMenuPlay
+    }
+
+    private func playItem() {
+        let settings = EpisodeSpoilerPreferences.shared.settings
+        let state = EpisodeWatchState(sectionItem: item, playedOverride: isPlayed)
+        let hidePoster = item.isEpisodeItem && settings.hidesImage(for: state, isEpisodeStill: item.posterIsEpisodeStill)
+        let hideBackdrop = item.isEpisodeItem && settings.hidesImage(for: state, isEpisodeStill: item.backdropIsEpisodeStill)
+        router.presentPlayer(
+            contentId: item.contentId,
+            libraryId: browseLibraryId,
+            resumePosition: item.positionSeconds,
+            prefersLastUsedVersion: opensContinueWatching,
+            posterURL: hidePoster ? nil : item.posterUrl,
+            backdropURL: hideBackdrop ? nil : item.backdropUrl
+        )
+    }
+
+    private var resumeCaption: String? {
+        showProgress ? HomeFeedMeta.resumeCaption(for: item, locale: locale) : nil
+    }
+
+    private var reservesResumeCaption: Bool {
+        #if os(iOS)
+        opensContinueWatching
+        #else
+        false
+        #endif
+    }
+
+    private var addToCollectionTargetId: String? {
+        guard item.userState != nil else { return nil }
+        return item.isEpisodeItem ? item.seriesId : item.contentId
     }
     #endif
 
     // MARK: - Thumbnail
 
+    private var thumbnailPlaceholderSymbol: String? {
+        #if !os(tvOS)
+        if showsPlayBadge { return nil }
+        #endif
+        return ArtworkPlaceholderSymbol.forMediaType(item.type)
+    }
+
     private var thumbnail: some View {
-        ZStack(alignment: .bottomLeading) {
+        let shape = RoundedRectangle(cornerRadius: SiloTheme.stillCornerRadius, style: .continuous)
+        let artwork = Self.artwork(for: item)
+        let barProgress = showProgress ? item.cardProgress : nil
+        return ZStack(alignment: .bottomLeading) {
             AsyncImageView(
-                url: imageUrl,
-                thumbhash: item.backdropThumbhash ?? item.posterThumbhash,
+                url: artwork.url,
+                thumbhash: artwork.thumbhash,
                 targetSize: CGSize(width: cardWidth, height: cardHeight),
                 contentMode: .fill,
                 placeholderStyle: .artwork,
-                placeholderSymbol: ArtworkPlaceholderSymbol.forMediaType(item.type)
+                placeholderSymbol: thumbnailPlaceholderSymbol
             )
             .frame(width: cardWidth, height: cardHeight)
             .episodeSpoilerBlur(hidesStill)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
 
             #if !os(tvOS)
-            // Scrim keeps bottom overlays and progress legible over bright stills.
+            // Scrim keeps the play badge, overlays, and progress rail legible over bright stills.
             LinearGradient(
-                colors: [.clear, .black.opacity(0.75)],
+                colors: [.clear, .black.opacity(0.55)],
                 startPoint: .center,
                 endPoint: .bottom
             )
-            .frame(width: cardWidth, height: cardHeight)
-            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+            .frame(height: cardHeight * 0.6)
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
             #endif
 
             // Server / user-customized overlay badges. `wide` variant
@@ -201,38 +283,32 @@ struct EpisodeThumbCard: View {
                     images: overlayStore.images
                 )
                 .frame(width: cardWidth, height: cardHeight)
-                .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+                .clipShape(shape)
             }
 
             // Progress bar (resume)
-            if let p = barProgress {
+            if let p = barProgress, p > 0 {
                 ProgressBar(value: p)
                     .frame(width: cardWidth, height: cardHeight)
             }
 
-            // Watched check
-            if isPlayed {
-                HStack {
-                    Spacer()
-                    ZStack {
-                        Circle()
-                            .fill(Color.siloOnSurface)
-                            .frame(width: checkBadgeSize * checkScale, height: checkBadgeSize * checkScale)
-                            .shadow(color: .black.opacity(0.3), radius: 4)
-                        Image(systemName: "checkmark")
-                            .font(.system(size: checkIconSize * checkScale, weight: .bold))
-                            .foregroundColor(Color.siloBackground)
-                    }
-                }
-                .padding(badgeInset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            }
+            // Unified emerald watched check across all poster and still cards.
+            CardWatchStatus(
+                played: isPlayed,
+                episodesLeft: nil,
+                cardWidth: cardWidth,
+                variant: .wide
+            )
 
             #if !os(tvOS)
-            DownloadedBadgeOverlay(contentId: item.contentId, padding: badgeInset, clearsProgressBar: barProgress != nil)
+            DownloadedBadgeOverlay(contentId: item.contentId, padding: 6, clearsProgressBar: (barProgress ?? 0) > 0)
             #endif
         }
         .frame(width: cardWidth, height: cardHeight)
+        .clipShape(shape)
+        #if !os(tvOS)
+        .overlay(shape.stroke(SiloTheme.cardBorderColor, lineWidth: SiloTheme.cardBorderWidth))
+        #endif
     }
 
     private var isPlayed: Bool { personalState.isPlayed(item.userState) }
@@ -253,15 +329,14 @@ struct EpisodeThumbCard: View {
 
     // MARK: - Derived data
 
-    /// Prefer backdrop/still artwork; fall back to poster.
-    private var imageUrl: String { Self.imageURL(for: item) }
-
     /// The still a card shows: the backdrop, else the poster.
-    static func imageURL(for item: SectionItem) -> String {
+    static func imageURL(for item: SectionItem) -> String { artwork(for: item).url }
+
+    private static func artwork(for item: SectionItem) -> (url: String, thumbhash: String?) {
         if let backdrop = item.backdropUrl, !backdrop.isEmpty {
-            return backdrop
+            return (backdrop, item.backdropThumbhash)
         }
-        return item.posterUrl ?? ""
+        return (item.posterUrl ?? "", item.posterThumbhash)
     }
 
     /// Protect the selected episode still while preserving fallback artwork.
@@ -293,6 +368,9 @@ struct EpisodeThumbCard: View {
         } else if let subtitleLine {
             components.append(subtitleLine)
         }
+        #if !os(tvOS)
+        if let resumeCaption { components.append(resumeCaption) }
+        #endif
         if isPlayed {
             components.append(AppLanguage.string(.shellCardWatched, locale: locale))
         }
@@ -303,56 +381,6 @@ struct EpisodeThumbCard: View {
         EpisodeCardCaption.accessibilityLabel(for: item, locale: locale)
     }
 
-    /// The progress the card draws a bar for, if any.
-    private var barProgress: Double? {
-        guard showProgress, let p = progressValue, p > 0 else { return nil }
-        return p
-    }
-
-    private var progressValue: Double? {
-        // Watched items store position 0 server-side (the watched latch and
-        // the resume point are independent), so a nonzero position is always
-        // a live resume point — including a rewatch of a played item.
-        guard let pos = item.positionSeconds,
-              let dur = item.durationSeconds,
-              dur > 0, pos > 0 else { return nil }
-        return pos / dur
-    }
-
-    // MARK: - Metrics
-
-    private var badgeInset: CGFloat {
-        #if os(tvOS)
-        return 14
-        #else
-        return 6
-        #endif
-    }
-
-    private var checkBadgeSize: CGFloat {
-        #if os(tvOS)
-        return 40
-        #else
-        return 20
-        #endif
-    }
-
-    /// The watched check grows with the card's overlay badges.
-    private var checkScale: CGFloat {
-        OverlayScale.wide(
-            posterSize: UICustomizationPreferences.shared.cardPresentation.posterSize,
-            dynamicTypeSize: dynamicTypeSize
-        )
-    }
-
-    private var checkIconSize: CGFloat {
-        #if os(tvOS)
-        return 20
-        #else
-        return 10
-        #endif
-    }
-
     #if os(tvOS)
     @ViewBuilder
     private var thumbnailButton: some View {
@@ -360,7 +388,7 @@ struct EpisodeThumbCard: View {
             thumbnail
         }
         .buttonStyle(TVCardOutlineButtonStyle())
-        .applyEpisodeFocus(
+        .applyCardFocus(
             focusedItemId,
             itemId: item.contentId,
             standaloneBinding: $standaloneFocused
@@ -371,112 +399,41 @@ struct EpisodeThumbCard: View {
             y: isFocused ? 10 : 4
         )
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
-        .applyEpisodePlayPauseAction(playAction)
+        .applyPlayPauseAction(playAction)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
 
-        thumbnailButtonWithContext(button)
-    }
-
-    @ViewBuilder
-    private func thumbnailButtonWithContext<ButtonContent: View>(_ button: ButtonContent) -> some View {
-        if hasContextActions {
-            button.contextMenu {
-                contextActions
-            }
-        } else {
-            button
-        }
+        withMenu(button)
     }
     #endif
 
-    private var hasContextActions: Bool {
-        (contextPlayTitle != nil && playAction != nil)
-            || onOpenContextDetail != nil
-            || canSetWatched
-            || hasPersonalActions
-            || onRemoveFromContinueWatching != nil
-    }
-
-    @ViewBuilder
-    private var contextActions: some View {
-        if let contextPlayTitle, let playAction {
-            Button(action: playAction) {
-                Label(contextPlayTitle, systemImage: "play.fill")
-            }
-        }
-
-        if let contextDetailTitle, let onOpenContextDetail {
-            Button(action: onOpenContextDetail) {
-                Label(contextDetailTitle, systemImage: "info.circle")
-            }
-        }
-
-        MediaStateMenuItems(
-            isWatched: isPlayed,
-            isFavorite: isFavorite,
-            inWatchlist: inWatchlist,
-            isUpdating: personalState.feedback.isUpdating,
-            onToggleWatched: canSetWatched ? toggleWatched : nil,
-            onToggleFavorite: hasPersonalActions ? toggleFavorite : nil,
-            onToggleWatchlist: hasPersonalActions ? toggleWatchlist : nil
-        )
-
-        if let onRemoveFromContinueWatching {
-            Button(role: .destructive) {
-                onRemoveFromContinueWatching()
-            } label: {
-                Label(HomeDismissal.menuTitle(for: item), systemImage: "xmark.circle")
-            }
-        }
-    }
-    private var hasPersonalActions: Bool { item.userState != nil }
-    private var isFavorite: Bool { personalState.isFavorite(item.userState) }
-    private var inWatchlist: Bool { personalState.inWatchlist(item.userState) }
-
-    private var canSetWatched: Bool {
-        onSetWatched != nil || (hasPersonalActions && !item.isAudiobook)
-    }
-
-    private func toggleWatched() {
-        let write: MediaCardPersonalState.WatchedWrite = onSetWatched.map { .host($0) }
-            ?? .catalog(contentId: item.contentId, seriesId: item.seriesId)
-        personalState.toggleWatched(from: item.userState, via: write)
-    }
-
-    private func toggleFavorite() {
-        personalState.toggleFavorite(contentId: item.contentId, from: item.userState)
-    }
-
-    private func toggleWatchlist() {
-        personalState.toggleWatchlist(contentId: item.contentId, from: item.userState)
-    }
-}
-
-#if os(tvOS)
-private extension View {
-    @ViewBuilder
-    func applyEpisodePlayPauseAction(_ action: (() -> Void)?) -> some View {
-        if let action {
-            self.onPlayPauseCommand(perform: action)
-        } else {
-            self
-        }
-    }
-
-    /// A card must have one focus binding. Inside a managed row, that binding
-    /// is the row's item ID; standalone usage falls back to a local Boolean.
-    @ViewBuilder
-    func applyEpisodeFocus(
-        _ binding: FocusState<String?>.Binding?,
-        itemId: String,
-        standaloneBinding: FocusState<Bool>.Binding
-    ) -> some View {
-        if let binding {
-            self.focused(binding, equals: itemId)
-        } else {
-            self.focused(standaloneBinding)
+    private func withMenu(_ button: some View) -> some View {
+        button.mediaCardMenu(
+            hasStateActions: item.userState != nil || onSetWatched != nil,
+            playTitle: contextPlayTitle,
+            play: playAction,
+            detailTitle: contextDetailTitle,
+            openDetail: onOpenContextDetail,
+            removalTitle: HomeDismissal.menuTitle(for: item),
+            remove: onRemoveFromContinueWatching
+        ) {
+            #if os(tvOS)
+            // The TV episode menu has neither collection nor Not interested actions.
+            let add: (() -> Void)? = nil
+            let type: String? = nil
+            #else
+            let add: (() -> Void)? = addToCollectionTargetId != nil ? { isShowingAddToCollection = true } : nil
+            let type = item.type
+            #endif
+            return personalState.menuItems(
+                contentId: item.contentId,
+                userState: item.userState,
+                mediaType: type,
+                allowsWatched: !item.isAudiobook,
+                seriesId: item.seriesId,
+                onSetWatched: onSetWatched,
+                onAddToCollection: add
+            )
         }
     }
 }
-#endif

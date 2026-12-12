@@ -188,8 +188,6 @@ struct CalendarView: View {
         VStack(alignment: .leading, spacing: 12) {
             #if os(macOS)
             HStack(spacing: 10) {
-                SidebarToggleButton()
-
                 // The month is the page's title.
                 Text(viewModel.week.monthLabel)
                     .rootPageTitleFont(.system(size: 17, weight: .semibold))
@@ -207,16 +205,6 @@ struct CalendarView: View {
                 }
 
                 Spacer(minLength: 8)
-
-                TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
-                    onSwitchProfile: {
-                        router.switchProfile()
-                    },
-                    onSignOut: { router.signOutAndReset() }
-                )
             }
             .clearsWindowControls()
             #endif
@@ -441,21 +429,13 @@ struct CalendarView: View {
         }
     }
 
-    private var emptyButtonWidth: CGFloat {
-        #if os(tvOS)
-        return 300
-        #else
-        return 150
-        #endif
-    }
-
-    private var shelfBottomPadding: CGFloat {
-        #if os(tvOS)
-        return 6
-        #else
-        return SiloTheme.padding
-        #endif
-    }
+    #if os(tvOS)
+    private var emptyButtonWidth: CGFloat { 300 }
+    private var shelfBottomPadding: CGFloat { 6 }
+    #else
+    private var emptyButtonWidth: CGFloat { 150 }
+    private var shelfBottomPadding: CGFloat { SiloTheme.padding }
+    #endif
 
     // MARK: - Helpers
 

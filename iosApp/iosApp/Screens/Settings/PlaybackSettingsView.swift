@@ -95,7 +95,7 @@ struct PlaybackSettingsView: View {
                 .foregroundStyle(Color.siloSecondaryText)
         } footer: {
             Text(verbatim: qualityFooterText)
-                .foregroundStyle(Color.siloSecondaryText)
+                .settingsFooterStyle()
         }
         .listRowBackground(Color.siloGroupedCell)
     }
@@ -145,7 +145,7 @@ struct PlaybackSettingsView: View {
         } footer: {
             if let footer = connectionFooterText {
                 Text(verbatim: footer)
-                    .foregroundStyle(Color.siloSecondaryText)
+                    .settingsFooterStyle()
             }
         }
         .listRowBackground(Color.siloGroupedCell)
@@ -171,7 +171,7 @@ struct PlaybackSettingsView: View {
             )
         } footer: {
             Text(SettingsViewModel.cellularQualityFooterText)
-                .foregroundStyle(Color.siloSecondaryText)
+                .settingsFooterStyle()
         }
         .listRowBackground(Color.siloGroupedCell)
     }
@@ -243,7 +243,7 @@ struct PlaybackSettingsView: View {
                 .foregroundStyle(Color.siloSecondaryText)
         } footer: {
             Text(verbatim: streamingFooterText)
-                .foregroundStyle(Color.siloSecondaryText)
+                .settingsFooterStyle()
         }
         .listRowBackground(Color.siloGroupedCell)
     }
@@ -322,7 +322,7 @@ struct PlaybackSettingsView: View {
                 .foregroundStyle(Color.siloSecondaryText)
         } footer: {
             Text(SettingsViewModel.rejectedPlaybackChangeMessage)
-                .foregroundStyle(Color.siloSecondaryText)
+                .settingsFooterStyle()
         }
         .listRowBackground(Color.siloGroupedCell)
     }
@@ -336,7 +336,7 @@ struct PlaybackSettingsView: View {
             }
         } footer: {
             Text(.settingsProfileSettingsResetFooter)
-                .foregroundStyle(Color.siloSecondaryText)
+                .settingsFooterStyle()
         }
         .listRowBackground(Color.siloGroupedCell)
     }

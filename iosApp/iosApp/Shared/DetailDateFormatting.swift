@@ -27,9 +27,7 @@ enum DetailDateFormatting {
     /// the same day everywhere; noon also stays clear of DST gaps at midnight.
     /// RFC 3339 instants keep their zone and convert to the display zone.
     private static func parsedDate(_ raw: String, displayTimeZone: TimeZone) -> Date? {
-        calendarDate(raw, in: displayTimeZone)
-            ?? rfc3339Parser.date(from: raw)
-            ?? rfc3339FractionalParser.date(from: raw)
+        calendarDate(raw, in: displayTimeZone) ?? DateFormatters.parseRFC3339(raw)
     }
 
     /// Accepts `YYYY-M(M)-D(D)` and rejects dates that do not exist, such as
@@ -55,16 +53,4 @@ enum DetailDateFormatting {
         guard components.isValidDate(in: calendar) else { return nil }
         return calendar.date(from: components)
     }
-
-    private static let rfc3339Parser: ISO8601DateFormatter = {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime]
-        return parser
-    }()
-
-    private static let rfc3339FractionalParser: ISO8601DateFormatter = {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return parser
-    }()
 }

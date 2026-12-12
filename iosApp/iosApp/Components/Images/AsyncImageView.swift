@@ -19,6 +19,7 @@ struct AsyncImageView: View {
     /// measures itself.
     var targetSize: CGSize? = nil
     var contentMode: ContentMode = .fill
+    var contentAlignment: Alignment = .center
     var placeholderStyle: ImagePlaceholderStyle = .surface
     /// Mark drawn when the artwork is missing. Pass the item's type through
     /// `ArtworkPlaceholderSymbol` so a series without artwork does not show a
@@ -129,7 +130,7 @@ struct AsyncImageView: View {
             image
                 .resizable()
                 .aspectRatio(contentMode: contentMode)
-                .framed(frame)
+                .framed(frame, alignment: contentAlignment)
                 .clipped()
                 .transition(.opacity)
                 .onAppear(perform: notifyImageLoaded)
@@ -242,7 +243,7 @@ struct AsyncImageView: View {
         Image(platformImage: image)
             .resizable()
             .aspectRatio(contentMode: contentMode)
-            .framed(frame)
+            .framed(frame, alignment: contentAlignment)
             .clipped()
             .onAppear(perform: notifyImageLoaded)
     }
@@ -291,11 +292,11 @@ private extension View {
     /// An exact frame when the container was measured, else fill the frame
     /// the caller set.
     @ViewBuilder
-    func framed(_ size: CGSize?) -> some View {
+    func framed(_ size: CGSize?, alignment: Alignment = .center) -> some View {
         if let size {
-            frame(width: size.width, height: size.height)
+            frame(width: size.width, height: size.height, alignment: alignment)
         } else {
-            frame(maxWidth: .infinity, maxHeight: .infinity)
+            frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
         }
     }
 }

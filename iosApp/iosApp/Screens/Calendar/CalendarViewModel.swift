@@ -123,6 +123,7 @@ final class CalendarViewModel {
         selectedDay = week.containsToday(today) ? today : week.startDate
     }
 
+    /// Show cached days while fetching the week. A failed refresh keeps them visible.
     func load() async {
         rebuildWeekIfTimeZoneChanged()
         requestToken += 1
@@ -170,14 +171,5 @@ final class CalendarViewModel {
     private func setDays(_ newDays: [CalendarDay]) {
         days = newDays
         eventsByDay = Dictionary(newDays.map { ($0.date, $0.items) }, uniquingKeysWith: { first, _ in first })
-    }
-
-    /// Revalidates the displayed week over its cached copy. `load()` always
-    /// fetches from the network and only seeds its first paint from the
-    /// cache, so the week stays on screen while the request runs. A failed
-    /// refresh keeps the displayed days; the error screen appears only when
-    /// there is nothing to show.
-    func refresh() async {
-        await load()
     }
 }

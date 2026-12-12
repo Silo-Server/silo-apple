@@ -1,11 +1,7 @@
 import SwiftUI
 
-/// Poster card for the requests UI: TMDB artwork with title and a second
-/// caption line, in the same grammar as `MediaCard`. A sibling of
-/// `MediaCard` rather than a reuse of it — request results have no
-/// `contentId`, no watched state, no overlays, and their tap routes by
-/// request state, so forcing them through `MediaCard` would bolt unrelated
-/// branches onto a heavily-used component.
+/// TMDB poster card. Uses the media poster layout with request status and
+/// request-specific tap routing.
 ///
 /// Two sources render through the same card: TMDB search/discover results
 /// (`RequestMediaResult`) and the user's own request records
@@ -80,7 +76,7 @@ struct RequestMediaCard: View {
     }
 
     private var height: CGFloat {
-        width * (SiloTheme.posterCardHeight / SiloTheme.posterCardWidth)
+        MediaCardAspect.poster.artworkSize(width: width).height
     }
 
     var body: some View {
@@ -101,9 +97,10 @@ struct RequestMediaCard: View {
         .frame(width: width)
         #else
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 4) {
+            PosterCardLayout(title: title, width: width) {
                 posterImage
-                caption
+            } metadata: {
+                metadata
             }
         }
         .buttonStyle(.plain)
@@ -132,7 +129,13 @@ struct RequestMediaCard: View {
                     .padding(badgeInset)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
+        .clipShape(RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius))
+        #if !os(tvOS)
+        .overlay {
+            RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius)
+                .stroke(SiloTheme.cardBorderColor, lineWidth: SiloTheme.cardBorderWidth)
+        }
+        #endif
     }
 
     private var posterPlaceholder: some View {
@@ -148,27 +151,33 @@ struct RequestMediaCard: View {
         .frame(width: width, height: height)
     }
 
+    #if os(tvOS)
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
-                .font(.siloSubheadline)
-                .foregroundColor(.siloOnSurface)
-                #if os(tvOS)
+                .font(.siloPosterTitle)
+                .foregroundStyle(Color.siloOnSurface)
                 .lineLimit(1)
-                .truncationMode(.tail)
-                #else
-                .lineLimit(2, reservesSpace: true)
-                #endif
-
-            if showsStatusInCaption, let progress {
-                RequestStatusLabel(progress: progress)
-            } else if let year, year > 0 {
-                Text(LocaleFormat.integer(year, locale: locale))
-                    .font(.siloCaption)
-                    .foregroundColor(.siloSecondaryText)
-            }
+            metadata
         }
         .frame(width: width, alignment: .leading)
+    }
+    #endif
+
+    @ViewBuilder
+    private var metadata: some View {
+        if showsStatusInCaption, let progress {
+            RequestStatusLabel(progress: progress)
+        } else if let year, year > 0 {
+            Text(LocaleFormat.integer(year, locale: locale))
+                #if os(tvOS)
+                .font(.siloPosterMetadata)
+                #else
+                .font(.siloCardMetadata)
+                #endif
+                .foregroundStyle(Color.siloSecondaryText)
+                .lineLimit(1)
+        }
     }
 
     private var badgeInset: CGFloat {

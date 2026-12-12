@@ -38,6 +38,17 @@ enum DetailResumeState: Equatable {
         }
     }
 
+    /// The server's current watch state for a Play tap on either detail
+    /// page. Skipped when the server is known unreachable, so a downloaded
+    /// copy still plays at once from the page's snapshot.
+    @MainActor
+    static func current(contentId: String, libraryId: Int?) async -> DetailResumeState {
+        guard ConnectionMonitor.shared.isServerReachable else { return .unavailable }
+        return await load {
+            try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId).userData
+        }
+    }
+
     /// Runs `fetch`, mapping a thrown error, a fetch slower than `timeout`,
     /// or the caller's cancellation to `.unavailable`.
     ///

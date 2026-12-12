@@ -114,8 +114,8 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("mobile-layout")) } action: { frames.panel = $0 }
             }
             let viewport = layout
-                .frame(width: size.width, height: size.height - MobilePlayerChromeVisibility.topClearance)
-                .padding(.top, MobilePlayerChromeVisibility.topClearance)
+                .frame(width: size.width, height: size.height - PlayerNextUpScreen.topClearance)
+                .padding(.top, PlayerNextUpScreen.topClearance)
             let window = makeWindow(viewport
                 .coordinateSpace(name: "mobile-layout").ignoresSafeArea())
             defer { window.isHidden = true; window.rootViewController = nil }
@@ -131,7 +131,7 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
             XCTAssertGreaterThan(frames.panel.height, 0)
-            XCTAssertGreaterThanOrEqual(frames.panel.minY, MobilePlayerChromeVisibility.topClearance)
+            XCTAssertGreaterThanOrEqual(frames.panel.minY, PlayerNextUpScreen.topClearance)
             XCTAssertLessThanOrEqual(frames.panel.maxY, size.height)
             XCTAssertLessThanOrEqual(frames.panel.maxX, size.width)
             XCTAssertGreaterThan(frames.panel.minY, frames.preview.maxY)
@@ -183,7 +183,7 @@ final class PlayerSurfaceLayoutTests: XCTestCase {
             XCTAssertGreaterThan(frames.preview.height, 30)
             XCTAssertGreaterThan(frames.panel.height, 0)
             XCTAssertGreaterThan(frames.panel.minY, frames.preview.maxY)
-            XCTAssertGreaterThanOrEqual(frames.preview.minY, MobilePlayerChromeVisibility.topClearance)
+            XCTAssertGreaterThanOrEqual(frames.preview.minY, PlayerNextUpScreen.topClearance)
             XCTAssertGreaterThanOrEqual(frames.panel.minX, 0)
             XCTAssertLessThanOrEqual(frames.panel.maxX, frames.viewport.width + 1)
             XCTAssertLessThanOrEqual(frames.panel.maxY, frames.viewport.height + 1)

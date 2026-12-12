@@ -60,6 +60,12 @@ struct MobilePlayerControls: View {
     /// show, so the skip pill can sit clear of them; 0 until first measured.
     @State private var bottomStackHeight: CGFloat = 0
     @State private var containerSize: CGSize = .zero
+    /// Bottom edge of the top strip in this view's space. The portrait strip
+    /// wraps onto a second row, so the stats overlay reads it rather than
+    /// assuming one row of buttons. Kept after the controls hide, so the
+    /// stats don't jump when the strip fades.
+    @State private var topStripBottom: CGFloat = 0
+    private static let coordinateSpace = "mobilePlayerControls"
     @Environment(\.playerTabletopLayout) private var tabletopLayout
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -152,6 +158,9 @@ struct MobilePlayerControls: View {
                         VStack(spacing: 0) {
                             topStrip(compact: pane.width < pane.height)
                                 .opacity(recedingOpacity)
+                                .onGeometryChange(for: CGFloat.self) { proxy in
+                                    proxy.frame(in: .named(Self.coordinateSpace)).maxY
+                                } action: { topStripBottom = $0 }
                             Spacer()
                             bottomStack
                         }
@@ -170,7 +179,14 @@ struct MobilePlayerControls: View {
             }
             skipPill
             if showsStats {
-                MobilePlaybackStatsOverlay(stats: viewModel.playbackStats)
+                MobilePlaybackStatsOverlay(
+                    stats: viewModel.playbackStats,
+                    // The tabletop strip sits below the fold, clear of
+                    // the video the stats annotate.
+                    topInset: tabletopLayout == nil
+                        ? MobilePlaybackStatsOverlay.topInset(belowStripEndingAt: topStripBottom)
+                        : MobilePlaybackStatsOverlay.defaultTopInset
+                )
                     .transition(.opacity)
             }
             if usesTrailingInspectorDrawer, let sheet = activeSheet {
@@ -179,6 +195,7 @@ struct MobilePlayerControls: View {
                     .zIndex(20)
             }
         }
+        .coordinateSpace(name: Self.coordinateSpace)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
         // Tap-to-toggle and auto-hide flip `showControls` without an
         // animation of their own; fade every control in and out together.
@@ -721,7 +738,7 @@ struct MobilePlayerControls: View {
     /// menu subtitle and a checkmark on the chapter currently playing.
     private func chaptersMenu(style: ActionRowStyle) -> some View {
         Menu {
-            MobileChapterMenuItems(viewModel: viewModel)
+            PlayerChapterMenuItems(viewModel: viewModel)
         } label: {
             menuPillLabel(
                 systemImage: "list.bullet",
@@ -1143,41 +1160,6 @@ private struct MobilePlayerTimeline: View {
     }
 }
 
-/// Chapter menu rows. Reads the clock for the checkmark, so it is kept out of
-/// the controls' own body.
-private struct MobileChapterMenuItems: View {
-    let viewModel: PlayerViewModel
-    @Environment(\.locale) private var locale
-
-    var body: some View {
-        let currentChapterIndex = viewModel.chapters.lastIndex(where: { $0.time <= viewModel.currentTime })
-        ForEach(viewModel.chapters) { chapter in
-            Button {
-                viewModel.jumpToChapter(at: chapter.time)
-            } label: {
-                if currentChapterIndex == chapter.index {
-                    Label {
-                        Text(chapterMenuTitle(chapter))
-                        Text(PlayerTimeFormatter.formatHMS(chapter.time))
-                    } icon: {
-                        Image(systemName: "checkmark")
-                    }
-                } else {
-                    Text(chapterMenuTitle(chapter))
-                    Text(PlayerTimeFormatter.formatHMS(chapter.time))
-                }
-            }
-        }
-    }
-
-    private func chapterMenuTitle(_ chapter: PlayerChapterInfo) -> String {
-        let number = LocaleFormat.integer(chapter.index + 1, locale: locale)
-        let title = chapter.title.map { AppLanguage.isolated($0) }
-            ?? AppLanguage.string(.optionsChapterNumbered(number), locale: locale)
-        return "\(number).  \(title)"
-    }
-}
-
 /// The player pills' capsule, shared by the intro-skip and buffering-quality
 /// pills: a dark scrim with the timer's fill creeping behind the label,
 /// brighter while pressed. A button without a timer, such as **Keep quality**,
@@ -1231,9 +1213,6 @@ struct MobilePlayerGlassButtonStyle: ButtonStyle {
 /// errors — when the full controls aren't mounted — follows the same
 /// tap/auto-hide state as the controls.
 struct MobilePlayerChromeVisibility: ViewModifier {
-    /// Room the Next Up layout leaves above itself for the close button.
-    static let topClearance: CGFloat = SiloTheme.topBarIconHitSize + 32
-
     let isVisible: Bool
 
     func body(content: Content) -> some View {

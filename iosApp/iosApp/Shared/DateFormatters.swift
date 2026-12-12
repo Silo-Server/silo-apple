@@ -3,18 +3,6 @@ import Foundation
 /// Process-wide reusable date/time formatters. `DateFormatter` construction
 /// is expensive — share instances instead of building them per render.
 enum DateFormatters {
-    /// "yyyy-MM-dd" in the device's current timezone. Used for calendar API
-    /// request params and for matching server `local_air_date` strings,
-    /// which the server computes in the same timezone the client sends.
-    static let isoDate: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .autoupdatingCurrent
-        return formatter
-    }()
-
     /// Wall-clock time parser for the server's "HH:mm" / "HH:mm:ss" strings.
     static func parseWallClockTime(_ raw: String) -> DateComponents? {
         let parts = raw.split(separator: ":").compactMap { Int($0) }

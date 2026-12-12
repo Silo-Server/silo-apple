@@ -61,14 +61,14 @@ extension APIv2Client {
 
     func createRequest(_ input: CreateRequestInput) async throws -> MediaRequest {
         _ = try Self.requestableMediaType(input.mediaType)
-        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.encode(input), status: 201)
+        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.sortedSnakeCaseEncoder.encode(input), status: 201)
     }
 
     /// Sends the request only for `owner`, the owner of the read that
     /// offered it; nothing is sent once another owner acts.
     func createRequest(_ input: CreateRequestInput, owner: CapturedOrdinaryRequestAuth) async throws -> MediaRequest {
         _ = try Self.requestableMediaType(input.mediaType)
-        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.encode(input), status: 201,
+        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.sortedSnakeCaseEncoder.encode(input), status: 201,
                                       owner: owner)
     }
 
@@ -83,7 +83,7 @@ extension APIv2Client {
 
     func cancelRequest(id: String, reason: String?) async throws -> MediaRequest {
         let path = "/api/v2/requests/\(try catalogPathSegment(id))/cancel"
-        return try await requestsCall("POST", path: path, body: try Self.encode(CancelRequestBody(reason: reason)), status: 200)
+        return try await requestsCall("POST", path: path, body: try Self.sortedSnakeCaseEncoder.encode(CancelRequestBody(reason: reason)), status: 200)
     }
 
     // MARK: removeFailedRequest (non_retryable)
@@ -202,12 +202,5 @@ extension APIv2Client {
         case .movie, .series: return type.rawValue
         case .all, .unknown: throw APIv2RequestsError.unsupportedMediaType
         }
-    }
-
-    private static func encode<Body: Encodable>(_ body: Body) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(body)
     }
 }

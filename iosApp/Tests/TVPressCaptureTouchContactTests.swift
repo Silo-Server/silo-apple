@@ -19,9 +19,9 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
     private var ended = 0
     private var cancelled = 0
 
-    override func setUp() {
-        super.setUp()
-        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
         view = PressCaptureUIView(frame: window.bounds)
         view.onTouchSurfaceContactBegan = { [unowned self] in began += 1 }
         view.onTouchSurfaceContactEnded = { [unowned self] in ended += 1 }
@@ -30,7 +30,7 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
     }
 
     override func tearDown() {
-        view.removeFromSuperview()
+        view?.removeFromSuperview()
         view = nil
         window = nil
         super.tearDown()
@@ -58,6 +58,41 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
 
         view.removeFromSuperview()
         XCTAssertEqual(cancelled, 0)
+    }
+
+    private final class ArrowPress: UIPress {
+        private let pressType: UIPress.PressType
+        init(pressType: UIPress.PressType) {
+            self.pressType = pressType
+            super.init()
+        }
+        override var type: UIPress.PressType { pressType }
+    }
+
+    func testCancelledArrowPressDoesNotEmitTap() {
+        var taps: [TVPressCaptureView.ArrowDirection] = []
+        var holds: [TVPressCaptureView.ArrowDirection] = []
+        view.onArrowTap = { taps.append($0) }
+        view.onArrowHoldBegin = { holds.append($0) }
+
+        let right = ArrowPress(pressType: .rightArrow)
+        view.pressesBegan([right], with: nil)
+        view.pressesCancelled([right], with: nil)
+
+        XCTAssertTrue(taps.isEmpty)
+        XCTAssertTrue(holds.isEmpty)
+    }
+
+    func testLeavingWindowCancelsPendingArrowHoldTimer() {
+        let holdFired = expectation(description: "hold should not fire")
+        holdFired.isInverted = true
+        view.onArrowHoldBegin = { _ in holdFired.fulfill() }
+
+        let right = ArrowPress(pressType: .rightArrow)
+        view.pressesBegan([right], with: nil)
+        view.removeFromSuperview()
+
+        wait(for: [holdFired], timeout: 0.45)
     }
 }
 #endif

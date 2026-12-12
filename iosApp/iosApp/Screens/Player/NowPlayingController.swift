@@ -1,136 +1,296 @@
-#if os(iOS)
 import Foundation
 import MediaPlayer
 import Nuke
 import OSLog
+#if canImport(UIKit)
 import UIKit
+#endif
 
-/// Bridges a SiloControl remote-media session into `MPNowPlayingInfoCenter` +
-/// the shared `MPRemoteCommandCenter`. Library video and audiobook playback
-/// use their Aether-scoped coordinators instead.
+/// Arbitrates the process-wide `MPRemoteCommandCenter.shared()` and
+/// `MPNowPlayingInfoCenter.default()` between every Silo owner that can bind
+/// them at the same time: video's software-renderer fallback route, the
+/// audiobook software route (and every audiobook route on macOS), and
+/// SiloControl remote-media sessions.
 ///
-/// The owner supplies command handlers as closures via `attach(handlers:)`.
+/// Both centers are process-wide, so an owner tearing its binding down would
+/// otherwise disable every shared transport command and clear shared metadata
+/// even while another owner's targets are still registered. Claims are keyed
+/// by owner identity and stacked; only the newest claimant drives the centers.
+/// `MPRemoteCommandCenter` invokes every registered target, so a second live
+/// target set would send one lock-screen press to stale local playback as
+/// well as to the owner whose metadata is shown. Claiming suspends the
+/// previous holder, and every owner leaves through `releaseSharedCenters`,
+/// which disables the transport, drops the claim, and then either restores
+/// the next claimant or clears the shared metadata.
+@MainActor
+final class SharedNowPlayingArbiter {
+    static let shared = SharedNowPlayingArbiter()
+
+    private struct Claim {
+        weak var owner: AnyObject?
+        let suspend: () -> Void
+        let restore: () -> Void
+    }
+
+    private var claims: [Claim] = []
+
+    private init() {}
+
+    /// Every transport command any Silo owner can enable. Enabling is part of
+    /// a binding, so a command left enabled after its targets are gone keeps
+    /// advertising a transport nobody drives.
+    static func disableTransportCommands(on center: MPRemoteCommandCenter) {
+        for command in [
+            center.playCommand,
+            center.pauseCommand,
+            center.togglePlayPauseCommand,
+            center.skipForwardCommand,
+            center.skipBackwardCommand,
+            center.changePlaybackPositionCommand,
+            center.changePlaybackRateCommand,
+            center.stopCommand,
+            center.nextTrackCommand,
+        ] {
+            command.isEnabled = false
+        }
+    }
+
+    /// Makes `owner` the current holder of the shared centers, suspending the
+    /// previous holder first. The caller registers its own targets after
+    /// claiming. `suspend` must remove the owner's remote-command targets.
+    /// `restore` must re-register them, re-enable every command the owner
+    /// drives, and republish its metadata; it must be a no-op if the owner is
+    /// no longer bound to the shared centers. Neither may call the arbiter.
+    func claim(
+        _ owner: AnyObject,
+        suspend: @escaping () -> Void,
+        restore: @escaping () -> Void
+    ) {
+        prune()
+        if let previous = claims.last, previous.owner !== owner {
+            previous.suspend()
+            // The new owner enables only what it drives, so commands only
+            // the suspended owner drove (stop, next) must not stay live.
+            Self.disableTransportCommands(on: MPRemoteCommandCenter.shared())
+        }
+        claims.removeAll { $0.owner === owner }
+        claims.append(Claim(owner: owner, suspend: suspend, restore: restore))
+    }
+
+    /// Whether `owner` is the newest claimant and so may register targets,
+    /// change command state, and publish metadata on the shared centers. A
+    /// suspended owner keeps its state locally until it is restored.
+    func isCurrentClaimant(_ owner: AnyObject) -> Bool {
+        claims.last?.owner === owner
+    }
+
+    /// Ends `owner`'s binding to the process-wide centers. The caller must
+    /// have removed its own targets first. Disables every transport command,
+    /// drops the claim, then restores only the newest remaining claimant, so
+    /// one owner's targets and metadata hold the centers. When `owner` was
+    /// the last claimant, clears
+    /// `MPNowPlayingInfoCenter.default().nowPlayingInfo` instead. A restore
+    /// must re-enable every command its owner drives.
+    func releaseSharedCenters(_ owner: AnyObject) {
+        Self.disableTransportCommands(on: MPRemoteCommandCenter.shared())
+        prune()
+        claims.removeAll { $0.owner === owner }
+        guard let next = claims.last else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        next.restore()
+    }
+
+    private func prune() {
+        claims.removeAll { $0.owner == nil }
+    }
+}
+
+/// One Now Playing binding for local video or a SiloControl remote session.
+/// Each owns its own controller. Remote sessions always use the shared centers.
 ///
-/// Single ownership: the SiloControl client owns one instance and attaches it
-/// only for the lifetime of a remote-media session.
-///
-/// Both centers are process-wide and may also be bound by a local audiobook
-/// or software-route video, so this controller claims them through
-/// `SharedNowPlayingArbiter` while attached, publishes only its own metadata
-/// and only while it is the newest claimant, and releases them through the
-/// arbiter on `detach()`.
+/// Native Aether video uses the `MPNowPlayingSession` bound to Aether's
+/// `AVPlayer`. Aether's software renderer has no player-scoped session, so it
+/// uses the process-wide centers explicitly. Keeping both destinations behind
+/// one rebinding boundary prevents commands or metadata from remaining
+/// registered on the shared and player-scoped centers at the same time.
 @MainActor
 final class NowPlayingController {
-    private static let logger = Logger(
-        subsystem: Bundle.main.bundleIdentifier ?? "org.siloserver.silo",
-        category: "NowPlaying"
-    )
-
-    /// Command handlers the view model supplies. All fire on the main queue
-    /// (the OS already dispatches remote commands there).
     struct Handlers {
-        /// Called when the user presses Play on the lock screen / remote.
         var play: () -> Void
-        /// Called when the user presses Pause.
         var pause: () -> Void
-        /// True if currently paused. Used by togglePlayPause to decide
-        /// which verb to fire.
         var isPaused: () -> Bool
-        /// Absolute playback time in seconds, used by skip commands to
-        /// compute the seek target.
+        /// Silo source-media time, not Aether's transport-local player time.
         var currentTime: () -> Double
-        /// Called with an absolute seek target in seconds.
+        /// Accepts a Silo source-media seek target.
         var seek: (Double) -> Void
-        /// Called when the user presses Stop, when the system exposes it.
         var stop: (() -> Void)?
-        /// Called when the user presses Next, when the active session has one.
         var next: (() -> Void)?
-        /// True when `next` should be exposed as an enabled command.
         var isNextEnabled: () -> Bool = { false }
+        /// Whether the transport behind these handlers can act at all.
+        /// `AetherPlaybackController.play()` silently returns once a failed
+        /// load has cleared the active epoch, so a command answered `.success`
+        /// in that state reports work the system will never see happen.
+        /// Defaults to actionable for a host that has not declared otherwise.
+        var hasActiveLoad: () -> Bool = { true }
+    }
+
+    private enum Destination: Equatable {
+        case none
+        case shared
+        #if os(iOS) || os(tvOS)
+        /// Payload-free: the bound session is retained and compared by
+        /// reference, never by address.
+        case session
+        #endif
     }
 
     private struct SkipIntervals {
-        var backward: TimeInterval
-        var forward: TimeInterval
+        var backward: TimeInterval = 10
+        var forward: TimeInterval = 10
     }
 
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "org.siloserver.silo",
+        category: "VideoNowPlaying"
+    )
+
+    private var destination: Destination = .none
     private var handlers: Handlers?
-    private var isActive = false
+    private var commandCenter: MPRemoteCommandCenter?
+    private var infoCenter: MPNowPlayingInfoCenter?
     private var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
-    /// URL of the artwork most recently requested. Used to dedupe fetches
-    /// when `setArtworkURL` is called repeatedly with the same source while
-    /// a fetch is already in flight or has already published.
-    private var currentArtworkURL: URL?
-    private var artworkFetchTask: Task<Void, Never>?
-    private var preferredSkipIntervals = SkipIntervals(backward: 10, forward: 10)
-    /// This session's metadata. Published as a whole so fields another
-    /// owner left in the shared dictionary never leak into it, and kept so
-    /// the arbiter can ask for it to be republished.
     private var nowPlayingInfo: [String: Any] = [:]
+    private var preferredSkipIntervals = SkipIntervals()
+    private var artworkURL: URL?
+    private var artworkFetchTask: Task<Void, Never>?
 
-    enum MediaKind {
-        case video
-        case audio
-
-        var nowPlayingValue: NSNumber {
-            switch self {
-            case .video:
-                NSNumber(value: MPNowPlayingInfoMediaType.video.rawValue)
-            case .audio:
-                NSNumber(value: MPNowPlayingInfoMediaType.audio.rawValue)
-            }
-        }
-    }
-
-    // MARK: - Lifecycle
-
-    /// Attach command handlers. Idempotent and safe to call more than once
-    /// when the remote-control session changes.
+    #if os(iOS)
+    /// SiloControl claims the shared centers until the remote session ends.
     func attach(handlers: Handlers) {
         self.handlers = handlers
-        if !isActive {
-            // Claiming suspends any local audiobook or software-route video
-            // on the shared centers, so lock-screen commands reach only the
-            // TV session whose metadata is shown.
-            SharedNowPlayingArbiter.shared.claim(
-                self,
-                suspend: { [weak self] in self?.unregisterRemoteCommands() },
-                restore: { [weak self] in self?.restoreSharedBinding() }
-            )
-            isActive = true
-            registerRemoteCommands()
-        } else {
+        guard destination == .none else {
             updateCommandAvailability()
+            return
         }
+        destination = .shared
+        bindSharedCenters()
+        registerRemoteCommands()
     }
 
-    func detach() {
-        guard isActive else { return }
-        isActive = false
-        handlers = nil
-
-        artworkFetchTask?.cancel()
-        artworkFetchTask = nil
-        currentArtworkURL = nil
-
-        unregisterRemoteCommands()
-        nowPlayingInfo = [:]
-        SharedNowPlayingArbiter.shared.releaseSharedCenters(self)
+    /// Remote clocks and metadata come from the target device. Remove absent
+    /// fields so a previous item's values do not persist on the lock screen.
+    func update(
+        title: String,
+        duration: Double,
+        position: Double,
+        isPlaying: Bool,
+        mediaKind: MPNowPlayingInfoMediaType,
+        artist: String?,
+        albumTitle: String?,
+        playbackRate: Double
+    ) {
+        guard destination == .shared else { return }
+        nowPlayingInfo[MPMediaItemPropertyArtist] = artist.flatMap { $0.isEmpty ? nil : $0 }
+        nowPlayingInfo[MPMediaItemPropertyAlbumTitle] = albumTitle.flatMap { $0.isEmpty ? nil : $0 }
+        publishTimeline(
+            title: title, duration: duration, position: position, isPlaying: isPlaying,
+            mediaKind: mediaKind, playbackRate: playbackRate
+        )
     }
+    #endif
 
-    /// Re-registers targets and republishes metadata once this session is
-    /// again the newest claimant. No-op unless attached.
-    private func restoreSharedBinding() {
-        guard isActive else { return }
-        unregisterRemoteCommands()
+    #if os(iOS) || os(tvOS)
+    /// Retained, not weak: the binding's identity check is only sound while
+    /// the bound object cannot be deallocated out from under it. Released in
+    /// `unbindCurrentDestination`, so the hold lasts exactly the binding.
+    private var session: MPNowPlayingSession?
+
+    /// Rebinds to Aether's native-video session, or to the shared fallback
+    /// only for a route for which Aether cannot vend a video session.
+    func attach(
+        session: MPNowPlayingSession?,
+        useSharedFallback: Bool,
+        handlers: Handlers
+    ) {
+        let nextDestination: Destination
+        if session != nil {
+            nextDestination = .session
+        } else if useSharedFallback {
+            nextDestination = .shared
+        } else {
+            nextDestination = .none
+        }
+
+        self.handlers = handlers
+        let isSameBinding = destination == nextDestination
+            && (nextDestination != .session || session === self.session)
+        guard !isSameBinding else {
+            if let session {
+                // A native host can survive an item reload while another app
+                // temporarily becomes the active system-media owner.
+                session.becomeActiveIfPossible(completion: { _ in })
+            }
+            updateCommandAvailability()
+            publishNowPlayingInfo()
+            return
+        }
+
+        unbindCurrentDestination()
+        destination = nextDestination
+        self.session = session
+
+        switch nextDestination {
+        case .none:
+            break
+        case .shared:
+            bindSharedCenters()
+        case .session:
+            guard let session else { return }
+            // Protocol V3 may expose a transport-local AVPlayer timeline with
+            // a nonzero source offset. Manual publication is required so the
+            // system scrubber and its seek commands stay on Silo's source
+            // axis rather than Aether's player axis.
+            session.automaticallyPublishesNowPlayingInfo = false
+            commandCenter = session.remoteCommandCenter
+            infoCenter = session.nowPlayingInfoCenter
+            session.becomeActiveIfPossible(completion: { _ in })
+        }
+
         registerRemoteCommands()
         publishNowPlayingInfo()
     }
+    #else
+    /// macOS has no Aether video `MPNowPlayingSession`; bind its active video
+    /// route to the process-wide centers and remain detached while idle.
+    func attach(useSharedFallback: Bool, handlers: Handlers) {
+        let nextDestination: Destination = useSharedFallback ? .shared : .none
+        self.handlers = handlers
+        guard destination != nextDestination else {
+            updateCommandAvailability()
+            publishNowPlayingInfo()
+            return
+        }
 
-    /// False while detached or suspended behind a newer claimant, whose
-    /// metadata and command state this session must not overwrite.
-    private var drivesSharedCenters: Bool {
-        isActive && SharedNowPlayingArbiter.shared.isCurrentClaimant(self)
+        unbindCurrentDestination()
+        destination = nextDestination
+        if useSharedFallback {
+            bindSharedCenters()
+            registerRemoteCommands()
+            publishNowPlayingInfo()
+        }
+    }
+    #endif
+
+    func detach() {
+        handlers = nil
+        unbindCurrentDestination()
+        destination = .none
+        artworkFetchTask?.cancel()
+        artworkFetchTask = nil
+        artworkURL = nil
+        nowPlayingInfo = [:]
     }
 
     func setPreferredSkipIntervals(backward: TimeInterval, forward: TimeInterval) {
@@ -138,85 +298,117 @@ final class NowPlayingController {
             backward: max(1, backward),
             forward: max(1, forward)
         )
-        guard drivesSharedCenters else { return }
-        let center = MPRemoteCommandCenter.shared()
+        guard drivesBoundCenters, let center = commandCenter else { return }
+        applySkipIntervals(to: center)
+    }
+
+    private func applySkipIntervals(to center: MPRemoteCommandCenter) {
         center.skipForwardCommand.preferredIntervals = [NSNumber(value: preferredSkipIntervals.forward)]
         center.skipBackwardCommand.preferredIntervals = [NSNumber(value: preferredSkipIntervals.backward)]
     }
 
-    // MARK: - State updates
-
-    /// Refresh the Now Playing dictionary. Call on file-loaded, on
-    /// time-change (≤1 Hz — do not flood), and on pause change. `isPlaying`
-    /// feeds the playback-rate field which the OS uses to animate the
-    /// scrubber between time updates.
+    /// Publishes the source-media timeline. `position` and `duration` must be
+    /// in the same coordinate space because the system returns scrub targets
+    /// in the coordinate space represented by this dictionary.
     func update(
         title: String,
         duration: Double,
         position: Double,
         isPlaying: Bool,
-        mediaKind: MediaKind = .video,
-        artist: String? = nil,
-        albumTitle: String? = nil,
-        playbackRate: Double = 1.0
+        playbackRate: Double = 1
     ) {
-        guard isActive else { return }
+        let safeDuration = duration.isFinite ? max(0, duration) : 0
+        let safePosition = position.isFinite ? max(0, position) : 0
+        let safeRate = playbackRate.isFinite && playbackRate > 0 ? playbackRate : 1
+
+        publishTimeline(
+            title: title, duration: safeDuration, position: safePosition, isPlaying: isPlaying,
+            mediaKind: .video, playbackRate: safeRate
+        )
+    }
+
+    private func publishTimeline(
+        title: String, duration: Double, position: Double, isPlaying: Bool,
+        mediaKind: MPNowPlayingInfoMediaType, playbackRate: Double
+    ) {
         nowPlayingInfo[MPMediaItemPropertyTitle] = title
-        // Clear omitted fields so a previous remote item's values do not linger.
-        if let artist, !artist.isEmpty {
-            nowPlayingInfo[MPMediaItemPropertyArtist] = artist
-        } else {
-            nowPlayingInfo[MPMediaItemPropertyArtist] = nil
-        }
-        if let albumTitle, !albumTitle.isEmpty {
-            nowPlayingInfo[MPMediaItemPropertyAlbumTitle] = albumTitle
-        } else {
-            nowPlayingInfo[MPMediaItemPropertyAlbumTitle] = nil
-        }
-        if duration > 0 {
-            nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = duration
-        } else {
-            nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = nil
-        }
+        nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = duration > 0 ? duration : nil
         nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
-        nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? playbackRate : 0.0
+        nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? playbackRate : 0
         nowPlayingInfo[MPNowPlayingInfoPropertyDefaultPlaybackRate] = playbackRate
-        nowPlayingInfo[MPNowPlayingInfoPropertyMediaType] = mediaKind.nowPlayingValue
+        nowPlayingInfo[MPNowPlayingInfoPropertyMediaType] = NSNumber(value: mediaKind.rawValue)
         publishNowPlayingInfo()
         updateCommandAvailability()
     }
 
-    /// Fetch and publish poster artwork for the active item. Idempotent for
-    /// the same URL — repeated calls with an unchanged URL no-op rather than
-    /// re-fetching. Pass `nil` to clear the artwork field. The fetch goes
-    /// through the shared Nuke pipeline, so a poster already in its disk
-    /// cache is not downloaded again; failures are logged and leave the
-    /// existing artwork (if any) unchanged.
-    func setArtworkURL(_ url: URL?) {
-        guard isActive else { return }
-        if currentArtworkURL == url {
-            return
+    static func preferredArtworkURL(poster: String?, backdrop: String?) -> URL? {
+        for candidate in [poster, backdrop] {
+            if let text = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty, let url = URL(string: text) { return url }
         }
-        currentArtworkURL = url
+        return nil
+    }
+
+    static func preferredArtworkURL(for detail: ItemDetail, spoilers: EpisodeSpoilerSettings) -> URL? {
+        guard SiloMediaType.isEpisode(detail.type), spoilers.hidesImages else {
+            return preferredArtworkURL(poster: detail.posterUrl, backdrop: detail.backdropUrl)
+        }
+        // System artwork has no blur treatment. Use safe parent artwork if
+        // both of the episode's own images would be hidden.
+        let state = EpisodeWatchState(detail.userData, playedOverride: detail.userData?.played ?? detail.userState?.played)
+        return preferredArtworkURL(
+            poster: spoilers.hidesImage(for: state, isEpisodeStill: detail.posterIsEpisodeStill) ? nil : detail.posterUrl,
+            backdrop: spoilers.hidesImage(for: state, isEpisodeStill: detail.backdropIsEpisodeStill) ? nil : detail.backdropUrl
+        ) ?? preferredArtworkURL(poster: detail.seriesPosterUrl, backdrop: detail.seriesBackdropUrl)
+    }
+
+    /// A URL alone cannot tell us whether an unwatched episode's image is
+    /// a still. Clear it until the catalog supplies the image provenance.
+    func applyArtworkHint(_ url: URL?, for watch: WatchDetail, spoilers: EpisodeSpoilerSettings) -> Bool {
+        if SiloMediaType.isEpisode(watch.type), spoilers.hidesImage(for: EpisodeWatchState(watch.userData)) {
+            setArtworkURL(nil)
+            return false
+        }
+        guard let url else { return false }
+        setArtworkURL(url)
+        return true
+    }
+
+    func setArtwork(from detail: ItemDetail) {
+        setArtworkURL(Self.preferredArtworkURL(for: detail, spoilers: EpisodeSpoilerPreferences.shared.settings))
+    }
+
+    func setArtworkURL(_ url: URL?) {
+        guard handlers != nil, artworkURL != url else { return }
+        artworkURL = url
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
-        guard let url else {
-            applyArtwork(nil)
-            return
+
+        if nowPlayingInfo.removeValue(forKey: MPMediaItemPropertyArtwork) != nil {
+            publishNowPlayingInfo()
         }
+        guard let url else { return }
+
         artworkFetchTask = Task { [weak self] in
-            await self?.fetchAndApplyArtwork(url: url)
+            await self?.fetchArtwork(from: url)
         }
     }
 
-    private func fetchAndApplyArtwork(url: URL) async {
+    /// Loads through the shared Nuke pipeline, so a poster already in its disk
+    /// cache is not downloaded again. macOS publishes no artwork, so it skips
+    /// the fetch.
+    private func fetchArtwork(from url: URL) async {
+        #if canImport(UIKit)
         do {
             let image = try await ImagePipeline.shared.image(
                 for: PosterImageCache.nowPlayingArtworkRequest(for: url)
             )
             try Task.checkCancellation()
-            guard isActive, currentArtworkURL == url else { return }
-            applyArtwork(image)
+            guard artworkURL == url, handlers != nil else { return }
+            nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
+                boundsSize: image.size
+            ) { _ in image }
+            publishNowPlayingInfo()
         } catch is CancellationError {
             return
         } catch ImagePipeline.Error.cancelled {
@@ -226,92 +418,53 @@ final class NowPlayingController {
                 "Artwork fetch failed: \(String(describing: error), privacy: .private)"
             )
         }
+        #endif
     }
-
-    private func applyArtwork(_ image: UIImage?) {
-        if let image {
-            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            nowPlayingInfo[MPMediaItemPropertyArtwork] = artwork
-        } else {
-            nowPlayingInfo[MPMediaItemPropertyArtwork] = nil
-        }
-        publishNowPlayingInfo()
-    }
-
-    private func publishNowPlayingInfo() {
-        guard drivesSharedCenters else { return }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo =
-            nowPlayingInfo.isEmpty ? nil : nowPlayingInfo
-    }
-
-    // MARK: - Remote commands
 
     private func registerRemoteCommands() {
-        let center = MPRemoteCommandCenter.shared()
+        guard let center = commandCenter else { return }
 
-        center.playCommand.isEnabled = true
-        addTarget(to: center.playCommand) { [weak self] _ in
-            self?.handlers?.play()
-            return .success
+        addTransportTarget(to: center.playCommand) { handlers, _ in handlers.play() }
+        addTransportTarget(to: center.pauseCommand) { handlers, _ in handlers.pause() }
+        addTransportTarget(to: center.togglePlayPauseCommand) { handlers, _ in
+            handlers.isPaused() ? handlers.play() : handlers.pause()
         }
-
-        center.pauseCommand.isEnabled = true
-        addTarget(to: center.pauseCommand) { [weak self] _ in
-            self?.handlers?.pause()
-            return .success
+        applySkipIntervals(to: center)
+        addTransportTarget(to: center.skipForwardCommand) { [weak self] handlers, event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval
+                ?? self?.preferredSkipIntervals.forward ?? 10
+            handlers.seek(handlers.currentTime() + interval)
         }
-
-        center.togglePlayPauseCommand.isEnabled = true
-        addTarget(to: center.togglePlayPauseCommand) { [weak self] _ in
-            guard let h = self?.handlers else { return .commandFailed }
-            if h.isPaused() {
-                h.play()
-            } else {
-                h.pause()
-            }
-            return .success
-        }
-
-        center.skipForwardCommand.preferredIntervals = [NSNumber(value: preferredSkipIntervals.forward)]
-        center.skipForwardCommand.isEnabled = true
-        addTarget(to: center.skipForwardCommand) { [weak self] event in
-            guard let h = self?.handlers else { return .commandFailed }
-            let fallback = self?.preferredSkipIntervals.forward ?? 10
-            let skip = (event as? MPSkipIntervalCommandEvent)?.interval ?? fallback
-            h.seek(h.currentTime() + skip)
-            return .success
-        }
-
-        center.skipBackwardCommand.preferredIntervals = [NSNumber(value: preferredSkipIntervals.backward)]
-        center.skipBackwardCommand.isEnabled = true
-        addTarget(to: center.skipBackwardCommand) { [weak self] event in
-            guard let h = self?.handlers else { return .commandFailed }
-            let fallback = self?.preferredSkipIntervals.backward ?? 10
-            let skip = (event as? MPSkipIntervalCommandEvent)?.interval ?? fallback
-            h.seek(max(0, h.currentTime() - skip))
-            return .success
+        addTransportTarget(to: center.skipBackwardCommand) { [weak self] handlers, event in
+            let interval = (event as? MPSkipIntervalCommandEvent)?.interval
+                ?? self?.preferredSkipIntervals.backward ?? 10
+            handlers.seek(max(0, handlers.currentTime() - interval))
         }
 
         center.changePlaybackPositionCommand.isEnabled = true
         addTarget(to: center.changePlaybackPositionCommand) { [weak self] event in
-            guard let h = self?.handlers,
-                  let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+            guard let handlers = self?.handlers,
+                  let event = event as? MPChangePlaybackPositionCommandEvent else {
                 return .commandFailed
             }
-            h.seek(positionEvent.positionTime)
+            guard handlers.hasActiveLoad() else { return .noActionableNowPlayingItem }
+            handlers.seek(event.positionTime)
             return .success
         }
 
         addTarget(to: center.stopCommand) { [weak self] _ in
-            guard let stop = self?.handlers?.stop else { return .noSuchContent }
+            guard let handlers = self?.handlers, let stop = handlers.stop else {
+                return .noSuchContent
+            }
+            guard handlers.hasActiveLoad() else { return .noActionableNowPlayingItem }
             stop()
             return .success
         }
 
         addTarget(to: center.nextTrackCommand) { [weak self] _ in
-            guard let h = self?.handlers,
-                  h.isNextEnabled(),
-                  let next = h.next else {
+            guard let handlers = self?.handlers,
+                  handlers.isNextEnabled(),
+                  let next = handlers.next else {
                 return .noSuchContent
             }
             next()
@@ -319,6 +472,19 @@ final class NowPlayingController {
         }
 
         updateCommandAvailability()
+    }
+
+    private func addTransportTarget(
+        to command: MPRemoteCommand,
+        action: @escaping (Handlers, MPRemoteCommandEvent) -> Void
+    ) {
+        command.isEnabled = true
+        addTarget(to: command) { [weak self] event in
+            guard let handlers = self?.handlers else { return .commandFailed }
+            guard handlers.hasActiveLoad() else { return .noActionableNowPlayingItem }
+            action(handlers, event)
+            return .success
+        }
     }
 
     private func addTarget(
@@ -337,10 +503,65 @@ final class NowPlayingController {
     }
 
     private func updateCommandAvailability() {
-        guard drivesSharedCenters else { return }
-        let center = MPRemoteCommandCenter.shared()
+        guard drivesBoundCenters, let center = commandCenter else { return }
         center.stopCommand.isEnabled = handlers?.stop != nil
-        center.nextTrackCommand.isEnabled = handlers.map { $0.next != nil && $0.isNextEnabled() } ?? false
+        center.nextTrackCommand.isEnabled = handlers.map {
+            $0.next != nil && $0.isNextEnabled()
+        } ?? false
+    }
+
+    private func publishNowPlayingInfo() {
+        guard drivesBoundCenters, let infoCenter else { return }
+        infoCenter.nowPlayingInfo = nowPlayingInfo.isEmpty ? nil : nowPlayingInfo
+    }
+
+    /// False while suspended on the shared centers behind a newer claimant,
+    /// whose metadata and command state this coordinator must not overwrite.
+    /// A player-scoped center belongs to this binding alone.
+    private var drivesBoundCenters: Bool {
+        guard let commandCenter else { return false }
+        return commandCenter !== MPRemoteCommandCenter.shared()
+            || SharedNowPlayingArbiter.shared.isCurrentClaimant(self)
+    }
+
+    /// Binds the process-wide centers and registers this coordinator as a
+    /// claimant so another coordinator's teardown cannot silently strip them.
+    private func bindSharedCenters() {
+        commandCenter = MPRemoteCommandCenter.shared()
+        infoCenter = MPNowPlayingInfoCenter.default()
+        SharedNowPlayingArbiter.shared.claim(
+            self,
+            suspend: { [weak self] in self?.unregisterRemoteCommands() },
+            restore: { [weak self] in self?.restoreSharedBinding() }
+        )
+    }
+
+    /// Re-registers targets and republishes metadata once this coordinator is
+    /// again the newest claimant. No-op unless still bound to the shared centers.
+    private func restoreSharedBinding() {
+        guard commandCenter === MPRemoteCommandCenter.shared() else { return }
+        unregisterRemoteCommands()
+        registerRemoteCommands()
+        publishNowPlayingInfo()
+    }
+
+    /// Drops the current binding. On the shared centers the arbiter owns the
+    /// teardown order, so surviving claimants keep their commands and
+    /// metadata. A player-scoped center belongs to this binding alone.
+    private func unbindCurrentDestination() {
+        unregisterRemoteCommands()
+        if commandCenter === MPRemoteCommandCenter.shared() {
+            SharedNowPlayingArbiter.shared.releaseSharedCenters(self)
+        } else {
+            if let commandCenter {
+                SharedNowPlayingArbiter.disableTransportCommands(on: commandCenter)
+            }
+            infoCenter?.nowPlayingInfo = nil
+        }
+        commandCenter = nil
+        infoCenter = nil
+        #if os(iOS) || os(tvOS)
+        session = nil
+        #endif
     }
 }
-#endif

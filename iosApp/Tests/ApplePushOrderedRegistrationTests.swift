@@ -250,7 +250,7 @@ final class ApplePushOrderedRegistrationTests: XCTestCase {
                        retirementBudget: Duration = .seconds(2),
                        beforeIdentityLookup: @escaping @Sendable () async -> Void = {},
                        beforeSavedServerIDs: @escaping @Sendable () async -> Void = {}) -> ApplePushRegistrar {
-            let now: @Sendable () -> Date = clock.map { clock in { clock.now } } ?? { Date() }
+            let now: @Sendable () -> Date = { clock?.now ?? Date() }
             let session = server.handler.makeSession()
             let retirements = ApplePushRetirementQueue(store: retirementStore, journal: journal, now: now) {
                 try await APIv2Client.retireApplePushInstallation(serverURL: $0, deviceID: $1, installationKey: $2,

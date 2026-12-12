@@ -54,7 +54,7 @@ struct HomeFeedRow: View {
     private static func usesStills(_ section: ResolvedSection) -> Bool {
         guard !isAudiobookRow(section) else { return false }
         if HomeFeed.isResume(section) { return true }
-        return section.sectionType.lowercased().contains("next")
+        return section.isNextUpSection
             && section.items.contains { $0.type.lowercased() == "episode" }
     }
 
@@ -74,7 +74,7 @@ struct HomeFeedRow: View {
     /// The artwork a card in `section`'s row draws, and its size.
     static func cardArtwork(for item: SectionItem, in section: ResolvedSection) -> CardArtwork? {
         if usesStills(section) {
-            return CardArtwork(url: HomeStillCard.art(for: item).url, pointSize: HomeStillCard.artworkSize(width: stillWidth))
+            return CardArtwork(url: EpisodeThumbCard.imageURL(for: item), pointSize: HomeStillCard.artworkSize(width: stillWidth))
         }
         guard let url = item.posterUrl else { return nil }
         return CardArtwork(
@@ -128,7 +128,9 @@ struct HomeFeedRow: View {
     /// that slid into its place, or the one before it when it was last, rather
     /// than sending the row back to its start.
     static func scrollAnchorId(keeping currentId: String?, from oldIds: [String], to newIds: [String]) -> String? {
-        guard let currentId else { return newIds.first }
+        // A refresh can prepend titles. A row still at its start should
+        // show them instead of following the old first card offscreen.
+        guard let currentId, currentId != oldIds.first else { return newIds.first }
         if newIds.contains(currentId) { return currentId }
         guard let oldIndex = oldIds.firstIndex(of: currentId) else { return newIds.first }
         let remaining = Set(newIds)
@@ -182,7 +184,7 @@ struct HomeFeedRow: View {
                 }
             }
             .scrollTargetLayout()
-            .phoneMediaRailBounds()
+            .phoneMediaRailBounds(includePad: true)
             .mouseDragScrolling()
         }
         .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)
@@ -195,7 +197,7 @@ struct HomeFeedRow: View {
         ArtworkLookahead.warmCards(after: index, in: section.items) { Self.cardArtwork(for: $0, in: section) }
     }
 
-    /// The page this row's card opens, as `HomeCardTap` opens it.
+    /// The page this row's card opens, matching the card tap.
     private func prewarmTarget(for item: SectionItem) -> DetailPrewarmTarget? {
         .homeCard(item, opensResumeContext: isResume, libraryId: browseLibraryId)
     }

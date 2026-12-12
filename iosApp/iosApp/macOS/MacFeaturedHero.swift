@@ -1,6 +1,42 @@
 #if os(macOS)
 import SwiftUI
 
+/// Layout and timing metrics owned by `MacFeaturedHero` (also read by
+/// `ArtworkSurface` to size prefetched Home hero artwork).
+enum MacFeaturedHeroMetrics {
+    /// Share of the window's height Home's featured hero takes, within
+    /// web's limits (`HERO_BANNER_SIZE`: 66vh, 380–760 px), so the next row
+    /// stays in view.
+    static let windowFraction: CGFloat = 0.66
+    static let minHeight: CGFloat = 380
+    static let maxHeight: CGFloat = 760
+    /// The hero's title when it is drawn as text.
+    static let titleSize: CGFloat = 56
+    /// Widest the hero's title, metadata and synopsis column may grow.
+    static let textWidth: CGFloat = 768
+    /// Widest the hero's synopsis may grow.
+    static let overviewWidth: CGFloat = 672
+    static let overviewBottomPadding: CGFloat = 28
+    /// Space under the hero's buttons.
+    static let contentBottomPadding: CGFloat = 64
+    /// Distance of the slideshow counter from the hero's trailing and
+    /// bottom edges.
+    static let indicatorInset: CGFloat = 48
+    static let indicatorBottomInset: CGFloat = 32
+    static let progressRailWidth: CGFloat = 144
+    static let pauseButtonSize: CGFloat = 28
+    static let arrowSize: CGFloat = 36
+    /// Seconds a featured title stays up before the hero advances.
+    static let advanceSeconds: Double = 8
+    /// Seconds one title's backdrop takes to cross-fade into the next.
+    static let crossFadeSeconds: Double = 1
+
+    /// The featured hero's height in a window `windowHeight` tall.
+    static func height(forWindowHeight windowHeight: CGFloat) -> CGFloat {
+        min(maxHeight, max(minHeight, windowHeight * windowFraction))
+    }
+}
+
 /// Hero for a Home section the server marks as featured, laid out like the
 /// web app's `HeroBanner`.
 ///
@@ -45,13 +81,13 @@ struct MacFeaturedHero: View {
                 backdrop(for: item)
                 scrim
                 details(for: item)
-                    .padding(.bottom, SiloTheme.macHeroContentBottomPadding)
+                    .padding(.bottom, MacFeaturedHeroMetrics.contentBottomPadding)
             }
             .overlay(alignment: .bottomTrailing) {
                 if hasSeveralTitles {
                     slideIndicator
-                        .padding(.trailing, SiloTheme.macHeroIndicatorInset)
-                        .padding(.bottom, SiloTheme.macHeroIndicatorBottomInset)
+                        .padding(.trailing, MacFeaturedHeroMetrics.indicatorInset)
+                        .padding(.bottom, MacFeaturedHeroMetrics.indicatorBottomInset)
                 }
             }
             .overlay {
@@ -62,7 +98,7 @@ struct MacFeaturedHero: View {
             .frame(maxWidth: .infinity)
             // A share of the window, so the rows below stay in view.
             .containerRelativeFrame(.vertical) { length, _ in
-                SiloTheme.macHeroHeight(forWindowHeight: length)
+                MacFeaturedHeroMetrics.height(forWindowHeight: length)
             }
             .clipped()
             .onHover { isHovering = $0 }
@@ -115,7 +151,7 @@ struct MacFeaturedHero: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
-        .animation(.easeInOut(duration: SiloTheme.macHeroCrossFadeSeconds), value: item.contentId)
+        .animation(.easeInOut(duration: MacFeaturedHeroMetrics.crossFadeSeconds), value: item.contentId)
         .accessibilityHidden(true)
     }
 
@@ -204,9 +240,9 @@ struct MacFeaturedHero: View {
             }
             .buttonStyle(.siloFlat)
         }
-        .frame(maxWidth: SiloTheme.macHeroTextWidth, alignment: .leading)
+        .frame(maxWidth: MacFeaturedHeroMetrics.textWidth, alignment: .leading)
         .padding(.leading, HomeFeedMetrics.gutter)
-        .padding(.trailing, SiloTheme.macHeroIndicatorInset)
+        .padding(.trailing, MacFeaturedHeroMetrics.indicatorInset)
     }
 
     /// "FEATURED — NO. 03"
@@ -236,7 +272,7 @@ struct MacFeaturedHero: View {
                     .foregroundStyle(Color.siloOnSurface.opacity(0.72))
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: SiloTheme.macHeroOverviewWidth, alignment: .leading)
+                    .frame(maxWidth: MacFeaturedHeroMetrics.overviewWidth, alignment: .leading)
                     .opacity(presentation.status == .translating ? 0.5 : 1)
                 if presentation.status != nil || offersTranslation {
                     HStack(spacing: SiloTheme.spacing) {
@@ -264,7 +300,7 @@ struct MacFeaturedHero: View {
                     }
                 }
             }
-            .padding(.bottom, SiloTheme.macHeroOverviewBottomPadding)
+            .padding(.bottom, MacFeaturedHeroMetrics.overviewBottomPadding)
         }
     }
 
@@ -281,7 +317,7 @@ struct MacFeaturedHero: View {
     @ViewBuilder
     private func title(for item: SectionItem) -> some View {
         let name = Text(item.title)
-            .font(.system(size: SiloTheme.macHeroTitleSize, weight: .heavy))
+            .font(.system(size: MacFeaturedHeroMetrics.titleSize, weight: .heavy))
             .tracking(-1.5)
             .foregroundStyle(Color.siloOnSurface)
             .lineLimit(2)
@@ -336,7 +372,7 @@ struct MacFeaturedHero: View {
                 MacHeroIconButton(
                     systemImage: isUserPaused ? "play.fill" : "pause.fill",
                     help: isUserPaused ? "Resume slideshow" : "Pause slideshow",
-                    size: SiloTheme.macHeroPauseButtonSize
+                    size: MacFeaturedHeroMetrics.pauseButtonSize
                 ) {
                     isUserPaused.toggle()
                 }
@@ -347,15 +383,15 @@ struct MacFeaturedHero: View {
     /// Fills over the time a title stays up, and holds while paused.
     private var progressRail: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isPaused)) { context in
-            let progress = min(1, clock.elapsed(at: context.date) / SiloTheme.macHeroAdvanceSeconds)
+            let progress = min(1, clock.elapsed(at: context.date) / MacFeaturedHeroMetrics.advanceSeconds)
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.18))
                 Capsule()
                     .fill(Color.white.opacity(0.88))
-                    .frame(width: SiloTheme.macHeroProgressRailWidth * progress)
+                    .frame(width: MacFeaturedHeroMetrics.progressRailWidth * progress)
             }
         }
-        .frame(width: SiloTheme.macHeroProgressRailWidth, height: 2)
+        .frame(width: MacFeaturedHeroMetrics.progressRailWidth, height: 2)
         .accessibilityHidden(true)
     }
 
@@ -367,14 +403,14 @@ struct MacFeaturedHero: View {
             MacHeroIconButton(
                 systemImage: "chevron.left",
                 help: "Previous featured title",
-                size: SiloTheme.macHeroArrowSize,
+                size: MacFeaturedHeroMetrics.arrowSize,
                 isGlass: true
             ) { step(-1) }
             Spacer()
             MacHeroIconButton(
                 systemImage: "chevron.right",
                 help: "Next featured title",
-                size: SiloTheme.macHeroArrowSize,
+                size: MacFeaturedHeroMetrics.arrowSize,
                 isGlass: true
             ) { step(1) }
         }
@@ -412,7 +448,7 @@ struct MacFeaturedHero: View {
             return
         }
         clock.resume(at: now)
-        let remaining = max(0, SiloTheme.macHeroAdvanceSeconds - clock.elapsed(at: now))
+        let remaining = max(0, MacFeaturedHeroMetrics.advanceSeconds - clock.elapsed(at: now))
         try? await Task.sleep(for: .seconds(remaining))
         guard !Task.isCancelled else { return }
         step(1)
@@ -563,8 +599,8 @@ private struct MacHeroPill: View {
                         .shadow(color: Color.siloPrimary.opacity(0.25), radius: 14, y: 10)
                 } else {
                     Capsule()
-                        .fill(Color.white.opacity(isHovering ? 0.18 : 0.12))
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .fill(Color.clear)
+                        .siloGlass(in: Capsule(), tint: Color.white.opacity(isHovering ? 0.14 : 0.08))
                         .overlay(Capsule().stroke(Color.white.opacity(0.14)))
                 }
             }
@@ -595,7 +631,8 @@ private struct MacHeroIconButton: View {
                 .background {
                     if isGlass {
                         Circle()
-                            .fill(.ultraThinMaterial)
+                            .fill(Color.clear)
+                            .siloGlass(in: Circle())
                             .overlay(Circle().stroke(Color.white.opacity(0.18)))
                     }
                 }

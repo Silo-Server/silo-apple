@@ -49,6 +49,7 @@ struct HouseholdProfileList {
     let profiles: [UserProfile]
     /// The server accepts `requests_allowed` on profile create and update.
     let requestsAllowedSupported: Bool
+    let farmAvatarsSupported: Bool
     /// How many profiles the account may have; nil when the server didn't
     /// say (`APIv2ProfileCollection.maxProfiles`).
     let maxProfiles: Int?

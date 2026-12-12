@@ -30,22 +30,6 @@ enum DiagLog {
         DiagnosticsRedactor.resetSensitiveHostsForTesting()
     }
 
-    static func d(_ category: Category, _ tag: String, _ message: String, _ attrs: [String: DiagLogAttributeValue] = [:]) {
-        append(level: .debug, category: category, tag: tag, message: message, attrs: attrs)
-    }
-
-    static func i(_ category: Category, _ tag: String, _ message: String, _ attrs: [String: DiagLogAttributeValue] = [:]) {
-        append(level: .info, category: category, tag: tag, message: message, attrs: attrs)
-    }
-
-    static func w(_ category: Category, _ tag: String, _ message: String, _ attrs: [String: DiagLogAttributeValue] = [:]) {
-        append(level: .warning, category: category, tag: tag, message: message, attrs: attrs)
-    }
-
-    static func e(_ category: Category, _ tag: String, _ message: String, _ attrs: [String: DiagLogAttributeValue] = [:]) {
-        append(level: .error, category: category, tag: tag, message: message, attrs: attrs)
-    }
-
     static func renderedLine(
         level: DiagnosticsLogLevel,
         category: Category,
@@ -72,19 +56,6 @@ enum DiagLog {
             assertionFailure("Invalid diagnostics log line: \(error)")
             return nil
         }
-    }
-
-    private static func append(
-        level: DiagnosticsLogLevel,
-        category: Category,
-        tag: String,
-        message: String,
-        attrs: [String: DiagLogAttributeValue]
-    ) {
-        guard let line = renderedLine(level: level, category: category, tag: tag, message: message, attrs: attrs) else {
-            return
-        }
-        ring.append(line)
     }
 
     private static func renderAttrs(_ attrs: [String: DiagLogAttributeValue], category: Category) -> [String: DiagnosticsJSONValue] {

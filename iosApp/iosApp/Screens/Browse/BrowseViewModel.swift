@@ -70,7 +70,10 @@ class BrowseViewModel {
     /// Where the next page starts; `nil` before page 1 arrives and after the
     /// last page. Only the live page-1 fetch sets it: a cached page 1 has
     /// no continuation, so a load-more over it restarts from page 1.
-    private var continuation: APIv2CatalogContinuation?
+    private var continuation: APIv2CatalogContinuation? {
+        didSet { if continuation == nil { cursorIDs.removeAll() } }
+    }
+    @ObservationIgnored private var cursorIDs = Set<String>()
     private var libraryId: Int?
     private var mediaScope: LibraryVideoScope?
     private var hasConfigured = false
@@ -88,20 +91,23 @@ class BrowseViewModel {
     /// Reads page 1 of the grid. The app shares the startup prefetch's
     /// request; tests read from a stubbed server.
     private let readFirstPage: FirstPageRead
+    private let api: SiloAPI
     /// Reads a page at a list position, for a grid that starts partway down.
     private let readPage: PageRead
     private let readLetters: LettersRead
 
     init(
+        api: SiloAPI = .shared,
         readFirstPage: @escaping FirstPageRead = {
             try await StartupContentPrefetcher.fetchBrowseFirstPage(libraryId: $0, state: $1, mediaScope: $2)
         },
-        readPage: @escaping PageRead = { try await SiloAPI.shared.catalogPage($0) },
-        readLetters: @escaping LettersRead = { try await SiloAPI.shared.catalogLetters($0) }
+        readPage: PageRead? = nil,
+        readLetters: LettersRead? = nil
     ) {
+        self.api = api
         self.readFirstPage = readFirstPage
-        self.readPage = readPage
-        self.readLetters = readLetters
+        self.readPage = readPage ?? { try await api.catalogPage($0) }
+        self.readLetters = readLetters ?? { try await api.catalogLetters($0) }
     }
 
     @discardableResult
@@ -167,45 +173,60 @@ class BrowseViewModel {
         error = nil
 
         do {
-            let page: CatalogListPage
-            var startsOver = continuation == nil
-            if let continuation {
-                page = try await SiloAPI.shared.nextCatalogPage(continuation)
-            } else {
-                page = try await readFirstPage(libraryId, filterState, mediaScope)
-            }
-            // Discard if another reset superseded us while we awaited.
-            guard myGeneration == generation else { return }
-            guard !Task.isCancelled else { return cancelLoading(for: myGeneration) }
-
-            startsOver = startsOver || page.startsOver
-            if startsOver {
-                items = page.response.items
-                listTotal = Self.exactTotal(of: page.response)
-                // These titles are fresher than any the pager read before:
-                // they replace its pages from the top.
-                if windowStart == 0 { pager?.replaceFromTop(items) }
-                ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
-                refineMediaType(from: page.response)
-                if items.isEmpty {
-                    var probe = CatalogQueryBuilder.libraryProbe(libraryId: libraryId)
-                    // A Movies/Series view of a mixed library is empty when that
-                    // type is, even if the other type has titles.
-                    probe.type = mediaScope?.rawValue
-                    let reason = await BrowseEmptyReason.classify(filter: filterState) {
-                        try await !SiloAPI.shared.catalogPage(probe).response.items.isEmpty
-                    }
-                    guard myGeneration == generation else { return }
-                    emptyReason = reason
+            // Empty or overlapping pages need another read. The near-end card
+            // must be new for the grid to trigger its next load.
+            var added = 0
+            var restarted = false
+            repeat {
+                let (page, replacesItems) = try await CatalogListPage.read(after: continuation, api: api) {
+                    try await readFirstPage(libraryId, filterState, mediaScope)
                 }
-            } else {
-                items.append(contentsOf: page.response.items)
+                let ownsPage = await api.isCurrentOwner(page.auth)
+                guard myGeneration == generation else { return }
+                guard !Task.isCancelled else { return cancelLoading(for: myGeneration) }
+                guard ownsPage else { throw HTTPError.requestIdentityChanged }
+
+                if replacesItems {
+                    // Don't loop forever if every fresh cursor is rejected.
+                    if restarted { throw APIv2Error.invalidCatalogContinuation }
+                    restarted = page.startsOver
+                    cursorIDs.removeAll(keepingCapacity: true)
+                    added = 0
+                }
+                let fresh = page.response.items.filter { cursorIDs.insert($0.id).inserted }
+                if replacesItems {
+                    items = fresh
+                    listTotal = Self.exactTotal(of: page.response)
+                    if windowStart == 0 { pager?.replaceFromTop(items) }
+                    ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
+                    refineMediaType(from: page.response)
+                } else {
+                    items.append(contentsOf: fresh)
+                    added += fresh.count
+                }
+                continuation = page.continuation
+                hasMore = continuation != nil
+                if replacesItems && !items.isEmpty { break }
+            } while hasMore && added < catalogGridLoadMoreLead
+
+            if items.isEmpty {
+                let reason = await BrowseEmptyReason.classify(
+                    filter: filterState, libraryId: libraryId, mediaScope: mediaScope, api: api
+                )
+                guard myGeneration == generation else { return }
+                emptyReason = reason
             }
-            continuation = page.continuation
-            hasMore = page.continuation != nil
         } catch let err {
             guard myGeneration == generation else { return }
             guard !Task.isCancelled else { return cancelLoading(for: myGeneration) }
+            switch err {
+            case HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
+                invalidatePages()
+                hasMore = false
+                hasLoaded = true
+            default:
+                break
+            }
             if items.isEmpty {
                 self.error = ErrorState(err)
             }
@@ -243,22 +264,11 @@ class BrowseViewModel {
     /// Sort menu behavior: tapping the active key flips direction; tapping a
     /// different key selects it at its default order.
     func setSort(_ key: CatalogSortKey) async {
-        var next = filterState
-        if next.sort == key {
-            next.order = next.effectiveOrder.flipped
-        } else {
-            next.sort = key
-            next.order = nil
-        }
-        await apply(next)
+        await apply(filterState.selectingSort(key))
     }
 
-    /// Clear every filter facet, keeping the chosen sort.
     func clearFilters() async {
-        var next = filterState
-        next.resetFilters()
-        next.namePrefix = nil
-        await apply(next)
+        await apply(filterState.clearingFilters())
     }
 
     func removeChip(_ chip: CatalogFilterChip) async {
@@ -506,7 +516,7 @@ class BrowseViewModel {
               let cached: CatalogResponse = ResponseCache.shared.get(currentCacheKey) else {
             return
         }
-        items = cached.items
+        items = Self.unique(cached.items)
         hasMore = cached.hasMore ?? false
         listTotal = Self.exactTotal(of: cached)
         refineMediaType(from: cached)

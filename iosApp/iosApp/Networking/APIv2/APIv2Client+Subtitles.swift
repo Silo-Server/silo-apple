@@ -40,7 +40,7 @@ extension APIv2Client {
         guard body.mediaFileId > 0 else { throw APIv2SubtitleRequestError.invalidMediaFile }
         guard body.languages.count <= 100 else { throw APIv2SubtitleRequestError.tooManyLanguages }
         let wire: APIv2SubtitleSearchResponse = try await subtitlesCall(
-            "POST", path: "/api/v2/subtitles/search", body: Self.encodeSubtitleBody(APIv2SubtitleSearchBody(body)),
+            "POST", path: "/api/v2/subtitles/search", body: Self.sortedSnakeCaseEncoder.encode(APIv2SubtitleSearchBody(body)),
             timeout: .extended, status: 200, auth: captureSubtitleAuthority())
         return wire.playerValue
     }
@@ -57,7 +57,7 @@ extension APIv2Client {
         guard let current = await tokenStore.captureOrdinaryRequestAuth(), current.sameCredentialIdentity(as: auth) else {
             throw HTTPError.requestIdentityChanged
         }
-        let data = try Self.encodeSubtitleBody(APIv2SubtitleDownloadBody(body))
+        let data = try Self.sortedSnakeCaseEncoder.encode(APIv2SubtitleDownloadBody(body))
         let wire: APIv2SubtitleDownloadResponse
         do {
             wire = try await subtitlesCall("POST", path: "/api/v2/subtitles/download", body: data,
@@ -116,7 +116,7 @@ extension APIv2Client {
             "GET", path: "/api/v2/subtitles/stored/\(segment)/metadata", auth: auth)
         guard metadata.statusCode == 200 else { throw APIv2Error.httpStatus(metadata.statusCode) }
         let validator = try Self.entityTag(metadata.header("ETag"))
-        let body = try Self.encodeSubtitleBody(APIv2SubtitleTimingBody(offsetMs: timing.offsetMs, scale: timing.scale))
+        let body = try Self.sortedSnakeCaseEncoder.encode(APIv2SubtitleTimingBody(offsetMs: timing.offsetMs, scale: timing.scale))
         let wire: APIv2StoredSubtitleEnvelope = try await subtitlesCall(
             "PUT", path: "/api/v2/subtitles/stored/\(segment)/timing", body: body,
             headers: ["If-Match": validator], status: 200, auth: auth)
@@ -168,7 +168,7 @@ extension APIv2Client {
         let auth = try await captureSubtitleAuthority()
         let current = try await readSubtitleSync(mediaFileID: mediaFileID, key: key, auth: auth)
         let validator = try Self.entityTag(current.entityTag)
-        let body = try Self.encodeSubtitleBody(APIv2SubtitleTimingBody(offsetMs: timing.offsetMs, scale: timing.scale))
+        let body = try Self.sortedSnakeCaseEncoder.encode(APIv2SubtitleTimingBody(offsetMs: timing.offsetMs, scale: timing.scale))
         let wire: APIv2SubtitleSyncStateEnvelope = try await subtitlesCall(
             "PUT", path: path + "/timing", body: body, headers: ["If-Match": validator], status: 200, auth: auth)
         return try Self.checkedSyncState(wire.subtitle, mediaFileID: mediaFileID, key: key)
@@ -233,12 +233,5 @@ extension APIv2Client {
                     requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
             }
         }
-    }
-
-    static func encodeSubtitleBody<Body: Encodable>(_ body: Body) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(body)
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Browse/catalog screen with grid display and filters — Plezy style.
+#if !os(tvOS)
+/// Browse catalog and filters for iPhone, iPad, and Mac.
 struct BrowseView: View {
     let libraryId: Int?
     var title: LocalizedStringResource? = .libraryBrowse
@@ -28,12 +29,8 @@ struct BrowseView: View {
     @State private var jumpedLetter = JumpedLetter()
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
-    @Environment(\.libraryPageFilteredCount) private var reportFilteredCount
-    #if os(iOS)
-    /// Set when the library's header holds Sort, Filter and Shuffle.
-    @Environment(\.browseHeaderControls) private var headerControls
-    #endif
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
+    @Environment(\.libraryPageFilteredCount) private var filteredCount
 
     @ViewBuilder
     var body: some View {
@@ -103,7 +100,7 @@ struct BrowseView: View {
         }
         .refreshable {
             await viewModel.refresh()
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
         // The iPhone Libraries tab keeps this page alive under its others
         // and asks for a reload when it comes back after a title changed.
@@ -111,35 +108,8 @@ struct BrowseView: View {
             Task { await viewModel.refresh() }
         }
         .onChange(of: viewModel.filteredTotal, initial: true) {
-            reportFilteredCount?(viewModel.filteredTotal)
+            filteredCount?.wrappedValue = viewModel.filteredTotal
         }
-        #if os(iOS)
-        .task(id: HeaderControlsRegistration(controls: headerControls.map(ObjectIdentifier.init), shuffleLibraryId: shuffleLibraryId)) {
-            guard let headerControls else { return }
-            headerControls.viewModel = viewModel
-            if let shuffleLibraryId {
-                let launcher = shuffleLauncher
-                let router = router
-                headerControls.shuffle = {
-                    launcher.start(ShuffleScopeRequest(kind: .library, id: String(shuffleLibraryId)), router: router)
-                }
-            } else {
-                headerControls.shuffle = nil
-            }
-        }
-        .onChange(of: headerControls?.filterRequests) { old, new in
-            if old != nil, new != nil { showFilters = true }
-        }
-        #endif
-    }
-
-    /// Whether the page draws its own Sort, Filter and Shuffle chips.
-    private var showsControlBar: Bool {
-        #if os(iOS)
-        headerControls == nil
-        #else
-        true
-        #endif
     }
 
     // MARK: - Content
@@ -151,9 +121,7 @@ struct BrowseView: View {
                     searchBar
                 }
 
-                if showsControlBar {
-                    controlBar
-                }
+                controlBar
 
                 if hasActiveFilters {
                     activeFilterChips
@@ -222,11 +190,10 @@ struct BrowseView: View {
             },
             onRefresh: {
                 await viewModel.refresh()
-                pageDidRefresh?()
+                pageRefreshCount?.wrappedValue += 1
             },
             onUserScroll: { [jumpedLetter] in jumpedLetter.letter = nil }
         )
-        .reportsLibraryPageScrollView()
         .environment(\.browseLibraryId, libraryId)
         .onChange(of: scrollToTopRequest) {
             // A letter jump still waiting for its titles would move the page
@@ -243,9 +210,7 @@ struct BrowseView: View {
                 searchBar
             }
 
-            if showsControlBar {
-                controlBar
-            }
+            controlBar
 
             if hasActiveFilters {
                 activeFilterChips
@@ -261,9 +226,7 @@ struct BrowseView: View {
                     searchBar
                 }
 
-                if showsControlBar {
-                    controlBar
-                }
+                controlBar
 
                 if hasActiveFilters {
                     activeFilterChips
@@ -504,6 +467,8 @@ struct BrowseView: View {
     }
 }
 
+#endif
+
 /// The sort orders a library offers, as menu items; the chosen one shows
 /// its direction.
 struct BrowseSortMenuItems: View {
@@ -534,34 +499,6 @@ struct BrowseSortMenuItems: View {
         }
     }
 }
-
-#if os(iOS)
-/// Hands the Browse page's Sort, Filter and Shuffle to the library's header,
-/// which holds them on the open iPhone Duo beside the page switcher. The
-/// Libraries tab owns it and sets it in the environment only there; the
-/// Browse page fills it in and opens its filters when asked.
-@Observable
-@MainActor
-final class BrowseHeaderControls {
-    /// The Browse page's model, once the page is on screen.
-    var viewModel: BrowseViewModel?
-    /// Starts a shuffle of the library; nil where Shuffle isn't offered.
-    var shuffle: (() -> Void)?
-    /// Bumped by the header's Filter button.
-    private(set) var filterRequests = 0
-
-    func requestFilters() { filterRequests += 1 }
-}
-
-extension EnvironmentValues {
-    @Entry var browseHeaderControls: BrowseHeaderControls? = nil
-}
-
-private struct HeaderControlsRegistration: Hashable {
-    let controls: ObjectIdentifier?
-    let shuffleLibraryId: Int?
-}
-#endif
 
 #if !os(iOS)
 /// Scroll state of the letter index. The scroll view writes `cardID` on
@@ -611,9 +548,7 @@ enum LibraryPageTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Plezy-style chip tab selector for the Recommended/Library/Collections
-/// pages. Extracted so screens like `LibrariesTabView` can hoist it into a
-/// shared top-chrome `safeAreaInset` overlay.
+#if !os(iOS)
 struct LibraryPageTabSelector: View {
     @Binding var selectedTab: LibraryPageTab
     /// Off when the caller has already made sure every chip fits.
@@ -655,6 +590,7 @@ struct LibraryPageTabSelector: View {
         .padding(.vertical, SiloTheme.smallPadding)
     }
 }
+#endif
 
 @Observable
 @MainActor
@@ -754,7 +690,7 @@ struct LibraryRecommendedView: View {
     #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -834,7 +770,7 @@ struct LibraryRecommendedView: View {
         }
         .refreshable {
             await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope)
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
         // The Libraries tab keeps this page alive under its others, so a
         // title marked watched elsewhere would otherwise keep its old card

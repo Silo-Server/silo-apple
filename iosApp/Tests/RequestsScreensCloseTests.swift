@@ -122,6 +122,7 @@ final class RequestsScreensCloseTests: XCTestCase {
 
     func testClosingPopsTheRequestsPagesBackToWhatOpenedThem() {
         let router = AppRouter()
+        router.authState = .authenticated
         router.navigate(to: .settings)
         router.navigate(to: .requestsHub)
         router.navigate(to: .myRequests)
@@ -132,6 +133,7 @@ final class RequestsScreensCloseTests: XCTestCase {
 
     func testClosingLeavesOtherPagesAlone() {
         let router = AppRouter()
+        router.authState = .authenticated
         router.navigate(to: .requestsHub)
         router.navigate(to: .settings)
         router.closeRequestsScreens()
@@ -144,8 +146,24 @@ final class RequestsScreensCloseTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testUnavailableRequestsCloseOnInactiveTabsWithoutPoppingOtherPages() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.navigate(to: .settings)
+        router.navigate(to: .requestsHub)
+        router.activeDestinationID = .app(.search)
+        router.navigate(to: .myRequests)
+        router.navigate(to: .settings)
+
+        router.closeRequestsScreens()
+
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.home)), [.settings])
+        XCTAssertEqual(router.visiblePushedRoutes, [.myRequests, .settings])
+    }
+
     func testARequestDetailCardCloses() {
         let router = AppRouter()
+        router.authState = .authenticated
         router.navigate(to: .requestsHub)
         router.navigate(to: .requestDetail(mediaType: .movie, tmdbId: 949))
         XCTAssertNotNil(router.presentedItemDetail?.request)
@@ -160,6 +178,7 @@ final class RequestsScreensCloseTests: XCTestCase {
 
     func testARequestPagePushedInsideATitleCardPopsOnlyThatPage() {
         let router = AppRouter()
+        router.authState = .authenticated
         router.presentItemDetail(contentId: "movie-1")
         router.navigate(to: .requestDetail(mediaType: .movie, tmdbId: 949))
         XCTAssertEqual(router.itemDetailPath.count, 1)

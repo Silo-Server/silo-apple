@@ -99,7 +99,7 @@ struct TVRequestsPage: View {
     @ViewBuilder
     private var placeholder: some View {
         if !hasLoaded {
-            TVRequestsLoadingView()
+            TVFeedLoadingView.requests
                 .tvPageFocusOwner(
                     focusRequest: focusRequest,
                     isTopMenuFocused: isTopMenuFocused,
@@ -531,71 +531,6 @@ enum TVRequestItem: Identifiable {
         switch self {
         case .record(let r): r.backdropPath
         case .result(let r): r.backdropPath
-        }
-    }
-}
-
-// MARK: - Loading
-
-/// First frame of the Requests page while rows load: the same passive
-/// marquee-and-row geometry as `TVLibraryBrowseLoadingView`, so the real
-/// feed replaces it in place instead of the page building itself from a
-/// black canvas. The caller makes it the page's focus owner.
-struct TVRequestsLoadingView: View {
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.siloBackground
-
-            LinearGradient(
-                colors: [
-                    Color.siloSurfaceElevated.opacity(0.72),
-                    Color.siloBackground.opacity(0.88),
-                    Color.siloBackground,
-                ],
-                startPoint: .topTrailing,
-                endPoint: .bottomLeading
-            )
-
-            VStack(alignment: .leading, spacing: 0) {
-                marqueePlaceholder
-                Spacer(minLength: 24)
-                RequestRailSkeleton(cardCount: 8, cardWidth: SiloTheme.Skyline.densePosterCardWidth)
-            }
-            .padding(.horizontal, SiloTheme.Skyline.safeAreaX)
-            .padding(.top, 188)
-            .padding(.bottom, 34)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .accessibilityElement(children: .ignore)
-    }
-
-    private var marqueePlaceholder: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.14))
-                .frame(width: 520, height: 72)
-
-            HStack(spacing: 14) {
-                RequestsSkeleton.bar(width: 118, height: 22)
-                RequestsSkeleton.bar(width: 82, height: 22)
-                RequestsSkeleton.bar(width: 150, height: 22)
-            }
-
-            VStack(alignment: .leading, spacing: 13) {
-                RequestsSkeleton.bar(width: 720, height: 18)
-                RequestsSkeleton.bar(width: 610, height: 18)
-            }
-
-            HStack(spacing: 14) {
-                ProgressView()
-                    .controlSize(.regular)
-                    .tint(.white)
-                Text(.requestsLoading)
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(Color.siloOnSurface.opacity(0.72))
-            }
-            .padding(.top, 4)
         }
     }
 }

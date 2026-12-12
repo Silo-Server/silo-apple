@@ -251,6 +251,30 @@ enum DetailPlaybackFormatting {
         return tokens.joined(separator: " · ")
     }
 
+    /// Short audio label for inline summary pills (`"English 5.1"`, `"Japanese 2.0"`),
+    /// omitting the codec token shown in the expanded selector card.
+    static func audioCompactValueLabel(
+        version: FileVersion?,
+        selectedAudioTrackIndex: Int?
+    ) -> String? {
+        guard let version,
+              let ordinal = resolvedAudioOrdinal(
+                  version: version,
+                  selectedAudioTrackIndex: selectedAudioTrackIndex
+              ),
+              let track = version.audioTracks?[safe: ordinal] else {
+            return nil
+        }
+        let tokens = [
+            languageDisplayName(track.language),
+            compactAudioLayout(track),
+        ].compactMap { $0 }
+        if !tokens.isEmpty {
+            return tokens.joined(separator: " ")
+        }
+        return audioSummary(track, ordinal: ordinal)
+    }
+
     private static func audioSummary(_ track: AudioTrack, ordinal: Int) -> String {
         let tokens = [
             languageDisplayName(track.language),
