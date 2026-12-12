@@ -545,6 +545,28 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertFalse(model.loadMoreFailed)
     }
 
+    func testEmptyRefreshOffersRetryAtTheNextUnreadPage() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("old")], nextCursor: "old-page"))
+        let model = model(server)
+        await model.loadIfNeeded()
+
+        let budget = NotInterestedListModel.refreshPageBudget
+        for n in 0..<budget {
+            server.pages[n == 0 ? "" : "c\(n)"] = .success(.init(items: [], nextCursor: "c\(n + 1)"))
+        }
+        server.pages["c\(budget)"] = .success(.init(items: [item("visible")], nextCursor: nil))
+        await model.refresh()
+
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertTrue(model.loadMoreFailed, "A mounted footer cannot start another read when the last row disappears")
+        XCTAssertEqual(model.nextCursor, "c\(budget)")
+        await model.loadMore()
+        XCTAssertEqual(ids(model), ["visible"])
+        XCTAssertFalse(model.loadMoreFailed)
+        XCTAssertFalse(model.hasMore)
+    }
+
     func testClearingTheLastRowReadsTheNextPage() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))

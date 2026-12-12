@@ -221,7 +221,6 @@ final class NotInterestedListModel {
         // already on screen, never asks again.
         if isLoadingMore { loadMorePending = true }
         isLoadingMore = false
-        loadMoreFailed = false
         if phase != .loaded { phase = .loading }
         // The number of this reload's first page read.
         let firstSeq = readCount + 1
@@ -252,6 +251,9 @@ final class NotInterestedListModel {
             } while cursor != nil && loaded.count < shown && pages < Self.refreshPageBudget
             items = loaded
             nextCursor = cursor
+            // A footer already on screen won't appear again. If the refresh
+            // used its whole budget without a row, let Retry resume here.
+            loadMoreFailed = loaded.isEmpty && hasMore && pages == Self.refreshPageBudget
             phase = .loaded
             if let failed = restoreFailedId, !loaded.contains(where: { $0.contentId == failed }) {
                 restoreFailedId = nil
