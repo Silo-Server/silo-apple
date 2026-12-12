@@ -203,7 +203,6 @@ enum SiloTheme {
         static let flyoutRowPaddingHorizontal: CGFloat = 16
         static let flyoutRowPaddingVertical: CGFloat = 13
         static let flyoutRowCornerRadius: CGFloat = 12
-        static let flyoutHeaderSize: CGFloat = 13
         static let flyoutOpenDuration: Double = 0.16
         /// Rest debounce before the flyout follows focus to a new library
         /// row (§5.3) — rolling the list never thrashes the flyout.
