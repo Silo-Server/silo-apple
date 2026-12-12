@@ -673,14 +673,20 @@ struct MainTabView: View {
         } else {
             target = directLibraries[0].id
         }
-        if case .library(let targetId) = target,
-           let livePresentation,
-           livePresentation.libraryId == targetId {
+        guard case .library(let targetId) = target else { return }
+        if let livePresentation, livePresentation.libraryId == targetId {
             let nonce = (requestedSidebarPresentations[targetId]?.nonce ?? 0) &+ 1
             requestedSidebarPresentations[targetId] = (livePresentation, nonce)
             sidebarLibraryPresentationById[targetId] = livePresentation
         }
-        router.transferStack(from: .app(.libraries), to: target)
+        Self.restoreSidebarLibrary(on: router, libraryId: targetId)
+    }
+
+    /// The user may have switched libraries while compact. Keep the chosen
+    /// library's previous pages underneath any pages opened in compact mode.
+    static func restoreSidebarLibrary(on router: AppRouter, libraryId: Int) {
+        let target = MainTabDestinationID.library(libraryId)
+        router.transferStack(from: .app(.libraries), to: target, preservingDestination: true)
         router.activeDestinationID = target
     }
     #endif

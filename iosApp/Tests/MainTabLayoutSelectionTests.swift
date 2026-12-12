@@ -63,6 +63,28 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         XCTAssertEqual(router.visiblePushedRoutes, [.settings])
     }
 
+    @MainActor
+    func testWideningKeepsLibraryHistoryWithAndWithoutCompactRoutes() {
+        let cases: [[Route]] = [[], [.personDetail(personId: "42")]]
+        for compactRoutes in cases {
+            let router = AppRouter()
+            router.authState = .authenticated
+            router.activeDestinationID = .library(7)
+            router.navigate(to: .settings)
+            router.activeDestinationID = .app(.libraries)
+            for route in compactRoutes { router.navigate(to: route) }
+
+            MainTabView.restoreSidebarLibrary(on: router, libraryId: 7)
+
+            XCTAssertEqual(router.activeDestinationID, .library(7))
+            XCTAssertEqual(router.visiblePushedRoutes, [.settings] + compactRoutes)
+            XCTAssertEqual(router.path.count, 1 + compactRoutes.count)
+            XCTAssertTrue(router.pathBinding(for: .app(.libraries)).wrappedValue.isEmpty)
+            if !compactRoutes.isEmpty { router.goBack() }
+            XCTAssertEqual(router.visiblePushedRoutes, [.settings])
+        }
+    }
+
     /// Adapting an iPad sidebar-only tab (Search / Requests) into compact mode
     /// transfers pushed sub-routes onto Home beneath the destination root so
     /// Back returns through the same chain and preserves any existing Home stack.
