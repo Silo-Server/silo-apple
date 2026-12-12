@@ -11,15 +11,15 @@ struct ServerUnreachablePill: View {
             Image(systemName: ConnectionMonitor.shared.isDeviceOnline
                 ? "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90"
                 : "wifi.slash")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(.siloOnSurface)
+                .siloScaledFont(size: 12, weight: .semibold, relativeTo: .caption)
+                .foregroundStyle(Color.siloOnSurface)
 
             Text(ConnectionMonitor.shared.isDeviceOnline
                 ? "Can't reach server — showing cached content"
                 : "You're offline — showing cached content")
                 .font(.siloCaption)
                 .fontWeight(.semibold)
-                .foregroundColor(.siloOnSurface)
+                .foregroundStyle(Color.siloOnSurface)
         }
         .statusPillChrome()
         .accessibilityElement(children: .combine)
@@ -33,11 +33,7 @@ extension View {
         self
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            #if os(iOS)
-            .background(Color(white: 0.10), in: Capsule())
-            #else
-            .background(.ultraThinMaterial, in: Capsule())
-            #endif
+            .siloGlass(in: Capsule())
             .overlay {
                 Capsule()
                     .stroke(Color.white.opacity(0.14), lineWidth: 0.8)

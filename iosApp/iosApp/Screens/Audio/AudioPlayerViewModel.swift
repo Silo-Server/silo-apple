@@ -114,7 +114,7 @@ final class AudioPlayerViewModel {
     /// The chapter the playhead is currently inside, if any. Written only when
     /// the playhead crosses into another chapter, so readers do not re-render
     /// on every engine time tick.
-    private(set) var currentChapter: AudioPlaybackChapter?
+    private(set) var currentChapterIndex: Int?
     /// Cover-derived colors for the player backdrop and control tint.
     /// Stays on `.fallback` until sampling resolves so the UI never
     /// blocks on image work.
@@ -160,10 +160,9 @@ final class AudioPlayerViewModel {
     /// Sorted by start time; `AudiobookPlaybackContext` sorts them once.
     var chapters: [AudioPlaybackChapter] { context?.chapters ?? [] }
 
-    /// Zero-based index of `currentChapter` within `chapters`, if any.
-    var currentChapterIndex: Int? {
-        guard let currentChapter else { return nil }
-        return chapters.firstIndex(where: { $0.id == currentChapter.id })
+    var currentChapter: AudioPlaybackChapter? {
+        guard let currentChapterIndex, chapters.indices.contains(currentChapterIndex) else { return nil }
+        return chapters[currentChapterIndex]
     }
 
     /// Completion fraction (`0...1`) inside the active chapter, if any.
@@ -564,7 +563,7 @@ final class AudioPlayerViewModel {
         self.context = context
         self.duration = context.totalDurationSeconds
         self.currentTime = min(max(0, currentTime), context.totalDurationSeconds)
-        self.currentChapter = AudioPlaybackTimeline.chapter(at: self.currentTime, in: context.chapters)
+        self.currentChapterIndex = AudioPlaybackTimeline.chapterIndex(at: self.currentTime, in: context.chapters)
         self.engineState = isPlaying ? .playing : .paused
         self.playbackRate = playbackRate
         self.palette = palette
@@ -723,7 +722,7 @@ final class AudioPlayerViewModel {
         activeTimeline = nil
         engineState = .idle
         currentTime = 0
-        currentChapter = nil
+        currentChapterIndex = nil
         duration = 0
         palette = .fallback
     }
@@ -1176,9 +1175,9 @@ final class AudioPlayerViewModel {
     /// lands in a different chapter.
     private func setPlayhead(_ globalTime: Double) {
         currentTime = globalTime
-        let chapter = AudioPlaybackTimeline.chapter(at: globalTime, in: chapters)
-        if chapter != currentChapter {
-            currentChapter = chapter
+        let index = AudioPlaybackTimeline.chapterIndex(at: globalTime, in: chapters)
+        if index != currentChapterIndex {
+            currentChapterIndex = index
             // Now Playing names the chapter; republish when it changes.
             if context != nil { pushNowPlaying() }
         }
@@ -1392,7 +1391,6 @@ final class AudioPlayerViewModel {
 
     private func pushNowPlaying() {
         guard let context else { return }
-        let chapterIndex = currentChapter.flatMap { current in chapters.firstIndex { $0.id == current.id } }
         nowPlaying.update(
             title: context.title,
             artist: context.subtitle,
@@ -1404,7 +1402,7 @@ final class AudioPlayerViewModel {
             position: currentTime,
             isPlaying: isPlaying,
             playbackRate: playbackRate,
-            chapter: chapterIndex.map { (number: $0, count: chapters.count) }
+            chapter: currentChapterIndex.map { (number: $0, count: chapters.count) }
         )
     }
 

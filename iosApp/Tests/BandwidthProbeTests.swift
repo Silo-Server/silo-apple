@@ -1193,7 +1193,7 @@ private final class FakeProbeServer: BandwidthProbeServer {
 
     func report(_ measurement: BandwidthMeasurement, to target: BandwidthProbeTarget) async -> BandwidthReportResult {
         reports.append(measurement)
-        if let duringReport { await duringReport() }
+        duringReport?()
         if reportResult == .stored {
             stored.probe = measurement.reading
             if measurement.manual { stored.playbackSample = nil }

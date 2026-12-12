@@ -139,15 +139,19 @@ struct LoginView: View {
         return AppLanguage.string(.signInAddingLead(server.serverName))
     }
 
+    private var serverOptions: some View {
+        Section(server.hostLabel) {
+            Button {
+                router.leaveSignInForServerSetup()
+            } label: {
+                Label(.signInUseDifferentServer, systemImage: "server.rack")
+            }
+        }
+    }
+
     private var serverMenu: some View {
         Menu {
-            Section(server.hostLabel) {
-                Button {
-                    router.leaveSignInForServerSetup()
-                } label: {
-                    Label(.signInUseDifferentServer, systemImage: "server.rack")
-                }
-            }
+            serverOptions
         } label: {
             MarqueeServerChipLabel(name: server.serverName, markURL: server.branding?.markURL)
         }
@@ -163,13 +167,7 @@ struct LoginView: View {
     /// trailing sidebar instead of floating next to the status indicators.
     private var verticalServerMenu: some View {
         Menu {
-            Section(server.hostLabel) {
-                Button {
-                    router.leaveSignInForServerSetup()
-                } label: {
-                    Label(.signInUseDifferentServer, systemImage: "server.rack")
-                }
-            }
+            serverOptions
         } label: {
             Label(server.serverName, systemImage: "server.rack")
         }

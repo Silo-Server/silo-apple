@@ -11,7 +11,7 @@ extension APIv2Client {
     /// the identical request may be sent again after a transport failure.
     func startPlayback(_ request: PlaybackV3StartRequest, installationID: String,
                        auth: CapturedOrdinaryRequestAuth) async throws -> PlaybackV3DecisionResponse {
-        let body = try Self.playbackBody(APIv2PlaybackStartBody(request, installationID: installationID))
+        let body = try Self.snakeCaseEncoder.encode(APIv2PlaybackStartBody(request, installationID: installationID))
         // Stream probing and transcode startup can exceed the standard timeout.
         let raw = try await playbackRequest(method: "POST", suffix: "/start", body: body, auth: auth,
             timeout: .extended)
@@ -25,7 +25,7 @@ extension APIv2Client {
     func replanPlayback(sessionID: String, _ request: PlaybackV3ReplanRequest, installationID: String,
                         auth: CapturedOrdinaryRequestAuth) async throws -> PlaybackV3DecisionResponse {
         let suffix = try Self.playbackSessionSuffix(sessionID) + "/replan"
-        let body = try Self.playbackBody(APIv2PlaybackReplanBody(installationID: installationID, request: request))
+        let body = try Self.snakeCaseEncoder.encode(APIv2PlaybackReplanBody(installationID: installationID, request: request))
         let raw = try await playbackRequest(method: "POST", suffix: suffix, body: body, auth: auth,
             timeout: .extended)
         guard raw.statusCode == 200 else { throw PlaybackSequencedError.invalidResponse }
@@ -41,7 +41,7 @@ extension APIv2Client {
     func reportPlaybackRouteEvent(_ event: PlaybackV3RouteEvent, installationID: String,
                                   eventID: String = UUID().uuidString.lowercased(),
                                   auth: CapturedOrdinaryRequestAuth) async throws {
-        let body = try Self.playbackBody(APIv2PlaybackRouteEventBody(installationID: installationID,
+        let body = try Self.snakeCaseEncoder.encode(APIv2PlaybackRouteEventBody(installationID: installationID,
             eventID: eventID, event: event))
         let raw = try await playbackRequest(method: "POST", suffix: "/route-events", body: body, auth: auth)
         guard raw.statusCode == 202 else { throw PlaybackSequencedError.invalidResponse }
@@ -58,7 +58,7 @@ extension APIv2Client {
     func updatePlaybackProgress(sessionID: String, sample: PlaybackSequencedSample, installationID: String,
                                 auth: CapturedOrdinaryRequestAuth) async throws -> APIv2PlaybackMutation {
         let suffix = try Self.playbackSessionSuffix(sessionID) + "/progress"
-        let body = try Self.playbackBody(APIv2PlaybackProgressBody(installationID: installationID, sample: sample))
+        let body = try Self.snakeCaseEncoder.encode(APIv2PlaybackProgressBody(installationID: installationID, sample: sample))
         let raw = try await playbackRequest(method: "POST", suffix: suffix, body: body, auth: auth)
         guard raw.statusCode == 200 else { throw PlaybackSequencedError.invalidResponse }
         let mutation = try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackMutation.self, from: raw.data)
@@ -76,7 +76,7 @@ extension APIv2Client {
     func stopPlayback(sessionID: String, stopID: String, finalSample: PlaybackSequencedSample?,
                       installationID: String, auth: CapturedOrdinaryRequestAuth) async throws -> APIv2PlaybackMutation {
         let suffix = try Self.playbackSessionSuffix(sessionID)
-        let body = try Self.playbackBody(APIv2PlaybackStopBody(installationID: installationID, stopID: stopID,
+        let body = try Self.snakeCaseEncoder.encode(APIv2PlaybackStopBody(installationID: installationID, stopID: stopID,
             finalSample: finalSample))
         let raw = try await playbackRequest(method: "DELETE", suffix: suffix, body: body, auth: auth)
         guard raw.statusCode == 200 else { throw PlaybackSequencedError.invalidResponse }
@@ -110,7 +110,7 @@ extension APIv2Client {
     func reportPlaybackBandwidthProbe(_ result: APIv2PlaybackBandwidthProbeResult,
                                       auth: CapturedOrdinaryRequestAuth) async throws {
         let raw = try await playbackRequest(method: "POST", suffix: "/bandwidth-probe/results",
-            body: try Self.playbackBody(result), auth: auth)
+            body: try Self.snakeCaseEncoder.encode(result), auth: auth)
         guard raw.statusCode == 204 else { throw PlaybackSequencedError.invalidResponse }
     }
 
@@ -132,16 +132,10 @@ extension APIv2Client {
         // `playbackRequest` fences the mint to `auth`, so the ticket is handed
         // out only while that owner is still current.
         let raw = try await playbackRequest(method: "POST", suffix: "/sessions" + suffix,
-            body: Self.playbackBody(Body(installationId: installationID)), auth: auth)
+            body: Self.snakeCaseEncoder.encode(Body(installationId: installationID)), auth: auth)
         guard raw.statusCode == 200 else { throw PlaybackSequencedError.invalidResponse }
         let ticket = try HTTPClient.makeJSONDecoder().decode(APIv2PlaybackControlTicket.self, from: raw.data)
         return try ticket.handshake(serverURL: auth.account.serverURL, sessionID: sessionID)
-    }
-
-    private static func playbackBody<Body: Encodable>(_ body: Body) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return try encoder.encode(body)
     }
 
     /// The server accepts only a canonical UUID session id; anything else is

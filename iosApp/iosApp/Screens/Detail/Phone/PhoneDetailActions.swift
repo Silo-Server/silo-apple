@@ -148,18 +148,38 @@ extension DuoCanvasPlayRow where Selectors == EmptyView {
     }
 }
 
-#if os(iOS)
-/// A Favorite, Watchlist or Watched toggle in the open Duo's More menu.
-/// Its icon fills when it is on, and VoiceOver reads it as on or off.
-struct DetailDuoMenuToggle {
+/// Both the action row and the Duo menu use the same state and action.
+/// The caption stays short while VoiceOver describes what the button does.
+struct DetailActionToggle {
     let title: LocalizedStringResource
-    /// The outline symbol; its `.fill` variant shows while the toggle is on.
+    let spokenAction: LocalizedStringResource
     let systemImage: String
     let isOn: Bool
     var isDisabled = false
     let action: () -> Void
+
+    static func favorite(_ isOn: Bool, action: @escaping () -> Void) -> Self {
+        Self(
+            title: .detailFavorite,
+            spokenAction: isOn ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
+            systemImage: "heart",
+            isOn: isOn,
+            action: action
+        )
+    }
+
+    static func watchlist(_ isOn: Bool, action: @escaping () -> Void) -> Self {
+        Self(
+            title: .detailWatchlist,
+            spokenAction: isOn ? .personalWatchlistRemove : .cardMenuAddWatchlist,
+            systemImage: "bookmark",
+            isOn: isOn,
+            action: action
+        )
+    }
 }
 
+#if os(iOS)
 /// The open iPhone Duo landscape detail page's controls in iOS's trailing
 /// vertical toolbar: Play once the hero's Play has scrolled off, Rate,
 /// Remote, and More, which holds the page's toggles, its download actions
@@ -174,7 +194,7 @@ struct DetailDuoToolbarRail<DownloadItems: View, OverflowItems: View>: ToolbarCo
     let canPlay: Bool
     let play: () -> Void
     let ratingSlot: PhoneRatingSlot?
-    let toggles: [DetailDuoMenuToggle]
+    let toggles: [DetailActionToggle]
     /// A seed's toggles and menus act on state it doesn't have yet.
     let isProvisional: Bool
     @ViewBuilder let downloadItems: () -> DownloadItems
@@ -223,7 +243,7 @@ struct DetailDuoToolbarRail<DownloadItems: View, OverflowItems: View>: ToolbarCo
 }
 
 private struct DetailDuoMoreMenu<DownloadItems: View, OverflowItems: View>: View {
-    let toggles: [DetailDuoMenuToggle]
+    let toggles: [DetailActionToggle]
     let downloadItems: () -> DownloadItems
     let overflowItems: () -> OverflowItems
 
@@ -233,8 +253,7 @@ private struct DetailDuoMoreMenu<DownloadItems: View, OverflowItems: View>: View
     var body: some View {
         Menu {
             ControlGroup {
-                ForEach(toggles.indices, id: \.self) { index in
-                    let toggle = toggles[index]
+                ForEach(toggles, id: \.systemImage) { toggle in
                     Toggle(isOn: Binding(get: { toggle.isOn }, set: { _ in
                         toggleCount += 1
                         toggle.action()

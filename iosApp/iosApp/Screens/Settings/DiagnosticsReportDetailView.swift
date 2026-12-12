@@ -36,8 +36,8 @@ struct DiagnosticsReportDetailView: View {
                 .disabled(model.isWorking)
             }
         }
-        .siloGroupedListStyle()
-        .navigationTitle(Text(.diagnosticsReportDetailsTitle))
+        .settingsListChrome()
+        .settingsPage(title: .diagnosticsReportDetailsTitle)
         .task {
             summary = await model.summary(for: report)
         }

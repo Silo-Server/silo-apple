@@ -26,9 +26,14 @@ struct TVCatalogGrid: View {
     /// side-rail squeezes the usable width and the default cards would
     /// overflow their grid cells.
     var cardWidth: CGFloat = SiloTheme.posterCardWidth
+    /// Optional uniform card aspect for mixed grids (e.g. Watchlist/Favorites)
+    /// so every card in a row shares the same height. Nil infers per item.
+    var aspectOverride: MediaCardAspect? = nil
     var prefersDefaultFocusOnFirstItem: Bool = false
     var focusRequest: Int = 0
     var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
+    var onUserStateChanged: ((BrowseItem, MediaItemUserState) -> Void)? = nil
+    var onFirstRowMoveUp: (() -> Void)? = nil
 
     @Namespace private var gridFocusNamespace
     @FocusState private var focusedItemId: String?
@@ -41,18 +46,11 @@ struct TVCatalogGrid: View {
     private let columnSpacing: CGFloat = 40
     private let rowSpacing: CGFloat = 60
 
-    /// Trigger prefetch/pagination when a cell within this many rows of
-    /// the end appears. 8 rows of lead time — larger buffer means fast
-    /// scrolls that skip `.onAppear` events still hit the trigger
-    /// before the user reaches the bottom.
-    private let prefetchRowsRemaining: Int = 8
-
     private var resolvedColumnCount: Int {
         let posterSize = uiCustomization.cardPresentation.posterSize
         let count = AdaptiveColumns.tvPosterCount(standardCount: columnCount, posterSize: posterSize)
-        guard let availableWidth,
-              let fit = AdaptiveColumns.widthFittedPosters(
-                  containerWidth: availableWidth,
+        guard let fit = AdaptiveColumns.widthFittedPosters(
+                  containerWidth: availableWidth ?? (1920 - 2 * SiloTheme.safePadding),
                   minimumCardWidth: cardWidth * posterSize.scale,
                   spacing: columnSpacing,
                   minimumColumns: 1
@@ -60,26 +58,16 @@ struct TVCatalogGrid: View {
         return min(count, fit.columnCount)
     }
 
-    private var rowStartIndices: [Int] {
-        stride(from: 0, to: items.count, by: resolvedColumnCount).map { $0 }
-    }
-
     var body: some View {
-        // The first row is built eagerly. A grid that starts below the screen
-        // edge (Search's results under a Box Sets or People row) otherwise has
-        // no cards yet, so Down from the row above finds nothing to move to.
-        // Later rows stay lazy; each is created as the row above scrolls in.
-        VStack(alignment: .leading, spacing: rowSpacing) {
-            if let firstRow = rowStartIndices.first {
-                gridRow(from: firstRow)
-            }
-            if rowStartIndices.count > 1 {
-                LazyVStack(alignment: .leading, spacing: rowSpacing) {
-                    ForEach(rowStartIndices.dropFirst(), id: \.self) { rowStart in
-                        gridRow(from: rowStart)
-                    }
-                }
-            }
+        let count = resolvedColumnCount
+        TVCatalogGridRows(
+            items: items,
+            columnCount: count,
+            columnSpacing: columnSpacing,
+            rowSpacing: rowSpacing,
+            onRowVisibilityChange: onRowVisibilityChange
+        ) { index, item in
+            card(for: item, at: index, columnCount: count)
         }
         .focusScope(gridFocusNamespace)
         .focusSection()
@@ -99,74 +87,37 @@ struct TVCatalogGrid: View {
         }
     }
 
-    // Rows are explicit full-width focus sections so a D-pad move into a
-    // ragged row (fewer cards than columns) still lands: the focus engine
-    // resolves moves geometrically, and a partially filled LazyVGrid row
-    // has no focusable under most columns. The row's full-width section
-    // frame is the catchment; the engine snaps to its nearest card.
-    @ViewBuilder
-    private func gridRow(from rowStart: Int) -> some View {
-        let row = rowItems(from: rowStart)
-        HStack(alignment: .top, spacing: columnSpacing) {
-            ForEach(Array(row.enumerated()), id: \.element.id) { column, item in
-                // A box set card opens its own page and has no
-                // title menu or Play shortcut.
-                let boxSet = item.isBoxSet ? item.boxSet : nil
-                TVMediaCard(
-                    title: EpisodeCardCaption.cardTitle(for: item),
-                    posterUrl: item.posterUrl ?? boxSet?.posterUrl ?? "",
-                    posterThumbhash: item.posterThumbhash ?? boxSet?.posterThumbhash,
-                    episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
-                    imageIsEpisodeStill: item.posterIsEpisodeStill,
-                    mediaType: boxSet == nil ? item.type : "movie",
-                    year: item.year,
-                    subtitle: boxSet?.cardCaption
-                        ?? EpisodeCardCaption.line(for: item, locale: locale)
-                        ?? CardYears.caption(for: item, locale: locale),
-                    userState: boxSet == nil ? item.userState : nil,
-                    overlayData: boxSet == nil ? OverlayData.from(item) : nil,
-                    action: { open(item) },
-                    playAction: playAction(for: item),
-                    cardWidth: cardWidth,
-                    aspect: item.isAudiobook ? .square : .poster,
-                    prefersDefaultFocus: prefersDefaultFocusOnFirstItem
-                        && rowStart == 0 && column == 0,
-                    defaultFocusNamespace: gridFocusNamespace,
-                    focusBinding: $focusedItemId,
-                    focusContentId: item.contentId,
-                    contentId: boxSet == nil ? item.contentId : nil,
-                    boxSet: boxSet
-                )
-                .frame(maxWidth: .infinity)
-                .onAppear { onCellAppear(index: rowStart + column) }
-            }
-            // Keep ragged-row cards in their column positions by
-            // filling the empty slots with equally flexible spacers.
-            ForEach(0..<(resolvedColumnCount - row.count), id: \.self) { _ in
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 1)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .focusSection()
-        .onScrollVisibilityChange(threshold: 0.01) { isVisible in
-            onRowVisibilityChange?(
-                rowStart..<min(rowStart + resolvedColumnCount, items.count),
-                isVisible
-            )
-        }
-    }
-
-    private func rowItems(from rowStart: Int) -> [BrowseItem] {
-        Array(items[rowStart..<min(rowStart + resolvedColumnCount, items.count)])
-    }
-
-    private func onCellAppear(index: Int) {
-        guard hasMore else { return }
-        let threshold = items.count - (prefetchRowsRemaining * resolvedColumnCount)
-        if index >= threshold {
-            onNearEnd(index)
+    private func card(for item: BrowseItem, at index: Int, columnCount: Int) -> some View {
+        let boxSet = item.isBoxSet ? item.boxSet : nil
+        return TVMediaCard(
+            title: EpisodeCardCaption.cardTitle(for: item),
+            posterUrl: item.posterUrl ?? boxSet?.posterUrl ?? "",
+            posterThumbhash: item.posterThumbhash ?? boxSet?.posterThumbhash,
+            episodeWatchState: item.isEpisodeItem ? EpisodeWatchState(browseItem: item) : nil,
+            imageIsEpisodeStill: item.posterIsEpisodeStill,
+            mediaType: boxSet == nil ? item.type : "movie",
+            year: item.year,
+            subtitle: boxSet?.cardCaption
+                ?? EpisodeCardCaption.line(for: item, locale: locale)
+                ?? CardYears.caption(for: item, locale: locale),
+            userState: boxSet == nil ? item.userState : nil,
+            overlayData: boxSet == nil ? OverlayData.from(item) : nil,
+            action: { open(item) },
+            playAction: playAction(for: item),
+            cardWidth: cardWidth,
+            aspect: aspectOverride ?? (item.isAudiobook ? .square : .poster),
+            prefersDefaultFocus: prefersDefaultFocusOnFirstItem && index == 0,
+            defaultFocusNamespace: gridFocusNamespace,
+            focusBinding: $focusedItemId,
+            focusContentId: item.contentId,
+            contentId: boxSet == nil ? item.contentId : nil,
+            boxSet: boxSet,
+            onUserStateChanged: onUserStateChanged.map { update in { update(item, $0) } }
+        )
+        .modifier(TVCatalogFirstRowBoundary(onMoveUp: index < columnCount ? onFirstRowMoveUp : nil))
+        .onAppear {
+            // Eight rows of lead time still catch fast scrolls that skip cells.
+            if hasMore, index >= items.count - 8 * columnCount { onNearEnd(index) }
         }
     }
 
@@ -198,9 +149,69 @@ struct TVCatalogGrid: View {
     }
 }
 
+/// Full-width row focus sections let a down swipe land in a ragged row.
+struct TVCatalogGridRows<Item: Identifiable, Card: View>: View {
+    let items: [Item]
+    let columnCount: Int
+    let columnSpacing: CGFloat
+    let rowSpacing: CGFloat
+    var onRowVisibilityChange: ((Range<Int>, Bool) -> Void)? = nil
+    @ViewBuilder let card: (Int, Item) -> Card
+
+    var body: some View {
+        // Build the entry row eagerly so focus can reach it from an earlier
+        // section, even when it starts just below the scroll view's edge.
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: rowSpacing) {
+                row(start: 0)
+                if items.count > columnCount {
+                    LazyVStack(alignment: .leading, spacing: rowSpacing) {
+                        ForEach(Array(stride(from: columnCount, to: items.count, by: columnCount)), id: \.self) { start in
+                            row(start: start)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(start: Int) -> some View {
+        let end = min(start + columnCount, items.count)
+        return HStack(alignment: .top, spacing: columnSpacing) {
+            ForEach(Array(items[start..<end].enumerated()), id: \.element.id) { offset, item in
+                card(start + offset, item)
+                    .frame(maxWidth: .infinity)
+            }
+            ForEach(0..<(columnCount - (end - start)), id: \.self) { _ in
+                Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .focusSection()
+        .onScrollVisibilityChange(threshold: 0.01) { isVisible in
+            onRowVisibilityChange?(start..<end, isVisible)
+        }
+    }
+}
+
+struct TVCatalogFirstRowBoundary: ViewModifier {
+    let onMoveUp: (() -> Void)?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let onMoveUp {
+            content.onMoveCommand { direction in
+                if direction == .up { onMoveUp() }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 extension EnvironmentValues {
-    /// Set by `tvCatalogGridWidthFitting()`. Nil keeps a grid at its
-    /// requested column count.
+    /// Set by `tvCatalogGridWidthFitting()`. Nil fits columns to the full
+    /// 1920pt tvOS canvas minus horizontal safe-area padding.
     @Entry var tvCatalogGridAvailableWidth: CGFloat? = nil
 }
 

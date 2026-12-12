@@ -49,6 +49,7 @@ final class CollectionPlacementModel {
     private(set) var errorMessage: String?
 
     @ObservationIgnored private let api: SiloAPI
+    @ObservationIgnored private let loadLibraries: @MainActor () async throws -> LibrariesResponse
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     @ObservationIgnored private var collectionVersion: CollectionEditVersion?
     @ObservationIgnored private var loadGeneration = 0
@@ -63,7 +64,10 @@ final class CollectionPlacementModel {
         isUserCollection: Bool,
         sourceLibraryId: Int? = nil,
         api: SiloAPI = .shared,
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = SeekIntervalPreferences.activeRequestIdentity
+        loadLibraries: @escaping @MainActor () async throws -> LibrariesResponse = {
+            try await StartupContentPrefetcher.fetchUserLibraries()
+        },
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
     ) {
         self.collectionId = collectionId
         let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -71,6 +75,7 @@ final class CollectionPlacementModel {
         self.isUserCollection = isUserCollection
         self.sourceLibraryId = sourceLibraryId
         self.api = api
+        self.loadLibraries = loadLibraries
         self.requestIdentity = requestIdentity
     }
 
@@ -99,7 +104,7 @@ final class CollectionPlacementModel {
             catch { return .failure(error) }
         }()
         async let librariesRead: Result<LibrariesResponse, Error> = {
-            do { return .success(try await StartupContentPrefetcher.fetchUserLibraries(reusingRecent: true)) }
+            do { return .success(try await loadLibraries()) }
             catch { return .failure(error) }
         }()
         async let capabilitiesRead: Result<APIv2CollectionCapabilities?, Error>? = isUserCollection
@@ -429,7 +434,7 @@ final class CollectionPlacementModel {
                 let editor = try await api.collectionEditor(id: collectionId)
                 version = editor.version
             }
-            guard Self.authMatchesIdentity(version.auth, startIdentity) else {
+            guard matchesCollectionOwner(version.auth, startIdentity) else {
                 if requestIdentity() == startIdentity && shareMutationGeneration == myShareGen {
                     isShared = !targetShared
                 }
@@ -554,15 +559,6 @@ final class CollectionPlacementModel {
         }
         return AppLanguage.string(.collectionsCollection)
     }
-
-    private static func authMatchesIdentity(
-        _ auth: CapturedOrdinaryRequestAuth,
-        _ expected: HTTPRequestIdentity?
-    ) -> Bool {
-        guard let expected else { return true }
-        return auth.account.serverId == expected.serverId
-            && auth.profileId == expected.profileId
-    }
 }
 
 // MARK: - Add to Collection Model
@@ -686,7 +682,7 @@ final class AddToCollectionModel {
     init(
         contentId: String,
         api: SiloAPI = .shared,
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = SeekIntervalPreferences.activeRequestIdentity
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
     ) {
         self.contentId = contentId
         self.api = api
@@ -714,14 +710,15 @@ final class AddToCollectionModel {
             hasMutationError = false
         }
 
-        let markRetryPendingIfSupersededByMutation = {
-            if !Task.isCancelled,
-               self.loadGeneration == myLoadGen,
-               self.requestIdentity() == startIdentity,
-               (self.pendingMutations > 0 || self.mutationGeneration != startMutationGen),
-               !self.uncertainCreations.isEmpty {
-                self.needsReconciliation = true
+        func canApplyLoad() -> Bool {
+            guard !Task.isCancelled, loadGeneration == myLoadGen, requestIdentity() == startIdentity else {
+                return false
             }
+            guard pendingMutations == 0, mutationGeneration == startMutationGen else {
+                if !uncertainCreations.isEmpty { needsReconciliation = true }
+                return false
+            }
+            return true
         }
 
         for attempt in 0..<2 {
@@ -734,14 +731,7 @@ final class AddToCollectionModel {
                     guard Self.isRecoverableProbeError(error) else { throw error }
                     capabilities = nil
                 }
-                guard !Task.isCancelled,
-                      loadGeneration == myLoadGen,
-                      pendingMutations == 0,
-                      mutationGeneration == startMutationGen,
-                      requestIdentity() == startIdentity else {
-                    markRetryPendingIfSupersededByMutation()
-                    return
-                }
+                guard canApplyLoad() else { return }
 
                 let response: CollectionsResponse
                 let memberCollectionIds: Set<String>?
@@ -753,14 +743,7 @@ final class AddToCollectionModel {
                         usesContainsField = true
                     } catch {
                         guard Self.isRecoverableProbeError(error) else { throw error }
-                        guard !Task.isCancelled,
-                              loadGeneration == myLoadGen,
-                              pendingMutations == 0,
-                              mutationGeneration == startMutationGen,
-                              requestIdentity() == startIdentity else {
-                            markRetryPendingIfSupersededByMutation()
-                            return
-                        }
+                        guard canApplyLoad() else { return }
                         response = try await api.collections()
                         memberCollectionIds = nil
                         usesContainsField = false
@@ -774,14 +757,7 @@ final class AddToCollectionModel {
                         guard Self.isRecoverableProbeError(error) else { throw error }
                         supportsItemCollections = false
                     }
-                    guard !Task.isCancelled,
-                          loadGeneration == myLoadGen,
-                          pendingMutations == 0,
-                          mutationGeneration == startMutationGen,
-                          requestIdentity() == startIdentity else {
-                        markRetryPendingIfSupersededByMutation()
-                        return
-                    }
+                    guard canApplyLoad() else { return }
                     if supportsItemCollections {
                         async let collectionsTask = api.collections()
                         async let membershipTask: Set<String>? = {
@@ -800,14 +776,7 @@ final class AddToCollectionModel {
                         memberCollectionIds = nil
                     }
                 }
-                guard !Task.isCancelled,
-                      loadGeneration == myLoadGen,
-                      pendingMutations == 0,
-                      mutationGeneration == startMutationGen,
-                      requestIdentity() == startIdentity else {
-                    markRetryPendingIfSupersededByMutation()
-                    return
-                }
+                guard canApplyLoad() else { return }
                 if ResponseCache.shared.wasInvalidated(CacheKey.collections, after: startCacheToken) {
                     if attempt == 0 { continue }
                     throw URLError(.cannotLoadFromNetwork)
@@ -1002,6 +971,37 @@ final class AddToCollectionModel {
         }
     }
 
+    private func invalidateMembership(_ id: String, notify: Bool = true) {
+        ResponseCache.shared.remove(CacheKey.collectionItems(id))
+        ResponseCache.shared.removeAll(withPrefix: CacheKey.catalogCollectionItems(id))
+        ResponseCache.shared.remove(CacheKey.collections)
+        HomeSectionsEditorModel.refreshCollectionMembership(collectionId: id, postCollectionItemsChange: notify)
+    }
+
+    private func markMembershipUncertain(_ id: String, message: String) {
+        invalidateMembership(id)
+        confirmedLocalEntries.removeValue(forKey: id)
+        unconfirmedCollectionIds.insert(id)
+        needsReconciliation = true
+        pendingReconciliationError = message
+    }
+
+    /// A cancelled mutation may be the last writer. Reconcile outside the
+    /// cancelled task, only if the same account is still looking at the list.
+    private func scheduleReconciliationIfNeeded(for identity: HTTPRequestIdentity?) {
+        guard pendingMutations == 0, requestIdentity() == identity,
+              needsReconciliation || !hasLoaded else { return }
+        let preservedError = errorMessage ?? pendingReconciliationError
+        beginMutation()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { endMutation() }
+            guard pendingMutations == 0, requestIdentity() == identity,
+                  needsReconciliation || !hasLoaded else { return }
+            await load(preservingEntry: nil, preservingError: preservedError)
+        }
+    }
+
     @discardableResult
     func startToggle(collectionId: String) -> Task<Void, Never> {
         let startIdentity = requestIdentity()
@@ -1054,27 +1054,10 @@ final class AddToCollectionModel {
                 }
             }
 
-            let scheduleDetachedReconciliationIfNeeded = {
-                guard self.pendingMutations == 0,
-                      self.requestIdentity() == startIdentity,
-                      self.needsReconciliation || !self.hasLoaded else { return }
-                let preservedError = self.errorMessage ?? self.pendingReconciliationError
-                self.beginMutation()
-                Task { @MainActor [weak self] in
-                    defer { self?.endMutation() }
-                    guard let self,
-                          self.pendingMutations == 0,
-                          self.requestIdentity() == startIdentity else { return }
-                    if self.needsReconciliation || !self.hasLoaded {
-                        await self.load(preservingEntry: nil, preservingError: preservedError)
-                    }
-                }
-            }
-
             guard !Task.isCancelled, self.requestIdentity() == startIdentity else {
                 restoreOptimisticBeforeDispatch()
                 releaseMutationAccounting()
-                scheduleDetachedReconciliationIfNeeded()
+                self.scheduleReconciliationIfNeeded(for: startIdentity)
                 return
             }
 
@@ -1083,10 +1066,10 @@ final class AddToCollectionModel {
                 let auth = try await self.api.captureMutationAuth()
                 guard !Task.isCancelled,
                       self.requestIdentity() == startIdentity,
-                      Self.authMatchesIdentity(auth, startIdentity) else {
+                      matchesCollectionOwner(auth, startIdentity) else {
                     restoreOptimisticBeforeDispatch()
                     releaseMutationAccounting()
-                    scheduleDetachedReconciliationIfNeeded()
+                    self.scheduleReconciliationIfNeeded(for: startIdentity)
                     return
                 }
                 if nextIn {
@@ -1094,14 +1077,8 @@ final class AddToCollectionModel {
                 } else {
                     try await self.api.removeItemFromCollection(collectionId: collectionId, itemId: self.contentId, auth: auth)
                 }
-                ResponseCache.shared.remove(CacheKey.collectionItems(collectionId))
-                ResponseCache.shared.removeAll(withPrefix: CacheKey.catalogCollectionItems(collectionId))
-                ResponseCache.shared.remove(CacheKey.collections)
                 let stillMatchesIdentity = self.requestIdentity() == startIdentity
-                HomeSectionsEditorModel.refreshCollectionMembership(
-                    collectionId: collectionId,
-                    postCollectionItemsChange: stillMatchesIdentity
-                )
+                self.invalidateMembership(collectionId, notify: stillMatchesIdentity)
                 if stillMatchesIdentity {
                     if let idx = self.entries.firstIndex(where: { $0.id == collectionId }) {
                         let wasNewlyCreated = self.confirmedLocalEntries[collectionId]?.isNewlyCreated ?? false
@@ -1143,17 +1120,7 @@ final class AddToCollectionModel {
                         // The server may have committed the membership change before
                         // the response was lost; invalidate caches and reconcile from
                         // the server once all pending mutations settle.
-                        ResponseCache.shared.remove(CacheKey.collectionItems(collectionId))
-                        ResponseCache.shared.removeAll(withPrefix: CacheKey.catalogCollectionItems(collectionId))
-                        ResponseCache.shared.remove(CacheKey.collections)
-                        HomeSectionsEditorModel.refreshCollectionMembership(
-                            collectionId: collectionId,
-                            postCollectionItemsChange: true
-                        )
-                        self.confirmedLocalEntries.removeValue(forKey: collectionId)
-                        self.unconfirmedCollectionIds.insert(collectionId)
-                        self.needsReconciliation = true
-                        self.pendingReconciliationError = message
+                        self.markMembershipUncertain(collectionId, message: message)
                     }
                 }
             }
@@ -1206,26 +1173,9 @@ final class AddToCollectionModel {
             }
             defer { releaseMutationAccounting() }
 
-            let scheduleDetachedRecoveryIfNeeded = {
-                guard self.pendingMutations == 0,
-                      self.requestIdentity() == startIdentity,
-                      self.needsReconciliation || !self.hasLoaded else { return }
-                let preservedError = self.errorMessage ?? self.pendingReconciliationError
-                self.beginMutation()
-                Task { @MainActor [weak self] in
-                    defer { self?.endMutation() }
-                    guard let self,
-                          self.pendingMutations == 0,
-                          self.requestIdentity() == startIdentity else { return }
-                    if self.needsReconciliation || !self.hasLoaded {
-                        await self.load(preservingEntry: nil, preservingError: preservedError)
-                    }
-                }
-            }
-
             guard !Task.isCancelled, self.requestIdentity() == startIdentity else {
                 releaseMutationAccounting()
-                scheduleDetachedRecoveryIfNeeded()
+                self.scheduleReconciliationIfNeeded(for: startIdentity)
                 return .failed
             }
 
@@ -1246,9 +1196,9 @@ final class AddToCollectionModel {
             }
             guard !Task.isCancelled,
                   self.requestIdentity() == startIdentity,
-                  Self.authMatchesIdentity(mutationAuth, startIdentity) else {
+                  matchesCollectionOwner(mutationAuth, startIdentity) else {
                 releaseMutationAccounting()
-                scheduleDetachedRecoveryIfNeeded()
+                self.scheduleReconciliationIfNeeded(for: startIdentity)
                 return .failed
             }
 
@@ -1330,13 +1280,7 @@ final class AddToCollectionModel {
                         self.entries[idx] = createdEntry
                     }
                 }
-                ResponseCache.shared.remove(CacheKey.collectionItems(created.id))
-                ResponseCache.shared.removeAll(withPrefix: CacheKey.catalogCollectionItems(created.id))
-                ResponseCache.shared.remove(CacheKey.collections)
-                HomeSectionsEditorModel.refreshCollectionMembership(
-                    collectionId: created.id,
-                    postCollectionItemsChange: true
-                )
+                self.invalidateMembership(created.id)
                 self.confirmedLocalEntries[created.id] = (startIdentity, createdEntry, true)
                 result = .createdAndAdded
             } catch {
@@ -1350,17 +1294,7 @@ final class AddToCollectionModel {
                 self.hasMutationError = true
                 self.errorMessage = message
                 if APIv2MutationOutcome(error).mayHaveApplied {
-                    ResponseCache.shared.remove(CacheKey.collectionItems(created.id))
-                    ResponseCache.shared.removeAll(withPrefix: CacheKey.catalogCollectionItems(created.id))
-                    ResponseCache.shared.remove(CacheKey.collections)
-                    HomeSectionsEditorModel.refreshCollectionMembership(
-                        collectionId: created.id,
-                        postCollectionItemsChange: true
-                    )
-                    self.confirmedLocalEntries.removeValue(forKey: created.id)
-                    self.unconfirmedCollectionIds.insert(created.id)
-                    self.needsReconciliation = true
-                    self.pendingReconciliationError = message
+                    self.markMembershipUncertain(created.id, message: message)
                 } else {
                     self.confirmedLocalEntries[created.id] = (startIdentity, createdEntry, true)
                 }
@@ -1398,13 +1332,13 @@ final class AddToCollectionModel {
         if UpdateRequirement(error) != nil { return false }
         return true
     }
+}
 
-    private static func authMatchesIdentity(
-        _ auth: CapturedOrdinaryRequestAuth,
-        _ expected: HTTPRequestIdentity?
-    ) -> Bool {
-        guard let expected else { return true }
-        return auth.account.serverId == expected.serverId
-            && auth.profileId == expected.profileId
-    }
+private func matchesCollectionOwner(
+    _ auth: CapturedOrdinaryRequestAuth,
+    _ expected: HTTPRequestIdentity?
+) -> Bool {
+    guard let expected else { return true }
+    return auth.account.serverId == expected.serverId
+        && auth.profileId == expected.profileId
 }

@@ -76,15 +76,15 @@ struct TVMovieDetailView: View {
                         backdropUrl: detail.backdropUrl,
                         backdropThumbhash: detail.backdropThumbhash,
                         eyebrow: nil,
-                        sourceTokens: TVHeroMetadata.movieSourceTokens(from: detail, locale: locale),
-                        ratingChip: TVHeroMetadata.contentRatingChip(from: detail),
+                        sourceTokens: DetailHeroMetadata.movieSourceTokens(from: detail, includesEpisodeGenre: false, locale: locale),
+                        ratingChip: DetailHeroMetadata.contentRatingChip(from: detail),
                         overlayData: OverlayData.from(detail),
                         overview: detail.overview,
                         synopsisStatus: synopsisStatus,
-                        factsLine: TVHeroMetadata.movieFactsLine(from: detail, version: currentVersion),
+                        factsLine: DetailHeroMetadata.movieFactsLine(from: detail, version: currentVersion),
                         ratings: detail.displayRatings,
                         personalRating: TVHeroPersonalRating(score: userRating, isSeries: false),
-                        starringText: TVHeroMetadata.starringText(from: detail, locale: locale),
+                        starringText: DetailHeroMetadata.creditText(from: detail, includesEpisodeCast: true, locale: locale),
                         playbackSummary: TVPlaybackSelectionSummary.make(
                             currentVersion: currentVersion,
                             selectedVersionFileId: selectedVersionFileId,
@@ -139,19 +139,7 @@ struct TVMovieDetailView: View {
             .onChange(of: detail.contentId) { _, _ in
                 collectionsModel = nil
             }
-            .alert(
-                Text(.homeUpdateFailedTitle),
-                isPresented: Binding(
-                    get: { collectionsModel?.errorMessage != nil && collectionsModel?.hasMutationError == true },
-                    set: { if !$0 { collectionsModel?.clearError() } }
-                )
-            ) {
-                Button(.homeUpdateFailedOk, role: .cancel) {}
-            } message: {
-                if let error = collectionsModel?.errorMessage {
-                    Text(verbatim: error)
-                }
-            }
+            .tvAddToCollectionErrorAlert(collectionsModel)
         }
         .onDisappear { pageScroller.detach() }
     }
@@ -270,78 +258,7 @@ struct TVMovieDetailView: View {
                         systemImage: isFavorite ? "heart.fill" : "heart"
                     ),
                 ]
-                let collectionChildren: [TVActionPopoverItem] = {
-                    let loadingTitle = AppLanguage.string(.collectionsAddToLoading, locale: locale)
-                    guard let model = collectionsModel else {
-                        return [TVActionPopoverItem(id: "col:loading", title: loadingTitle, isEnabled: false)]
-                    }
-                    if model.isLoading && !model.hasLoaded {
-                        return [TVActionPopoverItem(id: "col:loading", title: loadingTitle, isEnabled: false)]
-                    }
-                    if !model.hasLoaded {
-                        var rows: [TVActionPopoverItem] = []
-                        if let error = model.loadErrorMessage ?? model.errorMessage {
-                            rows.append(TVActionPopoverItem(id: "col:error", title: error, isEnabled: false))
-                        }
-                        rows.append(TVActionPopoverItem(id: "col:retry", title: AppLanguage.string(.commonRetry, locale: locale), systemImage: "arrow.clockwise"))
-                        return rows
-                    }
-                    if model.entries.isEmpty {
-                        return [
-                            TVActionPopoverItem(
-                                id: "col:empty",
-                                title: AppLanguage.string(.collectionsAddToEmptyTv, locale: locale),
-                                isEnabled: false
-                            ),
-                            TVActionPopoverItem(
-                                id: "col:close",
-                                title: AppLanguage.string(.commonBack, locale: locale),
-                                systemImage: "chevron.left",
-                                navigatesBack: true
-                            ),
-                        ]
-                    }
-                    var rows = model.entries.map { entry in
-                        let isUnconfirmed = model.unconfirmedCollectionIds.contains(entry.id)
-                        let systemImage: String = isUnconfirmed
-                            ? "exclamationmark.triangle"
-                            : (entry.containsItem == nil ? "folder.badge.plus" : "folder")
-                        return TVActionPopoverItem(
-                            id: "col:\(entry.id)",
-                            title: entry.collection.name,
-                            detail: entry.itemCount.map { count in
-                                AppLanguage.string(
-                                    .collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)),
-                                    locale: locale
-                                )
-                            },
-                            systemImage: systemImage,
-                            isSelected: !isUnconfirmed && entry.containsItem == true,
-                            isEnabled: !model.busyCollectionIds.contains(entry.id) && !isUnconfirmed
-                        )
-                    }
-                    if !model.unconfirmedCollectionIds.isEmpty && !model.isLoading {
-                        rows.insert(
-                            TVActionPopoverItem(id: "col:retry", title: AppLanguage.string(.commonRetry, locale: locale), systemImage: "arrow.clockwise"),
-                            at: 0
-                        )
-                    }
-                    return rows
-                }()
-                let emptyCollectionsHint: String? = {
-                    guard let model = collectionsModel,
-                          model.hasLoaded,
-                          model.errorMessage == nil,
-                          model.entries.isEmpty else { return nil }
-                    return AppLanguage.string(.collectionsAddToEmptyTv, locale: locale)
-                }()
-                items.append(TVActionPopoverItem(
-                    id: "add-to-collection-submenu",
-                    title: AppLanguage.string(.collectionsAddToTitle, locale: locale),
-                    detail: emptyCollectionsHint,
-                    systemImage: "folder.badge.plus",
-                    children: collectionChildren
-                ))
+                items.append(TVAddToCollectionMenu.item(model: collectionsModel, locale: locale))
                 if WatchPartyEntry.isAvailable {
                     items.append(TVActionPopoverItem(
                         id: MoreAction.watchParty.rawValue,
@@ -374,31 +291,10 @@ struct TVMovieDetailView: View {
                 return items
             },
             onOpen: {
-                if collectionsModel == nil || collectionsModel?.contentId != detail.contentId {
-                    let model = AddToCollectionModel(contentId: detail.contentId)
-                    collectionsModel = model
-                    Task { await model.load() }
-                } else if let model = collectionsModel, !model.isLoading, !model.isCreating, model.busyCollectionIds.isEmpty {
-                    Task { await model.load() }
-                }
+                collectionsModel = TVAddToCollectionMenu.open(collectionsModel, contentId: detail.contentId)
             },
             onSelect: { item in
-                if item.id == "col:close" {
-                    return
-                }
-                if item.id == "col:retry" {
-                    if let model = collectionsModel {
-                        Task { await model.load() }
-                    }
-                    return
-                }
-                if item.id.hasPrefix("col:") {
-                    let colId = String(item.id.dropFirst(4))
-                    if let model = collectionsModel {
-                        Task { await model.toggle(collectionId: colId) }
-                    }
-                    return
-                }
+                if TVAddToCollectionMenu.handle(item, model: collectionsModel) { return }
                 switch MoreAction(rawValue: item.id) {
                 case .watchParty:
                     WatchPartyEntry.open(contentId: detail.contentId, title: detail.title, type: detail.type,

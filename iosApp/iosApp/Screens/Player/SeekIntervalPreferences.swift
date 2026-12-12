@@ -100,9 +100,9 @@ final class SeekIntervalPreferences {
 
     init(
         defaults: SharedDefaults = .shared,
-        transport: ProfileScopedSettingTransport = SiloProfileScopedSettingTransport(),
+        transport: ProfileScopedSettingTransport = SiloSettingTransport(),
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? =
-            SeekIntervalPreferences.activeRequestIdentity
+            HTTPRequestIdentity.activeProfile
     ) {
         self.defaults = defaults
         self.transport = transport
@@ -438,9 +438,5 @@ final class SeekIntervalPreferences {
     /// before accounts.
     private func adoptedCacheKey(for identity: HTTPRequestIdentity) -> String {
         identity.adoptedAccountScopedKey(Self.cachePrefix, defaults: defaults)
-    }
-
-    static func activeRequestIdentity() -> HTTPRequestIdentity? {
-        HTTPRequestIdentity.activeProfile()
     }
 }

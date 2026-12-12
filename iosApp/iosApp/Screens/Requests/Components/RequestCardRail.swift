@@ -99,27 +99,13 @@ struct RequestsSectionHeader: View {
         }
     }
 
-    private var labelSize: CGFloat {
-        #if os(tvOS)
-        17
-        #else
-        11
-        #endif
-    }
-
-    private var titleSize: CGFloat {
-        #if os(tvOS)
-        30
-        #else
-        22
-        #endif
-    }
-
-    private var trailingSize: CGFloat {
-        #if os(tvOS)
-        22
-        #else
-        13
-        #endif
-    }
+    #if os(tvOS)
+    private var labelSize: CGFloat { 17 }
+    private var titleSize: CGFloat { 30 }
+    private var trailingSize: CGFloat { 22 }
+    #else
+    private var labelSize: CGFloat { 11 }
+    private var titleSize: CGFloat { 22 }
+    private var trailingSize: CGFloat { 13 }
+    #endif
 }

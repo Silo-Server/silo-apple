@@ -92,6 +92,7 @@ struct DiagnosticsSettingsView: View {
                 }
                 Text(.diagnosticsCrashReportsNever).tag(DiagnosticsConsentChoice.never)
             }
+            .settingsPickerStyle()
             .disabled(!model.canChangeConsent)
             .confirmationDialog(
                 Text(.diagnosticsAlwaysSendConfirmTitle),

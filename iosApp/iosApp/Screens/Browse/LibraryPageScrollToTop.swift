@@ -1,9 +1,9 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// Bumped when the iPhone Libraries dock's selected section is tapped
+    /// Bumped when the iPhone Libraries tab's selected section is tapped
     /// again, which scrolls that library page back to its top. Nil where no
-    /// dock asks, so other hosts of the pages are untouched.
+    /// tab asks, so other hosts of the pages are untouched.
     @Entry var libraryPageScrollToTopRequest: Int? = nil
 
     /// Bumped when the iPhone Libraries tab shows its Browse page again
@@ -12,14 +12,14 @@ extension EnvironmentValues {
     /// built afresh on every switch would. Nil elsewhere.
     @Entry var libraryPageReloadRequest: Int? = nil
 
-    /// Told when a library page is pulled to refresh, so the iPhone
+    /// Incremented when a library page is pulled to refresh, so the iPhone
     /// Libraries header reads its count again. Nil elsewhere.
-    @Entry var libraryPageDidRefresh: (@MainActor () -> Void)? = nil
+    @Entry var libraryPageRefreshCount: Binding<Int>? = nil
 
     /// Told how many titles the Browse page's filters leave (nil when it
     /// shows the whole library), so the iPhone Libraries header counts
     /// what the grid shows. Nil elsewhere.
-    @Entry var libraryPageFilteredCount: (@MainActor (BrowseViewModel.FilteredTotal?) -> Void)? = nil
+    @Entry var libraryPageFilteredCount: Binding<BrowseViewModel.FilteredTotal?>? = nil
 }
 
 extension View {
@@ -40,9 +40,6 @@ private struct LibraryPageScrollToTop: ViewModifier {
         if request != nil {
             content
                 .scrollPosition($position)
-                #if os(iOS)
-                .reportsLibraryPageScrollView()
-                #endif
                 .onChange(of: request) {
                     withAnimation(reduceMotion ? nil : .smooth) {
                         position.scrollTo(edge: .top)

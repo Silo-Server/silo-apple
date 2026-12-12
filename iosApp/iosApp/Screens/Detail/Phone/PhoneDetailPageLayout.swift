@@ -1,14 +1,9 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// The scrolling body of a title detail page. Usually one column:
-/// the hero, then the sections below it. A wide, short page (see
-/// `PhoneDetailHeroLayout.usesSplitLayout`) instead spreads the artwork
-/// across the whole window, holds the title and actions still in a glass
-/// sidebar over its leading side, and scrolls the sections beside it. The
-/// sections start low enough to leave the top of the artwork clear, but
-/// high enough to show all of a section marked with `splitPaneLeadEnd()`,
-/// and the artwork blurs and darkens behind them as they scroll up.
+/// Wide pages use the full-bleed canvas for iPad video and the open Duo,
+/// or a split sidebar when the page or fold calls for one. Narrower and
+/// taller pages keep the hero and sections in one column.
 ///
 /// Place it in a `PhoneDetailPageSurface` that keeps the side safe area: the
 /// split reads those insets, and the single column extends back under them.
@@ -22,9 +17,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     @ViewBuilder let paneSidebar: () -> PaneSidebar
     /// Everything else, for the content pane beside the sidebar.
     @ViewBuilder let paneContent: () -> PaneContent
-    /// The full-bleed canvas for the flat open iPhone Duo in landscape,
-    /// whose controls sit in iOS's trailing vertical toolbar. A page without
-    /// one keeps the split there.
+    /// Pages without a landscape canvas keep their wide split layout.
     let duoLandscape: (() -> DuoLandscape)?
 
     /// The page's size and side insets. A single column reads only the
@@ -36,6 +29,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     #if os(iOS)
     @State private var activeFold: ActiveFoldDivision?
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
+    @Environment(\.detailIsPadVideo) private var isPadVideo
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -104,12 +98,12 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
         .environment(\.statusColumn, statusColumn)
         .environment(\.detailUsesCenteredColumn, PhoneDetailHeroLayout.usesCenteredColumn(
             isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            isPadVideo: isPadVideo,
             horizontalSizeClass: horizontalSizeClass,
             verticalSizeClass: verticalSizeClass
         ))
         #endif
         .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
-        .detailScrollDismissal()
         .phoneDetailScrollTracking(scrollState)
     }
 
@@ -132,6 +126,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     private var usesDuoLandscapeCanvas: Bool {
         duoLandscape != nil && PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
             isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            isPadVideo: isPadVideo,
             pageSize: page.size,
             verticalSizeClass: verticalSizeClass,
             hasVerticalEdgeBar: hasVerticalEdgeBar,
@@ -209,7 +204,6 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
                 .padding(.bottom, 40)
             }
             .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
-            .detailScrollDismissal()
             .phoneDetailScrollTracking(scrollState)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -358,8 +352,8 @@ struct PhoneDetailSplitChromeMetrics: Equatable {
 
 /// The page every iPhone, iPad and Mac title detail draws, for movies, series
 /// and audiobooks alike: the artwork surface, `PhoneDetailPageLayout`'s
-/// single column or split page, and the sections below the hero added after
-/// the first frame (`PhoneDetailBelowFold`). Each page supplies its hero (or
+/// single column or split page, and the sections below the hero, built as
+/// they scroll into view (`PhoneDetailBelowFold`). Each page supplies its hero (or
 /// one part of it on a split page), what its split sidebar adds under the
 /// hero, what its split content pane adds under the overview, and its
 /// sections.
@@ -391,9 +385,10 @@ struct PhoneDetailPage<Hero: View, SidebarExtras: View, BelowOverview: View, Bel
         ) {
             PhoneDetailPageLayout(scrollState: scrollState) {
                 PhoneDetailDuoPoseReader { pose in
-                    VStack(alignment: .leading, spacing: (horizontalSizeClass == .regular || pose != .other) ? 16 : 32) {
+                    let spacing: CGFloat = (horizontalSizeClass == .regular || pose != .other) ? 16 : 32
+                    VStack(alignment: .leading, spacing: spacing) {
                         hero(nil)
-                        PhoneDetailBelowFold { belowFold() }
+                        belowFold()
                     }
                     .padding(.bottom, 40)
                 }
@@ -591,7 +586,6 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
             // Unclipped, so the rails inside draw past the pane too; text
             // keeps to the pane's padding.
             .scrollClipDisabled()
-            .detailScrollDismissal()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             // Rails stop at the sidebar but run on under the status column
             // to the window's trailing edge.
@@ -609,19 +603,14 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
                 contentStart: contentTop / max(artworkHeight, 1),
                 artwork: paneArtwork
             )
-            // Between the floating buttons and the sections, where a book
-            // cover stays whole instead of running under the text.
-            .environment(\.detailSplitCoverSlot, paneTop...max(paneTop, contentTop - 24))
             .offset(x: -page.leadingInset)
         }
     }
 }
 
 #if os(iOS)
-/// The flat open iPhone Duo's landscape detail page: the artwork across the
-/// window with its top ~40% left open, the hero anchored low, and the first
-/// section (episodes or cast) peeking at the bottom edge. The page's controls
-/// sit in iOS's trailing vertical toolbar.
+/// The full-bleed landscape page leaves the top of the artwork open and
+/// anchors the hero low enough for the first section to peek out below it.
 private struct PhoneDetailDuoLandscapePage<PaneArtwork: View, Content: View>: View {
     let page: PageGeometry
     let scrollState: PhoneDetailScrollState
@@ -660,7 +649,6 @@ private struct PhoneDetailDuoLandscapePage<PaneArtwork: View, Content: View>: Vi
         }
         .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
         .scrollClipDisabled()
-        .detailScrollDismissal()
         .phoneDetailScrollTracking(scrollState)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         // Rails keep clear of the leading edge while bleeding softly underneath
@@ -824,20 +812,12 @@ private struct SplitPageArtwork<Artwork: View>: View {
     let artwork: () -> Artwork
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    /// The artwork is a cover that ends above the sections (see
-    /// `detailSplitCoverSlot`), which the lower shade must not darken.
-    @State private var hasCoverAboveSections = false
 
     var body: some View {
         let progress = scroll.progress
-        // The lower shade reaches full strength just above the sections, or
-        // just below where they start when a cover ends above them.
-        let shadeStart = hasCoverAboveSections ? contentStart : max(contentStart - 0.26, 0.05)
-        let shadeFull = hasCoverAboveSections
-            ? min(contentStart + 0.06, 1)
-            : max(contentStart - 0.04, shadeStart + 0.01)
+        let shadeStart = max(contentStart - 0.26, 0.05)
+        let shadeFull = max(contentStart - 0.04, shadeStart + 0.01)
         artwork()
-            .onPreferenceChange(SplitCoverAboveSectionsKey.self) { hasCoverAboveSections = $0 }
             .frame(width: size.width, height: size.height)
             .clipped()
             // Shifted right, the artwork leaves the window's leading edge
@@ -887,223 +867,33 @@ private struct SplitPageArtwork<Artwork: View>: View {
     }
 }
 
-/// The sections under a single-column detail page's hero. Those still
-/// below the window when the page first lays out join it once that first
-/// frame is committed, so the frame that opens the page builds and lays out
-/// only what it shows. Sections that would show in it, under a short hero,
-/// are added before it commits instead, so nothing appears late on screen.
-/// The Mac builds them at once, and so does an iPhone or iPad running
-/// VoiceOver or Switch Control, whose users reach sections by navigating
-/// rather than by scrolling them into view.
+/// Keep each rail a direct child so it lays out as it approaches the viewport.
 struct PhoneDetailBelowFold<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
-    #if os(iOS)
-    @State private var isShown = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-    #else
-    private let isShown = true
-    #endif
-
     var body: some View {
-        if isShown {
+        LazyVStack(alignment: .leading, spacing: 36) {
             content()
-        } else {
-            #if os(iOS)
-            Color.clear
-                .frame(height: 0)
-                .onGeometryChange(for: Bool.self) { proxy in
-                    // Where the scroll view's visible area is, seen from here.
-                    guard let visible = proxy.bounds(of: .scrollView(axis: .vertical)) else { return true }
-                    return visible.minY <= 0 && visible.maxY > 0
-                } action: { isOnScreen in
-                    if isOnScreen { isShown = true }
-                }
-                // Follows the commits of the scene this page is in.
-                .background(DetailFrameCommitAnchor { isShown = true })
-            #endif
         }
     }
 }
-
-#if os(iOS)
-/// Asks `DetailFrameCommit` to run `action` after the first frame it is in
-/// commits, in the window scene it was added to, and withdraws the request
-/// if it leaves first.
-private struct DetailFrameCommitAnchor: UIViewRepresentable {
-    let action: () -> Void
-
-    func makeUIView(context: Context) -> AnchorView {
-        let view = AnchorView()
-        view.action = action
-        return view
-    }
-
-    func updateUIView(_ view: AnchorView, context: Context) {
-        view.action = action
-    }
-
-    static func dismantleUIView(_ view: AnchorView, coordinator: ()) {
-        view.withdraw()
-    }
-
-    final class AnchorView: UIView {
-        var action: (() -> Void)?
-        private var request: DetailFrameCommit.Request?
-        private var didRequest = false
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            // Once per marker: a marker that moves windows has already been
-            // shown or will be by the request's fallback.
-            guard let window, !didRequest else { return }
-            didRequest = true
-            request = DetailFrameCommit.afterNextCommit(in: window.windowScene) { [weak self] in
-                self?.request = nil
-                self?.action?()
-            }
-        }
-
-        func withdraw() {
-            if let request { DetailFrameCommit.cancel(request) }
-            request = nil
-        }
-    }
-}
-
-/// Runs work once the frame being built has gone to the screen.
-///
-/// Each window scene gets its own `UIUpdateLink`, released when the scene
-/// goes to the background or disconnects; anything still waiting on it then
-/// runs at once. Every request also runs after `fallback` if no commit has
-/// run it by then, so a scene that stops committing cannot hold work back.
-/// A request runs at most once, and a cancelled one never; so the waiting
-/// work never outgrows the requests made in the last `fallback`.
-@MainActor
-enum DetailFrameCommit {
-    struct Request: Hashable {
-        fileprivate let id: UUID
-    }
-
-    static var fallback: Duration = .milliseconds(100)
-
-    private final class SceneLink {
-        let link: UIUpdateLink
-        /// Waiting for a UI update to begin committing.
-        var pending: [Request] = []
-        /// Run when the update now committing has finished.
-        var armed: [Request] = []
-
-        init(link: UIUpdateLink) { self.link = link }
-    }
-
-    private static var links: [ObjectIdentifier: SceneLink] = [:]
-    private static var actions: [Request: () -> Void] = [:]
-    private static var observesScenes = false
-
-    /// Requests not yet run or cancelled.
-    static var waitingCount: Int { actions.count }
-    /// Scenes with a live link.
-    static var linkedSceneCount: Int { links.count }
-
-    /// Runs `action` after Core Animation commits, in `scene`, the next UI
-    /// update that begins after this call, or after `fallback` if that comes
-    /// first. With no scene, or one in the background, it runs now and
-    /// returns nil.
-    @discardableResult
-    static func afterNextCommit(in scene: UIWindowScene?, _ action: @escaping () -> Void) -> Request? {
-        guard let scene, scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive
-        else {
-            action()
-            return nil
-        }
-        observeScenes()
-        let request = Request(id: UUID())
-        actions[request] = action
-        let entry = links[ObjectIdentifier(scene)] ?? makeLink(for: scene)
-        entry.pending.append(request)
-        // Asks for that update even if nothing else on screen changes.
-        entry.link.requiresContinuousUpdates = true
-        entry.link.isEnabled = true
-        Task { @MainActor in
-            try? await Task.sleep(for: fallback)
-            run(request)
-        }
-        return request
-    }
-
-    /// Drop `request` without running it.
-    static func cancel(_ request: Request) {
-        actions[request] = nil
-    }
-
-    private static func run(_ request: Request) {
-        actions.removeValue(forKey: request)?()
-    }
-
-    private static func makeLink(for scene: UIWindowScene) -> SceneLink {
-        let entry = SceneLink(link: UIUpdateLink(windowScene: scene))
-        entry.link.addAction(to: .beforeCATransactionCommit) { [weak entry] _, _ in
-            guard let entry else { return }
-            entry.armed.append(contentsOf: entry.pending)
-            entry.pending.removeAll()
-        }
-        entry.link.addAction(to: .afterCATransactionCommit) { [weak entry] link, _ in
-            guard let entry else { return }
-            let due = entry.armed
-            entry.armed.removeAll()
-            if entry.pending.isEmpty {
-                link.requiresContinuousUpdates = false
-                link.isEnabled = false
-            }
-            for request in due { run(request) }
-        }
-        links[ObjectIdentifier(scene)] = entry
-        return entry
-    }
-
-    private static func observeScenes() {
-        guard !observesScenes else { return }
-        observesScenes = true
-        for name in [UIScene.didEnterBackgroundNotification, UIScene.didDisconnectNotification] {
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
-                let key = (note.object as AnyObject?).map(ObjectIdentifier.init)
-                MainActor.assumeIsolated { release(key) }
-            }
-        }
-    }
-
-    /// The scene stopped drawing: run what waited on it and drop its link.
-    private static func release(_ key: ObjectIdentifier?) {
-        guard let key, let entry = links.removeValue(forKey: key) else { return }
-        entry.link.requiresContinuousUpdates = false
-        entry.link.isEnabled = false
-        for request in entry.armed + entry.pending { run(request) }
-    }
-}
-#endif
 
 extension EnvironmentValues {
     /// The window's top safe area, set by `PhoneDetailPageSurface` for pages
     /// that extend beneath it.
     @Entry var detailPageTopSafeArea: CGFloat = 0
 
-    /// The vertical span of a split page's artwork, from its top, that the
-    /// sections leave clear. Nil outside a split page's artwork.
-    @Entry var detailSplitCoverSlot: ClosedRange<CGFloat>? = nil
-
     /// The width a detail page is presented at, known before its views
     /// measure themselves. Zero when the presenter does not set it.
     @Entry var detailPageWidthHint: CGFloat = 0
 
-    /// Set inside a single-column detail page that lays its hero and
-    /// sections out in a centred column (see
-    /// `PhoneDetailHeroLayout.usesCenteredColumn`): the open iPhone Duo in
-    /// portrait. False everywhere else.
+    /// Shared by the page and the top controls so their layout and scroll timing agree.
+    @Entry var detailIsPadVideo = false
+
+    /// The open Duo and regular-width iPad video pages centre their single column.
     @Entry var detailUsesCenteredColumn = false
 
-    /// Set by the detail screen while its page shows the open iPhone Duo
-    /// landscape canvas (`DetailUsesDuoLandscapeCanvasKey`), so the content
-    /// views put their controls in the toolbar rail.
+    /// The landscape canvas moves secondary actions into the native toolbar.
     @Entry var detailUsesDuoLandscapeCanvas = false
 
     #if os(macOS)
@@ -1131,16 +921,6 @@ extension View {
 /// Set by a split sidebar that embeds the cover itself (audiobooks), so the
 /// right pane starts near the top instead of leaving backdrop runway.
 struct SplitSidebarOwnsCoverKey: PreferenceKey {
-    static let defaultValue = false
-
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
-    }
-}
-
-/// Set by artwork that draws a cover in `detailSplitCoverSlot`, so the split
-/// page keeps its lower shade off the cover.
-struct SplitCoverAboveSectionsKey: PreferenceKey {
     static let defaultValue = false
 
     static func reduce(value: inout Bool, nextValue: () -> Bool) {

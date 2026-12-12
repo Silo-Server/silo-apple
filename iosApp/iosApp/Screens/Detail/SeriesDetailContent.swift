@@ -165,24 +165,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             router.refitItemDetail()
             #endif
         }) {
-            SeriesDownloadSheet(
-                seriesId: seriesId,
-                seriesTitle: detail.title,
-                seasons: seasons,
-                selectedSeason: selectedSeason,
-                episode: nextUpEpisode,
-                // The version the page shows, including an automatic pick.
-                episodeFileId: downloadEpisodeFileId,
-                versions: matchingNextUpWatchDetail?.versions ?? [],
-                selectedVersionFileId: matchingNextUpSelectedFileId,
-                selectedEditionId: matchingNextUpEditionId,
-                lastVersionFileId: matchingNextUpWatchDetail?.userData?.lastFileId,
-                lastFileInProgress: matchingNextUpWatchDetail?.userData?.hasResumePoint ?? false,
-                lastEditionKey: matchingNextUpWatchDetail?.userData?.lastEditionKey,
-                variants: matchingNextUpWatchDetail?.playbackVariants,
-                posterThumbhash: detail.posterThumbhash,
-                episodeLabels: detail.episodeLabels
-            )
+            seriesDownloadSheet(startsOnMonitor: false)
         }
         .downloadRestrictedReason(isPresented: $showsDownloadRestrictedReason)
         .siloResumePlaybackAlert(
@@ -279,15 +262,15 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             posterThumbhash: detail.posterThumbhash,
             backdropUrl: detail.backdropUrl,
             backdropThumbhash: detail.backdropThumbhash,
-            eyebrow: PhoneHeroMetadata.eyebrow(from: detail),
-            sourceTokens: PhoneHeroMetadata.seriesSourceTokens(from: detail),
-            ratingChip: PhoneHeroMetadata.contentRatingChip(from: detail),
+            eyebrow: DetailHeroMetadata.eyebrow(from: detail),
+            sourceTokens: DetailHeroMetadata.seriesSourceTokens(from: detail),
+            ratingChip: DetailHeroMetadata.contentRatingChip(from: detail),
             overview: detail.overview,
-            factsLine: PhoneHeroMetadata.seriesFactsLine(from: detail, seasons: seasons),
+            factsLine: DetailHeroMetadata.seriesFactsLine(from: detail, seasons: seasons),
             // A card carries only some of the ratings row; it waits for the
             // detail rather than growing under the viewer.
             ratings: isProvisional ? [] : detail.displayRatings,
-            creditText: PhoneHeroMetadata.creditText(from: detail),
+            creditText: DetailHeroMetadata.creditText(from: detail),
             overlayData: OverlayData.from(detail),
             enablesArtworkParallax: true,
             pane: pane,
@@ -326,23 +309,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             } selectors: {
                 if isLoadingEpisodes || nextUpEpisode != nil {
                     PhonePlaybackSelectorPill(
-                        versions: nextUpVersions,
-                        variants: nextUpWatchDetail?.playbackVariants,
-                        currentVersion: effectiveNextUpVersion,
-                        selectedVersionFileId: selectedNextUpFileId,
-                        selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
-                        selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
-                        previewsAutoSubtitle: nextUpWatchDetail != nil && !nextUpSubtitleOverrideCleared,
-                        subtitleLanguage: nextUpWatchDetail?.effectiveSubtitleLanguage,
-                        subtitleMode: nextUpWatchDetail?.effectiveSubtitleMode,
-                        subtitleSignature: nextUpWatchDetail?.effectiveSubtitleTrackSignature,
-                        showForcedSubtitles: nextUpWatchDetail?.showsForcedSubtitles ?? true,
+                        selection: playbackSelection(for: effectiveNextUpVersion),
                         isLoading: isLoadingEpisodes || isLoadingSelectedEpisodePlayback
-                            || (isProvisional && effectiveNextUpVersion == nil),
-                        onSelectVersion: onSelectNextUpVersion,
-                        onSelectEdition: onSelectNextUpEdition,
-                        onSelectAudioTrack: onSelectNextUpAudioTrack,
-                        onSelectSubtitleTrack: onSelectNextUpSubtitleTrack
+                            || (isProvisional && effectiveNextUpVersion == nil)
                     )
                 }
             }
@@ -372,27 +341,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             canPlay: canPlay,
             play: handlePrimaryPlayTap,
             ratingSlot: ratingSlot,
-            toggles: [
-                DetailDuoMenuToggle(
-                    title: .detailFavorite,
-                    systemImage: "heart",
-                    isOn: isFavorite,
-                    action: onToggleFavorite
-                ),
-                DetailDuoMenuToggle(
-                    title: .detailWatchlist,
-                    systemImage: "bookmark",
-                    isOn: inWatchlist,
-                    action: onToggleWatchlist
-                ),
-                DetailDuoMenuToggle(
-                    title: .detailWatched,
-                    systemImage: "checkmark.circle",
-                    isOn: isNextUpEpisodeWatched,
-                    isDisabled: isUpdatingWatched || nextUpEpisode == nil,
-                    action: toggleNextUpEpisodeWatched
-                ),
-            ],
+            toggles: actionToggles,
             isProvisional: isProvisional
         ) {
             if DownloadManager.shared.downloadsEnabled {
@@ -443,22 +392,30 @@ struct SeriesDetailContent<BelowOverview: View>: View {
 
     /// Shown while the series is auto-downloaded, under the actions.
     private var autoDownloadBanner: some View {
-        AutoDownloadBanner(
+        AutoDownloadBanner(seriesId: seriesId) {
+            seriesDownloadSheet(startsOnMonitor: true)
+        }
+    }
+
+    private func seriesDownloadSheet(startsOnMonitor: Bool) -> some View {
+        let watchDetail = matchingNextUpWatchDetail
+        return SeriesDownloadSheet(
             seriesId: seriesId,
             seriesTitle: detail.title,
             seasons: seasons,
             selectedSeason: selectedSeason,
             episode: nextUpEpisode,
             episodeFileId: downloadEpisodeFileId,
-            versions: matchingNextUpWatchDetail?.versions ?? [],
+            versions: watchDetail?.versions ?? [],
             selectedVersionFileId: matchingNextUpSelectedFileId,
             selectedEditionId: matchingNextUpEditionId,
-            lastVersionFileId: matchingNextUpWatchDetail?.userData?.lastFileId,
-            lastFileInProgress: matchingNextUpWatchDetail?.userData?.hasResumePoint ?? false,
-            lastEditionKey: matchingNextUpWatchDetail?.userData?.lastEditionKey,
-            variants: matchingNextUpWatchDetail?.playbackVariants,
+            lastVersionFileId: watchDetail?.userData?.lastFileId,
+            lastFileInProgress: watchDetail?.userData?.hasResumePoint ?? false,
+            lastEditionKey: watchDetail?.userData?.lastEditionKey,
+            variants: watchDetail?.playbackVariants,
             posterThumbhash: detail.posterThumbhash,
-            episodeLabels: detail.episodeLabels
+            episodeLabels: detail.episodeLabels,
+            startsOnMonitor: startsOnMonitor
         )
     }
 
@@ -477,47 +434,28 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             .accessibilityHidden(!isLoadingEpisodes && nextUpEpisode == nil)
     }
 
+    private var actionToggles: [DetailActionToggle] {
+        [
+            .favorite(isFavorite, action: onToggleFavorite),
+            .watchlist(inWatchlist, action: onToggleWatchlist),
+            DetailActionToggle(
+                title: .detailWatched,
+                spokenAction: isNextUpEpisodeWatched ? .detailMoreMarkEpisodeUnwatched : .detailMoreMarkEpisodeWatched,
+                systemImage: "checkmark.circle",
+                isOn: isNextUpEpisodeWatched,
+                isDisabled: isUpdatingWatched || nextUpEpisode == nil,
+                action: toggleNextUpEpisodeWatched
+            ),
+        ]
+    }
+
     @ViewBuilder
     private var actionStack: some View {
         VStack(spacing: 14) {
             PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap)
                 .disabled(!canPlay)
 
-            PhoneLabeledActionRow {
-                PhoneLabeledAction(
-                    icon: "heart",
-                    iconActive: "heart.fill",
-                    isActive: isFavorite,
-                    label: AppLanguage.string(.detailFavorite, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
-                        locale: locale
-                    ),
-                    action: onToggleFavorite
-                )
-                PhoneLabeledAction(
-                    icon: "bookmark",
-                    iconActive: "bookmark.fill",
-                    isActive: inWatchlist,
-                    label: AppLanguage.string(.detailWatchlist, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        inWatchlist ? .personalWatchlistRemove : .cardMenuAddWatchlist,
-                        locale: locale
-                    ),
-                    action: onToggleWatchlist
-                )
-                PhoneLabeledAction(
-                    icon: "checkmark.circle",
-                    iconActive: "checkmark.circle.fill",
-                    isActive: isNextUpEpisodeWatched,
-                    label: AppLanguage.string(.detailWatched, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        isNextUpEpisodeWatched ? .detailMoreMarkEpisodeUnwatched : .detailMoreMarkEpisodeWatched,
-                        locale: locale
-                    ),
-                    action: toggleNextUpEpisodeWatched
-                )
-                .disabled(isUpdatingWatched || nextUpEpisode == nil)
+            PhoneLabeledActionRow(toggles: actionToggles) {
                 if DownloadManager.shared.downloadsEnabled {
                     SeriesDownloadButton(isMonitored: isSeriesMonitored, action: showSeriesDownload)
                 } else if DownloadManager.shared.downloadsRestricted {
@@ -547,6 +485,26 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         .animation(.easeInOut(duration: 0.18), value: trailerStatusMessage)
     }
 
+    private func playbackSelection(for version: FileVersion?) -> PhonePlaybackSelection {
+        PhonePlaybackSelection(
+            versions: nextUpVersions,
+            variants: nextUpWatchDetail?.playbackVariants,
+            currentVersion: version,
+            selectedVersionFileId: selectedNextUpFileId,
+            selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
+            selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
+            previewsAutoSubtitle: nextUpWatchDetail != nil && !nextUpSubtitleOverrideCleared,
+            subtitleLanguage: nextUpWatchDetail?.effectiveSubtitleLanguage,
+            subtitleMode: nextUpWatchDetail?.effectiveSubtitleMode,
+            subtitleSignature: nextUpWatchDetail?.effectiveSubtitleTrackSignature,
+            showForcedSubtitles: nextUpWatchDetail?.showsForcedSubtitles ?? true,
+            onSelectVersion: onSelectNextUpVersion,
+            onSelectEdition: onSelectNextUpEdition,
+            onSelectAudioTrack: onSelectNextUpAudioTrack,
+            onSelectSubtitleTrack: onSelectNextUpSubtitleTrack
+        )
+    }
+
     /// A fixed-height selector slot is the anchor that keeps the whole page
     /// still while a centered episode fetches its version/audio/subtitle data.
     /// Three 44pt rows are the normal selector footprint. The skeleton uses
@@ -558,25 +516,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 .opacity(isLoadingSelectedEpisodePlayback || effectiveNextUpVersion == nil ? 1 : 0)
 
             if let effectiveNextUpVersion {
-                PhonePlaybackSelectorRow(
-                    versions: nextUpVersions,
-                    variants: nextUpWatchDetail?.playbackVariants,
-                    currentVersion: effectiveNextUpVersion,
-                    selectedVersionFileId: selectedNextUpFileId,
-                    selectedAudioTrackIndex: selectedNextUpAudioTrackIndex,
-                    selectedSubtitleTrackIndex: selectedNextUpSubtitleTrackIndex,
-                    previewsAutoSubtitle: nextUpWatchDetail != nil && !nextUpSubtitleOverrideCleared,
-                    subtitleLanguage: nextUpWatchDetail?.effectiveSubtitleLanguage,
-                    subtitleMode: nextUpWatchDetail?.effectiveSubtitleMode,
-                    subtitleSignature: nextUpWatchDetail?.effectiveSubtitleTrackSignature,
-                    showForcedSubtitles: nextUpWatchDetail?.showsForcedSubtitles ?? true,
-                    onSelectVersion: onSelectNextUpVersion,
-                    onSelectEdition: onSelectNextUpEdition,
-                    onSelectAudioTrack: onSelectNextUpAudioTrack,
-                    onSelectSubtitleTrack: onSelectNextUpSubtitleTrack
-                )
-                .opacity(isLoadingSelectedEpisodePlayback ? 0 : 1)
-                .allowsHitTesting(!isLoadingSelectedEpisodePlayback)
+                PhonePlaybackSelectorRow(selection: playbackSelection(for: effectiveNextUpVersion))
+                    .opacity(isLoadingSelectedEpisodePlayback ? 0 : 1)
+                    .allowsHitTesting(!isLoadingSelectedEpisodePlayback)
             }
         }
         .frame(minHeight: PhonePlaybackSelectorSkeleton.standardHeight, alignment: .top)
@@ -864,7 +806,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     // MARK: - Below the fold
 
     private var belowFold: some View {
-        VStack(alignment: .leading, spacing: 36) {
+        PhoneDetailBelowFold {
             episodesSection
             if let cast = detail.cast, !cast.isEmpty {
                 castSection(cast: cast)

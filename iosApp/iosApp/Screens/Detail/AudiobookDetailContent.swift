@@ -103,9 +103,9 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             backdropThumbhash: detail.backdropThumbhash,
             eyebrow: AppLanguage.string(kind.eyebrow, locale: locale),
             sourceTokens: presentation.sourceTokens,
-            ratingChip: PhoneHeroMetadata.contentRatingChip(from: detail),
+            ratingChip: DetailHeroMetadata.contentRatingChip(from: detail),
             overview: detail.overview,
-            factsLine: presentation.factsTokens.map(PhoneHeroFactToken.text),
+            factsLine: presentation.factsTokens.map(DetailHeroFactToken.text),
             creditText: presentation.creditText,
             overlayData: nil,
             enablesArtworkParallax: true,
@@ -157,26 +157,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 }
             },
             ratingSlot: nil,
-            toggles: [
-                DetailDuoMenuToggle(
-                    title: .detailFavorite,
-                    systemImage: "heart",
-                    isOn: isFavorite,
-                    action: onToggleFavorite
-                ),
-                DetailDuoMenuToggle(
-                    title: kind.queueLabel,
-                    systemImage: "bookmark",
-                    isOn: inWatchlist,
-                    action: onToggleWatchlist
-                ),
-                DetailDuoMenuToggle(
-                    title: kind.finishedLabel,
-                    systemImage: "checkmark.circle",
-                    isOn: isWatched,
-                    action: onToggleWatched
-                ),
-            ],
+            toggles: actionToggles,
             isProvisional: isProvisional
         ) {
             if let downloadTarget {
@@ -219,6 +200,26 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         )
     }
 
+    private var actionToggles: [DetailActionToggle] {
+        [
+            .favorite(isFavorite, action: onToggleFavorite),
+            DetailActionToggle(
+                title: kind.queueLabel,
+                spokenAction: inWatchlist ? kind.queueRemoveLabel : kind.queueAddLabel,
+                systemImage: "bookmark",
+                isOn: inWatchlist,
+                action: onToggleWatchlist
+            ),
+            DetailActionToggle(
+                title: kind.finishedLabel,
+                spokenAction: isWatched ? .detailAudiobookMarkNotFinished : .detailAudiobookMarkFinished,
+                systemImage: "checkmark.circle",
+                isOn: isWatched,
+                action: onToggleWatched
+            ),
+        ]
+    }
+
     /// Resume, then the same named action row movies use, with the watch
     /// wording swapped for book wording and Download for a book stored as
     /// one file. Playback speed lives in the player.
@@ -233,40 +234,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
                 }
             )
 
-            PhoneLabeledActionRow {
-                PhoneLabeledAction(
-                    icon: "heart",
-                    iconActive: "heart.fill",
-                    isActive: isFavorite,
-                    label: AppLanguage.string(.detailFavorite, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
-                        locale: locale
-                    ),
-                    action: onToggleFavorite
-                )
-                PhoneLabeledAction(
-                    icon: "bookmark",
-                    iconActive: "bookmark.fill",
-                    isActive: inWatchlist,
-                    label: AppLanguage.string(kind.queueLabel, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        inWatchlist ? kind.queueRemoveLabel : kind.queueAddLabel,
-                        locale: locale
-                    ),
-                    action: onToggleWatchlist
-                )
-                PhoneLabeledAction(
-                    icon: "checkmark.circle",
-                    iconActive: "checkmark.circle.fill",
-                    isActive: isWatched,
-                    label: AppLanguage.string(kind.finishedLabel, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        isWatched ? .detailAudiobookMarkNotFinished : .detailAudiobookMarkFinished,
-                        locale: locale
-                    ),
-                    action: onToggleWatched
-                )
+            PhoneLabeledActionRow(toggles: actionToggles) {
                 if let downloadTarget {
                     DownloadActionButton(actions: downloads, target: downloadTarget)
                 } else if downloadablePart != nil, DownloadManager.shared.downloadsRestricted {
@@ -335,7 +303,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         let audioParts = AudiobookPlaybackContext.audioParts(of: detail)
         let chapters = displayChapters(in: audioParts)
         let credits = creditMembers
-        return VStack(alignment: .leading, spacing: 36) {
+        return PhoneDetailBelowFold {
             if !chapters.isEmpty {
                 chaptersSection(chapters)
                     .padding(.horizontal, SiloTheme.safePadding)

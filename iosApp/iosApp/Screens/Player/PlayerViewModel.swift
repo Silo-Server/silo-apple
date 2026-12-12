@@ -96,6 +96,7 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
     let runtime: Int?
     let stillUrl: String?
     let stillThumbhash: String?
+    private let stillIsEpisodeStill: Bool?
     let airDate: String?
     /// False for a shuffled movie, which has no season or episode line.
     let isEpisode: Bool
@@ -133,6 +134,10 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         )
     }
 
+    func hidesArtwork(using spoilers: EpisodeSpoilerSettings) -> Bool {
+        isEpisode && spoilers.hidesImage(for: watchState, isEpisodeStill: stillIsEpisodeStill)
+    }
+
     init(episode: EpisodeListItem, seriesId: String?, seriesTitle: String?) {
         isEpisode = true
         contentId = episode.contentId
@@ -152,6 +157,7 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         runtime = episode.runtime
         stillUrl = episode.stillUrl
         stillThumbhash = episode.stillThumbhash
+        stillIsEpisodeStill = episode.stillIsEpisodeStill
         airDate = episode.airDate
         watchState = EpisodeWatchState(episode.userData)
     }
@@ -168,14 +174,18 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         title = titleIsFallback ? AppLanguage.string(.detailEpisode(LocaleFormat.integer(episodeNumber))) : trimmedTitle
         overview = item.overview
         runtime = item.runtime
-        // An episode card's poster is its 16:9 still; a movie's poster is
-        // portrait, so it shows its backdrop instead.
-        stillUrl = (item.isEpisode ? item.posterUrl : nil) ?? item.backdropUrl
-        stillThumbhash = (item.isEpisode ? item.posterThumbhash : nil) ?? item.backdropThumbhash
+        // A missing episode poster can still have a thumbhash. Keep the
+        // placeholder and spoiler policy paired with the URL we display.
+        let usePoster = item.isEpisode && item.posterUrl?.isEmpty == false
+        stillUrl = usePoster ? item.posterUrl : item.backdropUrl
+        stillThumbhash = usePoster ? item.posterThumbhash : item.backdropThumbhash
+        stillIsEpisodeStill = usePoster ? item.posterIsEpisodeStill : item.backdropIsEpisodeStill
         airDate = item.isEpisode ? (item.airDate ?? item.releaseDate) : item.releaseDate
         episodeLabels = item.episodeLabels
-        // Shuffle picks carry no watch state, so an episode reads as untouched.
-        watchState = EpisodeWatchState(played: false)
+        watchState = EpisodeWatchState(
+            played: item.userState?.played ?? false,
+            positionSeconds: item.positionSeconds
+        )
     }
 }
 
@@ -1078,20 +1088,13 @@ class PlayerViewModel {
     private var endedPrematurely: Bool {
         hasReachedEndOfFile && reachedEndPrematurely
     }
-    let settings = PlayerSettings.shared
+    let settings: PlayerSettings
     /// Profile-wide skip intervals. Read at each skip, so a change made while
     /// the player is open applies to the next press.
     let seekIntervalPreferences = SeekIntervalPreferences.shared
     let sleepTimer = SleepTimer()
-    private let nowPlaying = AetherVideoNowPlayingCoordinator()
+    private let nowPlaying = NowPlayingController()
     private var isObservingSeekIntervals = false
-    /// Optional poster / backdrop URLs supplied by the presenter so the
-    /// now-playing widget can publish artwork without re-fetching the
-    /// catalog item just for poster URLs. Populated via
-    /// `applyArtworkURLHints`. Nil falls back to a `/catalog/items/{id}`
-    /// fetch in `pushNowPlayingArtwork`.
-    private var artworkPosterURLHint: String?
-    private var artworkBackdropURLHint: String?
 
     /// Rate-limits Now Playing updates. The OS animates scrubber progress
     /// between updates based on `playbackRate`, so we only need to push an
@@ -1207,7 +1210,7 @@ class PlayerViewModel {
     }
     private var progressTask: Task<Void, Never>?
     private var staleSessionRecoveryTask: Task<Void, Never>?
-    /// Held so the init-time `refreshSettingsFromServer` call can be cancelled
+    /// Held so the init-time `refreshSettingsFromServerIfStale` call can be cancelled
     /// from `cleanup()`. Without a handle the task lingered on a dismissed VM
     /// and could observe `self` after dispose.
     private var settingsRefreshTask: Task<Void, Never>?
@@ -1436,16 +1439,8 @@ class PlayerViewModel {
     /// track list. Cleared on cleanup so a follow-up load doesn't apply
     /// stale prefs to a different file.
     private var prefsForCurrentItem: PrefsSnapshot?
-    private struct PrefsSnapshot {
-        let preferredLanguage: String?
-        let additionalPreferredLanguages: [String]
-        let mode: SubtitleMode?
-        let showForced: Bool
-        let forcedOnly: Bool
-        let preferAccessibilityTracks: Bool
-        let disableWhenNoLanguageMatch: Bool
-        let trackSignature: SubtitleTrackSignature?
-    }
+    private typealias PrefsSnapshot = PlaybackSessionBridge.InitialProtocolV3SubtitlePreferences
+
     /// Set after the resolver has fired once for the current item so we
     /// don't keep re-evaluating (and overriding the user) on every
     /// subsequent track-list update.
@@ -1481,10 +1476,18 @@ class PlayerViewModel {
     var isWatchPartyPlayback: Bool { watchPartyAdapter?.context != nil }
     var canRequestPlayPause: Bool { !isWatchPartyPlayback || watchPartyAdapter?.canPlayPause == true }
     var canRequestSeek: Bool { !isWatchPartyPlayback || watchPartyAdapter?.canSeek == true }
-    var effectivePlaybackSpeed: Double { isWatchPartyPlayback ? watchPartyCorrectionRate : settings.playbackSpeed }
+    private var maximumPlaybackSpeed: Double { Double(aetherPlaybackController.engine.maxSupportedRate) }
+
+    var effectivePlaybackSpeed: Double {
+        isWatchPartyPlayback ? watchPartyCorrectionRate : min(settings.playbackSpeed, maximumPlaybackSpeed)
+    }
+
+    var playbackSpeedChoices: [Double] {
+        PlaybackSpeedOptions.choices(current: effectivePlaybackSpeed, maximum: maximumPlaybackSpeed)
+    }
     /// The speed to quote to the viewer. A party plays at 1x, so its momentary
     /// drift corrections never move a displayed finish time.
-    var nominalPlaybackSpeed: Double { isWatchPartyPlayback ? 1 : settings.playbackSpeed }
+    var nominalPlaybackSpeed: Double { isWatchPartyPlayback ? 1 : effectivePlaybackSpeed }
     /// Credits occurrences already skipped in this session, by marker key.
     /// A Keep Watching remount carries them into its session.
     private var autoSkippedCreditsKeys: Set<String> = []
@@ -1539,6 +1542,8 @@ class PlayerViewModel {
         /// prepare through `OfflinePlaybackBuilder` instead of a server
         /// session, so retry after an error stays on the offline path.
         var offlineDownloadId: String? = nil
+        /// A presenter can supply artwork for this title to skip a catalog lookup.
+        var artworkURLHint: URL? = nil
         /// Explicit quality for this load (mid-stream quality-change replan);
         /// wins over `PlayerSettings.preferredQuality` in the bridge.
         var preferredQualityOverride: String? = nil
@@ -1572,6 +1577,7 @@ class PlayerViewModel {
                 preferredSidecarSubtitleTrackId: preferredSidecarSubtitleTrackId,
                 startFromBeginning: false,
                 offlineDownloadId: offlineDownloadId,
+                artworkURLHint: artworkURLHint,
                 preferredQualityOverride: preferredQualityOverride
             )
             request.libraryId = libraryId
@@ -1834,7 +1840,12 @@ class PlayerViewModel {
 
     /// `bufferingQualityClock` drives the buffering controller's timers; tests
     /// pass a manual one.
-    init(libraryId: Int? = nil, bufferingQualityClock: PlayerPromptClock? = nil) {
+    init(
+        libraryId: Int? = nil,
+        bufferingQualityClock: PlayerPromptClock? = nil,
+        settings: PlayerSettings = .shared
+    ) {
+        self.settings = settings
         self.initialLibraryId = libraryId
         let bufferingClock = bufferingQualityClock ?? LivePlayerPromptClock()
         self.bufferingClock = bufferingClock
@@ -4277,7 +4288,8 @@ class PlayerViewModel {
     private var nextUpPickAutoPlays: Bool {
         guard settings.autoPlayNextEpisode, nextUpEpisode != nil else { return false }
         #if os(macOS)
-        // The Mac player has no Next Up screen to wait on, so it never gates.
+        // The Mac player's Up Next card (`MacNextUpCard`) never asks whether
+        // anyone is still watching, so it never gates.
         return true
         #else
         return !stillWatchingGuard.shouldGate(threshold: settings.stillWatchingThreshold)
@@ -4306,7 +4318,7 @@ class PlayerViewModel {
             var remaining = Self.nextUpCountdownDefaultSeconds
             while remaining > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled, !self.isDisposed else { return }
+                guard !Task.isCancelled, !self.isDisposed, self.canContinueNextUpCountdown() else { return }
                 remaining -= 1
                 self.nextUpCountdownSeconds = remaining
             }
@@ -4323,8 +4335,8 @@ class PlayerViewModel {
               !isPickingAnotherShufflePick,
               !nextUpScreenVideoEnded,
               nextUpPresentationSource != .credits,
-              nextUpPickAutoPlays,
               !nextUpAutoplayCancelled,
+              canContinueNextUpCountdown(),
               duration.isFinite,
               duration > 0,
               movieTime.isFinite else {
@@ -4345,6 +4357,14 @@ class PlayerViewModel {
         if remaining <= 0.35 {
             playNextEpisodeNow(unattended: true)
         }
+    }
+
+    /// The Mac Settings window can turn off autoplay without going through
+    /// the player. Recheck before each tick, including the one that advances.
+    private func canContinueNextUpCountdown() -> Bool {
+        if nextUpPickAutoPlays { return true }
+        if nextUpCountdownSeconds != nil { cancelNextUpCountdown() }
+        return false
     }
 
     private func cancelNextUpCountdown() {
@@ -4795,6 +4815,7 @@ class PlayerViewModel {
             startFromBeginning: true
         )
         request.libraryId = libraryId
+        request.artworkURLHint = lastLoadRequest?.artworkURLHint
         // An automatic hand-off like the next pick: bounded by the autoplay
         // timeout, and a failure returns to the up-next screen instead of a
         // full-screen error.
@@ -5734,11 +5755,6 @@ class PlayerViewModel {
         aetherPlaybackController.engine.videoGravity = settings.videoGravity.avGravity
     }
 
-    func refreshSettingsFromServer() async {
-        await settings.refreshFromServer()
-        applySettingsToPlayer()
-    }
-
     private func refreshSettingsFromServerIfStale() async {
         await settings.refreshFromServerIfStale()
         applySettingsToPlayer()
@@ -5806,7 +5822,7 @@ class PlayerViewModel {
 
     func setPlaybackSpeed(_ rate: Double) {
         guard !isWatchPartyPlayback else { return }
-        settings.setPlaybackSpeed(rate)
+        settings.setPlaybackSpeed(min(rate, maximumPlaybackSpeed))
         aetherPlaybackController.setSpeed(effectivePlaybackSpeed)
         scheduleHideControls()
     }
@@ -5843,26 +5859,14 @@ class PlayerViewModel {
         settings.setSubtitleSyncMs(milliseconds)
     }
 
-    /// Pushes the current item's poster into the Now Playing artwork field
-    /// so the lock-screen, Control Center, and Apple TV "What's Playing"
-    /// surface have a thumbnail. The poster URL is derived from the
-    /// content's library catalog entry rather than `WatchDetail`, which
-    /// doesn't expose image fields. The fetch runs in a background task on
-    /// the Aether video Now Playing coordinator and is best-effort: any
-    /// failure leaves the existing artwork (or none) unchanged.
     private func pushNowPlayingArtwork(contentId: String) {
-        guard !contentId.isEmpty else { return }
-        // The presenter (e.g. ItemDetailView) already had the catalog
-        // item loaded — when it routed us through `applyArtworkURLHints`
-        // we can publish artwork without a second `/catalog/items/{id}`
-        // round-trip. Fall through to the fetch only when no hint was
-        // supplied.
-        if let candidate = preferredArtworkCandidate(),
-           let url = URL(string: candidate) {
-            nowPlaying.setArtworkURL(url)
-            return
-        }
-        Task { [weak self, libraryId] in
+        #if canImport(UIKit)
+        guard !contentId.isEmpty, lastLoadRequest?.contentId == contentId,
+              let watch = currentWatchDetail, watch.contentId == contentId else { return }
+        if nowPlaying.applyArtworkHint(
+            lastLoadRequest?.artworkURLHint, for: watch, spoilers: EpisodeSpoilerPreferences.shared.settings
+        ) { return }
+        Task { [weak self, libraryId, freshLoadGeneration] in
             let detail: ItemDetail
             do {
                 detail = try await SiloAPI.shared.itemDetail(contentId: contentId, libraryId: libraryId)
@@ -5872,36 +5876,13 @@ class PlayerViewModel {
                 )
                 return
             }
-            // Prefer poster; fall back to backdrop for items (notably some
-            // episodes) that don't surface a dedicated poster.
-            let posterCandidate = detail.posterUrl?.isEmpty == false ? detail.posterUrl : nil
-            let backdropCandidate = detail.backdropUrl?.isEmpty == false ? detail.backdropUrl : nil
-            guard let candidate = posterCandidate ?? backdropCandidate,
-                  let url = URL(string: candidate) else {
-                return
-            }
             guard let self, !self.isDisposed,
                   self.lastLoadRequest?.contentId == contentId,
+                  self.freshLoadGeneration == freshLoadGeneration,
                   self.currentWatchDetail?.contentId == contentId else { return }
-            self.nowPlaying.setArtworkURL(url)
+            self.nowPlaying.setArtwork(from: detail)
         }
-    }
-
-    private func preferredArtworkCandidate() -> String? {
-        if let poster = artworkPosterURLHint, !poster.isEmpty {
-            return poster
-        }
-        if let backdrop = artworkBackdropURLHint, !backdrop.isEmpty {
-            return backdrop
-        }
-        return nil
-    }
-
-    /// Caller-supplied artwork URLs piped through `PlayerView.onAppear`.
-    /// Used by `pushNowPlayingArtwork` to skip its own catalog item fetch.
-    func applyArtworkURLHints(posterURL: String?, backdropURL: String?) {
-        artworkPosterURLHint = posterURL
-        artworkBackdropURLHint = backdropURL
+        #endif
     }
 
     /// Push Now Playing at most every 2 seconds; the OS animates the
@@ -6160,7 +6141,7 @@ class PlayerViewModel {
             }
         }
         syncNowPlayingSkipIntervals()
-        let handlers = AetherVideoNowPlayingCoordinator.Handlers(
+        let handlers = NowPlayingController.Handlers(
             // On tvOS the physical Play/Pause button can arrive through the
             // player-scoped media command center instead of SwiftUI's
             // `onPlayPauseCommand`. Keep that route visually consistent with
@@ -6603,6 +6584,7 @@ class PlayerViewModel {
         let previousContentId = lastLoadRequest?.contentId
         let isSwitchingContent = previousContentId != nil && previousContentId != request.contentId
         if previousContentId != request.contentId {
+            nowPlaying.setArtworkURL(nil)
             skipPrompts.forEach { $0.reset() }
             resetBufferingQuality()
             autoSkippedRecapKeys = []
@@ -7092,22 +7074,9 @@ class PlayerViewModel {
         watchDetailPrefetchFence: WatchDetailPrefetchFence? = nil,
         timeout: TimeInterval?
     ) async throws -> PreparedPlayback {
-        let initialSubtitlePreferences: PlaybackSessionBridge.InitialProtocolV3SubtitlePreferences? = {
-            guard settings.subtitleMatchesSystemAppearance, !hasExplicitSubtitleChoice else {
-                return nil
-            }
-            let preferences = systemCaptionPrefsSnapshot()
-            return PlaybackSessionBridge.InitialProtocolV3SubtitlePreferences(
-                preferredLanguage: preferences.preferredLanguage,
-                additionalPreferredLanguages: preferences.additionalPreferredLanguages,
-                mode: preferences.mode,
-                showForced: preferences.showForced,
-                forcedOnly: preferences.forcedOnly,
-                preferAccessibilityTracks: preferences.preferAccessibilityTracks,
-                disableWhenNoLanguageMatch: preferences.disableWhenNoLanguageMatch,
-                trackSignature: preferences.trackSignature
-            )
-        }()
+        let initialSubtitlePreferences = settings.subtitleMatchesSystemAppearance && !hasExplicitSubtitleChoice
+            ? systemCaptionPrefsSnapshot()
+            : nil
         // Read once, so the start and the path-change check agree on which
         // tier this session asked for. A Watch Party keeps the main pair.
         let networkTier = activeNetworkTier
@@ -7749,6 +7718,7 @@ class PlayerViewModel {
         resumePositionOverride: Double? = nil,
         prefersLastUsedVersion: Bool = false,
         offlineDownloadId: String? = nil,
+        artworkURLHint: URL? = nil,
         shuffle: APIv2Shuffle? = nil,
         finalizeCurrentSession: Bool = false
     ) {
@@ -7771,7 +7741,8 @@ class PlayerViewModel {
             preferredSubtitleTrackIndex: preferredSubtitleTrackIndex,
             preferredSidecarSubtitleTrackId: nil,
             startFromBeginning: startFromBeginning,
-            offlineDownloadId: offlineDownloadId
+            offlineDownloadId: offlineDownloadId,
+            artworkURLHint: artworkURLHint
         )
         request.libraryId = initialLibraryId
         request.prefersLastUsedVersion = prefersLastUsedVersion
@@ -9221,30 +9192,46 @@ class PlayerViewModel {
             showUnsupportedSubtitleNotice()
             return
         }
+        choosePrimarySubtitle(track, savesPreference: savesPreference)
+    }
+
+    func disableSubtitles(savesPreference: Bool = true) {
+        choosePrimarySubtitle(nil, savesPreference: savesPreference)
+    }
+
+    /// An explicit Off pick goes through the same optimistic selection,
+    /// replan and rollback as a track. The FFmpeg sentinel for Off is -1.
+    private func choosePrimarySubtitle(_ track: PlayerTrack?, savesPreference: Bool) {
+        defer { scheduleHideControls() }
         let prior = captureSubtitleSelection()
         subtitlePickGeneration &+= 1
         hasExplicitSubtitleChoice = true
         subtitlePickedDuringPlayback = true
-        pendingSubtitleFfIndex = nil
+        pendingSubtitleFfIndex = track == nil ? -1 : nil
         pendingSidecarSubtitleTrackId = nil
         pendingServerRenderedSubtitleTrackId = nil
-        if selectedSecondarySubtitleId == track.trackId {
+        if let secondary = selectedSecondarySubtitleId, track == nil || secondary == track?.trackId {
             selectedSecondarySubtitleId = nil
             applySecondarySubtitleTrackSelection(nil)
         }
-        selectedSubtitleId = track.trackId
-        Self.logger.info(
-            "[CMP-SUB] select primary trackId=\(track.trackId, privacy: .public) title=\(track.title ?? "nil", privacy: .public) external=\(track.isExternal, privacy: .public) codec=\(track.codec ?? "nil", privacy: .public)"
-        )
-        if activePreparedProtocolV3 != nil,
-           !SubtitleTrackIdSpace.isAILive(track.trackId) {
+        selectedSubtitleId = track?.trackId
+        if let track {
+            Self.logger.info(
+                "[CMP-SUB] select primary trackId=\(track.trackId, privacy: .public) title=\(track.title ?? "nil", privacy: .public) external=\(track.isExternal, privacy: .public) codec=\(track.codec ?? "nil", privacy: .public)"
+            )
+        } else {
+            Self.logger.info("[CMP-SUB] disable primary subtitles")
+        }
+
+        let isLive = track.map { SubtitleTrackIdSpace.isAILive($0.trackId) } ?? false
+        if activePreparedProtocolV3 != nil, !isLive {
             if applyLocalProtocolV3SubtitleSelection(track, reason: "user_selection") {
                 if savesPreference { persistSubtitleSelection(track) }
-                scheduleHideControls()
                 return
             }
-            let trackTarget = queuedTrackTarget(forSubtitle: track)
-            if case .subtitle(_, let combinedIndex) = trackTarget {
+            let target = track.map { queuedTrackTarget(forSubtitle: $0) }
+                ?? .subtitle(trackId: nil, combinedIndex: nil)
+            if let track, case .subtitle(_, let combinedIndex) = target {
                 cmpLog(
                     "[CMP-SUB] phase=user_tap source="
                         + (track.isExternal ? "external" : "embedded")
@@ -9252,15 +9239,18 @@ class PlayerViewModel {
                         + (combinedIndex.map(String.init) ?? "unmapped")
                 )
             }
-            // The replan is what actually switches the track, so nothing is
-            // recorded until one is under way, and the preference is saved
-            // only once the server hasn't refused the track.
+
+            // Only record the pick once a replan starts, and persist the
+            // preference only if the server accepts it.
+            let message = track.map {
+                "User selected subtitle track \($0.title ?? String($0.trackId))." // i18n-ignore: English data: logged or sent to the server (D44)
+            } ?? "User disabled subtitles." // i18n-ignore: English data: logged or sent to the server (D44)
             guard attemptProtocolV3Replan(
                 position: currentTime,
                 classification: "subtitle_track_changed",
-                message: "User selected subtitle track \(track.title ?? String(track.trackId)).", // i18n-ignore: English data: logged or sent to the server (D44)
+                message: message,
                 requeueWhenBusy: true,
-                trackTarget: trackTarget,
+                trackTarget: target,
                 subtitlePick: ReplannedSubtitlePick(
                     generation: subtitlePickGeneration,
                     rollback: prior,
@@ -9270,91 +9260,27 @@ class PlayerViewModel {
                 restoreSubtitleSelection(prior)
                 showNotice(
                     title: AppLanguage.string(.playerNoticeSubtitleChangeFailedTitle),
-                    message: AppLanguage.string(.playerNoticeSubtitleChangeFailed),
+                    message: AppLanguage.string(track == nil ? .playerNoticeSubtitlesOffFailed : .playerNoticeSubtitleChangeFailed),
                     tone: .warning,
                     duration: 5
                 )
-                scheduleHideControls()
                 return
             }
-            recordSubtitleTrackSelectionBreadcrumb(
-                track.trackId,
-                reason: "user_selection",
-                viaServerReplan: true
-            )
-            scheduleHideControls()
+            recordSubtitleTrackSelectionBreadcrumb(track?.trackId, reason: "user_selection", viaServerReplan: true)
             return
         }
-        if protocolV3ReplanIsReport {
-            // Newer than the rendition the report in flight names, so its
-            // answer must not select over this track, nor may an older
-            // subtitle change queued behind it.
-            protocolV3LocalPickDuringReport = true
-            pendingProtocolV3SubtitleReport = nil
-            pendingProtocolV3TrackChange = Self.queuedTrackChangeAfterSubtitlePick(pendingProtocolV3TrackChange)
-        }
-        localProtocolV3SubtitleSelection = nil
-        if savesPreference { persistSubtitleSelection(track) }
-        applySubtitleTrackSelection(track.trackId, reason: "user_selection")
-        scheduleHideControls()
-    }
 
-    /// See `selectSubtitle(_:savesPreference:)`.
-    func disableSubtitles(savesPreference: Bool = true) {
-        let prior = captureSubtitleSelection()
-        subtitlePickGeneration &+= 1
-        hasExplicitSubtitleChoice = true
-        subtitlePickedDuringPlayback = true
-        pendingSubtitleFfIndex = -1
-        pendingSidecarSubtitleTrackId = nil
-        pendingServerRenderedSubtitleTrackId = nil
-        if selectedSecondarySubtitleId != nil {
-            selectedSecondarySubtitleId = nil
-            applySecondarySubtitleTrackSelection(nil)
-        }
-        selectedSubtitleId = nil
-        Self.logger.info("[CMP-SUB] disable primary subtitles")
-        if activePreparedProtocolV3 != nil {
-            if applyLocalProtocolV3SubtitleSelection(nil, reason: "user_selection") {
-                if savesPreference { persistSubtitleSelection(nil) }
-                scheduleHideControls()
-                return
+        if track != nil {
+            if protocolV3ReplanIsReport {
+                // A report already in flight may not replace this newer pick.
+                protocolV3LocalPickDuringReport = true
+                pendingProtocolV3SubtitleReport = nil
+                pendingProtocolV3TrackChange = Self.queuedTrackChangeAfterSubtitlePick(pendingProtocolV3TrackChange)
             }
-            // The replan is what actually clears the track, so nothing is
-            // persisted or recorded until one is under way.
-            guard attemptProtocolV3Replan(
-                position: currentTime,
-                classification: "subtitle_track_changed",
-                message: "User disabled subtitles.", // i18n-ignore: English data: logged or sent to the server (D44)
-                requeueWhenBusy: true,
-                trackTarget: .subtitle(trackId: nil, combinedIndex: nil),
-                subtitlePick: ReplannedSubtitlePick(
-                    generation: subtitlePickGeneration,
-                    rollback: prior,
-                    preference: savesPreference ? subtitlePreferenceWrite(nil) : nil
-                )
-            ) else {
-                restoreSubtitleSelection(prior)
-                showNotice(
-                    title: AppLanguage.string(.playerNoticeSubtitleChangeFailedTitle),
-                    message: AppLanguage.string(.playerNoticeSubtitlesOffFailed),
-                    tone: .warning,
-                    duration: 5
-                )
-                scheduleHideControls()
-                return
-            }
-            recordSubtitleTrackSelectionBreadcrumb(
-                nil,
-                reason: "user_selection",
-                viaServerReplan: true
-            )
-            scheduleHideControls()
-            return
+            localProtocolV3SubtitleSelection = nil
         }
-        if savesPreference { persistSubtitleSelection(nil) }
-        applySubtitleTrackSelection(nil, reason: "user_selection")
-        scheduleHideControls()
+        if savesPreference { persistSubtitleSelection(track) }
+        applySubtitleTrackSelection(track?.trackId, reason: "user_selection")
     }
 
     /// Server pref key for remembering explicit track picks while
@@ -9892,15 +9818,7 @@ class PlayerViewModel {
             "[AI-SUB] registering completed subtitle index=\(descriptor.index, privacy: .public) lang=\(descriptor.language ?? "nil", privacy: .public) trackId=\(trackId, privacy: .public) autoSelect=\(autoSelect, privacy: .public)"
         )
         aetherPlaybackController.addExternalSubtitleTrack(
-            makeExternalSubtitleTrack(
-                url: descriptor.url,
-                name: descriptor.label,
-                language: descriptor.language,
-                isForced: descriptor.forced ?? false,
-                isHearingImpaired: descriptor.isHearingImpaired ?? false,
-                isDefault: descriptor.isDefault ?? false,
-                formatHint: descriptor.codec
-            ),
+            makeExternalSubtitleTrack(descriptor),
             appTrackID: trackId
         )
         // The active V3 plan predates this track, so the plan-derived picker
@@ -10993,20 +10911,24 @@ class PlayerViewModel {
         for descriptor in descriptors {
             let appTrackID = SubtitleTrackIdSpace.makeSidecarTrackId(urlIndex: descriptor.index)
             aetherPlaybackController.addExternalSubtitleTrack(
-                makeExternalSubtitleTrack(
-                    url: descriptor.url,
-                    name: descriptor.label,
-                    language: descriptor.language,
-                    isForced: descriptor.forced ?? false,
-                    isHearingImpaired: descriptor.isHearingImpaired ?? false,
-                    isDefault: descriptor.isDefault ?? false,
-                    formatHint: descriptor.codec
-                ),
+                makeExternalSubtitleTrack(descriptor),
                 appTrackID: appTrackID,
                 fontRequest: descriptor.fontBundleUrl.map(makeSubtitleFontRequest)
             )
         }
         adoptAetherInventory()
+    }
+
+    private func makeExternalSubtitleTrack(_ descriptor: SidecarSubtitleDescriptor) -> ExternalSubtitleTrack {
+        makeExternalSubtitleTrack(
+            url: descriptor.url,
+            name: descriptor.label,
+            language: descriptor.language,
+            isForced: descriptor.forced ?? false,
+            isHearingImpaired: descriptor.isHearingImpaired ?? false,
+            isDefault: descriptor.isDefault ?? false,
+            formatHint: descriptor.codec
+        )
     }
 
     /// Sidecar track for Aether, scoped to Silo's subtitle request headers and
@@ -11990,8 +11912,6 @@ extension PlayerViewModel {
         leaveShuffle()
         title = titleHint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         metadata = .empty
-        artworkPosterURLHint = nil
-        artworkBackdropURLHint = nil
         nowPlaying.setArtworkURL(nil)
         loadAndPlay(
             contentId: request.contentId,

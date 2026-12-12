@@ -17,9 +17,9 @@ enum LibraryMediaCategory: CaseIterable {
 
     var navigationIcon: String {
         switch self {
-        case .movies: return "film.stack"
-        case .series: return "tv"
-        case .audiobooks: return "book.closed"
+        case .movies: return LibraryIcon.movies
+        case .series: return LibraryIcon.series
+        case .audiobooks: return LibraryIcon.audiobooks
         }
     }
 }
@@ -134,11 +134,6 @@ struct LibrariesTabPresentationState: Equatable {
 }
 
 /// Root of the Libraries tab.
-///
-/// Mirrors the Plex/Android flow: the tab lands directly on the active
-/// library's 3-tab view (Recommended / Library / Collections) with a custom
-/// top bar — library selector on the left, search/saved/profile actions
-/// on the right.
 struct LibrariesTabView: View {
     let fixedLibraryId: Int?
     let libraryAuthority: MainTabLibraryAuthority?
@@ -161,7 +156,7 @@ struct LibrariesTabView: View {
     /// The iPhone dock layout keeps every page it has shown alive, so each
     /// keeps its scroll position, and gives each its own chrome state, so
     /// the header's glass follows the page on screen.
-    @State private var dock = LibraryDockModel()
+    @State private var hasCollections = true
     @State private var mountedTabs: Set<LibraryPageTab> = []
     @State private var pageChromeStates: [LibraryPageTab: PageChromeScrollState] = Dictionary(
         uniqueKeysWithValues: LibraryPageTab.allCases.map { ($0, PageChromeScrollState()) }
@@ -171,9 +166,6 @@ struct LibrariesTabView: View {
     /// for a reload the next time it is selected.
     @State private var browseReloadRequests = 0
     @State private var browseIsStale = false
-    @State private var scrollClaimLinks: [LibraryPageTab: LibraryPageScrollClaimLink] = Dictionary(
-        uniqueKeysWithValues: LibraryPageTab.allCases.map { ($0, LibraryPageScrollClaimLink()) }
-    )
     /// Exact sizes by server, profile, library and Movies/Series scope, for
     /// the header caption.
     @State private var libraryCounts: [String: Int] = [:]
@@ -183,14 +175,8 @@ struct LibrariesTabView: View {
     /// Bumped when a page or the library list is refreshed, to read the
     /// header's count again.
     @State private var countRefreshes = 0
-    @State private var isDockVisible = false
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
-    @Environment(SiloControlClient.self) private var siloControl
-    @Environment(AudioPlaybackStore.self) private var audioStore
-    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     #endif
 
     /// Persist the last-selected library. Fixed-library roots have no
@@ -240,16 +226,13 @@ struct LibrariesTabView: View {
         Group {
             if let activeLibrary {
                 loadedContent(activeLibrary: activeLibrary)
-            } else if let error, visibleLibraries.isEmpty {
-                ErrorView(state: error, onRetry: { Task { await loadLibraries() } })
-            } else if isLoading && visibleLibraries.isEmpty {
-                Color.clear
             } else {
-                EmptyStateView(
-                    icon: "square.stack.3d.up",
-                    title: AppLanguage.string(.libraryNoLibraries, locale: locale),
-                    subtitle: AppLanguage.string(.libraryNoLibrariesVisibleBody, locale: locale)
-                )
+                placeholder
+                    #if os(iOS)
+                    .siloRootLeadingTitle(AppTab.libraries.title)
+                    .siloToolbarColorSchemeDark()
+                    .siloRootToolbar()
+                    #endif
             }
         }
         .siloPageBackground()
@@ -258,7 +241,7 @@ struct LibrariesTabView: View {
             authority: libraryAuthority
         )) {
             navPrefs.refresh()
-            storedLibraryId = storedLibrarySelectionId(for: selectionStorageKey)
+            storedLibraryId = requestedPresentation?.libraryId ?? storedLibrarySelectionId(for: selectionStorageKey)
             // SwiftUI can preserve this view while a split-view selection
             // changes from one direct library root to another. Reconcile the
             // selection before awaiting I/O so the old library never renders
@@ -270,14 +253,17 @@ struct LibrariesTabView: View {
             applyLibrarySelection()
         }
         .onChange(of: requestedPresentationNonce) { _, _ in
-            guard fixedLibraryId == nil, let presentation = requestedPresentation else { return }
+            guard let presentation = requestedPresentation else { return }
+            if let fixedLibraryId, fixedLibraryId != presentation.libraryId { return }
             selectedTab = presentation.tab
             selectedVideoScope = presentation.videoScope
-            storedLibraryId = presentation.libraryId
-            if visibleLibraries.contains(where: { $0.id == presentation.libraryId }) {
-                selectLibrary(presentation.libraryId)
-            } else {
-                applyLibrarySelection()
+            if fixedLibraryId == nil {
+                storedLibraryId = presentation.libraryId
+                if visibleLibraries.contains(where: { $0.id == presentation.libraryId }) {
+                    selectLibrary(presentation.libraryId)
+                } else {
+                    applyLibrarySelection()
+                }
             }
         }
         .onChange(of: currentPresentationState, initial: true) { _, state in
@@ -291,13 +277,28 @@ struct LibrariesTabView: View {
         }
     }
 
+    @ViewBuilder
+    private var placeholder: some View {
+        if let error, visibleLibraries.isEmpty {
+            ErrorView(state: error, onRetry: { Task { await loadLibraries() } })
+        } else if isLoading && visibleLibraries.isEmpty {
+            Color.clear
+        } else {
+            EmptyStateView(
+                icon: "square.stack.3d.up",
+                title: AppLanguage.string(.libraryNoLibraries, locale: locale),
+                subtitle: AppLanguage.string(.libraryNoLibrariesVisibleBody, locale: locale)
+            )
+        }
+    }
+
     private func selectLibrary(_ id: Int) {
         selectedLibraryId = id
         #if os(iOS)
         // In the same update as the switch, so the new library's first frame
         // already has its full dock.
         if let library = visibleLibraries.first(where: { $0.id == id }) {
-            showInDock(library)
+            updateSections(for: library)
         }
         #endif
         persistLibrarySelection(id)
@@ -307,64 +308,20 @@ struct LibrariesTabView: View {
     @ViewBuilder
     private func loadedContent(activeLibrary: Library) -> some View {
         #if os(iOS)
-        if usesDockLayout {
-            dockedContent(activeLibrary: activeLibrary)
-        } else {
-            tabbedContent(activeLibrary: activeLibrary)
-        }
+        dockedContent(activeLibrary: activeLibrary)
         #else
-        tabbedContent(activeLibrary: activeLibrary)
-        #endif
-    }
-
-    @ViewBuilder
-    private func tabbedContent(activeLibrary: Library) -> some View {
-        // Switch tab content directly here so we can hoist the tab selector
-        // into a single `safeAreaInset` overlay shared by all three tabs.
         page(selectedTab, activeLibrary: activeLibrary)
             // Forces the whole tab subtree to reset when switching
             // libraries, so stale content never flashes on screen.
             .id("\(activeLibrary.id):\(videoScope(for: activeLibrary)?.rawValue ?? "all")")
             .environment(chromeScrollState)
-            #if os(iOS)
-            .environment(\.libraryPageDidRefresh) { countRefreshes += 1 }
-            .environment(\.libraryPageFilteredCount, filteredCountReporter(for: selectedTab, library: activeLibrary))
-            .siloRootLeadingTitleMenu(
-                activeLibrary.name,
-                subtitle: dockCaption(for: activeLibrary),
-                isMenuEnabled: canSwitchLibraries
-            ) {
-                LibraryDockLibraryMenu(model: dock)
-            }
-            .siloToolbarColorSchemeDark()
-            .siloRootToolbar(minimizesNavigationBar: false)
-            .onAppear { configureDock(activeLibrary: activeLibrary) }
-            .onChange(of: activeLibrary) { showInDock(activeLibrary) }
-            .onChange(of: visibleLibraries) { dock.libraries = visibleLibraries }
-            .task(id: "\(countKey(for: activeLibrary))#\(countRefreshes)") {
-                await loadLibraryCount(activeLibrary, key: countKey(for: activeLibrary), authority: libraryAuthority)
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if activeLibrary.isMixedLibrary {
-                        LibraryVideoScopePicker(selection: $selectedVideoScope)
-                    }
-                    LibraryPageTabSelector(selectedTab: $selectedTab, scrolls: true)
-                        .padding(.top, SiloTheme.smallPadding)
-                        .padding(.bottom, SiloTheme.smallPadding)
-                }
-                .background {
-                    PageChromeGlass(scrollState: chromeScrollState)
-                }
-            }
-            #else
             .safeAreaInset(edge: .top, spacing: 0) {
                 topChrome(activeLibrary: activeLibrary)
                     .background {
                         PageChromeGlass(scrollState: chromeScrollState)
                     }
             }
-            #endif
+        #endif
     }
 
     @ViewBuilder
@@ -373,9 +330,23 @@ struct LibrariesTabView: View {
         case .recommended:
             LibraryRecommendedView(libraryId: activeLibrary.id, mediaScope: videoScope(for: activeLibrary))
         case .library:
+            #if os(tvOS)
+            TVLibraryGridView(
+                libraryId: activeLibrary.id,
+                libraryName: activeLibrary.name,
+                libraryType: activeLibrary.type,
+                mediaScope: videoScope(for: activeLibrary),
+                showsHeader: false
+            )
+            #else
             BrowseView(libraryId: activeLibrary.id, title: nil, showsSearchShortcut: false, libraryType: activeLibrary.type, mediaScope: videoScope(for: activeLibrary))
+            #endif
         case .collections:
+            #if os(tvOS)
+            TVLibraryCollectionsView(library: activeLibrary, mediaScope: videoScope(for: activeLibrary), onMoveUp: nil)
+            #else
             LibraryCollectionsView(libraryId: activeLibrary.id, mediaScope: videoScope(for: activeLibrary))
+            #endif
         }
     }
 
@@ -401,37 +372,10 @@ struct LibrariesTabView: View {
     #endif
 
     #if os(iOS)
-    // MARK: - iPhone & iPhone Duo dock layout
+    // MARK: - iOS library menu
 
-    /// iPhone (including every iPhone Duo pose: closed, open portrait, open
-    /// landscape, and half-folded) shows one page at a time under the native
-    /// navigation bar. Regular iPhones switch pages and libraries from the
-    /// bottom `PageDock`, while iPhone Duo uses the native dynamic toolbar
-    /// menu. iPad, Mac and Apple TV keep the header tab-selector layout.
-    private var usesDockLayout: Bool {
+    private var isPhone: Bool {
         UIDevice.current.userInterfaceIdiom == .phone
-    }
-
-    private var usesToolbarSectionMenu: Bool {
-        SiloRootToolbarLayout.usesDuoToolbarMenus(
-            isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone,
-            verticalToolbarEdge: verticalToolbarEdge,
-            horizontalSizeClass: horizontalSizeClass,
-            verticalSizeClass: verticalSizeClass
-        )
-    }
-
-    private var hostsBottomDock: Bool {
-        isDockVisible && !usesToolbarSectionMenu
-    }
-
-    /// The tab bar hosts the dock in its bottom accessory slot on iOS 26.1+
-    /// on regular iPhones while nothing is playing; otherwise the dock floats
-    /// inside the page above the tab bar.
-    private var dockIsInSlot: Bool {
-        guard hostsBottomDock, PageDockHost.slotIsAvailable,
-              let dockHost, dockHost.dock === dock else { return false }
-        return !NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
     }
 
     private func pageID(for library: Library) -> String {
@@ -449,7 +393,7 @@ struct LibrariesTabView: View {
                 subtitle: dockCaption(for: activeLibrary)
             )
             .siloToolbarColorSchemeDark()
-            .siloRootToolbar(showsLeadingAction: usesToolbarSectionMenu) {
+            .siloRootToolbar(minimizesNavigationBar: isPhone) {
                 librarySectionsToolbarMenu
             }
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -459,30 +403,8 @@ struct LibrariesTabView: View {
                         .padding(.bottom, SiloTheme.smallPadding)
                 }
             }
-            // Exactly one bottom dock shows on regular iPhones: in the tab
-            // bar's accessory slot, or floating here. iPhone Duo uses the
-            // dynamic toolbar menu instead.
-            .floatingPageDock(dock, isShown: hostsBottomDock && !dockIsInSlot)
-            .onAppear {
-                configureDock(activeLibrary: activeLibrary)
-                isDockVisible = true
-                if !usesToolbarSectionMenu {
-                    dockHost?.present(dock)
-                }
-            }
-            .onDisappear {
-                isDockVisible = false
-                dockHost?.withdraw(dock)
-            }
-            .onChange(of: hostsBottomDock) { _, shouldHost in
-                if shouldHost {
-                    dockHost?.present(dock)
-                } else {
-                    dockHost?.withdraw(dock)
-                }
-            }
             .onChange(of: selectedTab, initial: true) {
-                dock.selectedTab = selectedTab
+                guard isPhone else { return }
                 mountedTabs.insert(selectedTab)
                 if selectedTab == .library, browseIsStale {
                     browseIsStale = false
@@ -494,12 +416,12 @@ struct LibrariesTabView: View {
             }
             .onChange(of: id) {
                 browseIsStale = false
-                mountedTabs = [selectedTab]
+                mountedTabs = isPhone ? [selectedTab] : []
                 for state in pageChromeStates.values { state.update(0) }
             }
-            .onChange(of: activeLibrary) { showInDock(activeLibrary) }
-            .onChange(of: visibleLibraries) { dock.libraries = visibleLibraries }
+            .onChange(of: activeLibrary, initial: true) { updateSections(for: activeLibrary) }
             .task(id: collectionPresenceKey(for: activeLibrary)) {
+                guard isPhone else { return }
                 await loadCollectionPresence(libraryId: activeLibrary.id, authority: libraryAuthority)
             }
             .task(id: "\(countKey(for: activeLibrary))#\(countRefreshes)") {
@@ -507,43 +429,50 @@ struct LibrariesTabView: View {
             }
     }
 
-    /// Native dynamic toolbar menu for switching library sections (Recommended,
-    /// Browse, Collections) and libraries. Grouped into the primary toolbar
-    /// action pill so it adapts with the system's horizontal and vertical
-    /// Liquid Glass edge bars without crowding Closed Duo into overflow.
     private var librarySectionsToolbarMenu: some View {
-        Menu {
+        SectionToolbarMenu(
+            title: selectedTab.dockTitle,
+            systemImage: toolbarIcon(for: selectedTab),
+            usesAccessibilitySize: typeSize.isAccessibilitySize
+        ) { close in
             Section {
                 Picker(selection: Binding(
                     get: { selectedTab },
-                    set: { dock.select($0) }
-                )) {
-                    ForEach(dock.visibleTabs) { tab in
-                        Label {
-                            Text(tab.dockTitle)
-                        } icon: {
-                            Image(systemName: toolbarIcon(for: tab))
+                    set: { tab in
+                        if selectedTab == tab {
+                            scrollToTopRequests[tab, default: 0] += 1
+                        } else {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                selectedTab = tab
+                            }
                         }
-                        .tag(tab)
+                        close()
+                    }
+                )) {
+                    ForEach(LibraryPageTab.allCases.filter { $0 != .collections || hasCollections }) { tab in
+                        Label(tab.dockTitle, systemImage: toolbarIcon(for: tab))
+                            .tag(tab)
                     }
                 } label: {
-                    Text(verbatim: LibraryDockPendingText.sectionsLabel)
+                    Text(.libraryPageA11YSections)
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
             }
 
-            if canSwitchLibraries {
-                LibraryDockLibraryMenu(model: dock)
-            }
-        } label: {
-            Label {
-                Text(selectedTab.dockTitle)
-            } icon: {
-                Image(systemName: toolbarIcon(for: selectedTab))
+            let choices = switchableLibraries
+            if choices.count > 1, let selectedLibraryId {
+                LibraryDockLibraryMenu(libraries: choices, selectedID: selectedLibraryId) { id in
+                    close()
+                    guard id != selectedLibraryId, switchableLibraries.contains(where: { $0.id == id }) else { return }
+                    if fixedLibraryId != nil {
+                        router.activeDestinationID = .library(id)
+                    } else {
+                        selectLibrary(id)
+                    }
+                }
             }
         }
-        .menuOrder(.fixed)
     }
 
     /// Toolbar SF Symbol for each library section. Uses `rectangle.grid.1x2`
@@ -557,25 +486,21 @@ struct LibrariesTabView: View {
         }
     }
 
-    /// Every page shown so far, stacked; only the selected one is visible
-    /// and reachable, so the others keep their scroll positions. The
-    /// selected page comes first: the tab bar minimises with the first
-    /// scroll view it finds in the tab.
+    /// iPad mounts only the selected page so Collections refreshes on return.
+    /// iPhone keeps visited pages mounted to preserve their scroll positions.
+    /// Put the selected page first so its scroll view drives tab bar minimization.
     private func dockPages(activeLibrary: Library) -> some View {
         let ordered = [selectedTab] + LibraryPageTab.allCases.filter { $0 != selectedTab }
         return ZStack {
             ForEach(ordered) { tab in
                 if tab == selectedTab || mountedTabs.contains(tab) {
                     let isSelected = tab == selectedTab
-                    let claimLink = scrollClaimLinks[tab, default: LibraryPageScrollClaimLink()]
                     page(tab, activeLibrary: activeLibrary)
-                        .environment(\.libraryPageScrollClaimLink, claimLink)
-                        .background(LibraryPageScrollClaim(isActive: isSelected, link: claimLink))
                         .environment(pageChromeStates[tab] ?? chromeScrollState)
                         .environment(\.libraryPageScrollToTopRequest, scrollToTopRequests[tab, default: 0])
                         .environment(\.libraryPageReloadRequest, tab == .library ? browseReloadRequests : nil)
-                        .environment(\.libraryPageDidRefresh) { countRefreshes += 1 }
-                        .environment(\.libraryPageFilteredCount, filteredCountReporter(for: tab, library: activeLibrary))
+                        .environment(\.libraryPageRefreshCount, $countRefreshes)
+                        .environment(\.libraryPageFilteredCount, filteredCountBinding(for: tab, library: activeLibrary))
                         .opacity(isSelected ? 1 : 0)
                         .allowsHitTesting(isSelected)
                         .accessibilityHidden(!isSelected)
@@ -606,13 +531,12 @@ struct LibrariesTabView: View {
         return .libraryTypeGeneric
     }
 
-    private func filteredCountReporter(
+    private func filteredCountBinding(
         for tab: LibraryPageTab,
         library: Library
-    ) -> (@MainActor (BrowseViewModel.FilteredTotal?) -> Void)? {
+    ) -> Binding<BrowseViewModel.FilteredTotal?>? {
         guard tab == .library else { return nil }
-        let key = countKey(for: library)
-        return { filteredCounts[key] = $0 }
+        return $filteredCounts[countKey(for: library)]
     }
 
     /// Names a count by the acting server and profile as well as the library
@@ -621,36 +545,15 @@ struct LibrariesTabView: View {
         "\(libraryRootScopeID(fixedLibraryId: fixedLibraryId, authority: libraryAuthority))|\(pageID(for: library))"
     }
 
-    /// Put `library` in the dock with the sections it had last time, read
-    /// synchronously, so the dock never gains or loses a segment while it's
-    /// on screen.
-    private func showInDock(_ library: Library) {
-        dock.library = library
-        dock.hasCollections = LibraryCollectionPresence.remembered(
+    /// Keep the available pages stable while a library is open.
+    private func updateSections(for library: Library) {
+        hasCollections = !isPhone || LibraryCollectionPresence.remembered(
             authority: libraryAuthority,
             libraryId: library.id
         )
-        // A library without the Collections segment never opens on that
-        // page, which would leave no segment selected.
-        if !dock.hasCollections, selectedTab == .collections {
+        if !hasCollections, selectedTab == .collections {
             selectedTab = .recommended
-            dock.selectedTab = .recommended
         }
-    }
-
-    private func configureDock(activeLibrary: Library) {
-        showInDock(activeLibrary)
-        dock.selectedTab = selectedTab
-        dock.onSelect = { tab in
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                selectedTab = tab
-            }
-        }
-        dock.onScrollToTop = { tab in
-            scrollToTopRequests[tab, default: 0] += 1
-        }
-        dock.libraries = visibleLibraries
-        dock.onPickLibrary = { selectLibrary($0) }
     }
 
     /// Whether the library has collections, from the server. It only
@@ -720,15 +623,13 @@ struct LibrariesTabView: View {
         visibleLibraries.first(where: { $0.id == selectedLibraryId })
     }
 
-    /// The Mac and Open Duo sidebars list every library directly, so fixed
-    /// direct-library roots suppress the redundant chevron picker.
-    private var canSwitchLibraries: Bool {
-        #if os(macOS)
-        false
-        #else
-        fixedLibraryId == nil && visibleLibraries.count > 1
-        #endif
+    #if os(iOS)
+    /// The menu mirrors the sidebar even when the current page is a direct
+    /// library destination and the sidebar has been collapsed.
+    private var switchableLibraries: [Library] {
+        visibleLibrariesForRoot(libraries, fixedLibraryId: nil, showAudiobooks: navPrefs.showAudiobooks)
     }
+    #endif
 
     private var visibleLibraries: [Library] {
         visibleLibrariesForRoot(
@@ -853,7 +754,7 @@ private struct LibrarySelectorButton: View {
         if library.isAudiobookLibrary { return .libraryKindAudiobooks }
         if library.isMixedLibrary { return .libraryKindMixed }
         if library.isSeriesLibrary { return .libraryKindSeries }
-        if library.type == "movies" { return .libraryKindMovies }
+        if library.isMovieLibrary { return .libraryKindMovies }
         if library.type == "music" { return .libraryKindMusic }
         return .libraryTypeGeneric
     }

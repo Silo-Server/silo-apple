@@ -66,11 +66,11 @@ final class SelectedMediaRuntimeTests: XCTestCase {
         let versions = try XCTUnwrap(detail.versions)
 
         XCTAssertEqual(
-            PhoneHeroMetadata.movieFactsLine(from: detail, version: versions[0]),
+            DetailHeroMetadata.movieFactsLine(from: detail, version: versions[0]),
             [.text("3h 49m")]
         )
         XCTAssertEqual(
-            PhoneHeroMetadata.movieFactsLine(from: detail, version: versions[1]),
+            DetailHeroMetadata.movieFactsLine(from: detail, version: versions[1]),
             [.text("4h 11m")]
         )
         XCTAssertEqual(DetailPlaybackFormatting.versionShortLabel(versions[0]), "1080p · H.264 · AAC")
@@ -105,8 +105,8 @@ final class SelectedMediaRuntimeTests: XCTestCase {
         let detail = try decodedDetail()
         let versions = try XCTUnwrap(detail.versions)
 
-        XCTAssertEqual(TVHeroMetadata.movieFactsLine(from: detail, version: versions[0]), [.text("3h 49m")])
-        XCTAssertEqual(TVHeroMetadata.movieFactsLine(from: detail, version: versions[1]), [.text("4h 11m")])
+        XCTAssertEqual(DetailHeroMetadata.movieFactsLine(from: detail, version: versions[0]), [.text("3h 49m")])
+        XCTAssertEqual(DetailHeroMetadata.movieFactsLine(from: detail, version: versions[1]), [.text("4h 11m")])
         XCTAssertEqual(DetailPlaybackFormatting.versionShortLabel(versions[0]), "1080p · H.264 · AAC")
         XCTAssertEqual(DetailPlaybackFormatting.versionShortLabel(versions[1]), "2160p · HEVC · DV · TrueHD")
         XCTAssertEqual(
@@ -133,7 +133,7 @@ final class SelectedMediaRuntimeTests: XCTestCase {
             from: Data(#"{"content_id":"episode","season_number":1,"episode_number":1,"runtime":48}"#.utf8)
         )
         XCTAssertEqual(
-            TVHeroMetadata.seriesEpisodeFactsLine(
+            DetailHeroMetadata.seriesEpisodeFactsLine(
                 episode: episode,
                 playbackDetail: detail,
                 selectedVersion: versions[1]

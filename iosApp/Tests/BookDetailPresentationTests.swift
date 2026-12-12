@@ -158,6 +158,20 @@ final class BookDetailPresentationTests: XCTestCase {
         XCTAssertEqual(presentation.primaryAction, .resume(at: 5400))
     }
 
+    func testStaleLongerWatchDurationDoesNotOfferResumePastPlayableParts() throws {
+        // Two 1h parts (2h playable) with no audiobook total, and a stale 3h
+        // user_data duration: a 2h05m position is at/past the playable end.
+        let detail = try audiobook(
+            title: "Book",
+            extra: #""user_data":{"played":false,"position_seconds":7500,"duration_seconds":10800},"versions":[{"file_id":1,"duration":3600,"codec_audio":"aac"},{"file_id":2,"duration":3600,"codec_audio":"aac"}],"#,
+            audiobook: ""
+        )
+        let presentation = BookDetailPresentation(detail: detail, isMarkedFinished: false)
+
+        XCTAssertEqual(presentation.totalDurationSeconds, 7200)
+        XCTAssertEqual(presentation.primaryAction, .playAgain)
+    }
+
     func testPositionAtTheEndCountsAsFinished() throws {
         let detail = try audiobook(
             title: "Book",

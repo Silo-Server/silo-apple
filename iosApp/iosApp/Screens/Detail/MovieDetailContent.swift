@@ -99,7 +99,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
             hero(pane: pane)
         } sidebarExtras: {
             if let effectiveVersion {
-                playbackSelectors(for: effectiveVersion)
+                PhonePlaybackSelectorRow(selection: playbackSelection(for: effectiveVersion))
             }
         } belowOverview: {
             belowOverview()
@@ -169,15 +169,15 @@ struct MovieDetailContent<BelowOverview: View>: View {
             posterThumbhash: detail.posterThumbhash,
             backdropUrl: detail.backdropUrl,
             backdropThumbhash: detail.backdropThumbhash,
-            eyebrow: PhoneHeroMetadata.eyebrow(from: detail),
-            sourceTokens: PhoneHeroMetadata.movieSourceTokens(from: detail),
-            ratingChip: PhoneHeroMetadata.contentRatingChip(from: detail),
+            eyebrow: DetailHeroMetadata.eyebrow(from: detail),
+            sourceTokens: DetailHeroMetadata.movieSourceTokens(from: detail),
+            ratingChip: DetailHeroMetadata.contentRatingChip(from: detail),
             overview: detail.overview,
-            factsLine: PhoneHeroMetadata.movieFactsLine(from: detail, version: effectiveVersion),
+            factsLine: DetailHeroMetadata.movieFactsLine(from: detail, version: effectiveVersion),
             // A card carries only some of the ratings row; it waits for the
             // detail rather than growing under the viewer.
             ratings: isProvisional ? [] : detail.displayRatings,
-            creditText: PhoneHeroMetadata.creditText(from: detail),
+            creditText: DetailHeroMetadata.creditText(from: detail),
             overlayData: OverlayData.from(detail),
             enablesArtworkParallax: SiloMediaType.isMovieLibrary(detail.type),
             pane: pane,
@@ -212,22 +212,8 @@ struct MovieDetailContent<BelowOverview: View>: View {
             } selectors: {
                 if isProvisional || effectiveVersion != nil {
                     PhonePlaybackSelectorPill(
-                        versions: availableVersions,
-                        variants: detail.playbackVariants,
-                        currentVersion: effectiveVersion,
-                        selectedVersionFileId: selectedVersionFileId,
-                        selectedAudioTrackIndex: selectedAudioTrackIndex,
-                        selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-                        previewsAutoSubtitle: !subtitleOverrideCleared && detail.hasWatchDetailSubtitlePolicy == true,
-                        subtitleLanguage: detail.effectiveSubtitleLanguage,
-                        subtitleMode: detail.effectiveSubtitleMode,
-                        subtitleSignature: detail.effectiveSubtitleTrackSignature,
-                        showForcedSubtitles: detail.showsForcedSubtitles,
-                        isLoading: isProvisional,
-                        onSelectVersion: onSelectVersion,
-                        onSelectEdition: onSelectEdition,
-                        onSelectAudioTrack: onSelectAudioTrack,
-                        onSelectSubtitleTrack: onSelectSubtitleTrack
+                        selection: playbackSelection(for: effectiveVersion),
+                        isLoading: isProvisional
                     )
                 }
             }
@@ -255,26 +241,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
             canPlay: !isProvisional,
             play: handlePlayTap,
             ratingSlot: ratingSlot,
-            toggles: [
-                DetailDuoMenuToggle(
-                    title: .detailFavorite,
-                    systemImage: "heart",
-                    isOn: isFavorite,
-                    action: onToggleFavorite
-                ),
-                DetailDuoMenuToggle(
-                    title: .detailWatchlist,
-                    systemImage: "bookmark",
-                    isOn: inWatchlist,
-                    action: onToggleWatchlist
-                ),
-                DetailDuoMenuToggle(
-                    title: .detailWatched,
-                    systemImage: "checkmark.circle",
-                    isOn: isWatched,
-                    action: onToggleWatched
-                ),
-            ],
+            toggles: actionToggles,
             isProvisional: isProvisional
         ) {
             if showsDownloadButton {
@@ -315,9 +282,23 @@ struct MovieDetailContent<BelowOverview: View>: View {
         VStack(spacing: 14) {
             belowOverview()
             if let effectiveVersion {
-                playbackSelectors(for: effectiveVersion)
+                PhonePlaybackSelectorRow(selection: playbackSelection(for: effectiveVersion))
             }
         }
+    }
+
+    private var actionToggles: [DetailActionToggle] {
+        [
+            .favorite(isFavorite, action: onToggleFavorite),
+            .watchlist(inWatchlist, action: onToggleWatchlist),
+            DetailActionToggle(
+                title: .detailWatched,
+                spokenAction: isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched,
+                systemImage: "checkmark.circle",
+                isOn: isWatched,
+                action: onToggleWatched
+            ),
+        ]
     }
 
     /// Play, the named secondary actions, then the trailer status pill.
@@ -327,40 +308,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
             PhoneVideoPlayButton(title: playTitle, action: handlePlayTap)
                 .disabled(isProvisional)
 
-            PhoneLabeledActionRow {
-                PhoneLabeledAction(
-                    icon: "heart",
-                    iconActive: "heart.fill",
-                    isActive: isFavorite,
-                    label: AppLanguage.string(.detailFavorite, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        isFavorite ? .detailMoreRemoveFavorite : .detailMoreAddFavorite,
-                        locale: locale
-                    ),
-                    action: onToggleFavorite
-                )
-                PhoneLabeledAction(
-                    icon: "bookmark",
-                    iconActive: "bookmark.fill",
-                    isActive: inWatchlist,
-                    label: AppLanguage.string(.detailWatchlist, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        inWatchlist ? .personalWatchlistRemove : .cardMenuAddWatchlist,
-                        locale: locale
-                    ),
-                    action: onToggleWatchlist
-                )
-                PhoneLabeledAction(
-                    icon: "checkmark.circle",
-                    iconActive: "checkmark.circle.fill",
-                    isActive: isWatched,
-                    label: AppLanguage.string(.detailWatched, locale: locale),
-                    accessibilityLabelOverride: AppLanguage.string(
-                        isWatched ? .detailMoreMarkUnwatched : .detailMoreMarkWatched,
-                        locale: locale
-                    ),
-                    action: onToggleWatched
-                )
+            PhoneLabeledActionRow(toggles: actionToggles) {
                 if showsDownloadButton {
                     DownloadActionButton(actions: downloads, target: downloadTarget)
                 } else if showsUnavailableDownload {
@@ -389,15 +337,14 @@ struct MovieDetailContent<BelowOverview: View>: View {
         .animation(.easeInOut(duration: 0.18), value: trailerStatusMessage)
     }
 
-    private func playbackSelectors(for version: FileVersion) -> some View {
-        PhonePlaybackSelectorRow(
+    private func playbackSelection(for version: FileVersion?) -> PhonePlaybackSelection {
+        PhonePlaybackSelection(
             versions: availableVersions,
             variants: detail.playbackVariants,
             currentVersion: version,
             selectedVersionFileId: selectedVersionFileId,
             selectedAudioTrackIndex: selectedAudioTrackIndex,
             selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-            // The effective settings arrive with the watch-detail enrichment.
             previewsAutoSubtitle: !subtitleOverrideCleared && detail.hasWatchDetailSubtitlePolicy == true,
             subtitleLanguage: detail.effectiveSubtitleLanguage,
             subtitleMode: detail.effectiveSubtitleMode,
@@ -486,7 +433,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
     // MARK: - Below the fold
 
     private var belowFold: some View {
-        VStack(alignment: .leading, spacing: 36) {
+        PhoneDetailBelowFold {
             if let cast = detail.cast, !cast.isEmpty {
                 castSection(cast: cast)
             }

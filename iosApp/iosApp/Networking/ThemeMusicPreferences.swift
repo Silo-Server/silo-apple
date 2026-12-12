@@ -19,18 +19,9 @@
 
 import Foundation
 
-/// The settings slice theme music needs; the title-art transport already
-/// carries any key.
-typealias ThemeMusicTransport = TitleArtTransport
-
 struct ThemeMusicSetting: Equatable, Sendable {
     var enabled: Bool
     var loop: Bool
-
-    init(enabled: Bool, loop: Bool) {
-        self.enabled = enabled
-        self.loop = loop
-    }
 
     /// A missing or malformed row is the contract default, off.
     init(effective response: EffectiveSettingValuesResponse) {
@@ -64,7 +55,7 @@ final class ThemeMusicPreferences {
     var isOffered: Bool { setting != nil }
     var allowsEditing: Bool { currentSetting != nil }
 
-    @ObservationIgnored private let transport: ThemeMusicTransport
+    @ObservationIgnored private let transport: ScopedSettingTransport
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     /// The last answer the server confirmed; a failed write rolls back to it.
     @ObservationIgnored private var confirmed: ThemeMusicSetting?
@@ -75,8 +66,8 @@ final class ThemeMusicPreferences {
     @ObservationIgnored private var writeTail: Task<Void, Never>?
 
     init(
-        transport: ThemeMusicTransport = SiloTitleArtTransport(),
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = TitleArtPreferences.activeRequestIdentity
+        transport: ScopedSettingTransport = SiloSettingTransport(),
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
     ) {
         self.transport = transport
         self.requestIdentity = requestIdentity

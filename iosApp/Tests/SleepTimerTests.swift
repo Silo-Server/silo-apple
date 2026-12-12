@@ -342,6 +342,9 @@ final class SleepTimerTests: XCTestCase {
             AudioPlaybackChapter(index: 1, title: "Part 1", startSeconds: 0, endSeconds: nil, trackIndex: 0),
             AudioPlaybackChapter(index: 2, title: "Chapter 2", startSeconds: 600, endSeconds: 1_200, trackIndex: 0),
         ]
+        XCTAssertNil(AudioPlaybackTimeline.chapterIndex(at: -1, in: chapters))
+        XCTAssertEqual(AudioPlaybackTimeline.chapterIndex(at: 300, in: chapters), 0)
+        XCTAssertEqual(AudioPlaybackTimeline.chapterIndex(at: 600, in: chapters), 2)
         XCTAssertEqual(AudioPlaybackTimeline.chapterEnd(at: 0, in: chapters, totalDuration: 1_200), 600)
         XCTAssertEqual(AudioPlaybackTimeline.chapterDuration(at: 0, in: chapters, totalDuration: 1_200), 600)
         XCTAssertEqual(AudioPlaybackTimeline.chapterProgress(at: 300, in: chapters, totalDuration: 1_200), 0.5)
@@ -442,23 +445,49 @@ final class SleepTimerExpiryTests: XCTestCase {
     /// item has already ended, so the countdown itself has to stop or the
     /// next episode starts while the viewer sleeps.
     func testExpiryDuringTheUpNextCountdownStopsIt() throws {
-        let episode = try JSONDecoder().decode(EpisodeListItem.self, from: Data(
-            #"{"contentId":"synthetic-episode-b","seasonNumber":1,"episodeNumber":2,"title":"Next"}"#.utf8
-        ))
-        let model = PlayerViewModel()
+        let harness = try PlayerSettingsHarness()
+        let model = try startCountdown(settings: harness.settings)
         defer { model.cleanup() }
-        // PlayerSettings.shared keeps a cached value; turning it on here
-        // would queue a server write and a device override.
-        try XCTSkipUnless(model.settings.autoPlayNextEpisode, "needs auto-play on, its default")
+
+        model.sleepTimerDidExpire()
+
+        XCTAssertNil(model.nextUpCountdownSeconds)
+    }
+
+    func testTurningOffAutoplayInSettingsStopsAnActiveCountdown() async throws {
+        let harness = try PlayerSettingsHarness()
+        let model = try startCountdown(settings: harness.settings)
+        defer { model.cleanup() }
+        let initial = try XCTUnwrap(model.nextUpCountdownSeconds)
+
+        // The player's startup refresh reads back the change made in Mac Settings.
+        // The fake records writes but normally returns an empty settings response.
+        harness.transport.onWrite = { [weak transport = harness.transport] write in
+            guard write.key == .playbackAutoPlayNext else { return }
+            transport?.effective = [
+                .init(key: write.key.rawValue, value: write.value, source: .scope(.profileDevice), scope: .profileDevice)
+            ]
+        }
+        harness.settings.setAutoPlayNextEpisode(false)
+        XCTAssertFalse(model.settings.autoPlayNextEpisode)
+        try await waitUntil("the next countdown tick") { model.nextUpCountdownSeconds != initial }
+
+        XCTAssertFalse(model.settings.autoPlayNextEpisode, "The settings refresh must preserve the saved choice")
+        XCTAssertNil(model.nextUpCountdownSeconds)
+        XCTAssertEqual(model.nextUpEpisode?.contentId, "synthetic-episode-b", "Play Now remains available")
+    }
+
+    private func startCountdown(settings: PlayerSettings) throws -> PlayerViewModel {
+        let episode = try HTTPClient.makeJSONDecoder().decode(EpisodeListItem.self, from: Data(
+            #"{"content_id":"synthetic-episode-b","season_number":1,"episode_number":2,"title":"Next"}"#.utf8
+        ))
+        let model = PlayerViewModel(settings: settings)
         model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "synthetic-series", seriesTitle: "Series")
         model.duration = 2_600
         model.currentTime = 2_600
         model.handleEndOfFile()
         XCTAssertTrue(model.showNextUpScreen)
         XCTAssertNotNil(model.nextUpCountdownSeconds, "the next episode counts down")
-
-        model.sleepTimerDidExpire()
-
-        XCTAssertNil(model.nextUpCountdownSeconds)
+        return model
     }
 }

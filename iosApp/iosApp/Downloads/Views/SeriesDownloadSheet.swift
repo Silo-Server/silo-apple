@@ -403,7 +403,7 @@ struct SeriesDownloadSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 4)
-        .background(.ultraThinMaterial)
+        .background(.bar)
     }
 
     // MARK: - Version & Edition

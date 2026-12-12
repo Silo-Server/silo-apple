@@ -102,9 +102,18 @@ struct PhoneSeasonChips: View {
     }
 
     #if os(macOS)
+    private enum MacSeasonMetrics {
+        /// Width of a season's poster card on a series detail page.
+        static let cardWidth: CGFloat = 130
+        /// Outline around the selected season card.
+        static let selectionRingWidth: CGFloat = 2
+        /// Dimming of the seasons that are not selected.
+        static let unselectedOpacity: Double = 0.75
+    }
+
     private func posterCard(for season: Season) -> some View {
         let isSelected = selected?.id == season.id
-        let width = SiloTheme.macSeasonCardWidth
+        let width = MacSeasonMetrics.cardWidth
         let size = CGSize(width: width, height: width * 1.5)
         let shape = RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous)
         return Button {
@@ -133,7 +142,7 @@ struct PhoneSeasonChips: View {
                 .overlay {
                     shape.strokeBorder(
                         isSelected ? Color.siloPrimary : Color.clear,
-                        lineWidth: SiloTheme.macHeroSelectionRingWidth
+                        lineWidth: MacSeasonMetrics.selectionRingWidth
                     )
                 }
                 .overlay(alignment: .topTrailing) {
@@ -157,7 +166,7 @@ struct PhoneSeasonChips: View {
                     .lineLimit(1)
             }
             .frame(width: size.width, alignment: .leading)
-            .opacity(isSelected ? 1 : SiloTheme.macSeasonUnselectedOpacity)
+            .opacity(isSelected ? 1 : MacSeasonMetrics.unselectedOpacity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.siloFlat)

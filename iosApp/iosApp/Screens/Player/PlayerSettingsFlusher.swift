@@ -1084,7 +1084,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 ($0?.scope == .profile && $0?.clearsDeviceValue == true)
                     || ($0?.operation == .delete && $0?.scope == .profileDevice)
             }
-            let next = PendingSettingWrite(
+            return PendingSettingWrite(
                 operation: .set(value),
                 scope: scope,
                 clearsDeviceValue: clearingDeviceValue || owedClear,
@@ -1092,13 +1092,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 scopeIdentifier: scopeIdentifier,
                 profileId: profileId
             )
-            // The identical value already queued is the same desired state, so
-            // the pending op (and its retry count) stands. A held one does
-            // not: setting it again is the user asking for another try.
-            if let existing, !existing.isHeld, existing.hasSameDesiredState(as: next) {
-                return existing
-            }
-            return next
         }
     }
 
@@ -1117,7 +1110,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
             if replaced?.scope == .profileDevice, case .set(let value) = replaced?.operation {
                 fallback = value
             }
-            let next = PendingSettingWrite(
+            return PendingSettingWrite(
                 operation: .delete,
                 scope: .profileDevice,
                 onlyWhereProfileScoped: onlyWhereProfileScoped,
@@ -1126,10 +1119,6 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                 scopeIdentifier: scopeIdentifier,
                 profileId: profileId
             )
-            if let existing, !existing.isHeld, existing.hasSameDesiredState(as: next) {
-                return existing
-            }
-            return next
         }
     }
 
@@ -1148,7 +1137,7 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
     /// the partition and its profile.
     private func schedule(
         _ key: SettingKey,
-        _ next: (PendingSettingWrite?, PendingSettingWrite?, String?, String?) -> PendingSettingWrite?
+        _ next: (PendingSettingWrite?, PendingSettingWrite?, String?, String?) -> PendingSettingWrite
     ) {
         lock.lock()
         let scopeIdentifier = journal?.scopeIdentifier
@@ -1158,7 +1147,13 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
         let draining = [inFlight[key], failedInDrain[key]].lazy
             .compactMap { $0 }
             .first { $0.scopeIdentifier == scopeIdentifier }
-        pending[key] = next(pending[key], draining, scopeIdentifier, journal?.profileId)
+        let existing = pending[key]
+        let write = next(existing, draining, scopeIdentifier, journal?.profileId)
+        // Identical writes keep their retry count. Repeating a held write
+        // explicitly asks for another try.
+        if existing?.isHeld != false || existing?.hasSameDesiredState(as: write) != true {
+            pending[key] = write
+        }
         persistLocked()
         // The debounced drain below sends every queued op, so a pending retry
         // timer would only duplicate it.

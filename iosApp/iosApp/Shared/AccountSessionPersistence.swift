@@ -21,26 +21,18 @@ enum AccountSessionPersistenceError: Error {
 /// means signed out and the raw per-token slots no longer count.
 struct AccountSessionPersistence: Sendable {
     enum State { case legacy, signedOut, session(CanonicalAccountSession) }
-    let read: @Sendable (String) throws -> String?
-    let remove: @Sendable (String) -> Bool
+    private let keychain: SharedKeychain
 
     init(keychain: SharedKeychain) {
-        let account = keychain.withAudience(.userIndependent)
-        read = { try account.getChecked($0) }
-        remove = { account.delete($0) }
-    }
-
-    init(read: @escaping @Sendable (String) throws -> String?,
-         remove: @escaping @Sendable (String) -> Bool) {
-        self.read = read; self.remove = remove
+        self.keychain = keychain.withAudience(.userIndependent)
     }
 
     static func recordKey(_ serverID: String) -> String { SharedStorage.keychainAccountPrefix + "\(serverID).accountSession" }
     static func markerKey(_ serverID: String) -> String { SharedStorage.keychainAccountPrefix + "\(serverID).accountSessionAdopted" }
 
     func load(_ serverID: String) throws -> State {
-        let adopted = try read(Self.markerKey(serverID))
-        guard let raw = try read(Self.recordKey(serverID)) else {
+        let adopted = try keychain.getChecked(Self.markerKey(serverID))
+        guard let raw = try keychain.getChecked(Self.recordKey(serverID)) else {
             return adopted == nil ? .legacy : .signedOut
         }
         let value = try JSONDecoder().decode(CanonicalAccountSession.self, from: Data(raw.utf8))
@@ -58,8 +50,8 @@ struct AccountSessionPersistence: Sendable {
     /// after the account made from the record has been committed.
     func delete(_ serverID: String) -> Bool {
         guard !serverID.isEmpty else { return false }
-        let recordRemoved = remove(Self.recordKey(serverID))
-        let markerRemoved = remove(Self.markerKey(serverID))
+        let recordRemoved = keychain.delete(Self.recordKey(serverID))
+        let markerRemoved = keychain.delete(Self.markerKey(serverID))
         return recordRemoved && markerRemoved
     }
 }

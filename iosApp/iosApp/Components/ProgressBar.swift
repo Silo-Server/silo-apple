@@ -1,5 +1,14 @@
 import SwiftUI
 
+extension SectionItem {
+    /// A positive resume point represents progress even on a rewatch.
+    var cardProgress: Double? {
+        guard let positionSeconds, let durationSeconds,
+              durationSeconds > 0, positionSeconds > 0 else { return nil }
+        return positionSeconds / durationSeconds
+    }
+}
+
 /// The watch-progress bar drawn over a media card's artwork (0-1).
 ///
 /// Matches the web client's keyline bar: an inset capsule with a dark track,

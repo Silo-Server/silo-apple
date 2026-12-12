@@ -193,25 +193,11 @@ struct CreateProfileView: View {
             }
 
             section(title: .newProfileName) {
-                TextField(text: $name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
-                    .textFieldStyle(SiloTextFieldStyle())
-                    .focused($focusedField, equals: .name)
-                    .autocorrectionDisabled()
-                    #if !os(macOS)
-                    .textInputAutocapitalization(.words)
-                    #endif
-                    .submitLabel(.next)
+                nameField.submitLabel(.next)
             }
 
             section(title: .newProfilePin) {
-                TextField(text: $pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
-                    .textFieldStyle(SiloTextFieldStyle())
-                    .focused($focusedField, equals: .pin)
-                    .autocorrectionDisabled()
-                    .onChange(of: pin) { _, newValue in
-                        let filtered = ProfilePIN.sanitized(newValue)
-                        if filtered != newValue { pin = filtered }
-                    }
+                pinField
                 // Plain text only: it must not join the focus graph.
                 if !ProfilePIN.isAcceptableForCreate(pin) {
                     Text(Self.incompletePINHint)
@@ -299,29 +285,14 @@ struct CreateProfileView: View {
                             Text(.newProfileName)
                                 .font(.siloCaption)
                                 .foregroundColor(.siloSecondaryText)
-                            TextField(text: $name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
-                                .textFieldStyle(SiloTextFieldStyle())
-                                .focused($focusedField, equals: .name)
-                                .autocorrectionDisabled()
-                                #if !os(macOS)
-                                .textInputAutocapitalization(.words)
-                                #endif
+                            nameField
                         }
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text(.newProfilePin)
                                 .font(.siloCaption)
                                 .foregroundColor(.siloSecondaryText)
-                            TextField(text: $pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
-                                .textFieldStyle(SiloTextFieldStyle())
-                                .focused($focusedField, equals: .pin)
-                                #if !os(macOS)
-                                .keyboardType(.numberPad)
-                                #endif
-                                .onChange(of: pin) { _, newValue in
-                                    let filtered = ProfilePIN.sanitized(newValue)
-                                    if filtered != newValue { pin = filtered }
-                                }
+                            pinField
                             if !ProfilePIN.isAcceptableForCreate(pin) {
                                 Text(Self.incompletePINHint)
                                     .font(.siloCaption)
@@ -428,6 +399,31 @@ struct CreateProfileView: View {
     }
 
     // MARK: - Shared bits
+
+    private var nameField: some View {
+        TextField(text: $name, prompt: Text(.newProfileNamePlaceholder)) { Text(.newProfileNamePlaceholder) }
+            .textFieldStyle(SiloTextFieldStyle())
+            .focused($focusedField, equals: .name)
+            .autocorrectionDisabled()
+            #if !os(macOS)
+            .textInputAutocapitalization(.words)
+            #endif
+    }
+
+    private var pinField: some View {
+        TextField(text: $pin, prompt: Text(.newProfilePinPlaceholder)) { Text(.newProfilePinPlaceholder) }
+            .textFieldStyle(SiloTextFieldStyle())
+            .focused($focusedField, equals: .pin)
+            #if os(tvOS)
+            .autocorrectionDisabled()
+            #elseif os(iOS)
+            .keyboardType(.numberPad)
+            #endif
+            .onChange(of: pin) { _, newValue in
+                let filtered = ProfilePIN.sanitized(newValue)
+                if filtered != newValue { pin = filtered }
+            }
+    }
 
     /// `value` is sent to the server; only `label` is shown.
     private static let contentRatings: [(value: String, label: LocalizedStringResource)] = [

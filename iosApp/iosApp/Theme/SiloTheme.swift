@@ -22,99 +22,35 @@ enum SiloTheme {
     static let cardCornerRadius: CGFloat = 14
     #endif
 
+    #if os(tvOS)
+    static let posterCornerRadius = cornerRadius
+    #else
+    static let posterCornerRadius: CGFloat = 10
+    #endif
+    static let stillCornerRadius: CGFloat = 12
+    static let cardBorderColor = Color.white.opacity(0.08)
+    static let cardBorderWidth: CGFloat = 0.5
+
     // MARK: - Top Bar
 
     /// Tap-target frame for chrome-free top-bar icon buttons (Search / Cast).
     /// The glyph stays small; the frame keeps a comfortable 44pt hit area and
     /// sets the rhythm for the evenly spaced top-right cluster.
     static let topBarIconHitSize: CGFloat = 44
-    /// Gap between top-bar action items (cast / search / profile).
-    static let topBarIconSpacing: CGFloat = 2
-
     #if os(macOS)
-    // MARK: - Sidebar (macOS)
+    // MARK: - Shared macOS chrome tokens
 
     /// Width range of the Mac sidebar column.
     static let macSidebarMinWidth: CGFloat = 240
     static let macSidebarIdealWidth: CGFloat = 260
     static let macSidebarMaxWidth: CGFloat = 280
-    /// Width of the Silo logo pinned above the sidebar rows.
-    static let macSidebarWordmarkWidth: CGFloat = 84
-    /// Letter spacing of the sidebar's caps group headings.
+    /// Letter spacing of caps group headings across sidebar and detail headers.
     static let macSidebarHeadingTracking: CGFloat = 1.5
     /// Diameter of the profile avatar in the sidebar's bottom row.
     static let macSidebarAvatarSize: CGFloat = 32
-    // MARK: - Featured hero (macOS)
-
-    /// Share of the window's height Home's featured hero takes, within
-    /// web's limits (`HERO_BANNER_SIZE`: 66vh, 380–760 px), so the next row
-    /// stays in view.
-    static let macHeroWindowFraction: CGFloat = 0.66
-    static let macHeroMinHeight: CGFloat = 380
-    static let macHeroMaxHeight: CGFloat = 760
-    /// Largest a title's logo artwork is drawn in the hero.
+    /// Largest a title's logo artwork is drawn in Mac Home and detail heroes.
     static let macHeroLogoWidth: CGFloat = 320
     static let macHeroLogoHeight: CGFloat = 110
-    /// Outline around the selected item in a row of chips.
-    static let macHeroSelectionRingWidth: CGFloat = 2
-    /// The hero's title when it is drawn as text.
-    static let macHeroTitleSize: CGFloat = 56
-    /// Widest the hero's title, metadata and synopsis column may grow.
-    static let macHeroTextWidth: CGFloat = 768
-    /// Widest the hero's synopsis may grow.
-    static let macHeroOverviewWidth: CGFloat = 672
-    static let macHeroOverviewBottomPadding: CGFloat = 28
-    /// Space under the hero's buttons.
-    static let macHeroContentBottomPadding: CGFloat = 64
-    /// Distance of the slideshow counter from the hero's trailing and
-    /// bottom edges.
-    static let macHeroIndicatorInset: CGFloat = 48
-    static let macHeroIndicatorBottomInset: CGFloat = 32
-    static let macHeroProgressRailWidth: CGFloat = 144
-    static let macHeroPauseButtonSize: CGFloat = 28
-    static let macHeroArrowSize: CGFloat = 36
-    /// Seconds a featured title stays up before the hero advances.
-    static let macHeroAdvanceSeconds: Double = 8
-    /// Seconds one title's backdrop takes to cross-fade into the next.
-    static let macHeroCrossFadeSeconds: Double = 1
-
-    /// The featured hero's height in a window `windowHeight` tall.
-    static func macHeroHeight(forWindowHeight windowHeight: CGFloat) -> CGFloat {
-        min(macHeroMaxHeight, max(macHeroMinHeight, windowHeight * macHeroWindowFraction))
-    }
-
-    // MARK: - Detail page (macOS)
-
-    /// Width of the poster beside a detail page's title and facts.
-    static let macDetailPosterWidth: CGFloat = 230
-    /// Widest the detail page's title, facts and synopsis column may grow.
-    static let macDetailTextWidth: CGFloat = 620
-    /// Space above the detail header's poster, clearing the window's title bar.
-    static let macDetailTopInset: CGFloat = 72
-    /// Where a detail page's details column would like to start, as a
-    /// fraction of the page's height, when the title has a backdrop. The
-    /// poster stays at `macDetailTopInset`.
-    static let macDetailColumnTopFraction: CGFloat = 0.2
-    /// The lowest the details column starts, for very tall windows.
-    static let macDetailColumnMaxTop: CGFloat = 240
-    /// Room the details column leaves below the header on the first screen:
-    /// a series' season posters, its episode heading, and the top of the
-    /// episode row.
-    static let macDetailBelowHeaderReserve: CGFloat = 370
-    /// How much slower than the page the detail backdrop scrolls away.
-    static let macDetailBackdropParallax: CGFloat = 0.3
-    /// Width of a season's poster card on a series detail page.
-    static let macSeasonCardWidth: CGFloat = 130
-    /// Dimming of the seasons that are not selected.
-    static let macSeasonUnselectedOpacity: Double = 0.75
-
-    /// Widest a settings page's column grows in a Mac window.
-    static let macSettingsColumnWidth: CGFloat = 860
-    /// Size of the monochrome switch on the Mac's settings pages.
-    static let macSettingsSwitchSize = CGSize(width: 34, height: 18)
-
-    /// Height of the soft fade below the scrolling header strip.
-    static let macPageChromeFadeLength: CGFloat = 32
     #endif
 
     // MARK: - Spacing
@@ -160,16 +96,16 @@ enum SiloTheme {
     // artwork is not cropped at the sides.
     static let posterCardWidth: CGFloat = 185
     static let posterCardHeight: CGFloat = 278
-    static let thumbnailCardWidth: CGFloat = 260
-    static let thumbnailCardHeight: CGFloat = 146
+    static let thumbnailCardWidth: CGFloat = 340
+    static let thumbnailCardHeight: CGFloat = 191
     #else
     // A true 2:3 at Home's poster size, so rows, grids, and collections all
     // show the whole poster at one shape. Grids shrink cards to fit three
     // columns on compact phones while keeping the shape.
     static let posterCardWidth: CGFloat = 140
     static let posterCardHeight: CGFloat = 210
-    static let thumbnailCardWidth: CGFloat = 160
-    static let thumbnailCardHeight: CGFloat = 90
+    static let thumbnailCardWidth: CGFloat = 256
+    static let thumbnailCardHeight: CGFloat = 144
     #endif
 
     // MARK: - Animation Durations

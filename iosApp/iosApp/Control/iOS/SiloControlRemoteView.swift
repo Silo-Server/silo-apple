@@ -169,10 +169,8 @@ struct SiloControlRemoteView: View {
                 )
                 content
             }
-            // Match detail pages: allow pulling down or swiping away to
-            // minimize the full-window remote cover on Duo (and sideways
-            // swipe-away on sheets) without interfering with scrubber/volume
-            // slider drags.
+            // The full-window remote accepts a downward pull or sideways swipe.
+            // Sheets support swiping sideways away from the scrubber and volume controls.
             .detailSwipeBack(allowsFullScreenCover: true) {
                 controller.hideRemoteControl()
             }

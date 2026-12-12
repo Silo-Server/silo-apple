@@ -156,14 +156,21 @@ struct PhonePlaybackSelection {
     let versions: [FileVersion]
     let variants: [PlaybackVariant]?
     let currentVersion: FileVersion?
+    let selectedVersionFileId: Int?
     let selectedAudioTrackIndex: Int?
     let selectedSubtitleTrackIndex: Int?
-    /// See `PhonePlaybackSelectorRow.previewsAutoSubtitle`.
+    /// After the viewer chooses Auto, the page no longer knows which
+    /// preferences will be inherited. Suppress the preview until refreshed.
     let previewsAutoSubtitle: Bool
     let subtitleLanguage: String?
     let subtitleMode: String?
     let subtitleSignature: SubtitleTrackSignature?
     let showForcedSubtitles: Bool
+    let onSelectVersion: (Int?) -> Void
+    /// Takes a PlaybackEditions.Edition.id and leaves Version on Auto.
+    let onSelectEdition: (String) -> Void
+    let onSelectAudioTrack: (Int?) -> Void
+    let onSelectSubtitleTrack: (Int?) -> Void
 
     var editions: [PlaybackEditions.Edition] {
         PlaybackEditions.editions(from: versions, variants: variants)
@@ -245,25 +252,7 @@ struct PhonePlaybackSelection {
 }
 
 struct PhonePlaybackSelectorRow: View {
-    let versions: [FileVersion]
-    var variants: [PlaybackVariant]? = nil
-    let currentVersion: FileVersion?
-    let selectedVersionFileId: Int?
-    let selectedAudioTrackIndex: Int?
-    let selectedSubtitleTrackIndex: Int?
-    /// The title's effective subtitle settings, for previewing what "Auto"
-    /// plays. Off after the viewer picks Auto on the page: the title then
-    /// inherits settings the page hasn't read yet, so the row says "Auto".
-    var previewsAutoSubtitle = false
-    var subtitleLanguage: String? = nil
-    var subtitleMode: String? = nil
-    var subtitleSignature: SubtitleTrackSignature? = nil
-    var showForcedSubtitles = true
-    let onSelectVersion: (Int?) -> Void
-    /// Takes a `PlaybackEditions.Edition.id`; Version stays on Auto.
-    let onSelectEdition: (String) -> Void
-    let onSelectAudioTrack: (Int?) -> Void
-    let onSelectSubtitleTrack: (Int?) -> Void
+    let selection: PhonePlaybackSelection
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// The values come from `DetailPlaybackFormatting` as strings in the app
@@ -282,64 +271,23 @@ struct PhonePlaybackSelectorRow: View {
     /// The subtitle options list the profile's preferred language first.
     @ObservedObject private var profilePrefs = ProfilePrefsStore.shared
 
-    private var selection: PhonePlaybackSelection {
-        PhonePlaybackSelection(
-            versions: versions,
-            variants: variants,
-            currentVersion: currentVersion,
-            selectedAudioTrackIndex: selectedAudioTrackIndex,
-            selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-            previewsAutoSubtitle: previewsAutoSubtitle,
-            subtitleLanguage: subtitleLanguage,
-            subtitleMode: subtitleMode,
-            subtitleSignature: subtitleSignature,
-            showForcedSubtitles: showForcedSubtitles
-        )
-    }
-
     var body: some View {
-        let _ = locale
-        if !selection.kinds.isEmpty {
+        let kinds = selection.kinds
+        if !kinds.isEmpty {
             // Each row anchors its own menu (iOS) or drop-down (Mac); see
             // `selectorButton`.
-            selectorCard
+            selectorCard(kinds)
                 .task { await profilePrefs.hydrateIfNeeded() }
         }
-    }
-
-    private func selectorPresentation(
-        for kind: PhonePlaybackSelectorKind
-    ) -> PhonePlaybackSelectorOptions {
-        PhonePlaybackSelectorOptions(
-            kind: kind,
-            versions: versions,
-            variants: variants,
-            currentVersion: currentVersion,
-            selectedVersionFileId: selectedVersionFileId,
-            selectedAudioTrackIndex: selectedAudioTrackIndex,
-            selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-            preferredSubtitleLanguage: profilePrefs.preferredSubtitleLanguage,
-            onSelectVersion: { closeDropDown(); onSelectVersion($0) },
-            onSelectEdition: { closeDropDown(); onSelectEdition($0) },
-            onSelectAudioTrack: { closeDropDown(); onSelectAudioTrack($0) },
-            onSelectSubtitleTrack: { closeDropDown(); onSelectSubtitleTrack($0) }
-        )
-    }
-
-    /// Closes the Mac drop-down after a pick. An iOS menu closes itself.
-    private func closeDropDown() {
-        #if os(macOS)
-        activeSelector = nil
-        #endif
     }
 
     /// Settings-style rows: icon and label lead, value trails, chevron last.
     /// Rows never truncate and grow to fit the edition selector. At
     /// accessibility text sizes the value moves under the label, where it
     /// has the card's full width instead of whatever the label leaves.
-    private var selectorCard: some View {
+    private func selectorCard(_ kinds: [PhonePlaybackSelectorKind]) -> some View {
         VStack(spacing: 0) {
-            ForEach(Array(selection.kinds.enumerated()), id: \.element.id) { index, kind in
+            ForEach(Array(kinds.enumerated()), id: \.element.id) { index, kind in
                 if index > 0 {
                     Rectangle()
                         .fill(Color.white.opacity(0.08))
@@ -423,7 +371,7 @@ struct PhonePlaybackSelectorRow: View {
 
     @ViewBuilder
     private func selectorChevron(_ kind: PhonePlaybackSelectorKind) -> some View {
-        if isInteractive(kind) {
+        if selection.isInteractive(kind) {
             Image(systemName: Self.chevronSymbol)
                 .siloScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
                 .foregroundColor(.white.opacity(0.35))
@@ -437,12 +385,16 @@ struct PhonePlaybackSelectorRow: View {
         _ kind: PhonePlaybackSelectorKind,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        if isInteractive(kind) {
+        if selection.isInteractive(kind) {
             #if os(iOS)
             // The system menu sizes itself to the options, scrolls a long
             // list, and checks the current one.
             Menu {
-                selectorPresentation(for: kind)
+                PhonePlaybackSelectorOptions(
+                    kind: kind,
+                    selection: selection,
+                    preferredSubtitleLanguage: profilePrefs.preferredSubtitleLanguage
+                )
             } label: {
                 content()
             }
@@ -470,7 +422,12 @@ struct PhonePlaybackSelectorRow: View {
                     attachmentAnchor: .point(UnitPoint(x: dropDownAnchorX, y: 1)),
                     arrowEdge: .bottom
                 ) {
-                    selectorPresentation(for: kind)
+                    PhonePlaybackSelectorOptions(
+                        kind: kind,
+                        selection: selection,
+                        preferredSubtitleLanguage: profilePrefs.preferredSubtitleLanguage,
+                        closeDropDown: { activeSelector = nil }
+                    )
                 }
             #endif
         } else {
@@ -492,10 +449,6 @@ struct PhonePlaybackSelectorRow: View {
     }
     #endif
 
-    private func isInteractive(_ kind: PhonePlaybackSelectorKind) -> Bool {
-        selection.isInteractive(kind)
-    }
-
     private func value(for kind: PhonePlaybackSelectorKind) -> String {
         selection.value(for: kind, locale: locale)
     }
@@ -512,26 +465,13 @@ struct PhonePlaybackSelectorRow: View {
 /// during brief episode-switch fetches avoids flashing a skeleton or making
 /// the bar vanish and reappear.
 struct PhonePlaybackSelectorPill: View {
-    let versions: [FileVersion]
-    var variants: [PlaybackVariant]? = nil
-    let currentVersion: FileVersion?
-    let selectedVersionFileId: Int?
-    let selectedAudioTrackIndex: Int?
-    let selectedSubtitleTrackIndex: Int?
-    var previewsAutoSubtitle = false
-    var subtitleLanguage: String? = nil
-    var subtitleMode: String? = nil
-    var subtitleSignature: SubtitleTrackSignature? = nil
-    var showForcedSubtitles = true
-    var isLoading = false
-    let onSelectVersion: (Int?) -> Void
-    let onSelectEdition: (String) -> Void
-    let onSelectAudioTrack: (Int?) -> Void
-    let onSelectSubtitleTrack: (Int?) -> Void
+    let selection: PhonePlaybackSelection
+    let isLoading: Bool
 
     private struct SegmentItem: Equatable, Identifiable {
         let kind: PhonePlaybackSelectorKind
         let value: String
+        let spokenValue: String
         let isInteractive: Bool
         var id: PhonePlaybackSelectorKind { kind }
     }
@@ -545,48 +485,33 @@ struct PhonePlaybackSelectorPill: View {
     /// disappearing into a skeleton and reappearing.
     @State private var cachedSegments: [SegmentItem] = []
 
-    private var selection: PhonePlaybackSelection {
-        PhonePlaybackSelection(
-            versions: versions,
-            variants: variants,
-            currentVersion: currentVersion,
-            selectedAudioTrackIndex: selectedAudioTrackIndex,
-            selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-            previewsAutoSubtitle: previewsAutoSubtitle,
-            subtitleLanguage: subtitleLanguage,
-            subtitleMode: subtitleMode,
-            subtitleSignature: subtitleSignature,
-            showForcedSubtitles: showForcedSubtitles
-        )
-    }
-
-    /// The card's value, shortened to fit a droplet; its menu still names
-    /// every option in full.
-    private func compactValue(for kind: PhonePlaybackSelectorKind, in selection: PhonePlaybackSelection) -> String {
+    /// Shorten only the visible value. VoiceOver keeps the full track
+    /// description, including when a cached segment is still on screen.
+    private func compactValue(for kind: PhonePlaybackSelectorKind, full: String) -> String {
         switch kind {
         case .edition:
-            return selection.value(for: kind, locale: locale)
+            return full
         case .version:
-            let tokens = DetailPlaybackFormatting.versionCompactTokens(currentVersion).joined(separator: " ")
-            return tokens.isEmpty ? selection.value(for: kind, locale: locale) : tokens
+            let tokens = DetailPlaybackFormatting.versionCompactTokens(selection.currentVersion).joined(separator: " ")
+            return tokens.isEmpty ? full : tokens
         case .audio:
             return DetailPlaybackFormatting.audioCompactValueLabel(
-                version: currentVersion,
-                selectedAudioTrackIndex: selectedAudioTrackIndex
-            ) ?? selection.value(for: kind, locale: locale)
+                version: selection.currentVersion,
+                selectedAudioTrackIndex: selection.selectedAudioTrackIndex
+            ) ?? full
         case .subtitles:
             // "Auto: English · SRT" reads "Auto: English".
-            let full = selection.value(for: kind, locale: locale)
             return full.components(separatedBy: " · ").first ?? full
         }
     }
 
     private var liveSegments: [SegmentItem] {
-        let selection = selection
-        return selection.kinds.map { kind in
-            SegmentItem(
+        selection.kinds.map { kind in
+            let full = selection.value(for: kind, locale: locale)
+            return SegmentItem(
                 kind: kind,
-                value: compactValue(for: kind, in: selection),
+                value: compactValue(for: kind, full: full),
+                spokenValue: full,
                 isInteractive: selection.isInteractive(kind)
             )
         }
@@ -594,23 +519,6 @@ struct PhonePlaybackSelectorPill: View {
 
     private var liquidAnimation: Animation? {
         reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.80)
-    }
-
-    private func selectorOptions(for kind: PhonePlaybackSelectorKind) -> PhonePlaybackSelectorOptions {
-        PhonePlaybackSelectorOptions(
-            kind: kind,
-            versions: versions,
-            variants: variants,
-            currentVersion: currentVersion,
-            selectedVersionFileId: selectedVersionFileId,
-            selectedAudioTrackIndex: selectedAudioTrackIndex,
-            selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
-            preferredSubtitleLanguage: profilePrefs.preferredSubtitleLanguage,
-            onSelectVersion: onSelectVersion,
-            onSelectEdition: onSelectEdition,
-            onSelectAudioTrack: onSelectAudioTrack,
-            onSelectSubtitleTrack: onSelectSubtitleTrack
-        )
     }
 
     var body: some View {
@@ -632,7 +540,7 @@ struct PhonePlaybackSelectorPill: View {
             .animation(liquidAnimation, value: shown)
             .animation(liquidAnimation, value: isRefreshing)
         }
-        .onChange(of: liveSegments, initial: true) { _, segments in
+        .onChange(of: live, initial: true) { _, segments in
             if !segments.isEmpty {
                 cachedSegments = segments
             } else if !isLoading {
@@ -640,7 +548,7 @@ struct PhonePlaybackSelectorPill: View {
             }
         }
         .onChange(of: isLoading) { _, loading in
-            if !loading && liveSegments.isEmpty {
+            if !loading && live.isEmpty {
                 cachedSegments = []
             }
         }
@@ -676,7 +584,11 @@ struct PhonePlaybackSelectorPill: View {
         let dimming: Double = isRefreshing ? 0.58 : 1.0
         if item.isInteractive {
             Menu {
-                selectorOptions(for: item.kind)
+                PhonePlaybackSelectorOptions(
+                    kind: item.kind,
+                    selection: selection,
+                    preferredSubtitleLanguage: profilePrefs.preferredSubtitleLanguage
+                )
             } label: {
                 segmentLabel(kind: item.kind, value: item.value, interactive: true)
                     .opacity(dimming)
@@ -687,7 +599,7 @@ struct PhonePlaybackSelectorPill: View {
             .disabled(isRefreshing)
             .siloGlass(in: Capsule(), tint: .black.opacity(0.24), interactive: true)
             .modifier(LiquidDropletIdentity(id: item.kind, namespace: glassNamespace))
-            .accessibilityLabel(Text(item.kind.spokenLabel(item.value)))
+            .accessibilityLabel(Text(item.kind.spokenLabel(item.spokenValue)))
         } else {
             segmentLabel(kind: item.kind, value: item.value, interactive: false)
                 .opacity(dimming)
@@ -695,7 +607,7 @@ struct PhonePlaybackSelectorPill: View {
                 .modifier(LiquidDropletIdentity(id: item.kind, namespace: glassNamespace))
                 .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(item.kind.spokenLabel(item.value)))
+                .accessibilityLabel(Text(item.kind.spokenLabel(item.spokenValue)))
         }
     }
 
@@ -745,17 +657,11 @@ private struct LiquidDropletIdentity<ID: Hashable & Sendable>: ViewModifier {
 /// drop-down's rows on the Mac.
 private struct PhonePlaybackSelectorOptions: View {
     let kind: PhonePlaybackSelectorKind
-    let versions: [FileVersion]
-    let variants: [PlaybackVariant]?
-    let currentVersion: FileVersion?
-    let selectedVersionFileId: Int?
-    let selectedAudioTrackIndex: Int?
-    let selectedSubtitleTrackIndex: Int?
+    let selection: PhonePlaybackSelection
     let preferredSubtitleLanguage: String?
-    let onSelectVersion: (Int?) -> Void
-    let onSelectEdition: (String) -> Void
-    let onSelectAudioTrack: (Int?) -> Void
-    let onSelectSubtitleTrack: (Int?) -> Void
+    #if os(macOS)
+    let closeDropDown: () -> Void
+    #endif
 
     @Environment(\.locale) private var locale
     #if os(macOS)
@@ -763,15 +669,11 @@ private struct PhonePlaybackSelectorOptions: View {
     @State private var macRowsHeight: CGFloat?
     #endif
 
-    private var editions: [PlaybackEditions.Edition] {
-        PlaybackEditions.editions(from: versions, variants: variants)
-    }
-
     private var currentEdition: PlaybackEditions.Edition? {
         DetailPlaybackFormatting.currentEdition(
-            versions: versions,
-            currentVersion: currentVersion,
-            variants: variants
+            versions: selection.versions,
+            currentVersion: selection.currentVersion,
+            variants: selection.variants
         )
     }
 
@@ -834,6 +736,7 @@ private struct PhonePlaybackSelectorOptions: View {
 
     @ViewBuilder
     private var editionOptions: some View {
+        let editions = selection.editions
         Section {
             if editions.isEmpty {
                 optionButton(
@@ -849,7 +752,7 @@ private struct PhonePlaybackSelectorOptions: View {
                         detail: AppLanguage.string(.detailEditionVersionCount(edition.versions.count), locale: locale),
                         isSelected: currentEdition?.id == edition.id
                     ) {
-                        onSelectEdition(edition.id)
+                        selection.onSelectEdition(edition.id)
                     }
                 }
             }
@@ -862,17 +765,17 @@ private struct PhonePlaybackSelectorOptions: View {
             optionButton(
                 title: AppLanguage.string(.detailAuto, locale: locale),
                 detail: AppLanguage.string(.detailAutoVersion, locale: locale),
-                isSelected: selectedVersionFileId == nil
+                isSelected: selection.selectedVersionFileId == nil
             ) {
-                onSelectVersion(nil)
+                selection.onSelectVersion(nil)
             }
             ForEach(scopedVersions) { version in
                 optionButton(
                     title: DetailPlaybackFormatting.versionPrimaryText(version),
                     detail: DetailPlaybackFormatting.versionSecondaryText(version),
-                    isSelected: selectedVersionFileId == version.fileId
+                    isSelected: selection.selectedVersionFileId == version.fileId
                 ) {
-                    onSelectVersion(version.fileId)
+                    selection.onSelectVersion(version.fileId)
                 }
             }
         }
@@ -880,9 +783,9 @@ private struct PhonePlaybackSelectorOptions: View {
 
     private var scopedVersions: [FileVersion] {
         DetailPlaybackFormatting.versionSelectorVersions(
-            versions: versions,
-            currentVersion: currentVersion,
-            variants: variants
+            versions: selection.versions,
+            currentVersion: selection.currentVersion,
+            variants: selection.variants
         )
     }
 
@@ -892,13 +795,13 @@ private struct PhonePlaybackSelectorOptions: View {
             optionButton(
                 title: AppLanguage.string(.detailAuto, locale: locale),
                 detail: AppLanguage.string(.detailPickerFileDefaultTrack, locale: locale),
-                isSelected: selectedAudioTrackIndex == nil
+                isSelected: selection.selectedAudioTrackIndex == nil
             ) {
-                onSelectAudioTrack(nil)
+                selection.onSelectAudioTrack(nil)
             }
             let options = DetailPlaybackFormatting.audioOptions(
-                version: currentVersion,
-                selectedAudioTrackIndex: selectedAudioTrackIndex
+                version: selection.currentVersion,
+                selectedAudioTrackIndex: selection.selectedAudioTrackIndex
             )
             if options.isEmpty {
                 optionButton(
@@ -912,9 +815,9 @@ private struct PhonePlaybackSelectorOptions: View {
                     optionButton(
                         title: option.title,
                         detail: option.detail,
-                        isSelected: selectedAudioTrackIndex == option.ordinal
+                        isSelected: selection.selectedAudioTrackIndex == option.ordinal
                     ) {
-                        onSelectAudioTrack(option.ordinal)
+                        selection.onSelectAudioTrack(option.ordinal)
                     }
                 }
             }
@@ -927,20 +830,20 @@ private struct PhonePlaybackSelectorOptions: View {
             optionButton(
                 title: AppLanguage.string(.detailAuto, locale: locale),
                 detail: AppLanguage.string(.detailAutoSubtitles, locale: locale),
-                isSelected: selectedSubtitleTrackIndex == nil
+                isSelected: selection.selectedSubtitleTrackIndex == nil
             ) {
-                onSelectSubtitleTrack(nil)
+                selection.onSelectSubtitleTrack(nil)
             }
             optionButton(
                 title: AppLanguage.string(.detailOff, locale: locale),
                 detail: AppLanguage.string(.detailOffDetail, locale: locale),
-                isSelected: selectedSubtitleTrackIndex == -1
+                isSelected: selection.selectedSubtitleTrackIndex == -1
             ) {
-                onSelectSubtitleTrack(-1)
+                selection.onSelectSubtitleTrack(-1)
             }
             ForEach(DetailPlaybackFormatting.subtitleOptions(
-                version: currentVersion,
-                selectedSubtitleTrackIndex: selectedSubtitleTrackIndex,
+                version: selection.currentVersion,
+                selectedSubtitleTrackIndex: selection.selectedSubtitleTrackIndex,
                 preferredLanguage: preferredSubtitleLanguage
             )) { option in
                 optionButton(
@@ -950,7 +853,7 @@ private struct PhonePlaybackSelectorOptions: View {
                     isEnabled: option.isSelectable
                 ) {
                     if let selectionIndex = option.selectionIndex {
-                        onSelectSubtitleTrack(selectionIndex)
+                        selection.onSelectSubtitleTrack(selectionIndex)
                     }
                 }
             }
@@ -975,7 +878,10 @@ private struct PhonePlaybackSelectorOptions: View {
         }
         .disabled(!isEnabled)
         #else
-        Button(action: action) {
+        Button {
+            closeDropDown()
+            action()
+        } label: {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)

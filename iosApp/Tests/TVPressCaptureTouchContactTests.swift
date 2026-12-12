@@ -19,9 +19,9 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
     private var ended = 0
     private var cancelled = 0
 
-    override func setUp() {
-        super.setUp()
-        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
         view = PressCaptureUIView(frame: window.bounds)
         view.onTouchSurfaceContactBegan = { [unowned self] in began += 1 }
         view.onTouchSurfaceContactEnded = { [unowned self] in ended += 1 }
@@ -30,7 +30,7 @@ final class TVPressCaptureTouchContactTests: XCTestCase {
     }
 
     override func tearDown() {
-        view.removeFromSuperview()
+        view?.removeFromSuperview()
         view = nil
         window = nil
         super.tearDown()

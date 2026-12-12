@@ -32,6 +32,9 @@ struct HomeView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     private var observesWatchState: Bool {
         guard scenePhase == .active, router.path.isEmpty, router.presentedPlayer == nil else { return false }
@@ -181,12 +184,15 @@ struct HomeView: View {
         .siloToolbarColorSchemeDark()
         .siloRootToolbar()
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                SiloWordmarkView(width: 72)
-                    .padding(.leading, 4)
+            // The sidebar owns the wordmark on regular-width iPad.
+            if UIDevice.current.userInterfaceIdiom != .pad || horizontalSizeClass == .compact {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloWordmarkView(width: 72)
+                        .padding(.leading, 4)
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
             }
-            .siloHorizontalOnlyAxis()
-            .siloHiddenToolbarBackground()
             ToolbarItem(placement: .principal) {
                 Color.clear.frame(width: 1, height: 1)
                     .accessibilityHidden(true)

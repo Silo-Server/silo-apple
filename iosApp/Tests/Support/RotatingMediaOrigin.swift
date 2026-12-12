@@ -85,7 +85,7 @@ final class RotatingMediaOrigin: @unchecked Sendable {
 
     func start() async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async {
+            queue.async { [self] in
                 self.startContinuation = continuation
                 self.listener.stateUpdateHandler = { [weak self] state in
                     guard let self else { return }

@@ -9,12 +9,15 @@ enum TVAudiobookStyle {
 }
 
 /// Derives everything the Lounge screen, chapter picker, and info screen need
-/// from an `ItemDetail`, in one place. It reuses `AudiobookPlaybackContext`
-/// for the stitched timeline and `AudiobookProgress` for the pure decisions,
-/// so the three views stay consistent and carry no timeline math of their own.
+/// from an `ItemDetail`, in one place. Progress, the primary action and the
+/// book's identity come from `BookDetailPresentation`, the model the iPhone,
+/// iPad and Mac page uses, so the platforms can't drift; this adds the
+/// chapter timeline (`AudiobookPlaybackContext`) the TV screens draw.
 struct TVAudiobookViewModel {
     let detail: ItemDetail
     let isMarkedFinished: Bool
+    /// The shared rules for progress, the primary action and the title.
+    let book: BookDetailPresentation
 
     /// Stitched at init: `AudiobookPlaybackContext(detail:)` walks every part
     /// and chapter, so computing it per property access would make nearly the
@@ -28,8 +31,13 @@ struct TVAudiobookViewModel {
     @MainActor
     init(detail: ItemDetail, isMarkedFinished: Bool? = nil) {
         self.detail = detail
-        self.isMarkedFinished = isMarkedFinished ?? (detail.userData?.played ?? false)
+        let isMarkedFinished = isMarkedFinished ?? (detail.userData?.played ?? false)
+        self.isMarkedFinished = isMarkedFinished
         let timeline = Timeline.resolve(for: detail)
+        self.book = BookDetailPresentation(
+            detail: detail, isMarkedFinished: isMarkedFinished,
+            timelineDuration: timeline.context?.totalDurationSeconds
+        )
         self.context = timeline.context
         self.parts = timeline.parts
     }
@@ -71,37 +79,17 @@ struct TVAudiobookViewModel {
     var chapters: [AudioPlaybackChapter] { context?.chapters ?? [] }
     var tracks: [AudioPlaybackTrack] { context?.tracks ?? [] }
 
-    var totalDuration: Double {
-        let partTotal = parts.reduce(0) { $0 + AudiobookPlaybackContext.partDuration($1) }
-        if let context, context.totalDurationSeconds > 0 { return max(context.totalDurationSeconds, partTotal) }
-        if let total = detail.audiobook?.totalDurationSeconds, total > 0 { return max(Double(total), partTotal) }
-        if let duration = detail.userData?.durationSeconds, duration > 0 { return max(duration, partTotal) }
-        return partTotal
-    }
+    var totalDuration: Double { book.totalDurationSeconds }
+    var position: Double { book.positionSeconds }
 
-    var position: Double { max(0, detail.userData?.positionSeconds ?? 0) }
-
-    /// Finished was switched on from this page before the payload caught up;
-    /// that choice beats any saved resume position.
-    private var wasJustMarkedFinished: Bool {
-        isMarkedFinished && detail.userData?.played != true
-    }
-
+    /// Nil unless the primary action resumes, including right after Finished
+    /// was switched on from this page.
     var resumePosition: Double? {
-        guard !wasJustMarkedFinished else { return nil }
-        return AudiobookProgress.resumePosition(
-            position: detail.userData?.positionSeconds,
-            totalDuration: totalDuration
-        )
+        if case .resume(let position) = book.primaryAction { return position }
+        return nil
     }
 
-    var isFinished: Bool {
-        AudiobookProgress.isFinished(
-            played: isMarkedFinished,
-            position: position,
-            totalDuration: totalDuration
-        )
-    }
+    var isFinished: Bool { book.isFinished }
 
     var currentChapterIndex: Int? {
         AudiobookProgress.currentChapterIndex(chapters: chapters, position: position)
@@ -116,9 +104,7 @@ struct TVAudiobookViewModel {
 
     // MARK: - Identity
 
-    var title: String {
-        AudiobookDetailFormatting.cleanTitle(detail.title, seriesName: detail.audiobook?.series?.name)
-    }
+    var title: String { book.title }
 
     var eyebrow: String {
         if let genre = detail.genres?.first, !genre.isEmpty {
@@ -127,17 +113,7 @@ struct TVAudiobookViewModel {
         return AppLanguage.string(.detailAudiobookLabel)
     }
 
-    var seriesLine: String? {
-        let volume = AudiobookDetailFormatting.volume(in: detail.title)
-        let index = detail.audiobook?.series?.entries
-            .first(where: { $0.contentId == detail.contentId })?
-            .seriesIndex ?? volume.index
-        return AudiobookDetailFormatting.seriesLine(
-            name: detail.audiobook?.series?.name,
-            index: index,
-            total: volume.total
-        )
-    }
+    var seriesLine: String? { book.seriesLine }
 
     struct Credits { let author: String?; let narrator: String? }
 
@@ -227,23 +203,26 @@ struct TVAudiobookViewModel {
     /// chapters, or more than one part to jump between.
     var showsChapters: Bool { !chapters.isEmpty || parts.count > 1 }
 
-    var primaryIcon: String {
-        resumePosition == nil && isFinished ? "arrow.counterclockwise" : "play.fill"
-    }
+    var primaryIcon: String { book.primaryIcon }
 
+    /// Without the time left that the iPhone label adds: the TV pill keeps
+    /// to one short word.
     var primaryLabel: LocalizedStringResource {
-        if resumePosition != nil { return .detailResume }
-        if isFinished { return .detailPlayAgain }
-        return .commonPlay
+        switch book.primaryAction {
+        case .resume: .detailResume
+        case .playAgain: .detailPlayAgain
+        case .play: .commonPlay
+        }
     }
 
     @MainActor
     func performPrimary(_ store: AudioPlaybackStore, libraryId: Int? = nil) {
-        if let resumePosition {
-            store.play(contentId: detail.contentId, restart: false, startPosition: resumePosition, libraryId: libraryId)
-        } else if isFinished {
+        switch book.primaryAction {
+        case .resume(let position):
+            store.play(contentId: detail.contentId, restart: false, startPosition: position, libraryId: libraryId)
+        case .playAgain:
             store.play(contentId: detail.contentId, restart: true, libraryId: libraryId)
-        } else {
+        case .play:
             store.play(contentId: detail.contentId, restart: false, libraryId: libraryId)
         }
     }

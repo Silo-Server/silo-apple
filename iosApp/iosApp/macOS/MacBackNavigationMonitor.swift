@@ -9,49 +9,14 @@ import SwiftUI
 /// ⌘← stays with a text field that is editing (it moves to the start of the
 /// line there) and with the player (previous chapter). The mouse's back
 /// button closes the player like any other page.
-struct MacBackNavigationMonitor: NSViewRepresentable {
+struct MacBackNavigationMonitor: View {
     let isPlayerOnScreen: Bool
     let canGoBack: Bool
     let goBack: () -> Void
 
-    func makeNSView(context: Context) -> MonitorView { MonitorView() }
-
-    func updateNSView(_ nsView: MonitorView, context: Context) {
-        nsView.isPlayerOnScreen = isPlayerOnScreen
-        nsView.canGoBack = canGoBack
-        nsView.goBack = goBack
-    }
-
-    static func dismantleNSView(_ nsView: MonitorView, coordinator: ()) {
-        nsView.stopMonitoring()
-    }
-
-    final class MonitorView: NSView {
-        var isPlayerOnScreen = false
-        var canGoBack = false
-        var goBack: () -> Void = {}
-        private var monitor: MacLocalEventMonitor?
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            stopMonitoring()
-            guard window != nil else { return }
-            monitor = MacLocalEventMonitor(matching: [.keyDown, .otherMouseUp]) { [weak self] event in
-                guard let self, self.handle(event) else { return event }
-                return nil
-            }
-        }
-
-        func stopMonitoring() {
-            monitor?.stop()
-            monitor = nil
-        }
-
-        /// True when the event went back a page and is used up.
-        private func handle(_ event: NSEvent) -> Bool {
-            guard let window, event.window === window, canGoBack else { return false }
+    var body: some View {
+        MacWindowEventMonitor(matching: [.keyDown, .otherMouseUp]) { event, window in
+            guard canGoBack else { return false }
             switch event.type {
             case .otherMouseUp:
                 guard event.buttonNumber == MacBackGesture.mouseBackButton else { return false }
