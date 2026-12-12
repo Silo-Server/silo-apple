@@ -74,7 +74,12 @@ final class PersonMissingTitlesModel {
     /// a create non-retryable, so Request stays held until a read shows the
     /// title's state (docs/requests-api-v2.md, "Create and cancel").
     private(set) var unconfirmed: Set<String> = [] {
-        didSet { heldSince = heldSince.filter { unconfirmed.contains($0.key) } }
+        didSet {
+            heldSince = heldSince.filter { unconfirmed.contains($0.key) }
+            if unconfirmed.isEmpty, actionError == RequestErrorCopy.unconfirmedSubmitMessage {
+                actionError = nil
+            }
+        }
     }
     /// Why the last Request failed, shown above the grid.
     private(set) var actionError: String?
@@ -226,7 +231,7 @@ final class PersonMissingTitlesModel {
             )
             guard current == generation, var shown = self.list else { return }
             let ids = Set(shown.items.map(\.id))
-            let fresh = settled(page.items.filter { !ids.contains($0.id) }, readStartedAt: startedAt)
+            let fresh = settled(page.items, readStartedAt: startedAt).filter { !ids.contains($0.id) }
             shown.items += fresh
             shown.page = page.page
             self.list = shown
@@ -305,6 +310,7 @@ final class PersonMissingTitlesModel {
         let result = title.result
         guard result.request.requestable, !isHeld(title), requesting.insert(title.id).inserted else { return }
         actionError = nil
+        let sentFrom = loaded
         defer { requesting.remove(title.id) }
         do {
             let record = try await api.createRequest(CreateRequestInput(
@@ -331,7 +337,8 @@ final class PersonMissingTitlesModel {
                 await confirm(title)
             }
         } catch {
-            actionError = RequestErrorCopy.message(for: error)
+            // The note belongs to the list the title was tapped on.
+            if loaded?.personId == sentFrom?.personId, loaded?.mediaType == sentFrom?.mediaType { actionError = RequestErrorCopy.message(for: error) }
         }
     }
 
@@ -344,9 +351,6 @@ final class PersonMissingTitlesModel {
         guard let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId) else { return }
         unconfirmed.remove(title.id)
         patchRequest(detail.request, mediaType: result.mediaType, tmdbId: result.tmdbId)
-        if unconfirmed.isEmpty, actionError == RequestErrorCopy.unconfirmedSubmitMessage {
-            actionError = nil
-        }
     }
 
     /// Bus consumer: a request made here or elsewhere flips its card, and

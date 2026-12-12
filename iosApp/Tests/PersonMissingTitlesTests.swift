@@ -637,4 +637,46 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
     }
+
+    private static let requestedPage = #"{"tmdb_linked":true,"items":[{"media_type":"movie","tmdb_id":1,"title":"Title 1","availability":"missing","in_watchlist":false,"roles":[],"request":{"requestable":false,"status":"pending","reason":"already_requested"}}],"page":{"has_more":false}}"#
+
+    /// A read that confirms the held title takes its "not confirmed" note
+    /// with it.
+    @MainActor
+    func testConfirmingAHeldTitleClearsItsNote() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
+        stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, Self.requestedPage)])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.sequence(path: Self.createPath, [.failure(URLError(.timedOut))])
+        await model.request(title)
+        XCTAssertEqual(model.actionError, RequestErrorCopy.unconfirmedSubmitMessage)
+
+        await model.load(personId: "7", mediaType: .all, force: true)
+
+        XCTAssertFalse(model.isHeld(title))
+        XCTAssertNil(model.actionError)
+    }
+
+    /// A refusal for a request sent from another filter does not show
+    /// above the list the viewer switched to.
+    @MainActor
+    func testARequestErrorFromAnotherFilterStaysOffTheNewList() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
+        stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2, 3]))])
+        await model.load(personId: "7", mediaType: .movie)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.sequence(path: Self.createPath, [.json(404, fixture("not_found"))])
+        stub.hold(path: Self.createPath)
+
+        let sending = Task { await model.request(title) }
+        await stub.waitUntilHeld()
+        await model.load(personId: "7", mediaType: .series)
+        stub.release()
+        await sending.value
+
+        XCTAssertNil(model.actionError)
+    }
 }
