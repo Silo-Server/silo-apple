@@ -955,4 +955,24 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(model.requestsAccess.showsOffNote)
         XCTAssertTrue(model.requestsAccess.isUsable)
     }
+
+    /// An older capability answer that lands after a newer one is ignored.
+    @MainActor
+    func testAnOlderCapabilityAnswerDoesNotUndoANewerOne() async throws {
+        let viewModel = try await personPage(view: .library)
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        stub.sequence(path: Self.capabilityPath, [
+            .json(200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false])),
+        ])
+        stub.hold(path: Self.capabilityPath)
+        let older = Task { await viewModel.requestsStatusChanged() }
+        await stub.waitUntilHeld()
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok"))
+
+        await viewModel.requestsStatusChanged()
+        stub.release()
+        await older.value
+
+        XCTAssertTrue(viewModel.showsViewToggle)
+    }
 }

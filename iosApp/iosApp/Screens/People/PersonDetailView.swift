@@ -80,6 +80,8 @@ final class PersonDetailViewModel {
 
     private let api: SiloAPI
     private let features: RequestsFeatureStore
+    private var capabilityProbesStarted = 0
+    private var newestCapabilityAnswer = 0
 
     init(personId: String, api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.personId = personId
@@ -115,8 +117,22 @@ final class PersonDetailViewModel {
     }
 
     private func recheckMissingTitles() async {
-        guard let available = await api.personMissingTitlesAvailable() else { return }
+        guard let available = await probeMissingTitles() else { return }
         await applyMissingTitlesAvailability(available)
+    }
+
+    /// Reads the Not in library capability. Probes are numbered as they
+    /// start and only an answer newer than the last one applied counts, as
+    /// in `RequestsFeatureStore`: an older answer that lands late cannot
+    /// undo a newer one. Nil for a failed or outdated probe.
+    private func probeMissingTitles() async -> Bool? {
+        capabilityProbesStarted &+= 1
+        let ordinal = capabilityProbesStarted
+        guard let available = await api.personMissingTitlesAvailable(), ordinal > newestCapabilityAnswer else {
+            return nil
+        }
+        newestCapabilityAnswer = ordinal
+        return available
     }
 
     /// Shows or hides the Not in library toggle. Losing it drops the list
@@ -213,7 +229,7 @@ final class PersonDetailViewModel {
         // Credits need only `personId`, so they load alongside the person read.
         async let firstPage: Void = fetchPage(reset: true, generation: currentGeneration)
         async let availability: Void = refreshAvailableFilters(generation: currentGeneration)
-        async let missingCapability = api.personMissingTitlesAvailable()
+        async let missingCapability = probeMissingTitles()
         do {
             if person == nil {
                 person = try await api.person(id: personId)
@@ -226,8 +242,8 @@ final class PersonDetailViewModel {
         }
         await firstPage
         await availability
-        // A failed probe keeps the toggle as it was rather than moving the
-        // viewer off Not in library.
+        // A failed or outdated probe keeps the toggle as it was rather than
+        // moving the viewer off Not in library.
         if let available = await missingCapability {
             await applyMissingTitlesAvailability(available)
         } else {
