@@ -320,6 +320,7 @@ struct TVAudiobookDetailView: View {
             TVPrimaryPillButton(
                 icon: model.primaryIcon,
                 title: AppLanguage.string(model.primaryLabel, locale: locale),
+                progress: model.book.resumeFraction,
                 stabilizesFocusMotion: true
             ) {
                 model.performPrimary(audioStore, libraryId: libraryId)

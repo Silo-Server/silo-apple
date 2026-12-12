@@ -207,7 +207,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
         #if os(iOS)
         VStack(alignment: .leading, spacing: 12) {
             DuoCanvasPlayRow {
-                PhoneVideoPlayButton(title: playTitle, action: handlePlayTap, fullWidth: false)
+                PhoneVideoPlayButton(title: playTitle, action: handlePlayTap, fullWidth: false, progress: playProgress)
                     .disabled(isProvisional)
             } selectors: {
                 if isProvisional || effectiveVersion != nil {
@@ -259,6 +259,11 @@ struct MovieDetailContent<BelowOverview: View>: View {
     }
     #endif
 
+    private var playProgress: Double? {
+        guard !isProvisional else { return nil }
+        return DetailPlayLabel.resumeFraction(detail.userData, shown: effectiveVersion, in: availableVersions)
+    }
+
     /// Play's title: a seed has no watch state, so neither Play nor Resume
     /// is known yet.
     private var playTitle: String {
@@ -305,7 +310,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @ViewBuilder
     private var actionStack: some View {
         VStack(spacing: 14) {
-            PhoneVideoPlayButton(title: playTitle, action: handlePlayTap)
+            PhoneVideoPlayButton(title: playTitle, action: handlePlayTap, progress: playProgress)
                 .disabled(isProvisional)
 
             PhoneLabeledActionRow(toggles: actionToggles) {

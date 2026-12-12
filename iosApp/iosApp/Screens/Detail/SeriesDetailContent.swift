@@ -304,7 +304,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         #if os(iOS)
         VStack(alignment: .leading, spacing: 12) {
             DuoCanvasPlayRow {
-                PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap, fullWidth: false)
+                PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap, fullWidth: false, progress: playProgress)
                     .disabled(!canPlay)
             } selectors: {
                 if isLoadingEpisodes || nextUpEpisode != nil {
@@ -380,6 +380,13 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         isShowingSeriesDownload = true
     }
 
+    private var playProgress: Double? {
+        guard let episode = nextUpEpisode else { return nil }
+        return DetailPlayLabel.resumeFraction(
+            episode.userData, shown: shownVersion(for: episode), in: nextUpVersions
+        )
+    }
+
     private var playTitle: String {
         nextUpEpisode.map(playButtonLabel)
             ?? AppLanguage.string(isLoadingEpisodes ? .detailEpisodesLoading : .commonPlay, locale: locale)
@@ -452,7 +459,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @ViewBuilder
     private var actionStack: some View {
         VStack(spacing: 14) {
-            PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap)
+            PhoneVideoPlayButton(title: playTitle, action: handlePrimaryPlayTap, progress: playProgress)
                 .disabled(!canPlay)
 
             PhoneLabeledActionRow(toggles: actionToggles) {

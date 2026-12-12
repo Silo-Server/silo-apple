@@ -173,6 +173,7 @@ struct TVMovieDetailView: View {
         TVDetailActionRow(
             playTitle: primaryPlayLabel,
             playSubtitle: nil,
+            playProgress: DetailPlayLabel.resumeFraction(detail.userData, shown: currentVersion, in: availableVersions),
             onPlay: { onPlay(false) },
             onStartOver: hasResumeProgress ? { onPlay(true) } : nil,
             inWatchlist: inWatchlist,
@@ -318,14 +319,7 @@ struct TVMovieDetailView: View {
     /// Nil also when the position was saved on another edition than the
     /// one shown: Play starts the shown one at 0.
     private var resumePositionSeconds: Double? {
-        guard DetailVersionSelection.savedPositionIsInEdition(
-            of: currentVersion, in: availableVersions, userData: detail.userData
-        ) else { return nil }
-        guard let pos = detail.userData?.positionSeconds, pos > 30 else { return nil }
-        if let dur = detail.userData?.durationSeconds, dur > 0, pos >= dur - 5 {
-            return nil
-        }
-        return pos
+        DetailPlayLabel.resumePosition(detail.userData, shown: currentVersion, in: availableVersions)
     }
 
     private var hasResumeProgress: Bool { resumePositionSeconds != nil }

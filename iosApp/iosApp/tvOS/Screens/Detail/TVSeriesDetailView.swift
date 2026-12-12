@@ -444,6 +444,11 @@ struct TVSeriesDetailView: View {
         TVDetailActionRow(
             playTitle: playbackEpisode.map(showPlayTitle(for:)),
             playSubtitle: nil,
+            playProgress: playbackEpisode.flatMap { episode in
+                guard resumes(episode), let position = episode.userData?.positionSeconds,
+                      let duration = episode.userData?.durationSeconds, duration > 0 else { return nil }
+                return position / duration
+            },
             onPlay: {
                 userNavigated = true
                 guard let episode = playbackEpisode else { return }
@@ -517,16 +522,20 @@ struct TVSeriesDetailView: View {
         )
     }
 
-    private func showPlayTitle(for episode: EpisodeListItem) -> String {
-        let season = LocaleFormat.codeNumber(episode.seasonNumber)
-        let number = LocaleFormat.codeNumber(episode.episodeNumber)
+    private func resumes(_ episode: EpisodeListItem) -> Bool {
         // A position saved on another edition than the one shown isn't
         // resumed: Play starts the shown one at 0.
         let shown = matchingPlaybackDetail?.contentId == episode.contentId ? effectiveNextUpVersion : nil
-        let resumes = episode.userData?.isInProgress == true
+        return episode.userData?.isInProgress == true
             && DetailVersionSelection.savedPositionIsInEdition(
                 of: shown, in: nextUpVersions, userData: episode.userData
             )
+    }
+
+    private func showPlayTitle(for episode: EpisodeListItem) -> String {
+        let season = LocaleFormat.codeNumber(episode.seasonNumber)
+        let number = LocaleFormat.codeNumber(episode.episodeNumber)
+        let resumes = resumes(episode)
         // A date-labeled series (sports): "Play Nov 20, 2026"; a
         // multi-episode video: "Play S1·E4–E5".
         if episode.isMultiEpisode || EpisodeLabel.isNamedByDate(labels: detail.episodeLabels, airDate: episode.airDate) {
