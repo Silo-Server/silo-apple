@@ -1113,4 +1113,24 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(stub.requests.contains { $0.method == "POST" })
         XCTAssertNil(model.list)
     }
+
+    private static let emptyPage = #"{"tmdb_linked":true,"items":[],"page":{"has_more":false}}"#
+
+    /// A refresh that fails over an empty list offers Retry instead of the
+    /// old empty state.
+    @MainActor
+    func testAFailedRefreshOfAnEmptyListOffersRetry() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, Self.emptyPage),
+            .json(503, fixture("not_found", setting: ["status": 503, "title": "Service Unavailable"])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+        XCTAssertTrue(model.showsEmptyState)
+
+        await model.load(personId: "7", mediaType: .all, force: true)
+
+        XCTAssertTrue(model.refreshFailed)
+        XCTAssertFalse(model.showsEmptyState)
+    }
 }

@@ -182,6 +182,13 @@ final class PersonMissingTitlesModel {
         loaded == ListKey(personId: personId, mediaType: mediaType) && list != nil
     }
 
+    /// The list read says there is nothing to show (no titles, or a person
+    /// without a TMDB link), and no failed refresh makes that answer stale.
+    var showsEmptyState: Bool {
+        guard let list, !refreshFailed else { return false }
+        return !list.tmdbLinked || list.items.isEmpty
+    }
+
     /// Whether the owner of the displayed list is still the current one.
     /// When it is not, the list is forgotten: its cards act for nobody.
     func ownerIsCurrent() async -> Bool {
@@ -627,13 +634,17 @@ struct PersonMissingTitlesSection: View {
     @ViewBuilder
     private var content: some View {
         if let list = model.list {
-            if !list.tmdbLinked || list.items.isEmpty {
+            if model.showsEmptyState {
                 EmptyStateView(
                     icon: list.tmdbLinked ? "checkmark.circle" : "link",
                     title: AppLanguage.string(list.tmdbLinked ? .personMissingEmpty : .personMissingUnlinked, locale: locale)
                 )
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
+            } else if !list.tmdbLinked || list.items.isEmpty {
+                // An empty or unlinked list whose refresh failed: the old
+                // state may be stale, so offer Retry instead.
+                failedState
             } else {
                 // Read once per render: it scans the whole list.
                 let access = model.requestsAccess
@@ -654,21 +665,25 @@ struct PersonMissingTitlesSection: View {
                 }
             }
         } else if model.failed {
-            EmptyStateView(
-                icon: "exclamationmark.triangle",
-                title: AppLanguage.string(.personMissingError, locale: locale)
-            ) {
-                Button(action: onRetry) {
-                    Label(.commonRetry, systemImage: "arrow.clockwise")
-                }
-                #if !os(tvOS)
-                .buttonStyle(.bordered)
-                #endif
-            }
-            .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
+            failedState
         } else {
             loading
         }
+    }
+
+    private var failedState: some View {
+        EmptyStateView(
+            icon: "exclamationmark.triangle",
+            title: AppLanguage.string(.personMissingError, locale: locale)
+        ) {
+            Button(action: onRetry) {
+                Label(.commonRetry, systemImage: "arrow.clockwise")
+            }
+            #if !os(tvOS)
+            .buttonStyle(.bordered)
+            #endif
+        }
+        .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
     }
 
     /// Below the grid while a later page loads, or to try a failed one
