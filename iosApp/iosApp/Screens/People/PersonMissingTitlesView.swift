@@ -23,25 +23,32 @@ enum PersonFilmographyView: String, CaseIterable, Identifiable {
     }
 }
 
-/// What the app's requests status (`RequestsFeatureStore`, read from
-/// `GET /api/v2/requests/status`) lets the Not in library view do. The
-/// titles' own `requests_disabled` reasons cannot tell: a title with an
-/// active request never carries one.
-enum PersonMissingRequestsAccess: Equatable {
-    /// No answer yet: the titles show, and cards neither open nor request.
-    case unknown
-    /// Requests are off, or this profile may not use them: the titles show
-    /// under one note, without the request page or Request.
-    case off
-    case on
+/// What the requests status lets the Not in library view do. The app's
+/// status (`RequestsFeatureStore`, from `GET /api/v2/requests/status`)
+/// decides, read again with every first page: a title with an active
+/// request never carries `requests_disabled`, so the titles alone cannot
+/// tell. A title that does carry it overrides a cached "on" until the
+/// status agrees, since the request page would answer 409.
+struct PersonMissingRequestsAccess {
+    /// Cards open the request page and may offer Request. False until the
+    /// status is known.
+    let isUsable: Bool
+    /// One note above the titles says requests are off.
+    let showsOffNote: Bool
 
     @MainActor
-    init(_ store: RequestsFeatureStore) {
-        if !store.isResolved {
-            self = .unknown
-        } else {
-            self = store.isEnabled ? .on : .off
-        }
+    init(features: RequestsFeatureStore, list: PersonMissingTitles?) {
+        let listSaysOff = list?.items.contains {
+            $0.result.request.reason == RequestState.requestsDisabledReason
+        } ?? false
+        isUsable = features.isEnabled && !listSaysOff
+        showsOffNote = features.isKnownUnavailable || listSaysOff
+    }
+
+    var opensRequestPage: Bool { isUsable }
+
+    func offersRequest(for title: PersonMissingTitle) -> Bool {
+        isUsable && title.result.request.requestable
     }
 }
 
@@ -73,6 +80,7 @@ final class PersonMissingTitlesModel {
     private static let maxPageSize = 200
 
     private let api: SiloAPI
+    private let features: RequestsFeatureStore
     private var loaded: (personId: String, mediaType: RequestMediaType)?
     private var generation = 0
     /// The list started over after the server refused a cursor, and no
@@ -85,11 +93,16 @@ final class PersonMissingTitlesModel {
     /// instead of sending the refused cursor again.
     private var restartPending = false
 
-    init(api: SiloAPI = .shared) {
+    init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.api = api
+        self.features = features
     }
 
     var hasMore: Bool { list?.nextCursor != nil }
+
+    var requestsAccess: PersonMissingRequestsAccess {
+        PersonMissingRequestsAccess(features: features, list: list)
+    }
 
     /// Loads the first page for `mediaType` unless that list is already
     /// showing. Returns whether a page for the list in view arrived.
@@ -117,20 +130,22 @@ final class PersonMissingTitlesModel {
         moreFailed = false
         isLoadingMore = false
         isLoading = true
-        do {
-            let page = try await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit)
-            guard current == generation else { return false }
-            list = page
-            restartPending = false
-            unconfirmed.subtract(page.items.map(\.id))
-            isLoading = false
-            return true
-        } catch {
-            guard current == generation else { return false }
+        // The requests status is read with every first page: a cached answer
+        // can predate an admin's change, and an unknown one keeps cards
+        // inert until a read succeeds.
+        async let statusRead: Void = features.refresh()
+        let page = try? await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit)
+        await statusRead
+        guard current == generation else { return false }
+        isLoading = false
+        guard let page else {
             if list == nil { failed = true }
-            isLoading = false
             return false
         }
+        list = page
+        restartPending = false
+        unconfirmed.subtract(page.items.map(\.id))
+        return true
     }
 
     /// Reads the next page, when the grid nears its end or the viewer
@@ -296,19 +311,8 @@ struct PersonMissingTitlesSection: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
 
-    private var requestsAccess: PersonMissingRequestsAccess {
-        PersonMissingRequestsAccess(RequestsFeatureStore.shared)
-    }
-
     var body: some View {
         content
-            .task {
-                // Cards stay inert until the status is known; ask for it if
-                // no probe has answered this session.
-                if !RequestsFeatureStore.shared.isResolved {
-                    await RequestsFeatureStore.shared.refresh()
-                }
-            }
             .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
                 if let update { model.applyRequestUpdate(update) }
             }
@@ -329,7 +333,7 @@ struct PersonMissingTitlesSection: View {
                 .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
             } else {
                 VStack(alignment: .leading, spacing: noteSpacing) {
-                    if requestsAccess == .off {
+                    if model.requestsAccess.showsOffNote {
                         note(AppLanguage.string(.personMissingRequestsOff, locale: locale), isError: false)
                     }
                     if let error = model.actionError {
@@ -387,14 +391,14 @@ struct PersonMissingTitlesSection: View {
     }
 
     private func card(_ title: PersonMissingTitle, width: CGFloat) -> RequestMediaCard {
-        let access = requestsAccess
+        let access = model.requestsAccess
         return RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
-            if title.opensRequestPage(access) { router.openRequestResult(title.result) }
+            if access.opensRequestPage { router.openRequestResult(title.result) }
         })
         .cardWidth(width)
         .detail(title.rolesLine)
         .requestAction(
-            title.offersRequest(access) && !model.isHeld(title) ? { onRequest(title) } : nil,
+            access.offersRequest(for: title) && !model.isHeld(title) ? { onRequest(title) } : nil,
             isRequesting: model.isRequesting(title)
         )
     }

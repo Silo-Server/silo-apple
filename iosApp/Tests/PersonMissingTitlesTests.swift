@@ -245,38 +245,50 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertNil(try title(reason: nil, requestable: true).cardProgress)
     }
 
-    /// The app's requests status, not the titles' reasons, decides whether
-    /// requests are off: a title with an active request never reads
-    /// `requests_disabled`, so a page of requested titles would not tell.
-    /// While requests are off the request page answers 409, so no card opens
-    /// it or offers Request; until the status is known, cards stay inert.
+    private static let requestsOffPage = #"{"tmdb_linked":true,"items":[{"media_type":"movie","tmdb_id":1,"title":"Title 1","availability":"missing","in_watchlist":false,"roles":[],"request":{"requestable":false,"reason":"requests_disabled"}}],"page":{"has_more":false}}"#
+
+    /// The requests status decides what a card does, read again on every
+    /// first-page load. A list that says requests are off overrides a
+    /// cached "on": its titles neither open the request page nor offer
+    /// Request until the status agrees.
     @MainActor
-    func testRequestsStatusDecidesTheNoteAndWhatACardDoes() async throws {
-        let requested = try title(reason: nil, requestable: false, status: "pending")
-        let open = try title(reason: nil, requestable: true)
-        var status = RequestsFeatureStatus(requestsEnabled: false, state: "disabled", allowed: true)
-        let store = RequestsFeatureStore(probe: { status })
+    func testRequestsAccessFollowsTheStatusReadOnEveryLoad() async throws {
+        var status: RequestsFeatureStatus?
+        var probes = 0
+        let features = RequestsFeatureStore(probe: {
+            probes += 1
+            guard let status else { throw URLError(.timedOut) }
+            return status
+        })
+        let model = PersonMissingTitlesModel(api: try await api(), features: features)
+        stub.reply(path: Self.path, 200, try page([1]))
 
-        XCTAssertEqual(PersonMissingRequestsAccess(store), .unknown)
-        for title in [requested, open] {
-            XCTAssertFalse(title.opensRequestPage(.unknown))
-            XCTAssertFalse(title.offersRequest(.unknown))
-        }
+        await model.load(personId: "7", mediaType: .all)
+        let open = try XCTUnwrap(model.list?.items.first)
+        XCTAssertEqual(probes, 1, "entering the view asks for the status")
+        XCTAssertFalse(model.requestsAccess.opensRequestPage, "inert until the status is known")
+        XCTAssertFalse(model.requestsAccess.offersRequest(for: open))
+        XCTAssertFalse(model.requestsAccess.showsOffNote)
 
-        await store.refresh()
-        XCTAssertEqual(PersonMissingRequestsAccess(store), .off)
-        for title in [requested, open] {
-            XCTAssertFalse(title.opensRequestPage(.off))
-            XCTAssertFalse(title.offersRequest(.off))
-        }
+        await model.load(personId: "7", mediaType: .all, force: true)
+        XCTAssertEqual(probes, 2, "a reload asks again while the status is unknown")
 
         status = RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
-        await store.refresh()
-        XCTAssertEqual(PersonMissingRequestsAccess(store), .on)
-        XCTAssertTrue(requested.opensRequestPage(.on))
-        XCTAssertFalse(requested.offersRequest(.on))
-        XCTAssertTrue(open.opensRequestPage(.on))
-        XCTAssertTrue(open.offersRequest(.on))
+        await model.load(personId: "7", mediaType: .all, force: true)
+        XCTAssertTrue(model.requestsAccess.opensRequestPage)
+        XCTAssertTrue(model.requestsAccess.offersRequest(for: open))
+        XCTAssertFalse(model.requestsAccess.showsOffNote)
+
+        status = RequestsFeatureStatus(requestsEnabled: false, state: "disabled", allowed: true)
+        await model.load(personId: "7", mediaType: .all, force: true)
+        XCTAssertFalse(model.requestsAccess.opensRequestPage)
+        XCTAssertTrue(model.requestsAccess.showsOffNote)
+
+        status = RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
+        stub.reply(path: Self.path, 200, Self.requestsOffPage)
+        await model.load(personId: "7", mediaType: .all, force: true)
+        XCTAssertFalse(model.requestsAccess.opensRequestPage)
+        XCTAssertTrue(model.requestsAccess.showsOffNote)
     }
 
     // MARK: One-tap Request
