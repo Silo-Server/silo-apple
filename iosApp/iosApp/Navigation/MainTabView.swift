@@ -585,7 +585,7 @@ struct MainTabView: View {
             lastDirectLibrary = nil
             librariesPresentation = presentation
             requestedLibrariesTabNonce &+= 1
-            router.swapLibraryStack(with: libraryId)
+            router.changeFoldedLibrary(from: nil, to: libraryId)
             router.activeDestinationID = .app(.libraries)
         case .home(let route):
             let existingHomeRoutes = router.visiblePushedRoutes(for: .app(.home))
@@ -644,7 +644,7 @@ struct MainTabView: View {
 
         let active = router.activeDestinationID
         defer {
-            if let foldedLibrary { router.swapLibraryStack(with: foldedLibrary) }
+            router.changeFoldedLibrary(from: foldedLibrary, to: nil)
         }
         if let folded = compactFoldedSidebarTab {
             compactFoldedSidebarTab = nil
@@ -674,37 +674,13 @@ struct MainTabView: View {
             return
         }
 
-        let directLibraries = iPadSidebarLibraryDestinations
-        guard let foldedLibrary, !directLibraries.isEmpty, active == .app(.libraries) else { return }
-        let livePresentation = librariesPresentation
-        let preferredId: Int? = livePresentation?.libraryId
-            ?? librarySelectionStorageKey(fixedLibraryId: nil)
-                .flatMap { UserDefaults.standard.object(forKey: $0) as? Int }
-        let target: MainTabDestinationID
-        if let preferredId, directLibraries.contains(where: { $0.id == .library(preferredId) }) {
-            target = .library(preferredId)
-        } else {
-            target = directLibraries[0].id
+        guard let foldedLibrary, active == .app(.libraries),
+              iPadSidebarLibraryDestinations.contains(where: { $0.id == .library(foldedLibrary) }) else { return }
+        if let presentation = librariesPresentation, presentation.libraryId == foldedLibrary {
+            sidebarPresentationNonces[foldedLibrary, default: 0] &+= 1
+            sidebarLibraryPresentationById[foldedLibrary] = presentation
         }
-        guard case .library(let targetId) = target else { return }
-        if let livePresentation, livePresentation.libraryId == targetId {
-            sidebarPresentationNonces[targetId, default: 0] &+= 1
-            sidebarLibraryPresentationById[targetId] = livePresentation
-        }
-        // The deferred swap restores the shortcut’s independent history.
-        if foldedLibrary == targetId {
-            router.activeDestinationID = target
-        } else {
-            Self.restoreSidebarLibrary(on: router, libraryId: targetId)
-        }
-    }
-
-    /// The user may have switched libraries while compact. Keep the chosen
-    /// library's previous pages underneath any pages opened in compact mode.
-    static func restoreSidebarLibrary(on router: AppRouter, libraryId: Int) {
-        let target = MainTabDestinationID.library(libraryId)
-        router.transferStack(from: .app(.libraries), to: target, preservingDestination: true)
-        router.activeDestinationID = target
+        router.activeDestinationID = .library(foldedLibrary)
     }
     #endif
 
@@ -853,16 +829,17 @@ struct MainTabView: View {
 
     private func tabItem(for destination: MainTabDestination) -> some TabContent<MainTabDestinationID> {
         Tab(destination.title, systemImage: destination.icon, value: destination.id) {
-            NavigationStack(path: router.pathBinding(for: destination.id)) {
-                destinationContent(for: destination)
-                    .navigationDestination(for: Route.self) { route in
-                        routeContent(for: route)
-                    }
-            }
-            .modifier(TabPlacementObserver { placement in
+            MainTabRoot(updatePlacement: { placement in
                 guard usesSidebarCapableIdiom, router.activeDestinationID == destination.id else { return }
                 usesTopBar = placement == .topBar
-            })
+            }) {
+                NavigationStack(path: router.pathBinding(for: destination.id)) {
+                    destinationContent(for: destination)
+                        .navigationDestination(for: Route.self) { route in
+                            routeContent(for: route)
+                        }
+                }
+            }
         }
     }
     #endif
@@ -1011,6 +988,10 @@ struct MainTabView: View {
                 requestedPresentation: librariesPresentation,
                 requestedPresentationNonce: requestedLibrariesTabNonce,
                 onPresentationStateChange: { presentation in
+                    if let previous = foldedDirectLibrary, previous != presentation.libraryId {
+                        router.changeFoldedLibrary(from: previous, to: presentation.libraryId)
+                        foldedDirectLibrary = presentation.libraryId
+                    }
                     if librariesPresentation != presentation {
                         librariesPresentation = presentation
                     }
@@ -1142,13 +1123,16 @@ struct MainTabView: View {
 #endif
 
 #if os(iOS)
-private struct TabPlacementObserver: ViewModifier {
+/// Build each navigation stack in its own body. Constructing every destination
+/// inside TabView's builder exhausted the main thread stack on physical iPads.
+private struct MainTabRoot<Content: View>: View {
     @Environment(\.tabBarPlacement) private var placement
-    let update: (TabBarPlacement) -> Void
+    let updatePlacement: (TabBarPlacement) -> Void
+    @ViewBuilder let content: () -> Content
 
-    func body(content: Content) -> some View {
-        content.onChange(of: placement, initial: true) { _, placement in
-            if let placement { update(placement) }
+    var body: some View {
+        content().onChange(of: placement, initial: true) { _, placement in
+            if let placement { updatePlacement(placement) }
         }
     }
 }

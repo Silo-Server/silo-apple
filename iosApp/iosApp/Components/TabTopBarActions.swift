@@ -202,9 +202,9 @@ struct SectionToolbarMenu<Content: View>: View {
                 button.popover(isPresented: $isPresented) {
                     choices
                         .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                            geometry.contentSize.height
+                            ceil(geometry.contentSize.height)
                         } action: { _, height in
-                            if height > 0 { listHeight = ceil(height) }
+                            if height > 0 { listHeight = height }
                         }
                         .frame(width: min(max(320, width), 380))
                         .frame(idealHeight: listHeight, maxHeight: listHeight)

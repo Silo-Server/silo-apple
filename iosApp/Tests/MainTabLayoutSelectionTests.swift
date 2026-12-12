@@ -72,12 +72,12 @@ final class MainTabLayoutSelectionTests: XCTestCase {
         router.activeDestinationID = .library(7)
         router.navigate(to: .personDetail(personId: "42"))
 
-        router.swapLibraryStack(with: 7)
+        router.changeFoldedLibrary(from: nil, to: 7)
         router.activeDestinationID = .app(.libraries)
         XCTAssertEqual(router.visiblePushedRoutes, [.personDetail(personId: "42")])
         router.navigate(to: .personDetail(personId: "43"))
 
-        router.swapLibraryStack(with: 7)
+        router.changeFoldedLibrary(from: 7, to: nil)
         XCTAssertEqual(router.visiblePushedRoutes, [.settings])
         XCTAssertEqual(router.path.count, 1)
         router.activeDestinationID = .library(7)
@@ -94,12 +94,16 @@ final class MainTabLayoutSelectionTests: XCTestCase {
             router.authState = .authenticated
             router.activeDestinationID = .library(7)
             router.navigate(to: .settings)
+            router.changeFoldedLibrary(from: nil, to: 8)
             router.activeDestinationID = .app(.libraries)
+            router.navigate(to: .personDetail(personId: "previous"))
+            router.changeFoldedLibrary(from: 8, to: 7)
             for route in compactRoutes { router.navigate(to: route) }
 
-            MainTabView.restoreSidebarLibrary(on: router, libraryId: 7)
+            router.changeFoldedLibrary(from: 7, to: nil)
+            router.activeDestinationID = .library(7)
 
-            XCTAssertEqual(router.activeDestinationID, .library(7))
+            XCTAssertEqual(router.visiblePushedRoutes(for: .library(8)), [.personDetail(personId: "previous")])
             XCTAssertEqual(router.visiblePushedRoutes, [.settings] + compactRoutes)
             XCTAssertEqual(router.path.count, 1 + compactRoutes.count)
             XCTAssertTrue(router.pathBinding(for: .app(.libraries)).wrappedValue.isEmpty)
