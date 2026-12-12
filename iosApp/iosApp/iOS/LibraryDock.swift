@@ -14,7 +14,7 @@ final class TabBarExpansionHost {
     var tabBarMinimizesOnScroll: Bool { expandedHolds == 0 }
 }
 
-/// The iPhone Libraries tab's section state: which library page
+/// The iOS Libraries tab's section state: which library page
 /// (Recommended, Browse, Collections) is active and the libraries offered in
 /// the native toolbar menu.
 @Observable
@@ -56,9 +56,9 @@ final class LibraryDockModel {
 }
 
 extension LibraryPageTab {
-    /// The menu's name for the page; the Library page reads as Browse there.
-    var dockTitle: LocalizedStringResource {
-        self == .library ? .libraryBrowse : title
+    /// Keep the Browse label on iPhone and Duo.
+    @MainActor var dockTitle: LocalizedStringResource {
+        self == .library && UIDevice.current.userInterfaceIdiom == .phone ? .libraryBrowse : title
     }
 }
 

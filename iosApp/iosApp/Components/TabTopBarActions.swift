@@ -68,48 +68,22 @@ extension View {
         _ title: String,
         subtitle: LocalizedStringResource? = nil
     ) -> some View {
-        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: false) { EmptyView() }
+        siloRootLeadingTitle(Text(title), subtitle: subtitle)
     }
 
     func siloRootLeadingTitle(
         _ title: LocalizedStringResource,
         subtitle: LocalizedStringResource? = nil
     ) -> some View {
-        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: false) { EmptyView() }
+        siloRootLeadingTitle(Text(title), subtitle: subtitle)
     }
 
-    /// Single-row leading root title wrapped in a native switcher `Menu` when
-    /// `isMenuEnabled` is true (used on Libraries to switch libraries from the
-    /// header without adding a second large-title navigation bar row).
-    func siloRootLeadingTitleMenu<MenuContent: View>(
-        _ title: String,
-        subtitle: LocalizedStringResource? = nil,
-        isMenuEnabled: Bool,
-        @ViewBuilder menuContent: () -> MenuContent
-    ) -> some View {
-        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: isMenuEnabled, menuContent: menuContent)
-    }
-
-    private func siloRootLeadingTitle<MenuContent: View>(
-        _ title: Text,
-        subtitle: LocalizedStringResource?,
-        isMenuEnabled: Bool,
-        @ViewBuilder menuContent: () -> MenuContent
-    ) -> some View {
+    private func siloRootLeadingTitle(_ title: Text, subtitle: LocalizedStringResource?) -> some View {
         navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    let label = SiloRootLeadingTitleLabel(
-                        title: title, subtitle: subtitle, showsChevron: isMenuEnabled
-                    )
-                    if isMenuEnabled {
-                        Menu { menuContent() } label: { label }
-                            .buttonStyle(.plain)
-                            .menuOrder(.fixed)
-                    } else {
-                        label
-                    }
+                    SiloRootLeadingTitleLabel(title: title, subtitle: subtitle)
                 }
                 .siloHorizontalOnlyAxis()
                 .siloHiddenToolbarBackground()
@@ -125,7 +99,6 @@ extension View {
 private struct SiloRootLeadingTitleLabel: View {
     let title: Text
     let subtitle: LocalizedStringResource?
-    let showsChevron: Bool
 
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -140,20 +113,12 @@ private struct SiloRootLeadingTitleLabel: View {
     var body: some View {
         CappedIdealWidthLayout(maxWidth: maxTitleWidth) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 5) {
-                    title
-                        .font(.title2)
-                        .fontWeight(.bold)
-                        .foregroundStyle(Color.siloOnSurface)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    if showsChevron {
-                        Image(systemName: "chevron.down")
-                            .font(.caption)
-                            .fontWeight(.bold)
-                            .foregroundStyle(Color.siloSecondaryText)
-                    }
-                }
+                title
+                    .font(.title2)
+                    .fontWeight(.bold)
+                    .foregroundStyle(Color.siloOnSurface)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if let subtitle {
                     Text(subtitle)
                         .font(.siloCaption)

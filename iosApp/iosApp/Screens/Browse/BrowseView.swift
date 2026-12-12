@@ -548,9 +548,7 @@ enum LibraryPageTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Plezy-style chip tab selector for the Recommended/Library/Collections
-/// pages. Extracted so screens like `LibrariesTabView` can hoist it into a
-/// shared top-chrome `safeAreaInset` overlay.
+#if !os(iOS)
 struct LibraryPageTabSelector: View {
     @Binding var selectedTab: LibraryPageTab
     /// Off when the caller has already made sure every chip fits.
@@ -592,6 +590,7 @@ struct LibraryPageTabSelector: View {
         .padding(.vertical, SiloTheme.smallPadding)
     }
 }
+#endif
 
 @Observable
 @MainActor
