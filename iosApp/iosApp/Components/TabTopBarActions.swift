@@ -26,15 +26,9 @@ extension View {
     /// native Profile menu) to an iOS root navigation bar. Standard `Label`
     /// titles and SF Symbols allow iOS 27.1+ to group, compress, and overflow
     /// these items natively across horizontal and vertical edge bars.
-    func siloRootToolbar(
-        showsSearch: Bool = true,
-        isEnabled: Bool = true,
-        minimizesNavigationBar: Bool = true
-    ) -> some View {
+    func siloRootToolbar(isEnabled: Bool = true) -> some View {
         modifier(SiloRootToolbarModifier(
-            showsSearch: showsSearch,
             isEnabled: isEnabled,
-            minimizesNavigationBar: minimizesNavigationBar,
             hasLeadingAction: false,
             leadingAction: EmptyView()
         ))
@@ -44,16 +38,11 @@ extension View {
     /// leading control grouped into the primary action pill (ahead of Search
     /// and Remote), keeping vertical edge bars compact and evenly spaced.
     func siloRootToolbar<LeadingAction: View>(
-        showsSearch: Bool = true,
-        isEnabled: Bool = true,
-        minimizesNavigationBar: Bool = true,
         showsLeadingAction: Bool = true,
         @ViewBuilder leadingAction: () -> LeadingAction
     ) -> some View {
         modifier(SiloRootToolbarModifier(
-            showsSearch: showsSearch,
-            isEnabled: isEnabled,
-            minimizesNavigationBar: minimizesNavigationBar,
+            isEnabled: true,
             hasLeadingAction: showsLeadingAction,
             leadingAction: leadingAction()
         ))
@@ -65,51 +54,14 @@ extension View {
     /// the same vertical position across Home, Libraries, and For You in every
     /// horizontal and vertical bar pose.
     func siloRootLeadingTitle(
-        _ title: String,
-        subtitle: LocalizedStringResource? = nil
-    ) -> some View {
-        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: false) { EmptyView() }
-    }
-
-    func siloRootLeadingTitle(
-        _ title: LocalizedStringResource,
-        subtitle: LocalizedStringResource? = nil
-    ) -> some View {
-        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: false) { EmptyView() }
-    }
-
-    /// Single-row leading root title wrapped in a native switcher `Menu` when
-    /// `isMenuEnabled` is true (used on Libraries to switch libraries from the
-    /// header without adding a second large-title navigation bar row).
-    func siloRootLeadingTitleMenu<MenuContent: View>(
-        _ title: String,
-        subtitle: LocalizedStringResource? = nil,
-        isMenuEnabled: Bool,
-        @ViewBuilder menuContent: () -> MenuContent
-    ) -> some View {
-        siloRootLeadingTitle(Text(title), subtitle: subtitle, isMenuEnabled: isMenuEnabled, menuContent: menuContent)
-    }
-
-    private func siloRootLeadingTitle<MenuContent: View>(
         _ title: Text,
-        subtitle: LocalizedStringResource?,
-        isMenuEnabled: Bool,
-        @ViewBuilder menuContent: () -> MenuContent
+        subtitle: LocalizedStringResource? = nil
     ) -> some View {
         navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    let label = SiloRootLeadingTitleLabel(
-                        title: title, subtitle: subtitle, showsChevron: isMenuEnabled
-                    )
-                    if isMenuEnabled {
-                        Menu { menuContent() } label: { label }
-                            .buttonStyle(.plain)
-                            .menuOrder(.fixed)
-                    } else {
-                        label
-                    }
+                    SiloRootLeadingTitleLabel(title: title, subtitle: subtitle)
                 }
                 .siloHorizontalOnlyAxis()
                 .siloHiddenToolbarBackground()
@@ -125,7 +77,6 @@ extension View {
 private struct SiloRootLeadingTitleLabel: View {
     let title: Text
     let subtitle: LocalizedStringResource?
-    let showsChevron: Bool
 
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -140,20 +91,12 @@ private struct SiloRootLeadingTitleLabel: View {
     var body: some View {
         CappedIdealWidthLayout(maxWidth: maxTitleWidth) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 5) {
-                    title
-                        .font(.title2)
-                        .fontWeight(.bold)
-                        .foregroundStyle(Color.siloOnSurface)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    if showsChevron {
-                        Image(systemName: "chevron.down")
-                            .font(.caption)
-                            .fontWeight(.bold)
-                            .foregroundStyle(Color.siloSecondaryText)
-                    }
-                }
+                title
+                    .font(.title2)
+                    .fontWeight(.bold)
+                    .foregroundStyle(Color.siloOnSurface)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if let subtitle {
                     Text(subtitle)
                         .font(.siloCaption)
@@ -212,16 +155,13 @@ struct CappedIdealWidthLayout: Layout {
 }
 
 private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
-    let showsSearch: Bool
     let isEnabled: Bool
-    let minimizesNavigationBar: Bool
     let hasLeadingAction: Bool
     let leadingAction: LeadingAction
 
     @Environment(AppRouter.self) private var router
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(TabBarExpansionHost.self) private var tabBarHost: TabBarExpansionHost?
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     @State private var isShowingControlPicker = false
     private let profileStore = CurrentProfileStore.shared
@@ -243,16 +183,14 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                         .siloVisibilityPriority(.high)
                     }
 
-                    if showsSearch {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                open(.search, route: .search)
-                            } label: {
-                                Label(.topBarSearch, systemImage: "magnifyingglass")
-                            }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            router.navigate(to: .search)
+                        } label: {
+                            Label(.topBarSearch, systemImage: "magnifyingglass")
                         }
-                        .siloVisibilityPriority(.standard)
                     }
+                    .siloVisibilityPriority(.standard)
 
                     ToolbarItem(placement: .topBarTrailing) {
                         remoteToolbarControl
@@ -268,7 +206,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                             profile: profileStore.profile,
                             usesToolbarLabel: true,
                             onOpenSettings: { router.navigate(to: .settings) },
-                            onOpenRequests: { open(.requests, route: .requestsHub) },
+                            onOpenRequests: { router.navigate(to: .requestsHub) },
                             onSwitchProfile: { router.switchProfile() },
                             onSignOut: { router.signOutAndReset() }
                         )
@@ -278,9 +216,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             }
             .siloVerticalBarPrefersTabBar()
             .siloNavigationBarMinimizeOnScroll(
-                isEnabled: isEnabled
-                    && minimizesNavigationBar
-                    && (tabBarHost?.tabBarMinimizesOnScroll ?? true)
+                isEnabled: isEnabled && (tabBarHost?.tabBarMinimizesOnScroll ?? true)
             )
             .sheet(isPresented: $isShowingControlPicker) {
                 SiloControlTargetPickerView(request: nil, controller: siloControl)
@@ -288,15 +224,6 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             // No-op once cached; covers a page shown before the session-level
             // load finished.
             .task { await profileStore.refresh() }
-    }
-
-    private func open(_ tab: AppTab, route: Route) {
-        if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular {
-            router.popToRoot(for: .app(tab))
-            router.activeDestinationID = .app(tab)
-        } else {
-            router.navigate(to: route)
-        }
     }
 
     @ViewBuilder

@@ -1,14 +1,9 @@
 #if !os(tvOS)
 import SwiftUI
 
-/// The scrolling body of a title detail page. Usually one column:
-/// the hero, then the sections below it. A wide, short page (see
-/// `PhoneDetailHeroLayout.usesSplitLayout`) instead spreads the artwork
-/// across the whole window, holds the title and actions still in a glass
-/// sidebar over its leading side, and scrolls the sections beside it. The
-/// sections start low enough to leave the top of the artwork clear, but
-/// high enough to show all of a section marked with `splitPaneLeadEnd()`,
-/// and the artwork blurs and darkens behind them as they scroll up.
+/// Wide pages use the full-bleed canvas for iPad video and the open Duo,
+/// or a split sidebar when the page or fold calls for one. Narrower and
+/// taller pages keep the hero and sections in one column.
 ///
 /// Place it in a `PhoneDetailPageSurface` that keeps the side safe area: the
 /// split reads those insets, and the single column extends back under them.
@@ -22,9 +17,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     @ViewBuilder let paneSidebar: () -> PaneSidebar
     /// Everything else, for the content pane beside the sidebar.
     @ViewBuilder let paneContent: () -> PaneContent
-    /// The full-bleed canvas for the flat open iPhone Duo in landscape,
-    /// whose controls sit in iOS's trailing vertical toolbar. A page without
-    /// one keeps the split there.
+    /// Pages without a landscape canvas keep their wide split layout.
     let duoLandscape: (() -> DuoLandscape)?
 
     /// The page's size and side insets. A single column reads only the
@@ -36,6 +29,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     #if os(iOS)
     @State private var activeFold: ActiveFoldDivision?
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
+    @Environment(\.detailIsPadVideo) private var isPadVideo
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -104,6 +98,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
         .environment(\.statusColumn, statusColumn)
         .environment(\.detailUsesCenteredColumn, PhoneDetailHeroLayout.usesCenteredColumn(
             isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            isPadVideo: isPadVideo,
             horizontalSizeClass: horizontalSizeClass,
             verticalSizeClass: verticalSizeClass
         ))
@@ -131,6 +126,7 @@ struct PhoneDetailPageLayout<Column: View, PaneArtwork: View, PaneSidebar: View,
     private var usesDuoLandscapeCanvas: Bool {
         duoLandscape != nil && PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
             isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            isPadVideo: isPadVideo,
             pageSize: page.size,
             verticalSizeClass: verticalSizeClass,
             hasVerticalEdgeBar: hasVerticalEdgeBar,
@@ -613,10 +609,8 @@ private struct PhoneDetailSplitPage<PaneArtwork: View, PaneSidebar: View, PaneCo
 }
 
 #if os(iOS)
-/// The flat open iPhone Duo's landscape detail page: the artwork across the
-/// window with its top ~40% left open, the hero anchored low, and the first
-/// section (episodes or cast) peeking at the bottom edge. The page's controls
-/// sit in iOS's trailing vertical toolbar.
+/// The full-bleed landscape page leaves the top of the artwork open and
+/// anchors the hero low enough for the first section to peek out below it.
 private struct PhoneDetailDuoLandscapePage<PaneArtwork: View, Content: View>: View {
     let page: PageGeometry
     let scrollState: PhoneDetailScrollState
@@ -893,15 +887,13 @@ extension EnvironmentValues {
     /// measure themselves. Zero when the presenter does not set it.
     @Entry var detailPageWidthHint: CGFloat = 0
 
-    /// Set inside a single-column detail page that lays its hero and
-    /// sections out in a centred column (see
-    /// `PhoneDetailHeroLayout.usesCenteredColumn`): the open iPhone Duo in
-    /// portrait. False everywhere else.
+    /// Shared by the page and the top controls so their layout and scroll timing agree.
+    @Entry var detailIsPadVideo = false
+
+    /// The open Duo and regular-width iPad video pages centre their single column.
     @Entry var detailUsesCenteredColumn = false
 
-    /// Set by the detail screen while its page shows the open iPhone Duo
-    /// landscape canvas (`DetailUsesDuoLandscapeCanvasKey`), so the content
-    /// views put their controls in the toolbar rail.
+    /// The landscape canvas moves secondary actions into the native toolbar.
     @Entry var detailUsesDuoLandscapeCanvas = false
 
     #if os(macOS)

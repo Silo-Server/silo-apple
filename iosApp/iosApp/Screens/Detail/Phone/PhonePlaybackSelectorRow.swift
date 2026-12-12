@@ -471,6 +471,7 @@ struct PhonePlaybackSelectorPill: View {
     private struct SegmentItem: Equatable, Identifiable {
         let kind: PhonePlaybackSelectorKind
         let value: String
+        let spokenValue: String
         let isInteractive: Bool
         var id: PhonePlaybackSelectorKind { kind }
     }
@@ -484,32 +485,33 @@ struct PhonePlaybackSelectorPill: View {
     /// disappearing into a skeleton and reappearing.
     @State private var cachedSegments: [SegmentItem] = []
 
-    /// The card's value, shortened to fit a droplet; its menu still names
-    /// every option in full.
-    private func compactValue(for kind: PhonePlaybackSelectorKind) -> String {
+    /// Shorten only the visible value. VoiceOver keeps the full track
+    /// description, including when a cached segment is still on screen.
+    private func compactValue(for kind: PhonePlaybackSelectorKind, full: String) -> String {
         switch kind {
         case .edition:
-            return selection.value(for: kind, locale: locale)
+            return full
         case .version:
             let tokens = DetailPlaybackFormatting.versionCompactTokens(selection.currentVersion).joined(separator: " ")
-            return tokens.isEmpty ? selection.value(for: kind, locale: locale) : tokens
+            return tokens.isEmpty ? full : tokens
         case .audio:
             return DetailPlaybackFormatting.audioCompactValueLabel(
                 version: selection.currentVersion,
                 selectedAudioTrackIndex: selection.selectedAudioTrackIndex
-            ) ?? selection.value(for: kind, locale: locale)
+            ) ?? full
         case .subtitles:
             // "Auto: English · SRT" reads "Auto: English".
-            let full = selection.value(for: kind, locale: locale)
             return full.components(separatedBy: " · ").first ?? full
         }
     }
 
     private var liveSegments: [SegmentItem] {
         selection.kinds.map { kind in
-            SegmentItem(
+            let full = selection.value(for: kind, locale: locale)
+            return SegmentItem(
                 kind: kind,
-                value: compactValue(for: kind),
+                value: compactValue(for: kind, full: full),
+                spokenValue: full,
                 isInteractive: selection.isInteractive(kind)
             )
         }
@@ -597,7 +599,7 @@ struct PhonePlaybackSelectorPill: View {
             .disabled(isRefreshing)
             .siloGlass(in: Capsule(), tint: .black.opacity(0.24), interactive: true)
             .modifier(LiquidDropletIdentity(id: item.kind, namespace: glassNamespace))
-            .accessibilityLabel(Text(item.kind.spokenLabel(item.value)))
+            .accessibilityLabel(Text(item.kind.spokenLabel(item.spokenValue)))
         } else {
             segmentLabel(kind: item.kind, value: item.value, interactive: false)
                 .opacity(dimming)
@@ -605,7 +607,7 @@ struct PhonePlaybackSelectorPill: View {
                 .modifier(LiquidDropletIdentity(id: item.kind, namespace: glassNamespace))
                 .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(item.kind.spokenLabel(item.value)))
+                .accessibilityLabel(Text(item.kind.spokenLabel(item.spokenValue)))
         }
     }
 

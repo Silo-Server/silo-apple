@@ -108,7 +108,7 @@ struct PhoneDetailScrollGlassTiming: Equatable {
         title: 250...330
     )
 
-    /// Centred-column hero (open iPhone Duo, portrait): shorter artwork than
+    /// Centred-column hero on Duo and iPad: shorter artwork than
     /// the compact hero, with the title on its lower edge.
     static let centered = PhoneDetailScrollGlassTiming(
         strip: 200...300,
@@ -159,6 +159,7 @@ struct PhoneDetailTopChrome: View {
     /// The status bar's height, which the soft edge covers above the buttons.
     @State private var topSafeAreaInset: CGFloat = 0
     @Environment(\.detailPageWidthHint) private var pageWidthHint
+    @Environment(\.detailIsPadVideo) private var isPadVideo
     @Environment(\.layoutDirection) private var layoutDirection
     #if os(iOS)
     @State private var statusColumn: StatusColumnLayout?
@@ -171,6 +172,7 @@ struct PhoneDetailTopChrome: View {
         guard isScrollGlassEnabled, !isBesideStatusColumn else { return nil }
         if !pairsTrailingInSplitSidebar, PhoneDetailHeroLayout.usesCenteredColumn(
             isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            isPadVideo: isPadVideo,
             horizontalSizeClass: horizontalSizeClass,
             verticalSizeClass: verticalSizeClass
         ) {
@@ -627,14 +629,26 @@ private struct ItemDetailPhoneContent: View {
     @State private var detailScrollState = PhoneDetailScrollState()
     /// The movie or series rating control's open row, draft and Undo toast.
     @State private var ratingController = PhoneRatingController()
-    /// Whether a movie or series page lays out as a split; see `supportsScrollGlassChrome`.
-    @State private var isSplitPage = false
     #if os(iOS)
-    /// The page shows the open iPhone Duo landscape canvas, as its layout
-    /// reports; its controls move into the toolbar rail.
+    /// The layout reports when the native toolbar should carry the page actions.
     @State private var isDuoLandscapeCanvas = false
     /// Resolved sidebar width for split chrome (accounts for active book folds).
     @State private var splitSidebarWidth: CGFloat?
+
+    private var isPadVideo: Bool {
+        guard let detail = viewModel.detail, !detail.isAudiobook else { return false }
+        return PhoneDetailHeroLayout.isPadVideo(
+            itemType: detail.type,
+            idiom: UIDevice.current.userInterfaceIdiom,
+            isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac
+        )
+    }
+
+    /// Keep the iPad navigation bar visible as the window resizes, including
+    /// the frame before the landscape canvas reports its preference.
+    private var usesSplitSidebar: Bool {
+        splitSidebarWidth != nil && !isPadVideo && !isDuoLandscapeCanvas
+    }
     #endif
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.locale) private var locale
@@ -884,6 +898,7 @@ private struct ItemDetailPhoneContent: View {
         .overlay(alignment: .top) {
             detailTopControls
         }
+        .environment(\.detailIsPadVideo, isPadVideo)
         .onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
             PhoneDetailSplitChromeMetrics.resolve(
                 pageSize: proxy.size,
@@ -891,13 +906,7 @@ private struct ItemDetailPhoneContent: View {
                 activeFold: ActiveFoldDivision.from(proxy)
             )
         } action: { metrics in
-            if isSplitPage != metrics.isSplitSidebar {
-                isSplitPage = metrics.isSplitSidebar
-            }
-            let resolvedWidth: CGFloat? = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
-            if splitSidebarWidth != resolvedWidth {
-                splitSidebarWidth = resolvedWidth
-            }
+            splitSidebarWidth = metrics.isSplitSidebar ? metrics.sidebarWidth : nil
         }
         .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
             StatusColumnLayout(safeArea: proxy.safeAreaInsets)
@@ -941,8 +950,6 @@ private struct ItemDetailPhoneContent: View {
     private var detailTopControls: some View {
         let showsClose = onClose != nil
         let showsBack = !showsClose && !router.itemDetailPath.isEmpty
-        // The open Duo canvas puts Close and Remote in iOS's vertical toolbar.
-        let pairsInSidebar = isSplitPage && !isDuoLandscapeCanvas
 
         return PhoneDetailTopChrome(
             title: scrollTitle,
@@ -964,8 +971,8 @@ private struct ItemDetailPhoneContent: View {
                 : "appletvremote.gen4",
             onTrailingTap: handleRemoteControlTap,
             trailingEngagedMenu: engagedRemoteMenu,
-            cornerInset: pairsInSidebar ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
-            pairsTrailingInSplitSidebar: pairsInSidebar,
+            cornerInset: usesSplitSidebar ? PhoneDetailHeroLayout.splitCloseButtonInset : nil,
+            pairsTrailingInSplitSidebar: usesSplitSidebar,
             omitsTrailingToolbarItem: isDuoLandscapeCanvas,
             splitSidebarWidth: splitSidebarWidth
         )
@@ -1007,7 +1014,7 @@ private struct ItemDetailPhoneContent: View {
     private var supportsScrollGlassChrome: Bool {
         guard let detail = viewModel.detail else { return false }
         if SiloMediaType.isMovieLibrary(detail.type) || SiloMediaType.isSeries(detail.type) {
-            return !isSplitPage && !isDuoLandscapeCanvas
+            return !usesSplitSidebar && !isDuoLandscapeCanvas
         }
         return detail.isAudiobook && !isDuoLandscapeCanvas
     }

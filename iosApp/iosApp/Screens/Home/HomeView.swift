@@ -32,9 +32,6 @@ struct HomeView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
 
     private var observesWatchState: Bool {
         guard scenePhase == .active, router.path.isEmpty, router.presentedPlayer == nil else { return false }
@@ -184,17 +181,12 @@ struct HomeView: View {
         .siloToolbarColorSchemeDark()
         .siloRootToolbar()
         .toolbar {
-            // Regular-width iPad already renders the Silo wordmark in
-            // `.tabViewSidebarHeader`; compact iPad (Split View / Slide Over)
-            // has no sidebar header and keeps the leading toolbar wordmark.
-            if UIDevice.current.userInterfaceIdiom != .pad || horizontalSizeClass == .compact {
-                ToolbarItem(placement: .topBarLeading) {
-                    SiloWordmarkView(width: 72)
-                        .padding(.leading, 4)
-                }
-                .siloHorizontalOnlyAxis()
-                .siloHiddenToolbarBackground()
+            ToolbarItem(placement: .topBarLeading) {
+                SiloWordmarkView(width: 72)
+                    .padding(.leading, 4)
             }
+            .siloHorizontalOnlyAxis()
+            .siloHiddenToolbarBackground()
             ToolbarItem(placement: .principal) {
                 Color.clear.frame(width: 1, height: 1)
                     .accessibilityHidden(true)

@@ -104,7 +104,6 @@ struct ForYouDockedView: View {
     @Environment(\.locale) private var locale
 
     private var selectedPage: ForYouPage { dock.selectedTab }
-    private var showsPagePicker: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var pageSelection: Binding<ForYouPage> {
         Binding(get: { selectedPage }, set: { dock.select($0) })
@@ -112,26 +111,10 @@ struct ForYouDockedView: View {
 
     var body: some View {
         pages
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if showsPagePicker {
-                    Picker(selection: pageSelection) {
-                        ForEach(dock.visibleTabs) { page in
-                            Text(page.headerTitle).tag(page)
-                        }
-                    } label: {
-                        Text(.topBarForYou)
-                    }
-                    .pickerStyle(.segmented)
-                    .siloFormWidth(600)
-                    .padding(.horizontal, SiloTheme.padding)
-                    .padding(.vertical, SiloTheme.smallPadding)
-                    .background(Color.siloBackground)
-                }
-            }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPage)
-            .siloRootLeadingTitle(selectedPage.headerTitle, subtitle: caption)
+            .siloRootLeadingTitle(Text(selectedPage.headerTitle), subtitle: caption)
             .siloToolbarColorSchemeDark()
-            .siloRootToolbar(showsLeadingAction: true) {
+            .siloRootToolbar {
                 forYouSectionsToolbarMenu
             }
             .onAppear {
@@ -154,23 +137,21 @@ struct ForYouDockedView: View {
     /// TV Shows, Audiobooks).
     private var forYouSectionsToolbarMenu: some View {
         Menu {
-            if !showsPagePicker {
-                Section {
-                    Picker(selection: pageSelection) {
-                        ForEach(dock.visibleTabs) { page in
-                            Label {
-                                Text(page.dockTitle)
-                            } icon: {
-                                Image(systemName: page.toolbarIcon)
-                            }
-                            .tag(page)
+            Section {
+                Picker(selection: pageSelection) {
+                    ForEach(dock.visibleTabs) { page in
+                        Label {
+                            Text(page.dockTitle)
+                        } icon: {
+                            Image(systemName: page.toolbarIcon)
                         }
-                    } label: {
-                        Text(.topBarForYou)
+                        .tag(page)
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                } label: {
+                    Text(.topBarForYou)
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
 
             Section {
@@ -195,11 +176,7 @@ struct ForYouDockedView: View {
                 Text(.personalMediaType)
             }
         } label: {
-            if showsPagePicker {
-                Label(dock.activeFilter.label, systemImage: dock.activeFilter.systemImage)
-            } else {
-                Label(selectedPage.dockTitle, systemImage: selectedPage.toolbarIcon)
-            }
+            Label(selectedPage.dockTitle, systemImage: selectedPage.toolbarIcon)
         }
         .menuOrder(.fixed)
     }

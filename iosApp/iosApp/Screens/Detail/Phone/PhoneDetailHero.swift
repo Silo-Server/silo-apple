@@ -418,24 +418,28 @@ enum PhoneDetailHeroLayout {
         return horizontalSizeClass == .regular
     }
 
-    /// The open iPhone Duo held in portrait (669 x 951pt) is the one
-    /// iPhone-idiom window regular in both size classes. Its page is too
-    /// narrow for the editorial layout's text column beside the artwork,
-    /// which left the right part of the page empty, and too wide for the
-    /// compact stack stretched edge to edge. It gets one centred column
-    /// under full-width artwork instead (see `centeredColumnWidth`).
-    /// iPads (pad idiom), iPhones in landscape (compact height) and the
-    /// folded Duo (compact width) never match. A split page lays out its
-    /// panes separately and never reaches the column.
+    /// The open Duo and iPad movie and series pages centre the controls under
+    /// full-width artwork. Compact windows keep the compact hero.
     static func usesCenteredColumn(
         isPhoneIdiom: Bool,
+        isPadVideo: Bool = false,
         horizontalSizeClass: UserInterfaceSizeClass?,
         verticalSizeClass: UserInterfaceSizeClass?
     ) -> Bool {
-        isPhoneIdiom && horizontalSizeClass == .regular && verticalSizeClass == .regular
+        (isPhoneIdiom || isPadVideo) && horizontalSizeClass == .regular && verticalSizeClass == .regular
     }
 
     #if os(iOS)
+    /// Keep other detail pages and the iPad app running on a Mac on their existing layouts.
+    static func isPadVideo(
+        itemType: String?,
+        idiom: UIUserInterfaceIdiom,
+        isiOSAppOnMac: Bool
+    ) -> Bool {
+        guard idiom == .pad, !isiOSAppOnMac, let itemType else { return false }
+        return SiloMediaType.isMovieLibrary(itemType) || SiloMediaType.isSeries(itemType)
+    }
+
     /// An iPhone, not an iPad and not an iPhone app running on a Mac.
     static var isPhoneIdiom: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && !ProcessInfo.processInfo.isiOSAppOnMac
@@ -511,15 +515,8 @@ enum PhoneDetailHeroLayout {
     /// Narrowest page that splits into a hero pane and a content pane.
     static let splitMinimumWidth: CGFloat = 760
 
-    /// A wide, short page — the iPhone Duo's open inner display held in
-    /// landscape — leaves a single hero-first column showing little more
-    /// than artwork. It splits instead: the artwork spans the window, the
-    /// title and actions hold still in a sidebar, and the rest of the page
-    /// scrolls beside it (see `PhoneDetailPageLayout`). An iPad window in
-    /// landscape splits the same way.
-    /// Taller pages (portrait, including iPad page sheets) keep one column,
-    /// and so do compact-height ones: an iPhone turned to landscape for the
-    /// player also rotates the pages beneath it, which must not re-lay out.
+    /// Wide windows have room for a canvas or split page. Compact-height
+    /// phones keep the same page when rotating for playback.
     static func usesSplitLayout(pageSize: CGSize, verticalSizeClass: UserInterfaceSizeClass?) -> Bool {
         #if os(macOS)
         // Mac detail pages have their own header beside the sidebar.
@@ -532,21 +529,18 @@ enum PhoneDetailHeroLayout {
     }
 
     #if os(iOS)
-    /// Flat Open iPhone Duo in landscape (`951 × 669`, regular height, native
-    /// vertical edge bar active, no active fold) replaces the left-hand glass
-    /// sidebar with the full-window canvas and moves Close, Remote, Rate,
-    /// and secondary actions into the native trailing vertical toolbar.
-    /// Half-folded Book posture (`activeFold != nil`) keeps the two-pane split
-    /// so controls and content sit cleanly on opposite sides of the hinge;
-    /// iPad (`isPhoneIdiom == false`, no vertical edge bar) keeps its split.
+    /// iPad movies and series use the same canvas as the open Duo. Its
+    /// actions go in the native top bar on iPad and the vertical bar on Duo.
+    /// An active fold keeps the panes on opposite sides of the hinge.
     static func usesDuoLandscapeCanvas(
         isPhoneIdiom: Bool,
+        isPadVideo: Bool = false,
         pageSize: CGSize,
         verticalSizeClass: UserInterfaceSizeClass?,
         hasVerticalEdgeBar: Bool,
         activeFold: ActiveFoldDivision?
     ) -> Bool {
-        guard isPhoneIdiom, hasVerticalEdgeBar, activeFold == nil else { return false }
+        guard activeFold == nil, isPadVideo || (isPhoneIdiom && hasVerticalEdgeBar) else { return false }
         return usesSplitLayout(pageSize: pageSize, verticalSizeClass: verticalSizeClass)
     }
     #endif
