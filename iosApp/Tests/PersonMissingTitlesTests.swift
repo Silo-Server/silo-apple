@@ -1195,6 +1195,28 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertFalse(stub.requests.contains { $0.method == "POST" })
         XCTAssertNil(model.list)
+        XCTAssertTrue(model.failed)
+    }
+
+    /// A refresh that answers after the profile switched forgets the old
+    /// profile's list and offers Retry, which reads it for the new one.
+    @MainActor
+    func testARefreshAcrossAProfileSwitchForgetsTheList() async throws {
+        let (api, tokens) = try await apiAndTokens()
+        let model = PersonMissingTitlesModel(api: api)
+        stub.reply(path: Self.path, 200, try page([1]))
+        await model.load(personId: "7", mediaType: .all)
+        stub.hold(path: Self.path)
+        let refreshing = Task { await model.load(personId: "7", mediaType: .all, force: true) }
+        await stub.waitUntilHeld()
+        await tokens.setProfileId("profile-two")
+
+        stub.release()
+        await refreshing.value
+
+        XCTAssertNil(model.list)
+        XCTAssertFalse(model.refreshFailed)
+        XCTAssertTrue(model.failed)
     }
 
     private static let emptyPage = #"{"tmdb_linked":true,"items":[],"page":{"has_more":false}}"#

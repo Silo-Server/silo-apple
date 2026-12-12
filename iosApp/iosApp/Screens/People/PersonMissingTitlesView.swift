@@ -255,13 +255,14 @@ final class PersonMissingTitlesModel {
     }
 
     /// Forgets the list and everything done to it, for an owner that is no
-    /// longer the current one.
+    /// longer the current one, and offers Retry: it reads the list for the
+    /// current owner.
     private func invalidate() {
         drop()
         owner = nil
         unconfirmed = []
         mutatedStates = [:]
-        actionError = nil
+        failed = true
     }
 
     private static func isOwnerChange(_ error: Error) -> Bool {
@@ -369,17 +370,21 @@ final class PersonMissingTitlesModel {
         let startedAt = mutationRevision
         let readOwner = await api.captureOrdinaryRequestAuth()
         var read: PersonMissingTitles?
-        var refused = false
+        var failure: Error?
         do {
             guard let readOwner else { throw HTTPError.requestIdentityChanged }
             read = try await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: Self.pageSize,
                                                      auth: readOwner)
         } catch {
-            refused = Self.isAccessRefusal(error)
+            failure = error
         }
         await statusRead
         guard current == generation else { return false }
-        if refused {
+        if let failure, Self.isOwnerChange(failure) {
+            invalidate()
+            return false
+        }
+        if let failure, Self.isAccessRefusal(failure) {
             await loseAccess()
             return false
         }
