@@ -104,13 +104,17 @@ final class PersonMissingTitlesModel {
     var hasMore: Bool { list?.nextCursor != nil }
 
     /// Apple TV's grid asks for the next page when a card in the last few
-    /// rows appears, but never from the first row: each page costs the
-    /// server TMDB lookups, so a first page should not fetch the second
-    /// before the viewer scrolls.
+    /// rows appears, but not from the first row of a longer list: each page
+    /// costs the server TMDB lookups, so a first page should not fetch the
+    /// second before the viewer scrolls. A list that fits in one row (a
+    /// short page the server ended early) asks from its last card, the only
+    /// way on.
     nonisolated static func asksForNextPage(atIndex index: Int, itemCount: Int, columnCount: Int,
                                             hasMore: Bool) -> Bool {
+        guard hasMore else { return false }
+        if itemCount <= columnCount { return index == itemCount - 1 }
         let leadRows = 3
-        return hasMore && index >= columnCount && index >= itemCount - leadRows * columnCount
+        return index >= columnCount && index >= itemCount - leadRows * columnCount
     }
 
     var requestsAccess: PersonMissingRequestsAccess {

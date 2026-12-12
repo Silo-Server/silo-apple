@@ -501,8 +501,10 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(viewModel.missingTitlesAvailable)
     }
 
-    /// Apple TV asks for the next page a few rows before the end, and never
-    /// from the first row, so a first page does not fetch the second at once.
+    /// Apple TV asks for the next page a few rows before the end, and not
+    /// from the first row of a longer list, so a first page does not fetch
+    /// the second at once. A list that fits in one row asks from its last
+    /// card.
     func testAppleTVAsksForTheNextPageAFewRowsBeforeTheEnd() {
         func asks(_ index: Int, of count: Int, hasMore: Bool = true) -> Bool {
             PersonMissingTitlesModel.asksForNextPage(atIndex: index, itemCount: count, columnCount: 6, hasMore: hasMore)
@@ -514,5 +516,10 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(asks(59, of: 60, hasMore: false))
         XCTAssertFalse(asks(5, of: 10), "a short first page waits for its second row")
         XCTAssertTrue(asks(6, of: 10))
+        for count in 1...6 {
+            for index in 0..<count {
+                XCTAssertEqual(asks(index, of: count), index == count - 1, "a first page of \(count) in one row")
+            }
+        }
     }
 }
