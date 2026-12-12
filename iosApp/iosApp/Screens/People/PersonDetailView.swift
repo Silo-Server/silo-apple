@@ -50,7 +50,7 @@ final class PersonDetailViewModel {
     /// The server lists a person's titles missing from the library.
     var missingTitlesAvailable = false
     var filmographyView: PersonFilmographyView = .library
-    let missingTitles = PersonMissingTitlesModel()
+    let missingTitles: PersonMissingTitlesModel
 
     private static let metadataRefreshWindowSeconds: TimeInterval = 120
     private static let metadataRefreshPollInterval: Duration = .seconds(3)
@@ -74,8 +74,12 @@ final class PersonDetailViewModel {
     private var prefetchedPosterURLs: Set<URL> = []
     #endif
 
-    init(personId: String) {
+    private let api: SiloAPI
+
+    init(personId: String, api: SiloAPI = .shared) {
         self.personId = personId
+        self.api = api
+        self.missingTitles = PersonMissingTitlesModel(api: api)
     }
 
     /// Cancel the manually-spawned refresh poll when this page leaves the
@@ -151,10 +155,10 @@ final class PersonDetailViewModel {
         // Credits need only `personId`, so they load alongside the person read.
         async let firstPage: Void = fetchPage(reset: true, generation: currentGeneration)
         async let availability: Void = refreshAvailableFilters(generation: currentGeneration)
-        async let missingCapability = SiloAPI.shared.personMissingTitlesAvailable()
+        async let missingCapability = api.personMissingTitlesAvailable()
         do {
             if person == nil {
-                person = try await SiloAPI.shared.person(id: personId)
+                person = try await api.person(id: personId)
             }
             scheduleMetadataRefreshIfNeeded(for: person)
         } catch {
@@ -257,7 +261,7 @@ final class PersonDetailViewModel {
         // the same way.
         if shouldQueueRefresh {
             do {
-                try await SiloAPI.shared.refreshPerson(id: personId)
+                try await api.refreshPerson(id: personId)
             } catch is CancellationError {
                 return
             } catch let error as APIv2Error {
@@ -284,7 +288,7 @@ final class PersonDetailViewModel {
             guard !Task.isCancelled else { return }
 
             do {
-                let updatedPerson = try await SiloAPI.shared.person(id: personId)
+                let updatedPerson = try await api.person(id: personId)
                 guard personId == self.personId else { return }
                 if updatedPerson == person {
                     unchangedPolls += 1
@@ -317,9 +321,9 @@ final class PersonDetailViewModel {
             let startsOver = nextPage == nil
             let page: CatalogListPage
             if let nextPage {
-                page = try await SiloAPI.shared.nextCatalogPage(nextPage)
+                page = try await api.nextCatalogPage(nextPage)
             } else {
-                page = try await SiloAPI.shared.catalogPage(.personCredits(
+                page = try await api.catalogPage(.personCredits(
                     personId: personId, type: selectedFilter.catalogType, limit: pageSize
                 ))
             }
@@ -355,7 +359,7 @@ final class PersonDetailViewModel {
     /// remains visible rather than hiding content based on a network error.
     private func catalogHasItems(type: String) async -> Bool? {
         do {
-            let response = try await SiloAPI.shared.catalogPage(
+            let response = try await api.catalogPage(
                 .personCredits(personId: personId, type: type, limit: 1)
             ).response
             return !response.items.isEmpty || (response.total ?? 0) > 0
