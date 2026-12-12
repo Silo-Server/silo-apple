@@ -4,292 +4,392 @@ import XCTest
 @testable import Silo
 
 final class MainTabLayoutSelectionTests: XCTestCase {
-    /// Split View, Slide Over, and resized windows get the iPhone tab bar even
-    /// when they are regular width.
-    func testIPadUsesSidebarOnlyWhenFullScreen() {
-        XCTAssertTrue(MainTabView.prefersSidebarLayout(
-            isPad: true, isiOSAppOnMac: false, windowFillsScreen: true,
-            windowSize: CGSize(width: 1376, height: 1032)
-        ))
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: true, isiOSAppOnMac: false, windowFillsScreen: false,
-            windowSize: CGSize(width: 688, height: 1032)
-        ))
+    /// Only iPad and iOS-app-on-Mac request sidebar placement. Regular iPhones
+    /// and iPhone Duo (across all poses: closed, open portrait, open landscape,
+    /// and half-folded) use native adaptive tabs and dynamic toolbars with no
+    /// sidebar.
+    func testOnlyIPadAndMacCatalystAllowSidebarPlacement() {
+        XCTAssertTrue(MainTabView.allowsSidebarPlacement(isPad: true, isiOSAppOnMac: false))
+        XCTAssertTrue(MainTabView.allowsSidebarPlacement(isPad: true, isiOSAppOnMac: true))
+        XCTAssertTrue(MainTabView.allowsSidebarPlacement(isPad: false, isiOSAppOnMac: true))
+        XCTAssertFalse(MainTabView.allowsSidebarPlacement(isPad: false, isiOSAppOnMac: false))
     }
 
-    /// Plus/Max iPhones become regular-width while the player is rotated to
-    /// landscape, but keep a compact vertical size class. The tab tree must
-    /// survive that so Search is not rebuilt underneath the player.
-    func testStandardAndPlusMaxIPhonesKeepTabs() {
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .compact, verticalSizeClass: .regular,
-            windowSize: CGSize(width: 440, height: 956)
-        ))
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .regular, verticalSizeClass: .compact,
-            windowSize: CGSize(width: 956, height: 440)
-        ))
-        // Default nil size classes (e.g. pre-layout) stay in tab layout,
-        // even with a landscape window.
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            windowSize: Self.openLandscape
-        ))
-    }
-
-    private static let openLandscape = CGSize(width: 951, height: 669)
-    private static let openPortrait = CGSize(width: 669, height: 951)
-    private static let folded = CGSize(width: 466, height: 678)
-
-    /// The open iPhone Duo reports regular in both dimensions in both
-    /// orientations. Landscape gets the sidebar; portrait, where it would
-    /// take a third of the width, gets the tab bar.
-    func testOpenIPhoneDuoUsesSidebarOnlyInLandscape() {
-        XCTAssertTrue(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .regular, verticalSizeClass: .regular,
-            windowSize: Self.openLandscape
-        ))
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .regular, verticalSizeClass: .regular,
-            windowSize: Self.openPortrait
-        ))
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: false,
-            horizontalSizeClass: .regular, verticalSizeClass: .regular,
-            windowSize: Self.openLandscape
-        ))
-    }
-
-    /// The folded screen is compact width and portrait-shaped, so it keeps
-    /// tabs, with the status column as the rail.
-    func testFoldedIPhoneDuoKeepsTabs() {
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .compact, verticalSizeClass: .regular,
-            windowSize: Self.folded
-        ))
-        XCTAssertFalse(MainTabView.isOpenDuoWindow(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .compact, verticalSizeClass: .regular
-        ))
-    }
-
-    /// Standard iPhones never get the sidebar, in either orientation, even
-    /// with a landscape window.
-    func testStandardIPhonesKeepTabsInBothOrientations() {
-        let portrait = CGSize(width: 402, height: 874)
-        let landscape = CGSize(width: 874, height: 402)
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .compact, verticalSizeClass: .regular,
-            windowSize: portrait
-        ))
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .compact, verticalSizeClass: .compact,
-            windowSize: landscape
-        ))
-        XCTAssertFalse(MainTabView.prefersSidebarLayout(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .regular, verticalSizeClass: .compact,
-            windowSize: landscape
-        ))
-    }
-
-    /// iPad ignores the window's shape: full screen gets the sidebar in
-    /// both orientations, Split View gets tabs in both.
-    func testIPadFollowsFullScreenNotOrientation() {
-        for size in [CGSize(width: 1032, height: 1376), CGSize(width: 1376, height: 1032)] {
-            XCTAssertTrue(MainTabView.prefersSidebarLayout(
-                isPad: true, isiOSAppOnMac: false, windowFillsScreen: true,
-                horizontalSizeClass: .regular, verticalSizeClass: .regular,
-                windowSize: size
-            ))
-            XCTAssertFalse(MainTabView.prefersSidebarLayout(
-                isPad: true, isiOSAppOnMac: false, windowFillsScreen: false,
-                horizontalSizeClass: .regular, verticalSizeClass: .regular,
-                windowSize: CGSize(width: size.width / 2, height: size.height)
-            ))
-        }
-        XCTAssertFalse(MainTabView.isOpenDuoWindow(
-            isPad: true, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .regular, verticalSizeClass: .regular
-        ))
-    }
-
-    /// The system status band (and with it the header placement beside the
-    /// clock) belongs to the open iPhone Duo in both orientations only.
-    func testOpenDuoWindowCoversBothOpenOrientations() {
-        XCTAssertTrue(MainTabView.isOpenDuoWindow(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .regular, verticalSizeClass: .regular
-        ))
-        XCTAssertFalse(MainTabView.isOpenDuoWindow(
-            isPad: false, isiOSAppOnMac: true, windowFillsScreen: true,
-            horizontalSizeClass: .regular, verticalSizeClass: .regular
-        ))
-        XCTAssertFalse(MainTabView.isOpenDuoWindow(
-            isPad: false, isiOSAppOnMac: false, windowFillsScreen: true,
-            horizontalSizeClass: .regular, verticalSizeClass: .compact
-        ))
-    }
-
-    func testOpenDuoSidebarRevealSwipeRespectsLayoutDirection() {
-        // LTR: a rightward drag from the left edge reveals.
-        XCTAssertTrue(OpenDuoSidebarLayout.triggersReveal(
-            translation: CGSize(width: 60, height: 8),
-            layoutDirection: .leftToRight
-        ))
-        XCTAssertFalse(OpenDuoSidebarLayout.triggersReveal(
-            translation: CGSize(width: -60, height: 8),
-            layoutDirection: .leftToRight
-        ))
-        // A mostly vertical drag is a scroll, not a reveal.
-        XCTAssertFalse(OpenDuoSidebarLayout.triggersReveal(
-            translation: CGSize(width: 60, height: 90),
-            layoutDirection: .leftToRight
-        ))
-
-        // RTL: the leading edge sits on the right, so leftward reveals.
-        XCTAssertTrue(OpenDuoSidebarLayout.triggersReveal(
-            translation: CGSize(width: -60, height: 8),
-            layoutDirection: .rightToLeft
-        ))
-        XCTAssertFalse(OpenDuoSidebarLayout.triggersReveal(
-            translation: CGSize(width: 60, height: 8),
-            layoutDirection: .rightToLeft
-        ))
-    }
-
-    /// Rotating the open Duo to portrait swaps the sidebar for the tab bar:
-    /// a library row becomes the Libraries tab showing that library, and
-    /// Search or Requests, which have no tab, open over Home.
-    func testSidebarToTabsKeepsThePage() {
+    /// When an iPad narrows to compact width (Split View / Slide Over),
+    /// sidebar-only destinations map back onto core tabs without losing place.
+    func testCompactFallbackMapsSidebarOnlyDestinations() {
         XCTAssertEqual(
-            MainTabView.shellChangeDestination(from: .library(7), usesSidebar: false, isOpenDuo: false),
+            MainTabView.compactFallbackDestination(from: .library(7)),
             .librariesTab(showing: 7)
         )
         XCTAssertEqual(
-            MainTabView.shellChangeDestination(from: .app(.search), usesSidebar: false, isOpenDuo: false),
+            MainTabView.compactFallbackDestination(from: .app(.search)),
             .home(opening: .search)
         )
         XCTAssertEqual(
-            MainTabView.shellChangeDestination(from: .app(.requests), usesSidebar: false, isOpenDuo: false),
+            MainTabView.compactFallbackDestination(from: .app(.requests)),
             .home(opening: .requestsHub)
         )
-        for id: MainTabDestinationID in [.app(.home), .app(.recommendations), .app(.calendar), .app(.libraries)] {
+        for id: MainTabDestinationID in [.app(.home), .app(.libraries), .app(.recommendations), .app(.calendar), .app(.downloads)] {
             XCTAssertEqual(
-                MainTabView.shellChangeDestination(from: id, usesSidebar: false, isOpenDuo: false),
-                .unchanged, "\(id)"
+                MainTabView.compactFallbackDestination(from: id),
+                .unchanged,
+                "\(id)"
             )
         }
     }
 
-    /// Back to landscape, the Libraries tab becomes the remembered library's
-    /// sidebar row. iPad's sidebar lists the tab bar's destinations, so it
-    /// keeps the tab.
-    func testTabsToSidebarRestoresTheLibraryRowOnlyOnTheDuo() {
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(from: .app(.libraries), usesSidebar: true, isOpenDuo: true),
-            .storedLibraryRow
-        )
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(from: .app(.libraries), usesSidebar: true, isOpenDuo: false),
-            .unchanged
-        )
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(from: .app(.home), usesSidebar: true, isOpenDuo: true),
-            .unchanged
-        )
-    }
-
-    /// Search or Requests opened over Home in portrait become the sidebar's
-    /// rows again in landscape, so a round trip never leaves Search pushed
-    /// with a Cancel button. Anything else pushed, and iPad, stay as they are.
-    func testTabsToSidebarTurnsSearchOverHomeBackIntoItsRow() {
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(
-                from: .app(.home), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.search]
-            ),
-            .sidebarRow(.app(.search))
-        )
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(
-                from: .app(.home), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.requestsHub]
-            ),
-            .sidebarRow(.app(.requests))
-        )
-        // A page pushed over Search stays over the Search row.
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(
-                from: .app(.home), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.search, .settings]
-            ),
-            .sidebarRow(.app(.search))
-        )
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(
-                from: .app(.home), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.requestsHub, .myRequests]
-            ),
-            .sidebarRow(.app(.requests))
-        )
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(
-                from: .app(.home), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.settings, .search]
-            ),
-            .unchanged
-        )
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(
-                from: .app(.calendar), usesSidebar: true, isOpenDuo: true, pushedRoutes: [.search]
-            ),
-            .unchanged
-        )
-        XCTAssertEqual(
-            MainTabView.shellChangeDestination(
-                from: .app(.home), usesSidebar: true, isOpenDuo: false, pushedRoutes: [.search]
-            ),
-            .unchanged
-        )
-    }
-
-    /// The shell change keeps pages pushed over Search or Requests on top:
-    /// in portrait the root page goes beneath them, so Back ends on it, and
-    /// in landscape it comes off the bottom again when it becomes a row.
+    /// Each authenticated tab keeps its own independent navigation stack on
+    /// iOS, while `router.path` and `visiblePushedRoutes` always reflect the
+    /// active destination.
     @MainActor
-    func testShellChangeKeepsPagesPushedOverTheRootPage() {
+    func testAppRouterMaintainsIndependentPerTabStacks() {
         let router = AppRouter()
-        router.navigate(to: .myRequests)
-        router.pushBeneathStack(.requestsHub)
-        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub, .myRequests])
-        XCTAssertEqual(router.path.count, 2)
-        router.goBack()
-        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub])
-
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.home)
         router.navigate(to: .settings)
-        router.removeStackBottom()
         XCTAssertEqual(router.visiblePushedRoutes, [.settings])
         XCTAssertEqual(router.path.count, 1)
 
-        let empty = AppRouter()
-        empty.pushBeneathStack(.search)
-        XCTAssertEqual(empty.visiblePushedRoutes, [.search])
-        empty.removeStackBottom()
-        XCTAssertTrue(empty.path.isEmpty)
+        router.activeDestinationID = .app(.libraries)
+        XCTAssertTrue(router.path.isEmpty)
+        XCTAssertTrue(router.visiblePushedRoutes.isEmpty)
+
+        router.navigate(to: .search)
+        XCTAssertEqual(router.visiblePushedRoutes, [.search])
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.home)), [.settings])
+
+        router.activeDestinationID = .app(.home)
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings])
     }
 
-    func testIOSAppOnMacAlwaysUsesSidebar() {
-        XCTAssertTrue(MainTabView.prefersSidebarLayout(
-            isPad: true, isiOSAppOnMac: true, windowFillsScreen: false,
-            windowSize: CGSize(width: 800, height: 600)
+    @MainActor
+    func testCompactLibraryPreservesTheShortcutAndDirectLibraryHistories() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.libraries)
+        router.navigate(to: .settings)
+        router.activeDestinationID = .library(7)
+        router.navigate(to: .personDetail(personId: "42"))
+
+        router.changeFoldedLibrary(from: nil, to: 7)
+        router.activeDestinationID = .app(.libraries)
+        XCTAssertEqual(router.visiblePushedRoutes, [.personDetail(personId: "42")])
+        router.navigate(to: .personDetail(personId: "43"))
+
+        router.changeFoldedLibrary(from: 7, to: nil)
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings])
+        XCTAssertEqual(router.path.count, 1)
+        router.activeDestinationID = .library(7)
+        XCTAssertEqual(router.visiblePushedRoutes, [.personDetail(personId: "42"), .personDetail(personId: "43")])
+        router.goBack()
+        XCTAssertEqual(router.visiblePushedRoutes, [.personDetail(personId: "42")])
+    }
+
+    @MainActor
+    func testWideningKeepsLibraryHistoryWithAndWithoutCompactRoutes() {
+        let cases: [[Route]] = [[], [.personDetail(personId: "42")]]
+        for compactRoutes in cases {
+            let router = AppRouter()
+            router.authState = .authenticated
+            router.activeDestinationID = .library(7)
+            router.navigate(to: .settings)
+            router.changeFoldedLibrary(from: nil, to: 8)
+            router.activeDestinationID = .app(.libraries)
+            router.navigate(to: .personDetail(personId: "previous"))
+            router.changeFoldedLibrary(from: 8, to: 7)
+            for route in compactRoutes { router.navigate(to: route) }
+
+            router.changeFoldedLibrary(from: 7, to: nil)
+            router.activeDestinationID = .library(7)
+
+            XCTAssertEqual(router.visiblePushedRoutes(for: .library(8)), [.personDetail(personId: "previous")])
+            XCTAssertEqual(router.visiblePushedRoutes, [.settings] + compactRoutes)
+            XCTAssertEqual(router.path.count, 1 + compactRoutes.count)
+            XCTAssertTrue(router.pathBinding(for: .app(.libraries)).wrappedValue.isEmpty)
+            if !compactRoutes.isEmpty { router.goBack() }
+            XCTAssertEqual(router.visiblePushedRoutes, [.settings])
+        }
+    }
+
+    /// Adapting an iPad sidebar-only tab (Search / Requests) into compact mode
+    /// transfers pushed sub-routes onto Home beneath the destination root so
+    /// Back returns through the same chain and preserves any existing Home stack.
+    @MainActor
+    func testTransferStackPreservesPushedSubRoutesAndExistingHomeStack() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.home)
+        router.navigate(to: .settings)
+
+        router.activeDestinationID = .app(.requests)
+        router.navigate(to: .myRequests)
+
+        router.transferStack(
+            from: .app(.requests),
+            to: .app(.home),
+            prepending: .requestsHub,
+            preservingDestination: true
+        )
+        router.activeDestinationID = .app(.home)
+
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings, .requestsHub, .myRequests])
+        XCTAssertEqual(router.path.count, 3)
+        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.requests)).isEmpty)
+        XCTAssertTrue(router.pathBinding(for: .app(.requests)).wrappedValue.isEmpty)
+
+        router.goBack()
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings, .requestsHub])
+        router.goBack()
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings])
+
+        // Widening back restores Home's original prefix and moves pushed
+        // sub-routes back onto the sidebar tab.
+        let roundTripRouter = AppRouter()
+        roundTripRouter.authState = .authenticated
+        roundTripRouter.activeDestinationID = .app(.home)
+        roundTripRouter.navigate(to: .settings)
+        roundTripRouter.activeDestinationID = .app(.requests)
+        roundTripRouter.navigate(to: .myRequests)
+        roundTripRouter.transferStack(
+            from: .app(.requests),
+            to: .app(.home),
+            prepending: .requestsHub,
+            preservingDestination: true
+        )
+        roundTripRouter.activeDestinationID = .app(.home)
+        XCTAssertTrue(roundTripRouter.restoreTransferredStack(
+            from: .app(.home),
+            to: .app(.requests),
+            separatorRoute: .requestsHub,
+            prefixCount: 1
         ))
+        XCTAssertEqual(roundTripRouter.visiblePushedRoutes(for: .app(.home)), [.settings])
+        XCTAssertEqual(roundTripRouter.visiblePushedRoutes(for: .app(.requests)), [.myRequests])
+
+        // Popping past the separator while compact skips restoration on widen.
+        let poppedRouter = AppRouter()
+        poppedRouter.authState = .authenticated
+        poppedRouter.activeDestinationID = .app(.home)
+        poppedRouter.navigate(to: .settings)
+        poppedRouter.transferStack(
+            from: .app(.search),
+            to: .app(.home),
+            prepending: .search,
+            preservingDestination: true
+        )
+        poppedRouter.activeDestinationID = .app(.home)
+        poppedRouter.goBack()
+        XCTAssertFalse(poppedRouter.restoreTransferredStack(
+            from: .app(.home),
+            to: .app(.search),
+            separatorRoute: .search,
+            prefixCount: 1
+        ))
+        XCTAssertEqual(poppedRouter.visiblePushedRoutes(for: .app(.home)), [.settings])
+
+        // Compact toolbar Search/Requests opened on any tab restores onto its
+        // sidebar tab when widening, and Home ending in the separator still
+        // restores the folded sidebar sub-routes cleanly.
+        let regularDestinations: [MainTabDestination] = [.app(.home), .app(.calendar), .app(.search), .app(.requests)]
+        let compactToolbarCandidate = MainTabView.regularSidebarRestoreCandidate(
+            activeDestination: .app(.calendar),
+            visibleRoutesOnActiveTab: [.search, .personDetail(personId: "9")],
+            visibleDestinations: regularDestinations
+        )
+        XCTAssertEqual(compactToolbarCandidate?.destination, .app(.search))
+        XCTAssertEqual(compactToolbarCandidate?.separatorRoute, .search)
+        XCTAssertEqual(compactToolbarCandidate?.prefixCount, 0)
+
+        // A pre-existing Search on Home remains there when the user
+        // switches to Calendar before widening the window.
+        let background = AppRouter()
+        background.authState = .authenticated
+        background.navigate(to: .search)
+        background.activeDestinationID = .app(.search)
+        background.navigate(to: .personDetail(personId: "42"))
+        background.transferStack(from: .app(.search), to: .app(.home),
+                                 prepending: .search, preservingDestination: true)
+        background.activeDestinationID = .app(.calendar)
+        XCTAssertTrue(background.restoreTransferredStack(
+            from: .app(.home), to: .app(.search), separatorRoute: .search,
+            prefixCount: 0, keepSeparator: true
+        ))
+        XCTAssertEqual(background.activeDestinationID, .app(.calendar))
+        XCTAssertEqual(background.visiblePushedRoutes(for: .app(.home)), [.search])
+        XCTAssertEqual(background.visiblePushedRoutes(for: .app(.search)), [.personDetail(personId: "42")])
+        background.navigate(to: .search)
+        XCTAssertFalse(background.restoreTransferredStack(
+            from: .app(.calendar), to: .app(.search), separatorRoute: .search, prefixCount: 0
+        ))
+        XCTAssertEqual(background.visiblePushedRoutes, [.search])
+        XCTAssertEqual(background.visiblePushedRoutes(for: .app(.search)), [.personDetail(personId: "42")])
+
+        // Empty Home still pops cleanly from sub-route -> Search -> Home.
+        let freshRouter = AppRouter()
+        freshRouter.authState = .authenticated
+        freshRouter.activeDestinationID = .app(.search)
+        freshRouter.navigate(to: .personDetail(personId: "42"))
+        freshRouter.transferStack(
+            from: .app(.search),
+            to: .app(.home),
+            prepending: .search,
+            preservingDestination: true
+        )
+        freshRouter.activeDestinationID = .app(.home)
+        XCTAssertEqual(freshRouter.visiblePushedRoutes, [.search, .personDetail(personId: "42")])
+        freshRouter.goBack()
+        XCTAssertEqual(freshRouter.visiblePushedRoutes, [.search])
+        freshRouter.goBack()
+        XCTAssertTrue(freshRouter.visiblePushedRoutes.isEmpty)
     }
 
-    /// The bar matches the Android phone bar; nothing about it is
-    /// configurable. Search, Requests and Profile live in each page's header.
+    @MainActor
+    func testBackFromToolbarDestinationsReturnsToTheOriginatingTab() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.navigate(to: .settings)
+
+        router.activeDestinationID = .app(.libraries)
+        router.navigate(to: .requestsHub)
+        router.navigate(to: .myRequests)
+
+        router.activeDestinationID = .app(.calendar)
+        router.navigate(to: .search)
+        router.navigate(to: .personDetail(personId: "42"))
+        router.goBack()
+        XCTAssertEqual(router.visiblePushedRoutes, [.search])
+
+        router.activeDestinationID = .app(.libraries)
+        router.goBack()
+        XCTAssertEqual(router.visiblePushedRoutes, [.requestsHub])
+        router.goBack()
+        XCTAssertTrue(router.path.isEmpty)
+        XCTAssertEqual(router.activeDestinationID, .app(.libraries))
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.calendar)), [.search])
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.home)), [.settings])
+    }
+
+    /// Turning Requests off closes Requests routes across background tabs too,
+    /// emptying the underlying NavigationPath without changing the active tab.
+    @MainActor
+    func testCloseRequestsScreensSweepsAllTabs() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.home)
+        router.navigate(to: .requestsHub)
+        router.navigate(to: .myRequests)
+
+        router.activeDestinationID = .app(.calendar)
+        router.closeRequestsScreens()
+
+        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.home)).isEmpty)
+        XCTAssertTrue(router.pathBinding(for: .app(.home)).wrappedValue.isEmpty)
+        XCTAssertEqual(router.activeDestinationID, .app(.calendar))
+    }
+
+    /// Deep-linking to Downloads resets only the Downloads tab's stack instead
+    /// of wiping the currently selected tab.
+    @MainActor
+    func testDownloadsDeepLinkResetsOnlyDownloadsStack() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.downloads)
+        router.navigate(to: .settings)
+
+        router.activeDestinationID = .app(.home)
+        router.navigate(to: .search)
+
+        router.popToRoot(for: .app(.downloads))
+        router.switchTab(to: .downloads)
+
+        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.downloads)).isEmpty)
+        XCTAssertTrue(router.pathBinding(for: .app(.downloads)).wrappedValue.isEmpty)
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.home)), [.search])
+        XCTAssertEqual(router.requestedTab, .downloads)
+    }
+
+    /// Siri search pops the sidebar Search tab's stack on regular-width iPad
+    /// without clearing the previous tab, and pushes Search onto the active
+    /// tab's cleared stack on compact layouts.
+    @MainActor
+    func testRouteRequestedSearchPopsTargetStackWithoutWipingOtherTabs() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.search)
+        router.navigate(to: .personDetail(personId: "7"))
+
+        router.activeDestinationID = .app(.calendar)
+        router.navigate(to: .settings)
+
+        MainTabView.routeRequestedSearch(on: router, usesSidebarSearchTab: true)
+
+        XCTAssertEqual(router.activeDestinationID, .app(.search))
+        XCTAssertTrue(router.visiblePushedRoutes(for: .app(.search)).isEmpty)
+        XCTAssertTrue(router.pathBinding(for: .app(.search)).wrappedValue.isEmpty)
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.calendar)), [.settings])
+
+        // Compact / phone route clears the active tab and pushes Search.
+        router.activeDestinationID = .app(.calendar)
+        MainTabView.routeRequestedSearch(on: router, usesSidebarSearchTab: false)
+        XCTAssertEqual(router.activeDestinationID, .app(.calendar))
+        XCTAssertEqual(router.visiblePushedRoutes(for: .app(.calendar)), [.search])
+    }
+
+    @MainActor
+    func testOfflineLaunchLeavesPendingAndPresentedSearchOnHome() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.requestSearch(query: "Moon")
+        MainTabView.routeOfflineLaunch(on: router)
+        XCTAssertEqual(router.activeDestinationID, .app(.home))
+
+        router.requestedSearch = nil
+        MainTabView.routeRequestedSearch(on: router, usesSidebarSearchTab: false)
+        MainTabView.routeOfflineLaunch(on: router)
+        XCTAssertEqual(router.activeDestinationID, .app(.home))
+        XCTAssertEqual(router.visiblePushedRoutes, [.search])
+
+        router.goBack()
+        MainTabView.routeOfflineLaunch(on: router)
+        XCTAssertEqual(router.activeDestinationID, .app(.downloads))
+    }
+
+    /// Inline editors (such as Home customization) hold the tab bar expanded
+    /// until every active hold is released.
+    @MainActor
+    func testTabBarExpansionHostReferenceCountsHolds() {
+        let host = TabBarExpansionHost()
+        XCTAssertTrue(host.tabBarMinimizesOnScroll)
+
+        host.holdTabBarExpanded()
+        XCTAssertFalse(host.tabBarMinimizesOnScroll)
+
+        host.holdTabBarExpanded()
+        host.releaseTabBarExpanded()
+        XCTAssertFalse(host.tabBarMinimizesOnScroll)
+
+        host.releaseTabBarExpanded()
+        XCTAssertTrue(host.tabBarMinimizesOnScroll)
+
+        // Extra releases clamp at zero.
+        host.releaseTabBarExpanded()
+        XCTAssertTrue(host.tabBarMinimizesOnScroll)
+    }
+
+    /// On iOS 27.1+, detail presentation uses the default full-screen cover
+    /// transition instead of `.zoom` so folding while Details is presented
+    /// never restores stale horizontal bar traits on Home after dismissal.
+    func testDetailZoomTransitionDisabledOnIOS27_1AndNewer() {
+        if #available(iOS 27.1, *) {
+            XCTAssertFalse(DetailTransitionPolicy.usesZoomTransition)
+        } else {
+            XCTAssertTrue(DetailTransitionPolicy.usesZoomTransition)
+        }
+    }
+
+    /// Core tab destinations remain fixed in order and gate Downloads on server
+    /// capability.
     func testTabBarIsFixed() {
         XCTAssertEqual(
             mainTabDestinations(downloadsEnabled: false).map(\.id),

@@ -22,6 +22,7 @@ struct PhoneEpisodeRail: View {
     @State private var visibleEpisodeId: String?
     @State private var railWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.detailIsPadVideo) private var isPadVideo
 
     private var cardWidth: CGFloat {
         240 * uiCustomization.cardPresentation.posterSize.scale
@@ -60,7 +61,7 @@ struct PhoneEpisodeRail: View {
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, HorizontalMediaRailLayout.isPhone ? 0 : SiloTheme.safePadding)
+            .padding(.horizontal, alignsLeading ? 0 : SiloTheme.safePadding)
             .padding(.vertical, 4)
             .phoneMediaRailBounds()
             .mouseDragScrolling()
@@ -73,8 +74,8 @@ struct PhoneEpisodeRail: View {
             guard abs(width - railWidth) >= 0.5 else { return }
             railWidth = width
         }
-        .mediaRailScrolling()
-        .scrollPosition(id: $visibleEpisodeId, anchor: HorizontalMediaRailLayout.scrollAnchor)
+        .scrollTargetBehavior(targetBehavior)
+        .scrollPosition(id: $visibleEpisodeId, anchor: alignsLeading ? .leading : .center)
         .onAppear {
             visibleEpisodeId = currentContentId ?? episodes.first?.contentId
         }
@@ -113,12 +114,25 @@ struct PhoneEpisodeRail: View {
 }
 
 extension PhoneEpisodeRail {
+    /// Match the Duo's selection anchor and end padding so a swipe can
+    /// select the last episode even on a full-width iPad rail.
+    private var alignsLeading: Bool { isPadVideo || HorizontalMediaRailLayout.isPhone }
+
+    private var targetBehavior: ViewAlignedScrollTargetBehavior {
+        #if os(iOS)
+        if #available(iOS 26, *), isPadVideo {
+            return .viewAligned(limitBehavior: .never, anchor: .leading)
+        }
+        #endif
+        return HorizontalMediaRailLayout.targetBehavior
+    }
+
     private var leadingContentMargin: CGFloat {
-        HorizontalMediaRailLayout.isPhone ? SiloTheme.safePadding : 0
+        alignsLeading ? SiloTheme.safePadding : 0
     }
 
     private var trailingContentMargin: CGFloat {
-        guard HorizontalMediaRailLayout.isPhone else { return 0 }
+        guard alignsLeading else { return 0 }
         guard selectsCenteredEpisode else { return leadingContentMargin }
         return PhoneEpisodeRailLayout.selectingTrailingMargin(
             railWidth: railWidth,
@@ -128,11 +142,8 @@ extension PhoneEpisodeRail {
     }
 }
 
-/// The selected season's episodes laid out down the page instead of across a
-/// rail, for pages with the room: a two-column grid that fills a centred
-/// detail column's page width (the open iPhone Duo in portrait), or a list
-/// of rows beside the iPhone Duo's status column, where a rail shows one
-/// card and a sliver. Same cards, actions and menus as `PhoneEpisodeRail`.
+/// A grid under a centred detail column, or a list on the folded Duo.
+/// Uses the same cards, actions and menus as the horizontal rail.
 struct PhoneEpisodeStack: View {
     enum Style: Equatable {
         case grid
@@ -153,12 +164,14 @@ struct PhoneEpisodeStack: View {
     var onSetWatchlist: ((String, Bool) async -> PersonalStateOutcome)? = nil
 
     @Environment(\.detailPageWidthHint) private var pageWidthHint
+    @Environment(\.detailIsPadVideo) private var isPadVideo
     @State private var width: CGFloat = 0
 
     var body: some View {
         let layout = PhoneEpisodeStackLayout(
             style: style,
-            width: width > 0 ? width : pageWidthHint
+            width: width > 0 ? width : pageWidthHint,
+            isPadVideo: isPadVideo
         )
         Group {
             switch style {
@@ -227,14 +240,16 @@ struct PhoneEpisodeStackLayout: Equatable {
     /// enough to leave the text beside it most of the row.
     static let rowStillWidth: CGFloat = 128
 
-    init(style: PhoneEpisodeStack.Style, width: CGFloat) {
+    init(style: PhoneEpisodeStack.Style, width: CGFloat, isPadVideo: Bool = false) {
         switch style {
         case .grid:
-            columns = 2
             spacing = 16
             let content = max(width - 2 * SiloTheme.safePadding, 0)
-            // Two cards across, never narrower than a rail card's smallest.
-            cardWidth = max(((content - spacing) / 2).rounded(.down), 120)
+            // Keep iPad cards close to the 240pt stills requested for episodes.
+            let fit = (content + spacing) / (240 + spacing)
+            columns = isPadVideo ? max(2, Int(fit.rounded())) : 2
+            let gaps = CGFloat(columns - 1) * spacing
+            cardWidth = max(((content - gaps) / CGFloat(columns)).rounded(.down), 120)
         case .list:
             columns = 1
             spacing = 14

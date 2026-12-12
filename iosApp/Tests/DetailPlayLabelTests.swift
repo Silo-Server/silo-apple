@@ -31,6 +31,13 @@ final class DetailPlayLabelTests: XCTestCase {
         XCTAssertEqual(DetailPlayLabel.item(nil), "Play")
     }
 
+    func testResumeFillRequiresAnEligiblePositionAndKnownDuration() throws {
+        XCTAssertEqual(DetailPlayLabel.resumeFraction(try userData(position: 600, duration: 3000)), 0.2)
+        XCTAssertNil(DetailPlayLabel.resumeFraction(try userData(position: 600, duration: nil)))
+        XCTAssertNil(DetailPlayLabel.resumeFraction(try userData(position: 30, duration: 3000)))
+        XCTAssertNil(DetailPlayLabel.resumeFraction(try userData(position: 2995, duration: 3000)))
+    }
+
     /// A position saved on another edition than the one shown reads Play:
     /// Play starts the shown edition at 0.
     func testAPositionFromAnotherEditionReadsPlay() throws {
@@ -47,6 +54,7 @@ final class DetailPlayLabelTests: XCTestCase {
         ))
         XCTAssertEqual(DetailPlayLabel.item(onTheatrical, shown: versions[0], in: versions), "Resume")
         XCTAssertEqual(DetailPlayLabel.item(onTheatrical, shown: versions[1], in: versions), "Play")
+        XCTAssertNil(DetailPlayLabel.resumeFraction(onTheatrical, shown: versions[1], in: versions))
     }
 
     /// Builds watch state the way the detail reads do: the server's

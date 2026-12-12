@@ -50,11 +50,6 @@ struct ProfileLaunchState: Codable, Equatable, Sendable {
         self.rememberOfferPending = rememberOfferPending
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case behavior, rememberedByAccountID, selectionRequiredAccountIDs
-        case rememberedByServerID, selectionRequiredServerIDs, backgroundedAt, rememberOfferPending
-    }
-
     /// Every field but the behavior is optional, so state saved by any
     /// earlier build decodes.
     init(from decoder: Decoder) throws {

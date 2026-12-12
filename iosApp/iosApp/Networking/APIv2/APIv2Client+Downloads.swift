@@ -79,9 +79,7 @@ extension APIv2Client {
         guard request.isValid, cursor == nil || request.batchId != nil else {
             throw DownloadRegistryError.invalidRequest
         }
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let body = try encoder.encode(request)
+        let body = try Self.snakeCaseEncoder.encode(request)
         var query: [String: String] = [:]
         if request.batchId != nil { query["limit"] = String(Self.downloadRegistryPageLimit) }
         if let cursor { query["cursor"] = cursor }

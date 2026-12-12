@@ -87,7 +87,7 @@ final class SectionCatalogViewModel {
                 // view filters the row's cards here.
                 loaded += page.response.items.filter { requested.mediaScope?.contains($0.type) ?? true }
                 nextPage = page.continuation
-            } while loaded.count < CatalogGrid.loadMoreLead && nextPage != nil
+            } while loaded.count < catalogGridLoadMoreLead && nextPage != nil
 
             if resetsPage || startsOver {
                 items = loaded

@@ -56,13 +56,13 @@ struct CalendarEventCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 4) {
                 posterImage
-                captionText
+                CalendarCardCaption(event: event, cardWidth: cardWidth)
             }
         }
         .buttonStyle(.plain)
         .frame(width: cardWidth)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityDescription)
+        .accessibilityLabel(calendarEventAccessibilityLabel(event, locale: locale))
         #endif
     }
 
@@ -120,74 +120,25 @@ struct CalendarEventCard: View {
         .clipShape(RoundedRectangle(cornerRadius: SiloTheme.cornerRadius))
     }
 
-    // MARK: - Caption (shared layout, used directly on iOS)
-
-    @ViewBuilder
-    fileprivate var captionText: some View {
-        CalendarCardCaption(event: event, cardWidth: cardWidth)
-    }
-
-    private var accessibilityDescription: String {
-        calendarEventAccessibilityLabel(event, locale: locale)
-    }
-
     // MARK: - Metrics
 
-    private var badgeSpacing: CGFloat {
-        #if os(tvOS)
-        return 8
-        #else
-        return 4
-        #endif
-    }
-
-    private var overlayPadding: CGFloat {
-        #if os(tvOS)
-        return 12
-        #else
-        return 6
-        #endif
-    }
-
-    private var checkBadgeSize: CGFloat {
-        #if os(tvOS)
-        return 40
-        #else
-        return 20
-        #endif
-    }
-
-    private var checkIconSize: CGFloat {
-        #if os(tvOS)
-        return 20
-        #else
-        return 10
-        #endif
-    }
-
-    private var timeFontSize: CGFloat {
-        #if os(tvOS)
-        return 20
-        #else
-        return 10
-        #endif
-    }
-
-    private var timePillHorizontalPadding: CGFloat {
-        #if os(tvOS)
-        return 12
-        #else
-        return 6
-        #endif
-    }
-
-    private var timePillVerticalPadding: CGFloat {
-        #if os(tvOS)
-        return 5
-        #else
-        return 2
-        #endif
-    }
+    #if os(tvOS)
+    private var badgeSpacing: CGFloat { 8 }
+    private var overlayPadding: CGFloat { 12 }
+    private var checkBadgeSize: CGFloat { 40 }
+    private var checkIconSize: CGFloat { 20 }
+    private var timeFontSize: CGFloat { 20 }
+    private var timePillHorizontalPadding: CGFloat { 12 }
+    private var timePillVerticalPadding: CGFloat { 5 }
+    #else
+    private var badgeSpacing: CGFloat { 4 }
+    private var overlayPadding: CGFloat { 6 }
+    private var checkBadgeSize: CGFloat { 20 }
+    private var checkIconSize: CGFloat { 10 }
+    private var timeFontSize: CGFloat { 10 }
+    private var timePillHorizontalPadding: CGFloat { 6 }
+    private var timePillVerticalPadding: CGFloat { 2 }
+    #endif
 }
 
 // MARK: - Badge pill
@@ -208,29 +159,15 @@ private struct CalendarBadgePill: View {
             .background(Capsule().fill(Color.siloOnSurface.opacity(0.92)))
     }
 
-    private var fontSize: CGFloat {
-        #if os(tvOS)
-        return 18
-        #else
-        return 8
-        #endif
-    }
-
-    private var horizontalPadding: CGFloat {
-        #if os(tvOS)
-        return 12
-        #else
-        return 6
-        #endif
-    }
-
-    private var verticalPadding: CGFloat {
-        #if os(tvOS)
-        return 5
-        #else
-        return 2.5
-        #endif
-    }
+    #if os(tvOS)
+    private var fontSize: CGFloat { 18 }
+    private var horizontalPadding: CGFloat { 12 }
+    private var verticalPadding: CGFloat { 5 }
+    #else
+    private var fontSize: CGFloat { 8 }
+    private var horizontalPadding: CGFloat { 6 }
+    private var verticalPadding: CGFloat { 2.5 }
+    #endif
 }
 
 // MARK: - Caption
@@ -302,7 +239,7 @@ private struct FocusableCalendarCard<Content: View>: View {
             .focused($isFocused)
             .applyShelfFocus(focusedItemId, itemId: event.contentId)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityDescription)
+            .accessibilityLabel(calendarEventAccessibilityLabel(event, locale: locale))
 
             CalendarCardCaption(
                 event: event,
@@ -312,10 +249,6 @@ private struct FocusableCalendarCard<Content: View>: View {
             .animation(.easeOut(duration: 0.15), value: isFocused)
         }
         .frame(width: cardWidth)
-    }
-
-    private var accessibilityDescription: String {
-        calendarEventAccessibilityLabel(event, locale: locale)
     }
 }
 

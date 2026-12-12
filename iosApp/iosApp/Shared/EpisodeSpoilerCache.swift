@@ -13,11 +13,6 @@ import Foundation
 enum EpisodeSpoilerCache {
     static let prefix = "silo.episodeSpoilers"
 
-    /// `silo.episodeSpoilers.v2.<server>.<account>.<profile>`.
-    static func key(serverId: String, localAccountId: String, profileId: String) -> String {
-        AccountScopedKeyAdoption.key(prefix, serverId: serverId, localAccountId: localAccountId, profileId: profileId)
-    }
-
     /// Whether the profile's last confirmed answer hides unwatched episode
     /// images. False without an answer, like the app before its first read.
     /// Never writes: until the app moves an answer saved before accounts,

@@ -56,11 +56,85 @@ struct MediaStateMenuItems: View {
     }
 }
 
+extension MediaCardPersonalState {
+    /// Menus share the same optimistic state and mutations. A host may offer
+    /// its own watched action even when no catalog state is available.
+    func menuItems(
+        contentId: String?,
+        userState: MediaItemUserState?,
+        mediaType: String?,
+        allowsWatched: Bool,
+        seriesId: String? = nil,
+        onSetWatched: ((Bool) async -> Bool)? = nil,
+        onAddToCollection: (() -> Void)? = nil,
+        onApplied: ((MediaItemUserState) -> Void)? = nil
+    ) -> MediaStateMenuItems? {
+        let catalogId = userState == nil ? nil : contentId
+        guard catalogId != nil || onSetWatched != nil else { return nil }
+
+        var menu = MediaStateMenuItems(
+            isWatched: isPlayed(userState),
+            isFavorite: isFavorite(userState),
+            inWatchlist: inWatchlist(userState),
+            isNotInterested: isNotInterested(userState),
+            isUpdating: feedback.isUpdating,
+            onAddToCollection: onAddToCollection
+        )
+        if let onSetWatched {
+            menu.onToggleWatched = {
+                self.toggleWatched(from: userState, via: .host(onSetWatched), onApplied: onApplied)
+            }
+        } else if let catalogId, allowsWatched {
+            menu.onToggleWatched = {
+                self.toggleWatched(from: userState, via: .catalog(contentId: catalogId, seriesId: seriesId), onApplied: onApplied)
+            }
+        }
+        if let catalogId {
+            menu.onToggleFavorite = {
+                self.toggleFavorite(contentId: catalogId, from: userState, onApplied: onApplied)
+            }
+            menu.onToggleWatchlist = {
+                self.toggleWatchlist(contentId: catalogId, from: userState, onApplied: onApplied)
+            }
+            if Self.offersNotInterested(type: mediaType, userState) {
+                menu.onToggleNotInterested = {
+                    self.toggleNotInterested(contentId: catalogId, from: userState, onApplied: onApplied)
+                }
+            }
+        }
+        return menu
+    }
+}
+
 extension View {
+    /// A card without actions should not respond to a long press. Build its
+    /// state buttons only when SwiftUI requests the menu.
     @ViewBuilder
-    func mediaStateContextMenu(_ items: MediaStateMenuItems?) -> some View {
-        if let items {
-            contextMenu { items }
+    func mediaCardMenu(
+        hasStateActions: Bool,
+        playTitle: String? = nil,
+        play: (() -> Void)? = nil,
+        detailTitle: String? = nil,
+        openDetail: (() -> Void)? = nil,
+        removalTitle: LocalizedStringResource = .cardMenuRemoveContinueWatching,
+        remove: (() -> Void)? = nil,
+        stateMenu: @escaping () -> MediaStateMenuItems?
+    ) -> some View {
+        if hasStateActions || (playTitle != nil && play != nil) || openDetail != nil || remove != nil {
+            contextMenu {
+                if let playTitle, let play {
+                    Button(action: play) { Label(playTitle, systemImage: "play.fill") }
+                }
+                if let detailTitle, let openDetail {
+                    Button(action: openDetail) { Label(detailTitle, systemImage: "info.circle") }
+                }
+                if let items = stateMenu() { items }
+                if let remove {
+                    Button(role: .destructive, action: remove) {
+                        Label(removalTitle, systemImage: "xmark.circle")
+                    }
+                }
+            }
         } else {
             self
         }

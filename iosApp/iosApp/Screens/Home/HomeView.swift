@@ -29,29 +29,12 @@ struct HomeView: View {
     #if os(macOS)
     @State private var watchStateWindowVisible = false
     #endif
-    #if !os(tvOS)
-    /// Feeds the glass strip behind the floating header as rows scroll under it.
-    @State private var chromeScrollState = PageChromeScrollState()
-    #if os(iOS)
-    /// Breathing room between the status-bar safe area and the floating
-    /// header. Uses the same value as the Libraries and For You top chrome so
-    /// the shared action cluster sits at one height on every root page.
-    /// Beside the iPhone Duo's status column there is no action cluster, and
-    /// the extra room keeps the logo's glass pill off the screen's corner.
-    private var headerTopInset: CGFloat {
-        SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6)
-    }
-    @Environment(\.statusColumn) private var statusColumn
-    @Environment(\.hidesHeaderTopBarActions) private var hidesHeaderTopBarActions
-    @Environment(\.systemStatusBand) private var systemStatusBand
-    /// The page's width, for the open iPhone Duo's card widths. Measured
-    /// only there, so other devices store nothing while they resize.
-    @State private var pageWidth: CGFloat = 0
-    #endif
-    #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     private var observesWatchState: Bool {
         guard scenePhase == .active, router.path.isEmpty, router.presentedPlayer == nil else { return false }
@@ -184,13 +167,11 @@ struct HomeView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.2), value: isCustomizingHome)
 
-            homeHeader
-
             if ConnectionMonitor.shared.isOffline, !viewModel.sections.isEmpty {
                 // Cached sections are painted but the server can't be
                 // reached — say so instead of silently showing stale data.
                 ServerUnreachablePill()
-                    .padding(.top, 64)
+                    .padding(.top, 12)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .zIndex(2)
             }
@@ -198,13 +179,26 @@ struct HomeView: View {
         }
         .animation(.easeInOut(duration: 0.18), value: ConnectionMonitor.shared.isOffline)
         #if os(iOS)
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            systemStatusBand == nil ? 0 : proxy.size.width.rounded()
-        } action: { pageWidth = $0 }
-        .environment(\.homeFeedCardWidths, openDuoCardWidths)
-        #endif
-        #if !os(macOS)
-        .toolbar(.hidden, for: .navigationBar)
+        .navigationTitle(Text(.tabHome))
+        .navigationBarTitleDisplayMode(.inline)
+        .siloToolbarColorSchemeDark()
+        .siloRootToolbar()
+        .toolbar {
+            // The sidebar owns the wordmark on regular-width iPad.
+            if UIDevice.current.userInterfaceIdiom != .pad || horizontalSizeClass == .compact {
+                ToolbarItem(placement: .topBarLeading) {
+                    SiloWordmarkView(width: 72)
+                        .padding(.leading, 4)
+                }
+                .siloHorizontalOnlyAxis()
+                .siloHiddenToolbarBackground()
+            }
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1)
+                    .accessibilityHidden(true)
+            }
+            .siloHorizontalOnlyAxis()
+        }
         #endif
         .task {
             viewModel.isInBackground = scenePhase == .background
@@ -328,9 +322,8 @@ struct HomeView: View {
             .padding(.bottom, HomeFeedMetrics.bottomRunway)
         }
         #if os(iOS)
-        .scrollClipDisabled(statusColumn != nil)
+        .siloScrollEdgeEffect()
         #endif
-        .reportsPageChromeScroll(to: chromeScrollState)
     }
 
     private var customizeHomeButton: some View {
@@ -475,103 +468,12 @@ struct HomeView: View {
     }
 
     #if !os(tvOS)
-    private var homeHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
-            SidebarToggleButton(chromeScrollState: chromeScrollState)
-            // The wordmark is pinned with the utilities so it stays put
-            // over the glass strip instead of scrolling away with the feed.
-            // It occupies the same 44pt row as the icon buttons so its
-            // centre lines up with theirs.
-            #if os(iOS)
-            if hidesHeaderTopBarActions {
-                // The sidebar beside the page shows the wordmark.
-                Text(.tabHome)
-                    .rootPageTitleFont()
-                    .foregroundStyle(Color.siloOnSurface)
-                    .accessibilityAddTraits(.isHeader)
-                    .pageChromeTitleFadesOut(scrollState: chromeScrollState)
-            } else {
-                homeWordmark
-            }
-            #elseif !os(macOS)
-            homeWordmark
-            #endif
-            Spacer(minLength: 8)
-
-            // Trailing action cluster shared by every root page.
-            TabTopBarActions(
-                onSearch: { router.navigate(to: .search) },
-                onOpenSettings: { router.navigate(to: .settings) },
-                onOpenRequests: { router.navigate(to: .requestsHub) },
-                onSwitchProfile: {
-                    router.switchProfile()
-                },
-                onSignOut: { router.signOutAndReset() },
-                chromeScrollState: chromeScrollState
-            )
-        }
-        .clearsWindowControls()
-        .systemStatusBandHeaderRow()
-        .padding(.horizontal, SiloTheme.padding)
-        #if os(iOS)
-        .padding(.top, headerTopInset)
-        #endif
-        .padding(.bottom, SiloTheme.smallPadding)
-        // Same scroll-driven glass as the Detail page chrome so the
-        // utilities stay legible over bright artwork once rows scroll
-        // underneath.
-        .background {
-            PageChromeGlass(scrollState: chromeScrollState)
-        }
-    }
-
-    #if os(iOS)
-    /// Card widths for the open iPhone Duo's nearly square screen; nil
-    /// elsewhere, where rows keep the phone and iPad widths.
-    private var openDuoCardWidths: HomeFeedCardWidths? {
-        guard let systemStatusBand, pageWidth > 0 else { return nil }
-        return .openDuo(rowWidth: pageWidth, isLandscape: systemStatusBand.isLandscape)
-    }
-    #endif
-
-    #if !os(macOS)
-    private var homeWordmark: some View {
-        SiloWordmarkView(width: 72)
-            .frame(height: SiloTheme.topBarIconHitSize)
-            .pageChromeBacking(
-                scrollState: chromeScrollState,
-                outset: EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-            )
-            #if os(iOS)
-            .padding(.leading, statusColumn == nil ? 0 : 8)
-            #endif
-    }
-    #endif
-
     private func topRunwaySpacing(topSafeAreaInset: CGFloat) -> CGFloat {
-        // Mirror the floating header's vertical footprint (top inset +
-        // icon-frame height + bottom padding) so the first row starts right
-        // below it, as it does under the Libraries and For You headers.
         #if os(macOS)
-        // The Mac sidebar carries the logo and utilities, so Home has no
-        // floating header to clear, and the feed already starts below the
-        // title bar. The stack's section spacing is the only top gap.
         return 0
-        #else
-        #if os(iOS)
-        // Beside the open iPhone Duo's status area the header can need
-        // more room than its row, so no row starts under the status.
-        if let systemStatusBand {
-            return topSafeAreaInset + systemStatusBand.headerRunway
-        }
-        #endif
-        var runway = topSafeAreaInset + SiloTheme.topBarIconHitSize + SiloTheme.smallPadding
-        #if os(iOS)
-        runway += headerTopInset
-        #else
-        runway += SiloTheme.largePadding + SiloTheme.smallPadding
-        #endif
-        return runway
+        #elseif os(iOS)
+        // Native navigation bar owns the top inset; add a light breathing gap.
+        return SiloTheme.smallPadding
         #endif
     }
     #endif

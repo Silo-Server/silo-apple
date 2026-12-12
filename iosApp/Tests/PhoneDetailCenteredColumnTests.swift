@@ -3,11 +3,19 @@ import SwiftUI
 import XCTest
 @testable import Silo
 
-/// The open iPhone Duo's portrait detail page: which windows get the centred
-/// column, and how wide its column and episode cards are.
+/// Portrait detail pages on iPhone Duo and iPad.
 @MainActor
 final class PhoneDetailCenteredColumnTests: XCTestCase {
-    func testOnlyAnIPhoneRegularInBothSizeClassesCentresTheColumn() {
+    func testPadVideoCentresOnlyInRegularWindows() {
+        XCTAssertTrue(PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: false, isPadVideo: true, horizontalSizeClass: .regular, verticalSizeClass: .regular
+        ))
+        XCTAssertFalse(PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: false, isPadVideo: true, horizontalSizeClass: .compact, verticalSizeClass: .regular
+        ))
+    }
+
+    func testPhoneCentresOnlyInRegularWindows() {
         // Open iPhone Duo, portrait (669 x 951pt).
         XCTAssertTrue(PhoneDetailHeroLayout.usesCenteredColumn(
             isPhoneIdiom: true, horizontalSizeClass: .regular, verticalSizeClass: .regular
@@ -24,7 +32,7 @@ final class PhoneDetailCenteredColumnTests: XCTestCase {
         XCTAssertFalse(PhoneDetailHeroLayout.usesCenteredColumn(
             isPhoneIdiom: true, horizontalSizeClass: .compact, verticalSizeClass: .compact
         ))
-        // iPad full screen and in Split View, and iPhone apps on a Mac.
+        // Other iPad pages and iPhone apps on a Mac keep their original layouts.
         XCTAssertFalse(PhoneDetailHeroLayout.usesCenteredColumn(
             isPhoneIdiom: false, horizontalSizeClass: .regular, verticalSizeClass: .regular
         ))
@@ -60,6 +68,16 @@ final class PhoneDetailCenteredColumnTests: XCTestCase {
         // The two cards and the gutters span the page to within two points.
         XCTAssertLessThanOrEqual(used, 669)
         XCTAssertGreaterThanOrEqual(used, 667)
+    }
+
+    func testPadEpisodeGridAdaptsToTheAvailableWidth() {
+        for (width, count) in [(CGFloat(834), 3), (1024, 4)] {
+            let layout = PhoneEpisodeStackLayout(style: .grid, width: width, isPadVideo: true)
+            XCTAssertEqual(layout.columns, count)
+            let used = CGFloat(count) * layout.cardWidth + CGFloat(count - 1) * layout.spacing + 2 * SiloTheme.safePadding
+            XCTAssertLessThanOrEqual(used, width)
+            XCTAssertGreaterThan(used, width - CGFloat(count))
+        }
     }
 
     func testEpisodeListRowsUseAFixedStill() {

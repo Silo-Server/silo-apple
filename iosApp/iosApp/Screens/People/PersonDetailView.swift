@@ -323,10 +323,6 @@ final class PersonDetailViewModel {
 
 struct PersonDetailView: View {
     @State private var viewModel: PersonDetailViewModel
-    #if os(iOS)
-    @Environment(\.detailPullBackAction) private var goBack
-    @Environment(\.dismiss) private var dismiss
-    #endif
     @Environment(\.locale) private var locale
 
     init(personId: String) {
@@ -335,11 +331,6 @@ struct PersonDetailView: View {
 
     var body: some View {
         rootContent
-            #if os(iOS)
-            .environment(\.detailPullBackAction, {
-                if let goBack { goBack() } else { dismiss() }
-            })
-            #endif
             .onAppear {
                 viewModel.resumeMetadataRefreshIfNeeded()
             }
@@ -369,16 +360,12 @@ struct PersonDetailView: View {
     private func personContent(person: Person) -> some View {
         #if os(tvOS)
         TVPersonDetailContent(person: person, viewModel: viewModel)
-        #elseif os(iOS)
-        // On iOS this pull means Back, including actor pages opened from
-        // outside a title's detail sheet. Do not start a metadata refresh too.
-        PhonePersonDetailContent(person: person, viewModel: viewModel)
         #else
         refreshablePersonContent(person: person)
         #endif
     }
 
-    #if os(macOS)
+    #if !os(tvOS)
     private func refreshablePersonContent(person: Person) -> some View {
         PhonePersonDetailContent(person: person, viewModel: viewModel)
             .refreshable {
@@ -565,7 +552,6 @@ private struct PhonePersonDetailContent: View {
             }
             .padding(.bottom, SiloTheme.largePadding)
         }
-        .detailScrollDismissal()
         .siloPageBackground()
     }
 

@@ -2,6 +2,44 @@ import XCTest
 @testable import Silo
 
 final class MetricKitCaptureTests: XCTestCase {
+    func testDelayedChildCrashCannotFollowAnAdultToHostedDiagnostics() throws {
+        let own = DiagnosticsBinding(serverInstanceID: "home", accountUserID: "parent")
+        let hosted = DiagnosticsBinding.hosted(serverRegistryID: "home", accountUserID: "parent")
+        let start = Date(timeIntervalSince1970: 100)
+        let end = start.addingTimeInterval(5)
+        let session = MetricKitSession(binding: own, profileID: "kid", start: start)
+        let restored = try JSONDecoder().decode(MetricKitSession.self, from: JSONEncoder().encode(session))
+        XCTAssertTrue(restored.covers(start: start, end: end, through: end, binding: own))
+        XCTAssertFalse(restored.covers(start: start, end: end, through: end, binding: hosted))
+        let adult = MetricKitSession(binding: hosted, profileID: "adult", start: end)
+        XCTAssertFalse(adult.covers(start: start, end: end, through: end, binding: hosted))
+    }
+
+    func testDelayedDiagnosticCannotSaveAfterErasure() async throws {
+        let store = try makeStore()
+        let binding = DiagnosticsBinding(serverInstanceID: "home", accountUserID: "account")
+        let context = DiagnosticsCaptureContext(
+            binding: binding, profileID: "kid", consentMode: .prompt, noticeVersion: 1,
+            appVersion: "1", appBuild: "1", platform: .ios, osVersion: "26.0"
+        )
+        let capture = MetricKitCapture.shared
+        capture.beginSession(binding: binding, profileID: "kid")
+        let source = try XCTUnwrap(capture.currentSession)
+        defer { capture.endSession() }
+        let coordinator = DiagnosticsCoordinator(pendingStore: store)
+        await coordinator.turnOffAndDelete(binding: DiagnosticsBinding(serverInstanceID: "other", accountUserID: "account"))
+        XCTAssertEqual(capture.currentSession, source)
+        await coordinator.turnOffAndDelete(binding: binding)
+        XCTAssertNil(capture.currentSession)
+        capture.beginSession(binding: binding, profileID: "kid")
+        XCTAssertThrowsError(try MetricKitCapture.captureFixtureDiagnostic(
+            rawJSON: Data(Self.fixtureA.utf8), type: .hang, periodStart: source.start, periodEnd: Date(),
+            context: context, store: store, deviceSnapshotBuilder: makeDeviceSnapshotBuilder(),
+            canCommit: { capture.currentSession == source }
+        )) { XCTAssertTrue($0 is CancellationError) }
+        XCTAssertTrue(store.listReports(for: binding).isEmpty)
+    }
+
     func testFixtureFingerprintDedupeUsesCanonicalDiagnosticJSON() throws {
         let store = try makeStore()
         let context = DiagnosticsCaptureContext(

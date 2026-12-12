@@ -42,7 +42,7 @@ struct TVDiagnosticsPendingReportScreen: View {
                         }
                     }
                     .buttonStyle(TVSettingsPaneRowStyle())
-                    .disabled(!model.featureState.isUploadAvailable || model.isWorking)
+                    .disabled(!model.canSend(report) || model.isWorking)
                     .focused($focusedAction, equals: .send)
 
                     Button(.diagnosticsReportDelete) { showDeleteConfirmation = true }

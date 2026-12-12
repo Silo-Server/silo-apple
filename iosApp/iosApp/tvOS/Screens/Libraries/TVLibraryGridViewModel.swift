@@ -2,20 +2,8 @@
 import Foundation
 import Observation
 
-/// View model backing the tvOS library grid. Purpose-built for 100k-item
-/// libraries; does not share state with the iOS `BrowseViewModel`, but both
-/// now drive the shared `CatalogFilterState` + `CatalogQueryBuilder`.
-///
-/// Key differences from iOS:
-///
-/// - **Pagination** follows the v2 catalog cursor. The server fences the
-///   cursor at the first page, so pages stay coherent even if items are being
-///   ingested mid-scroll.
-/// - **Page size** is 100 (the v2 query cap) instead of 60.
-/// - **Prefetch trigger** fires earlier (more lead rows) and warms posters via
-///   Nuke.
-/// - **Filter state** resets pagination when changed; any in-flight fetch is
-///   superseded by a generation counter.
+/// tvOS library grid state. Shares cursor paging, filter transitions, and
+/// queries with Browse, with tvOS-specific artwork prefetch and page sizing.
 @Observable
 @MainActor
 final class TVLibraryGridViewModel {
@@ -32,6 +20,56 @@ final class TVLibraryGridViewModel {
     private(set) var filter: CatalogFilterState
     /// Live facet vocabulary for the filter panel (loaded lazily).
     private(set) var facets: CatalogFacets?
+    private var indexedLetters: (query: APIv2CatalogQuery, index: APIv2CatalogLetters?, fetchedAt: UInt64)?
+    private var letterIndexRead = 0
+    // Freeze the runs for one selection. A refresh of the rail while a title
+    // is open must not change the positions of a partially loaded grid.
+    private var letterRuns: ArraySlice<Range<Int>> = []
+    private var letterOwner: CapturedOrdinaryRequestAuth?
+
+    /// The rail keeps prefix selection for directional focus. Ask the same
+    /// index as Browse which letters have results, before applying a prefix.
+    var letterIndexQuery: APIv2CatalogQuery? {
+        guard filter.sort == .title else { return nil }
+        var allLetters = filter
+        allLetters.namePrefix = nil
+        return query(for: allLetters, limit: 1)
+    }
+
+    private var currentIndex: APIv2CatalogLetters? {
+        guard let indexedLetters, indexedLetters.query == letterIndexQuery else { return nil }
+        return indexedLetters.index
+    }
+
+    // A personal-state change can shift every seek position in a filtered
+    // list without changing the query, even while the rail stays mounted.
+    private var letterIndexInvalidated: Bool {
+        guard let indexedLetters, indexedLetters.index != nil else { return false }
+        return ResponseCache.shared.wasInvalidated(currentCacheKey, after: indexedLetters.fetchedAt)
+    }
+
+    var availableLetters: [String]? {
+        // Do not offer a literal prefix while the first index is in flight.
+        guard indexedLetters?.query == letterIndexQuery else { return [] }
+        return indexedLetters?.index?.letters.map(\.letter)
+    }
+
+    func loadLetterIndex() async {
+        guard let query = letterIndexQuery else { return }
+        letterIndexRead += 1
+        let read = letterIndexRead
+        let token = ResponseCache.shared.writeToken
+        do {
+            let index = try await api.catalogLetters(query)
+            guard read == letterIndexRead, query == letterIndexQuery, !Task.isCancelled else { return }
+            indexedLetters = (query, index, token)
+        } catch {
+            guard read == letterIndexRead, query == letterIndexQuery, !Task.isCancelled else { return }
+            if indexedLetters?.query != query || letterIndexInvalidated {
+                indexedLetters = (query, nil, token)
+            }
+        }
+    }
 
     // MARK: - Private state
 
@@ -137,13 +175,20 @@ final class TVLibraryGridViewModel {
 
     func loadMoreIfNeeded() async {
         guard hasMore, !isLoading, !isRefreshing else { return }
+        if !letterRuns.isEmpty, letterIndexInvalidated {
+            // Restart the letter instead of appending at an obsolete offset.
+            await reload()
+            return
+        }
         // Without a continuation the grid shows a cached page 1 whose refresh
         // failed; `fetchPage` starts over from page 1 instead of guessing a cursor.
         await fetchPage(reset: false)
     }
 
-    /// Jump to a name prefix (A–Z + "#"). Resets pagination.
+    /// Only the index knows which titles sort under a symbol or folded
+    /// initial. A server without it can still match literal A–Z prefixes.
     func jumpToPrefix(_ letter: String?) async {
+        guard letter != "#" || currentIndex?.position(of: "#") != nil else { return }
         filter.namePrefix = letter
         await reload()
     }
@@ -152,29 +197,19 @@ final class TVLibraryGridViewModel {
     func applyFilter(_ newFilter: CatalogFilterState) async {
         guard newFilter != filter else { return }
         filter = newFilter
-        BrowsePrefsStore.shared.saveState(newFilter, libraryId: libraryId, mediaScope: mediaScope?.rawValue)
-        await reload()
+        // An indexed letter only has meaning in the title order it came from.
+        if filter.sort != .title { filter.namePrefix = nil }
+        BrowsePrefsStore.shared.saveState(filter, libraryId: libraryId, mediaScope: mediaScope?.rawValue)
+        await reload(refreshIndex: filter.namePrefix != nil)
     }
 
     /// Clears every filter facet and the letter-rail prefix, keeping the sort.
     func clearFilters() async {
-        var next = filter
-        next.resetFilters()
-        next.namePrefix = nil
-        await applyFilter(next)
+        await applyFilter(filter.clearingFilters())
     }
 
-    /// Sort menu behavior: tapping the active key flips direction; tapping a
-    /// different key selects it at its default order.
     func setSort(_ key: CatalogSortKey) async {
-        var next = filter
-        if next.sort == key {
-            next.order = next.effectiveOrder.flipped
-        } else {
-            next.sort = key
-            next.order = nil
-        }
-        await applyFilter(next)
+        await applyFilter(filter.selectingSort(key))
     }
 
     func loadFacetsIfNeeded() async {
@@ -203,12 +238,17 @@ final class TVLibraryGridViewModel {
 
     /// Data can change while the same row positions remain visible.
     private func refreshPosterPrefetch() {
-        let rows = visiblePosterRows.values
-        guard let first = rows.map(\.lowerBound).min(),
-              let last = rows.map(\.upperBound).max(),
-              let widestRow = rows.map(\.count).max() else {
-            cancelPosterPrefetch()
+        guard let row = visiblePosterRows.values.first else {
+            stopPosterPrefetchRequests()
             return
+        }
+        var first = row.lowerBound
+        var last = row.upperBound
+        var widestRow = row.count
+        for range in visiblePosterRows.values.dropFirst() {
+            first = min(first, range.lowerBound)
+            last = max(last, range.upperBound)
+            widestRow = max(widestRow, range.count)
         }
         // Two rows either side of the visible band.
         let nearbyCount = widestRow * 2
@@ -220,17 +260,19 @@ final class TVLibraryGridViewModel {
         // Keep one bounded window around the visible rows. Visible cells still
         // request their own resized image through the same coalescing
         // pipeline; the warmed decode only lets that first frame paint.
-        let desired = items[safe: range].prefix(48).compactMap { item -> CardArtwork? in
-            guard let url = item.posterUrl, !url.isEmpty else { return nil }
-            // `TVCatalogGrid` draws audiobook covers square.
+        var desiredByURL: [String: CardArtwork] = [:]
+        var fresh: [CardArtwork] = []
+        for item in items[safe: range].prefix(48) {
+            guard let url = item.posterUrl, !url.isEmpty, desiredByURL[url] == nil else { continue }
             let aspect: MediaCardAspect = item.isAudiobook ? .square : .poster
-            return CardArtwork(url: url, pointSize: TVMediaCard.artworkSize(cardWidth: SiloTheme.posterCardWidth, aspect: aspect))
+            let size = TVMediaCard.artworkSize(cardWidth: SiloTheme.posterCardWidth, aspect: aspect)
+            let artwork = CardArtwork(url: url, pointSize: size)
+            desiredByURL[url] = artwork
+            if prefetchedPosters[url]?.pointSize != size { fresh.append(artwork) }
         }
-        let desiredByURL = Dictionary(desired.map { ($0.url, $0) }, uniquingKeysWith: { first, _ in first })
         let stale = prefetchedPosters.values.filter { desiredByURL[$0.url]?.pointSize != $0.pointSize }
-        let fresh = desired.filter { prefetchedPosters[$0.url]?.pointSize != $0.pointSize }
         prefetchedPosters = desiredByURL
-        PosterImageCache.stopPrefetchingArtwork(Array(stale))
+        PosterImageCache.stopPrefetchingArtwork(stale)
         PosterImageCache.prefetchArtwork(fresh)
     }
 
@@ -246,7 +288,7 @@ final class TVLibraryGridViewModel {
 
     // MARK: - Fetch logic
 
-    private func reload() async {
+    private func reload(refreshIndex: Bool = false) async {
         // A cache-backed reload can preserve the grid's row identities and
         // visibility. Cancel old URLs without discarding that geometry.
         stopPosterPrefetchRequests()
@@ -255,21 +297,51 @@ final class TVLibraryGridViewModel {
         continuation = nil
         hasMore = true
         error = nil
-        hydratePage1FromCache()
+        letterOwner = nil
+        letterRuns = []
+        if refreshIndex || (filter.namePrefix != nil && letterIndexInvalidated) {
+            let revision = generation
+            isLoading = true
+            await loadLetterIndex()
+            guard revision == generation else { return }
+        }
+        if let letter = filter.namePrefix, let index = currentIndex, !letterIndexInvalidated {
+            letterRuns = index.ranges(for: letter)[...]
+            // The selected letter may have disappeared under a new filter.
+            if letterRuns.isEmpty {
+                hasMore = false
+                isLoading = false
+                isRefreshing = false
+                emptyReason = .noFilterMatches
+                return
+            }
+        } else {
+            if filter.namePrefix == "#" { filter.namePrefix = nil }
+            hydratePage1FromCache()
+        }
         refreshPosterPrefetch()
         await fetchPage(reset: true)
+    }
+
+    private func query(for filter: CatalogFilterState, limit: Int) -> APIv2CatalogQuery {
+        CatalogQueryBuilder.build(
+            filter,
+            libraryId: libraryId,
+            mediaType: mediaType,
+            limit: limit,
+            includeType: sendsType,
+            enforcedScope: mediaScope
+        )
     }
 
     private func fetchPage(reset: Bool) async {
         let myGeneration = generation
         let writeToken = ResponseCache.shared.writeToken
         let nextPage = reset ? nil : continuation
-        let startsOver = nextPage == nil
-        if startsOver, !items.isEmpty {
-            isRefreshing = true
-        } else {
-            isLoading = true
-        }
+        let run = letterRuns.first
+        isRefreshing = run == nil && nextPage == nil && !items.isEmpty
+        isLoading = !isRefreshing
+        error = nil
         defer {
             // A superseded fetch leaves the flags to the one that replaced
             // it; clearing them would show "No titles match" mid-load.
@@ -281,62 +353,90 @@ final class TVLibraryGridViewModel {
 
         do {
             let page: CatalogListPage
-            if let nextPage {
-                page = try await api.nextCatalogPage(nextPage)
+            let replacesItems: Bool
+            if let run {
+                var request = query(for: filter, limit: min(Self.pageSize, run.count))
+                request.namePrefix = nil
+                request.seek = run.lowerBound
+                request.skipTotal = true
+                page = try await api.catalogPage(request)
+                if let letterOwner, !(await api.isCurrentOwner(letterOwner)) {
+                    throw HTTPError.requestIdentityChanged
+                }
+                replacesItems = reset
             } else {
-                page = try await api.catalogPage(CatalogQueryBuilder.build(
-                    filter,
-                    libraryId: libraryId,
-                    mediaType: mediaType,
-                    limit: Self.pageSize,
-                    includeType: sendsType,
-                    enforcedScope: mediaScope
-                ))
+                (page, replacesItems) = try await CatalogListPage.read(after: nextPage, api: api) {
+                    try await api.catalogPage(query(for: filter, limit: Self.pageSize))
+                }
             }
 
             // Discard if another reload superseded us while we awaited.
             guard await api.isCurrentOwner(page.auth) else { throw HTTPError.requestIdentityChanged }
             guard myGeneration == generation, !Task.isCancelled else { return }
 
-            if startsOver || page.startsOver {
+            if replacesItems {
                 // Settled before an empty page replaces what is showing:
                 // the view shows the empty state once `items` is empty and
                 // no load is running.
                 if page.response.items.isEmpty {
-                    var probe = CatalogQueryBuilder.libraryProbe(libraryId: libraryId)
-                    // A Movies/Series view of a mixed library is empty when that
-                    // type is, even if the other type has titles.
-                    probe.type = mediaScope?.rawValue
-                    let reason = await BrowseEmptyReason.classify(filter: filter) {
-                        try await !api.catalogPage(probe).response.items.isEmpty
-                    }
+                    let reason = await BrowseEmptyReason.classify(
+                        filter: filter, libraryId: libraryId, mediaScope: mediaScope, api: api
+                    )
                     guard myGeneration == generation else { return }
                     emptyReason = reason
                 }
                 items = page.response.items
                 showsCachedFirstPage = false
-                ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
+                if run == nil {
+                    ResponseCache.shared.set(page.response, for: currentCacheKey, fetchedAt: writeToken)
+                }
             } else {
                 items.append(contentsOf: page.response.items)
             }
-            continuation = page.continuation
-            hasMore = page.continuation != nil
+            if let run {
+                // Reusing a seek response's cursor would repeat the same page.
+                letterOwner = page.auth
+                let count = page.response.items.count
+                if count < run.count, count > 0 {
+                    letterRuns[letterRuns.startIndex] = (run.lowerBound + count)..<run.upperBound
+                } else {
+                    letterRuns.removeFirst()
+                }
+                hasMore = count > 0 && !letterRuns.isEmpty
+            } else {
+                continuation = page.continuation
+                hasMore = page.continuation != nil
+            }
             refreshPosterPrefetch()
         } catch {
             guard myGeneration == generation, !Task.isCancelled else { return }
-            if case HTTPError.requestIdentityChanged = error {
+            switch error {
+            case HTTPError.requestIdentityChanged, HTTPError.authorityChanged:
                 items = []
                 continuation = nil
-                hasMore = true
-            }
-            if case HTTPError.authorityChanged = error {
-                items = []
-                continuation = nil
-                hasMore = true
+                letterRuns = []
+                letterOwner = nil
+                indexedLetters = nil
+                hasMore = false
+            default:
+                break
             }
             if items.isEmpty {
                 self.error = ErrorState(error)
             }
+        }
+    }
+}
+
+private extension APIv2CatalogLetters {
+    // A title sort can put Eagle and Élite in separate runs under E.
+    func ranges(for letter: String) -> [Range<Int>] {
+        runs.indices.compactMap { i in
+            guard runs[i].letter == letter else { return nil }
+            let start = runs[i].position
+            let end = i + 1 < runs.count ? runs[i + 1].position : total
+            guard start >= 0, start < end, end <= total else { return nil }
+            return start..<end
         }
     }
 }

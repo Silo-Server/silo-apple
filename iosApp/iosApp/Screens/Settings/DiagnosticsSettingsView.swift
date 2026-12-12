@@ -5,8 +5,7 @@ struct DiagnosticsSettingsView: View {
     @Bindable var model: DiagnosticsViewModel
     let profile: UserProfile?
 
-    @State private var selectedMode: DiagnosticsConsentChoice = .ask
-    @State private var selectedDestination: DiagnosticsDestinationChoice = .hosted
+    @State private var pendingModeChange: Task<Void, Never>?
     @State private var showAlwaysConfirmation = false
     @State private var showNeverConfirmation = false
     @Environment(\.locale) private var locale
@@ -14,10 +13,12 @@ struct DiagnosticsSettingsView: View {
     var body: some View {
         List {
             availabilitySection
-            preferencesSection
-            pendingSection
+            if model.canManageDiagnostics {
+                preferencesSection
+                pendingSection
+            }
             manualSection
-            sentHistorySection
+            if model.canManageDiagnostics { sentHistorySection }
         }
         .settingsListChrome()
         .settingsPage(title: .settingsDiagnostics)
@@ -25,14 +26,6 @@ struct DiagnosticsSettingsView: View {
         .siloToolbarColorSchemeDark()
         .task {
             await model.load(profile: profile)
-            selectedMode = model.consentMode
-            selectedDestination = model.selectedDestination
-        }
-        .onChange(of: model.consentMode) { _, mode in
-            selectedMode = mode
-        }
-        .onChange(of: model.selectedDestination) { _, destination in
-            selectedDestination = destination
         }
     }
 
@@ -45,7 +38,7 @@ struct DiagnosticsSettingsView: View {
             }
             .accessibilityElement(children: .combine)
             LabeledContent {
-                Text(model.destinationServerName)
+                Text(model.canManageDiagnostics ? model.destinationServerName : model.selectedDestination.title)
             } label: {
                 Text(.diagnosticsRowDestination)
             }
@@ -62,47 +55,62 @@ struct DiagnosticsSettingsView: View {
 
     private var preferencesSection: some View {
         Section {
-            Picker(.diagnosticsRowSendReportsTo, selection: $selectedDestination) {
-                Text(.diagnosticsDestinationHosted).tag(DiagnosticsDestinationChoice.hosted)
-                Text(.diagnosticsDestinationMyServer).tag(DiagnosticsDestinationChoice.selfHosted)
-            }
-            .onChange(of: selectedDestination) { oldValue, newValue in
-                guard oldValue != newValue, newValue != model.selectedDestination else { return }
-                Task { await model.setDestination(newValue) }
+            // Re-selecting an inherited destination confirms it for this account.
+            Menu {
+                ForEach(DiagnosticsDestinationChoice.allCases, id: \.self) { destination in
+                    Button {
+                        Task { await model.setDestination(destination) }
+                    } label: {
+                        if destination == model.selectedDestination {
+                            Label(destination.title, systemImage: "checkmark")
+                        } else {
+                            Text(destination.title)
+                        }
+                    }
+                }
+            } label: {
+                LabeledContent {
+                    Text(model.selectedDestination.title)
+                } label: {
+                    Text(.diagnosticsRowSendReportsTo)
+                }
             }
 
-            Toggle(.diagnosticsRowDebugLogging, isOn: $model.debugLoggingEnabled)
+            Toggle(.diagnosticsRowDebugLogging, isOn: Binding(
+                get: { model.debugLoggingEnabled },
+                set: { enabled in Task { await model.setDebugLogging(enabled) } }
+            ))
                 .tint(.siloSwitchOn)
 
-            Picker(.diagnosticsRowCrashReports, selection: $selectedMode) {
+            Picker(.diagnosticsRowCrashReports, selection: Binding(
+                get: { model.consentMode },
+                set: requestModeChange
+            )) {
                 Text(.diagnosticsCrashReportsAsk).tag(DiagnosticsConsentChoice.ask)
                 if model.allowsAlwaysSend {
                     Text(.diagnosticsCrashReportsAlways).tag(DiagnosticsConsentChoice.always)
                 }
                 Text(.diagnosticsCrashReportsNever).tag(DiagnosticsConsentChoice.never)
             }
+            .settingsPickerStyle()
             .disabled(!model.canChangeConsent)
-            .onChange(of: selectedMode) { oldValue, newValue in
-                guard oldValue != newValue, newValue != model.consentMode else { return }
-                requestModeChange(newValue)
-            }
             .confirmationDialog(
                 Text(.diagnosticsAlwaysSendConfirmTitle),
                 isPresented: $showAlwaysConfirmation,
                 titleVisibility: .visible
             ) {
                 Button(.diagnosticsAlwaysSendConfirm) {
-                    Task { await model.setConsentMode(.always) }
+                    applyMode(.always)
                 }
-                Button(.commonCancel, role: .cancel, action: cancelModeChange)
+                Button(.commonCancel, role: .cancel) {}
             } message: {
                 Text(.diagnosticsAlwaysSendSettingsMessage)
             }
             .alert(Text(.diagnosticsTurnOffTitle), isPresented: $showNeverConfirmation) {
                 Button(.diagnosticsTurnOffConfirm, role: .destructive) {
-                    Task { await model.setConsentMode(.never) }
+                    applyMode(.never)
                 }
-                Button(.commonCancel, role: .cancel, action: cancelModeChange)
+                Button(.commonCancel, role: .cancel) {}
             } message: {
                 if model.selectedDestination == .hosted {
                     Text(.diagnosticsTurnOffHostedMessage)
@@ -213,9 +221,12 @@ struct DiagnosticsSettingsView: View {
     }
 
     private func requestModeChange(_ mode: DiagnosticsConsentChoice) {
+        // Supersede a pending lookup even when this selection still needs confirmation.
+        pendingModeChange?.cancel()
+        guard mode != model.consentMode else { return }
         switch mode {
         case .ask:
-            Task { await model.setConsentMode(.ask) }
+            applyMode(.ask)
         case .always:
             showAlwaysConfirmation = true
         case .never:
@@ -223,8 +234,8 @@ struct DiagnosticsSettingsView: View {
         }
     }
 
-    private func cancelModeChange() {
-        selectedMode = model.consentMode
+    private func applyMode(_ mode: DiagnosticsConsentChoice) {
+        pendingModeChange = Task { await model.setConsentMode(mode) }
     }
 }
 

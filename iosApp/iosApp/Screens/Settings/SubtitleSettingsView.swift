@@ -64,7 +64,7 @@ struct SubtitleSettingsView: View {
                 .foregroundStyle(Color.siloSecondaryText)
         } footer: {
             Text(.settingsMetadataLanguageNote)
-                .foregroundStyle(Color.siloSecondaryText)
+                .settingsFooterStyle()
         }
         .disabled(viewModel.prefs.serverUpgradeRequired)
         .listRowBackground(Color.siloGroupedCell)
@@ -139,7 +139,7 @@ struct SubtitleSettingsView: View {
                     saveStateView(state)
                 }
             }
-            .foregroundStyle(Color.siloSecondaryText)
+            .settingsFooterStyle()
         }
         .disabled(viewModel.prefs.serverUpgradeRequired || viewModel.subtitleMatchesSystemAppearance)
         .listRowBackground(Color.siloGroupedCell)
@@ -168,7 +168,7 @@ struct SubtitleSettingsView: View {
                     || (viewModel.offersSubtitleBrightness && viewModel.subtitleBrightness.isLowLegibilityRisk)
             ) {
                 Text(.settingsSubtitlesLowLegibility)
-                    .foregroundStyle(Color.siloError)
+                    .settingsFooterStyle(.siloError)
             }
         }
         .listRowBackground(Color.siloGroupedCell)
@@ -211,7 +211,7 @@ struct SubtitleSettingsView: View {
                     Text(.settingsSubtitlesAuthoredStyle)
                 }
             }
-            .foregroundStyle(Color.siloSecondaryText)
+            .settingsFooterStyle()
         }
         .listRowBackground(Color.siloGroupedCell)
 
@@ -360,7 +360,7 @@ struct SubtitleSettingsView: View {
                 }
                 Text(.settingsSubtitlesBrightnessFooter)
             }
-            .foregroundStyle(Color.siloSecondaryText)
+            .settingsFooterStyle()
         }
         .listRowBackground(Color.siloGroupedCell)
         .disabled(manualEditingDisabled)

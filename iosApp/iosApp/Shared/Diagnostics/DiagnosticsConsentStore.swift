@@ -69,6 +69,10 @@ final class DiagnosticsConsentStore {
     /// separate from the store's `NSLock`: it is bumped *after* a write is
     /// durable and is never held across a `UserDefaults` access.
     private let mutationCounter = Atomic<UInt64>(0)
+    // Uploads snapshot the global counter. Only a newer change to their
+    // own binding supersedes the response. Access under lock.
+    private var lastDecision: [DiagnosticsBinding: UInt64] = [:]
+
     /// In-memory copy of the Debug Logging toggle, because the log gate reads
     /// it on every line. Loaded on first read and written through by the
     /// setter; no other process writes the key.
@@ -146,7 +150,7 @@ final class DiagnosticsConsentStore {
             saveRecords(records)
             // Persisted consent for this binding changed shape; any memoized
             // capture decision keyed on the generation must re-resolve.
-            bumpMutationGeneration()
+            bumpMutationGeneration(for: binding)
         }
 
         return record
@@ -216,15 +220,37 @@ final class DiagnosticsConsentStore {
             updatedAt: DiagnosticsTimestamp.string(from: now)
         )
         saveRecords(records)
-        lock.unlock()
         // Publish before the purge callback runs: `onNeverSelected` clears the
         // ring and journal, and any log emitted during that teardown must
         // already see the revoked decision rather than a stale cached `true`.
-        bumpMutationGeneration()
+        bumpMutationGeneration(for: binding)
+        lock.unlock()
 
         if mode == .never, purgeImmediately {
             onNeverSelected(binding)
         }
+    }
+
+    /// A stale response may revoke Always for the notice it used. It cannot
+    /// grant consent after an opt-out or replace a newer notice.
+    @discardableResult
+    func requestConsentAgain(
+        for binding: DiagnosticsBinding, noticeVersion: Int, expectedGeneration: UInt64
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var records = loadRecords()
+        guard (lastDecision[binding] ?? 0) <= expectedGeneration else { return false }
+        guard var record = records[binding.storageKey] else { return true } // Defaults to Ask.
+        guard record.mode != .never, record.noticeVersion == noticeVersion else { return false }
+        if record.mode == .always {
+            record.mode = .ask
+            record.updatedAt = DiagnosticsTimestamp.string(from: Date())
+            records[binding.storageKey] = record
+            saveRecords(records)
+            bumpMutationGeneration(for: binding)
+        }
+        return true
     }
 
     /// Whether stored consent permits capture for `binding`. Deliberately reads
@@ -257,6 +283,7 @@ final class DiagnosticsConsentStore {
 
         var records = loadRecords()
         records.removeValue(forKey: binding.storageKey)
+        lastDecision.removeValue(forKey: binding)
         saveRecords(records)
         var history = loadSentHistory()
         history.removeValue(forKey: binding.storageKey)
@@ -275,6 +302,7 @@ final class DiagnosticsConsentStore {
         records = records.filter { _, record in
             record.binding.serverInstanceID != serverInstanceID
         }
+        lastDecision = lastDecision.filter { $0.key.serverInstanceID != serverInstanceID }
         saveRecords(records)
         var history = loadSentHistory()
         history = history.filter { key, _ in
@@ -307,8 +335,9 @@ final class DiagnosticsConsentStore {
         return loadSentHistory()[binding.storageKey] ?? []
     }
 
-    private func bumpMutationGeneration() {
-        _ = mutationCounter.wrappingAdd(1, ordering: .releasing)
+    private func bumpMutationGeneration(for binding: DiagnosticsBinding? = nil) {
+        let generation = mutationCounter.wrappingAdd(1, ordering: .releasing).newValue
+        if let binding { lastDecision[binding] = generation }
     }
 
     static func canManageDiagnostics(profile: UserProfile?) -> Bool {

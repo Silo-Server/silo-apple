@@ -2,27 +2,192 @@ import SwiftUI
 
 extension View {
     /// First-run screens draw over the shared backdrop, so the navigation
-    /// container must not paint its own background or bar. iOS only: tvOS
-    /// and macOS stacks don't draw one.
-    func marqueeTransparentNavigation() -> some View {
+    /// container must not paint its own background or bar. Passing
+    /// `showsNavigationBar: true` on iOS keeps the native transparent bar
+    /// active so Back and action items automatically sit in iPhone Duo's
+    /// vertical sidebar (Folded Duo and Open Duo landscape) and in the top bar
+    /// on regular iPhone, Open Duo portrait, and iPad.
+    func marqueeTransparentNavigation(showsNavigationBar: Bool = false) -> some View {
         #if os(iOS)
         self
             .containerBackground(.clear, for: .navigation)
-            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(showsNavigationBar ? .visible : .hidden, for: .navigationBar)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
         #else
         self
         #endif
     }
+
+    #if os(iOS)
+    /// Shifts a centered column inside the safe area back onto the physical
+    /// display's horizontal center when an asymmetric vertical bar / status
+    /// column inset (Open iPhone Duo landscape) would otherwise push it off to
+    /// one side. Compact widths (regular iPhone and Folded Duo) stay centered
+    /// within the safe area so content never encroaches on the status column.
+    func marqueeDisplayCentered(
+        maxContentWidth: CGFloat,
+        horizontalPadding: CGFloat = 24
+    ) -> some View {
+        modifier(MarqueeDisplayCenteredModifier(
+            maxContentWidth: maxContentWidth,
+            horizontalPadding: horizontalPadding
+        ))
+    }
+    #endif
 }
+
+#if os(iOS)
+/// Pure geometry rules for centering first-run / onboarding screens on the
+/// physical display across regular iPhone, iPad, and every iPhone Duo pose.
+enum MarqueeDisplayCentering {
+    /// Horizontal shift (in logical leading-to-trailing safe-area coordinates)
+    /// that centers a column of `maxContentWidth` (+ `horizontalPadding` each
+    /// side) on the physical display while keeping it clear of asymmetric safe
+    /// areas (such as iPhone Duo's vertical sidebar).
+    static func horizontalShift(
+        safeWidth: CGFloat,
+        leadingInset: CGFloat,
+        trailingInset: CGFloat,
+        maxContentWidth: CGFloat,
+        horizontalPadding: CGFloat,
+        horizontalSizeClass: UserInterfaceSizeClass?
+    ) -> CGFloat {
+        guard horizontalSizeClass == .regular, safeWidth > 0 else { return 0 }
+        let idealShift = (trailingInset - leadingInset) / 2
+        guard abs(idealShift) >= 0.5 else { return 0 }
+        let outerWidth = min(safeWidth, maxContentWidth + horizontalPadding * 2)
+        let slack = max(0, (safeWidth - outerWidth) / 2)
+        return min(max(idealShift, -slack), slack)
+    }
+
+    /// Regular-width displays (Open iPhone Duo and iPad) center `MarqueeStage`
+    /// vertically when no keyboard is up so forms sit in the middle of the
+    /// screen rather than hugging the bottom edge. Compact phones keep bottom
+    /// anchoring for one-handed thumb reach.
+    static func centersVertically(
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        keyboardInset: CGFloat
+    ) -> Bool {
+        horizontalSizeClass == .regular && keyboardInset < 1
+    }
+
+    /// Top inset for custom floating top chrome (such as a brand wordmark) on
+    /// Duo poses where the status bar moves to the side (`topSafeArea == 0`),
+    /// keeping it clear of the display corner radius.
+    static func floatingTopPadding(topSafeArea: CGFloat) -> CGFloat {
+        topSafeArea < 1 ? 18 : 6
+    }
+
+    /// Scroll anchor for `MarqueeStage`: bottom while the keyboard is up so
+    /// the active field and primary action stay in view, top otherwise so tall
+    /// forms never clip their headline off-screen (short forms still sit at
+    /// the bottom or vertical center via their surrounding spacers).
+    static func scrollAnchor(keyboardInset: CGFloat) -> UnitPoint {
+        keyboardInset > 0 ? .bottom : .top
+    }
+}
+
+/// Tracks the keyboard overlap between a full-height view (`.ignoresSafeArea(.keyboard)`)
+/// and a keyboard-avoiding sibling without spiking or latching stale heights when
+/// rotation or a Duo fold/unfold updates the two geometry observers in separate passes.
+struct MarqueeKeyboardTracking: Equatable {
+    var fullSize: CGSize = .zero
+    var roomSize: CGSize = .zero
+    var syncedFullSize: CGSize = .zero
+    var inset: CGFloat = 0
+
+    enum Action: Equatable {
+        case none
+        case setInset(CGFloat, animated: Bool)
+        case scheduleCollapse
+        case cancelCollapse
+    }
+
+    mutating func update(fullSize: CGSize? = nil, roomSize: CGSize? = nil) -> Action {
+        if let fullSize { self.fullSize = fullSize }
+        if let roomSize { self.roomSize = roomSize }
+
+        guard self.fullSize.width > 0, self.fullSize.height > 0,
+              self.roomSize.width > 0, self.roomSize.height > 0 else {
+            return .none
+        }
+
+        // During rotation or a fold/unfold, the two siblings report new bounds
+        // in separate updates. Wait until both widths match so a portrait
+        // fullHeight is never subtracted from a landscape roomHeight.
+        guard abs(self.fullSize.width - self.roomSize.width) < 1 else {
+            return .none
+        }
+
+        let overlap = max(0, (self.fullSize.height - self.roomSize.height).rounded())
+        let containerResized = syncedFullSize != .zero
+            && (abs(self.fullSize.width - syncedFullSize.width) >= 1
+                || abs(self.fullSize.height - syncedFullSize.height) >= 1)
+        syncedFullSize = self.fullSize
+
+        if containerResized {
+            guard abs(overlap - inset) >= 1 else { return .cancelCollapse }
+            inset = overlap
+            return .setInset(overlap, animated: false)
+        }
+
+        if overlap > inset {
+            inset = overlap
+            return .setInset(overlap, animated: true)
+        } else if overlap == 0, inset > 0 {
+            return .scheduleCollapse
+        } else if overlap > 0 {
+            return .cancelCollapse
+        }
+        return .none
+    }
+
+    mutating func commitCollapse() {
+        inset = 0
+    }
+}
+
+private struct MarqueeDisplayCenteredModifier: ViewModifier {
+    let maxContentWidth: CGFloat
+    let horizontalPadding: CGFloat
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var horizontalShift: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity)
+            .padding(.leading, max(0, horizontalShift * 2))
+            .padding(.trailing, max(0, -horizontalShift * 2))
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                MarqueeDisplayCentering.horizontalShift(
+                    safeWidth: proxy.size.width,
+                    leadingInset: proxy.safeAreaInsets.leading,
+                    trailingInset: proxy.safeAreaInsets.trailing,
+                    maxContentWidth: maxContentWidth,
+                    horizontalPadding: horizontalPadding,
+                    horizontalSizeClass: horizontalSizeClass
+                )
+            } action: { shift in
+                if abs(shift - horizontalShift) >= 0.5 {
+                    horizontalShift = shift
+                }
+            }
+    }
+}
+#endif
 
 #if !os(tvOS)
 
 // MARK: - Stage (iPhone, iPad, Mac)
 
 /// A first-run screen: transparent over the shared backdrop, a scrim for
-/// legibility, and content anchored to the bottom like a streaming app's
-/// welcome screen. The column scrolls, so large text sizes push the title up
-/// instead of clipping controls.
+/// legibility, and content anchored to the bottom on compact phones or centered
+/// on the physical display on wide regular screens (Open iPhone Duo and iPad).
+/// The column scrolls, so large text sizes push the title up instead of
+/// clipping controls.
 struct MarqueeStage<TopBar: View, Content: View>: View {
     var scrim: MarqueeScrimStyle = .bottom
     var frostStart: CGFloat? = 0.42
@@ -37,17 +202,45 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Room kept for the keyboard. It only grows while the keyboard is up and
     /// shrinks once the keyboard has stayed away briefly; see `keyboardChanged`.
     @State private var keyboardInset: CGFloat = 0
-    @State private var fullHeight: CGFloat = 0
-    @State private var roomAboveKeyboard: CGFloat = 0
+    @State private var keyboardTracking = MarqueeKeyboardTracking()
+    @State private var topSafeArea: CGFloat = 0
+    @State private var hasHorizontalFold = false
     @State private var collapse: Task<Void, Never>?
+
+    private var centersVertically: Bool {
+        !hasHorizontalFold
+            && MarqueeDisplayCentering.centersVertically(
+                horizontalSizeClass: horizontalSizeClass,
+                keyboardInset: keyboardInset
+            )
+    }
+
+    private var effectiveScrim: MarqueeScrimStyle {
+        if centersVertically, scrim == .bottom { return .bottomDeep }
+        return scrim
+    }
+
+    private var effectiveFrostStart: CGFloat? {
+        guard centersVertically else { return frostStart }
+        return frostStart.map { min($0, 0.24) }
+    }
     #endif
+
+    private var hasCustomTopBar: Bool {
+        TopBar.self != EmptyView.self
+    }
 
     var body: some View {
         stage
+            #if os(iOS)
+            .background { MarqueeScrim(style: effectiveScrim, frostStart: effectiveFrostStart) }
+            #else
             .background { MarqueeScrim(style: scrim, frostStart: frostStart) }
+            #endif
             .preferredColorScheme(.dark)
     }
 
@@ -59,15 +252,26 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
     private var stage: some View {
         ZStack {
             Color.clear
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                    roomAboveKeyboard = $0
-                    keyboardChanged()
+                .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                    keyboardChanged(roomSize: $0)
                 }
             column
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                    fullHeight = $0
-                    keyboardChanged()
+                .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                    keyboardChanged(fullSize: $0)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top in
+                    if abs(top - topSafeArea) >= 0.5 { topSafeArea = top }
+                }
+                .onGeometryChange(for: Bool.self) { proxy in
+                    #if canImport(SwiftUICore, _version: 8.0.85)
+                    if #available(iOS 27.1, *) {
+                        return proxy.reservedRegions(kind: .division).contains { region in
+                            region.isActive && region.frame.width > region.frame.height
+                        }
+                    }
+                    #endif
+                    return false
+                } action: { hasHorizontalFold = $0 }
                 .ignoresSafeArea(.keyboard)
                 // Only the column slides; the scrim stays put over the backdrop.
                 .marqueeSwipeBack(onBack)
@@ -82,31 +286,57 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
     // sliding under the wordmark or back button.
     private var column: some View {
         VStack(spacing: 0) {
-            topBar()
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 24)
-                .padding(.top, 6)
-                .padding(.bottom, 8)
+            if hasCustomTopBar {
+                topBar()
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 24)
+                    #if os(iOS)
+                    .padding(.top, MarqueeDisplayCentering.floatingTopPadding(topSafeArea: topSafeArea))
+                    #else
+                    .padding(.top, 6)
+                    #endif
+                    .padding(.bottom, 8)
+            }
 
             GeometryReader { geo in
+                #if os(iOS)
+                let centered = centersVertically
+                let scrollAnchor = MarqueeDisplayCentering.scrollAnchor(keyboardInset: keyboardInset)
+                let topPadding: CGFloat = centered
+                    ? 24
+                    : MarqueeDisplayCentering.floatingTopPadding(topSafeArea: topSafeArea)
+                #else
+                let centered = false
+                let scrollAnchor: UnitPoint = .bottom
+                let topPadding: CGFloat = 0
+                #endif
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         Spacer(minLength: 0)
                         content()
+                        if centered {
+                            Spacer(minLength: 0)
+                        }
                     }
                     .frame(maxWidth: maxWidth)
                     .padding(.horizontal, 24)
-                    .padding(.bottom, 20)
+                    .padding(.top, topPadding)
+                    .padding(.bottom, centered ? 24 : 20)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: geo.size.height, alignment: .bottom)
+                    .frame(minHeight: geo.size.height, alignment: centered ? .center : .bottom)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
-                .defaultScrollAnchor(.bottom)
-                // Keep the bottom (the primary action) in view when the
-                // keyboard room changes.
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                .defaultScrollAnchor(scrollAnchor)
+                // Keep the bottom (the primary action) in view while the
+                // keyboard is up; otherwise start at the top so tall forms
+                // never clip their headline while short forms stay positioned
+                // by their spacers above (and below when centered).
+                .defaultScrollAnchor(scrollAnchor, for: .sizeChanges)
                 .scrollIndicators(.hidden)
+                #if os(iOS)
+                .marqueeDisplayCentered(maxContentWidth: maxWidth, horizontalPadding: 24)
+                #endif
             }
             #if os(iOS)
             .padding(.bottom, keyboardInset)
@@ -122,22 +352,29 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
     /// all. Following each change drops the form and jumps it back. So the
     /// room only grows while the keyboard is up, and shrinks once the
     /// keyboard has stayed away briefly.
-    private func keyboardChanged() {
-        guard avoidsKeyboard, fullHeight > 0, roomAboveKeyboard > 0 else { return }
-        let overlap = max(0, (fullHeight - roomAboveKeyboard).rounded())
-        if overlap > keyboardInset {
+    private func keyboardChanged(fullSize: CGSize? = nil, roomSize: CGSize? = nil) {
+        guard avoidsKeyboard else { return }
+        switch keyboardTracking.update(fullSize: fullSize, roomSize: roomSize) {
+        case .none:
+            break
+        case .setInset(let overlap, let animated):
             collapse?.cancel()
             collapse = nil
-            withAnimation(.easeOut(duration: 0.25)) { keyboardInset = overlap }
-        } else if overlap == 0, keyboardInset > 0, collapse == nil {
+            if animated {
+                withAnimation(.easeOut(duration: 0.25)) { keyboardInset = overlap }
+            } else {
+                keyboardInset = overlap
+            }
+        case .scheduleCollapse:
+            guard collapse == nil else { return }
             collapse = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(180))
                 guard !Task.isCancelled else { return }
+                keyboardTracking.commitCollapse()
                 withAnimation(.easeOut(duration: 0.25)) { keyboardInset = 0 }
                 collapse = nil
             }
-        } else if overlap > 0 {
-            // Back before the collapse fired: keep the room.
+        case .cancelCollapse:
             collapse?.cancel()
             collapse = nil
         }

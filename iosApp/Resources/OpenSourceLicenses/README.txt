@@ -6,30 +6,39 @@ texts are bundled beside this file and are available from Settings > About >
 Acknowledgements.
 
 AetherEngine
-  Revision: 95182699b7f73ad09a965596e949f73b6deff567 (upstream release
-  7.56.0 and upstream main through commit a6fbf0a1, plus Silo patches for
+  Revision: 16ee9d866a6dd48f7a171a23736936d9873db37a (upstream release
+  7.82.0 and upstream main through commit 9f61a88a, plus Silo patches for
   subtitle renditions, source timing, primary ASS routing with normalized
   secondary/PiP text, refreshable authorization for native HLS, sidecar
   subtitles and fonts, truncated sidecar refetch, dense subtitle catch-up,
   audio-switch tracking, playback recovery, resuming forward-only
   sources, relayed media timing, faster cold starts, and route-driven
-  dynamic-range state reporting)
+  dynamic-range state reporting, plus the upstream fix for zero duration
+  ASS and SSA events from 9ed9577c)
+  Silo also preserves PGS contrast on white backgrounds, keeps long text
+  cues across seeks and assigns distinct names to HLS subtitles.
   License: GNU LGPL version 3 with the upstream Apple Store / DRM exception
-  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/95182699b7f73ad09a965596e949f73b6deff567
-  Upstream base: https://github.com/superuser404notfound/AetherEngine/tree/a6fbf0a1c469df98df66d886482b9f062cdab7f8
-  Rebuild: the Package.swift and source tree at that revision, with its
-  default package traits, which leave every optional component out: TrueHD
-  Atmos and DTS:X object rendering, Dolby Vision Profile 7 FEL composition and
-  Profile 5 still reshaping are not built, and LibTrueHD is not linked
+  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/16ee9d866a6dd48f7a171a23736936d9873db37a
+  Upstream base: https://github.com/superuser404notfound/AetherEngine/tree/9f61a88afb1e87543cc8d7cab4e8b39397266d19
+  Rebuild: use Package.swift and the source tree at the Silo revision above.
+  The default traits exclude TrueHD Atmos and DTS:X object rendering,
+  Dolby Vision dual layer composition, still reshaping and FEL curves.
+  LibTrueHD is not linked.
+
+Anime4K
+  AetherEngine's Metal shaders include the weights for Upscale CNN x2 (S)
+  and Restore CNN (S).
+  License: MIT, Copyright (c) 2019-2021 bloc97
+  Source: https://github.com/bloc97/Anime4K/tree/7684e9586f8dcc738af08a1cdceb024cc184f426
 
 FFmpegBuild and embedded media frameworks
-  Revision: 9c87af0231fd1403654c14a0e867fe8aa43c5bea (release 3.12.1)
-  Source and rebuild script: https://github.com/superuser404notfound/FFmpegBuild/tree/9c87af0231fd1403654c14a0e867fe8aa43c5bea
+  Revision: fa2e1f0a0eacce8aec2cfcf10d3977e83a72e338 (release 4.1.1)
+  Source and rebuild script: https://github.com/superuser404notfound/FFmpegBuild/tree/fa2e1f0a0eacce8aec2cfcf10d3977e83a72e338
 
   Components built by that revision:
-  - FFmpeg n8.1.3, currently 1041abdc962f4cc4f394aa8de9dc5236c0c3b9e7:
+  - FFmpeg n9.1, currently 74e4393595cf2b5857f0da925c4e0dd74ea306e5:
     LGPL-2.1-or-later
-  - dav1d 1.5.4, currently 54706fc6bc0cdecab7e9593974a4039cc038fca7:
+  - dav1d 1.5.5, currently 6c7bee685677fd997a431302be4fea8ea4017606:
     BSD-2-Clause
   - zimg release-3.0.6, currently
     f819b14e8f39d1282400b0d9543e8ef73c1b2bbd: WTFPL-2.0
@@ -42,27 +51,29 @@ FFmpegBuild and embedded media frameworks
   nonfree components. FFmpegBuild removes the three GPL libzvbi source files
   before compilation and publishes the replacement stubs and patches in its
   build.sh and patches/, including the patch that lets FFmpeg's dca decoder
-  read DTS:X heights. The app embeds these nine libraries as separate dynamic
+  read DTS:X heights. On arm64, the patches also exclude two AC-3 source
+  files with GPL headers and apply FFmpeg's LGPL header correction for CRC.
+  The app embeds these nine libraries as separate dynamic
   frameworks: AetherLibavcodec, AetherLibavformat, AetherLibavutil,
   AetherLibswresample, AetherLibswscale, AetherLibavfilter, AetherLibdav1d,
   AetherLibzimg, and AetherLibzvbi.
 
-  "Currently" records the commits FFmpegBuild 3.12.1's BUILD-INFO.txt lists
+  "Currently" records the commits FFmpegBuild 4.1.1's BUILD-INFO.txt lists
   for those tags.
   FFmpegBuild's script records tag names rather than immutable upstream
   commit IDs; the dereferenced commits recorded here pin the exact sources if
   those tags ever move.
 
 LibDovi / libdovi
-  Packaging revision: 0d7cce1d6836a30d13a3a2326e50a153af53f014
-  (release 2.1.0)
+  Packaging revision: caff700968700467c089a3f38c8b4180620518b5
+  (release 2.2.0)
   Packaging license: MIT
-  Packaging source and rebuild script: https://github.com/superuser404notfound/LibDovi/tree/0d7cce1d6836a30d13a3a2326e50a153af53f014
+  Packaging source and rebuild script: https://github.com/superuser404notfound/LibDovi/tree/caff700968700467c089a3f38c8b4180620518b5
   Embedded crate: dolby_vision 3.4.0 from dovi_tool tag libdovi-3.4.0,
   revision d1abe0e27ff2c7ab3339614d06db9f8a058af6b2, under MIT
   Crate source: https://github.com/quietvoid/dovi_tool/tree/d1abe0e27ff2c7ab3339614d06db9f8a058af6b2/dolby_vision
-  The build script records the tag name, and the commit above is the tag value
-  observed on 2026-09-04; preserve the actual release source with the binary.
+  LibDovi 2.2.0 applies patches to that tag to add polynomial mapping to
+  the C API. The packaging source above includes the patches.
   The packaging license calls the crate dual MIT/Apache, while this exact
   crate tag declares MIT in its LICENSE and Cargo manifest. Both the unchanged
   packaging license and quietvoid's controlling MIT text are included here.
@@ -92,14 +103,9 @@ including each component's rebuild script and patches at the pinned revision.
 They are this build's corresponding-source pointer; keep them matched to the
 revisions each release actually resolves.
 
-SwiftAssRenderer, SwiftLibass, and local ASS rendering
-  SwiftAssRenderer 1.3.1 (MIT)
-  Source: https://github.com/mihai8804858/swift-ass-renderer/tree/28919f6b5ddd896d327b0283f8d97624902236e6
+SwiftLibass and local ASS rendering
   SwiftLibass 1.4.0 (MIT)
   Source and rebuild script: https://github.com/mihai8804858/swift-libass/tree/6513c488e377a26c06db327fb2acfc2653a041d5
-  Transitive Swift packages: Combine Schedulers 1.2.2, Concurrency Extras
-  1.4.1, and IssueReporting from xctest-dynamic-overlay 1.13.1, all MIT;
-  their notices are included.
   libass 0.17.3: ISC
   Fontconfig 2.15.0: permissive notices in Fontconfig.txt
   FreeType 2.13.2: FreeType License; this product uses the FreeType project

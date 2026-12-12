@@ -6,6 +6,9 @@ import SwiftUI
 struct NotInterestedSettingsView: View {
     @State private var model = NotInterestedListModel()
     @Environment(AppRouter.self) private var router
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -21,7 +24,7 @@ struct NotInterestedSettingsView: View {
             .listRowBackground(Color.siloGroupedCell)
         }
         .settingsListChrome()
-        .navigationTitle(Text(.settingsNotInterestedTitle))
+        .settingsPage(title: .settingsNotInterestedTitle)
         .siloNavigationTitleDisplayMode(.inline)
         .siloToolbarColorSchemeDark()
         .task { await model.loadIfNeeded() }
@@ -51,7 +54,12 @@ struct NotInterestedSettingsView: View {
                     item: item,
                     isRestoring: model.restoring.contains(item.contentId),
                     restoreFailed: model.restoreFailedId == item.contentId,
-                    open: { router.navigate(to: .itemDetail(browseItem: item)) },
+                    open: {
+                        #if os(macOS)
+                        openWindow(id: SiloApp.macMainWindowID)
+                        #endif
+                        router.navigate(to: .itemDetail(browseItem: item))
+                    },
                     restore: { Task { await model.restore(item) } }
                 )
                 .onAppear {

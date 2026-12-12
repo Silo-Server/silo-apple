@@ -25,6 +25,30 @@ final class PersonalMediaFilterTests: XCTestCase {
         ForYouDockModel(defaults: defaults).mediaFilter = .tvShows
         XCTAssertEqual(ForYouDockModel(defaults: defaults).mediaFilter, .tvShows)
     }
+
+    @MainActor
+    func testForYouToolbarIconsStayDistinctFromTabGlyphAndSelectionSwitchesPages() throws {
+        let suite = "PersonalMediaFilterTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertNotEqual(ForYouPage.forYou.toolbarIcon, "sparkles")
+        XCTAssertEqual(ForYouPage.forYou.toolbarIcon, "rectangle.grid.1x2")
+        XCTAssertEqual(ForYouPage.watchlist.toolbarIcon, "bookmark")
+        XCTAssertEqual(ForYouPage.favorites.toolbarIcon, "heart")
+
+        let model = ForYouDockModel(defaults: defaults)
+        var scrolledToTop: [ForYouPage] = []
+        model.onScrollToTop = { scrolledToTop.append($0) }
+
+        XCTAssertEqual(model.selectedTab, .forYou)
+        model.select(.watchlist)
+        XCTAssertEqual(model.selectedTab, .watchlist)
+        model.select(.watchlist)
+        XCTAssertEqual(scrolledToTop, [.watchlist])
+        model.select(.favorites)
+        XCTAssertEqual(model.selectedTab, .favorites)
+    }
     #endif
 
     func testAudiobooksKeepsOnlyAudiobooks() {

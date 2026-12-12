@@ -127,6 +127,120 @@ struct SiloControlArtworkSlot: Equatable, Sendable {
         guard isEpisode, let watchState else { return false }
         return settings.hidesImage(for: watchState, isEpisodeStill: isEpisodeStill)
     }
+
+    /// Foreground artwork for the full-screen TV remote: episodes prefer their
+    /// 16:9 backdrop (matching Continue Watching and Next Up) and fall back to
+    /// the episode still; movies and other items keep their poster and fall
+    /// back to the backdrop.
+    static func remoteForeground(
+        poster: SiloControlArtworkSlot?,
+        backdrop: SiloControlArtworkSlot?
+    ) -> SiloControlArtworkSlot? {
+        if backdrop?.isEpisode == true || poster?.isEpisode == true {
+            return backdrop ?? poster
+        }
+        return poster ?? backdrop
+    }
+}
+
+/// Resolved foreground/background artwork and natural display aspect ratio for
+/// the full-screen TV remote, combining any in-flight `SiloControlPendingLaunch`
+/// with the asynchronously resolved `SiloControlArtworkResolver` slots.
+struct SiloControlRemoteArtworkSelection: Equatable, Sendable {
+    let background: SiloControlArtworkSlot?
+    let foreground: SiloControlArtworkSlot?
+    let foregroundAspectRatio: Double
+
+    private enum Source {
+        case pending
+        case artwork
+    }
+
+    static func resolve(
+        pending: SiloControlPendingLaunch?,
+        resolvedPoster: SiloControlArtworkSlot?,
+        resolvedBackdrop: SiloControlArtworkSlot?,
+        resolvedAspectRatio: Double,
+        resolvedMatchesContent: Bool
+    ) -> SiloControlRemoteArtworkSelection {
+        let artworkPoster = resolvedMatchesContent ? resolvedPoster : nil
+        let artworkBackdrop = resolvedMatchesContent ? resolvedBackdrop : nil
+
+        let poster: (slot: SiloControlArtworkSlot, source: Source)? =
+            if let pendingPoster = pending?.posterSlot {
+                (pendingPoster, .pending)
+            } else if let artworkPoster {
+                (artworkPoster, .artwork)
+            } else {
+                nil
+            }
+
+        let backdrop: (slot: SiloControlArtworkSlot, source: Source)? =
+            if let pendingBackdrop = pending?.backdropSlot {
+                if pendingBackdrop.isEpisode,
+                   pendingBackdrop.isEpisodeStill != false,
+                   let artworkBackdrop,
+                   artworkBackdrop.isEpisodeStill == false {
+                    (artworkBackdrop, .artwork)
+                } else {
+                    (pendingBackdrop, .pending)
+                }
+            } else if let artworkBackdrop {
+                (artworkBackdrop, .artwork)
+            } else {
+                nil
+            }
+
+        let background = backdrop?.slot ?? poster?.slot
+        let selectedForeground: (slot: SiloControlArtworkSlot, source: Source, isBackdrop: Bool)?
+        if backdrop?.slot.isEpisode == true || poster?.slot.isEpisode == true {
+            if let backdrop {
+                selectedForeground = (backdrop.slot, backdrop.source, true)
+            } else if let poster {
+                selectedForeground = (poster.slot, poster.source, false)
+            } else {
+                selectedForeground = nil
+            }
+        } else if let poster {
+            selectedForeground = (poster.slot, poster.source, false)
+        } else if let backdrop {
+            selectedForeground = (backdrop.slot, backdrop.source, true)
+        } else {
+            selectedForeground = nil
+        }
+
+        let aspectRatio: Double
+        if let selectedForeground {
+            switch selectedForeground.source {
+            case .pending:
+                if let pendingRatio = pending?.posterAspectRatio {
+                    aspectRatio = pendingRatio
+                } else if selectedForeground.isBackdrop || selectedForeground.slot.isEpisode {
+                    aspectRatio = 16.0 / 9.0
+                } else {
+                    aspectRatio = 2.0 / 3.0
+                }
+            case .artwork:
+                aspectRatio = resolvedAspectRatio
+            }
+        } else if let pending {
+            if let pendingRatio = pending.posterAspectRatio {
+                aspectRatio = pendingRatio
+            } else if resolvedMatchesContent {
+                aspectRatio = resolvedAspectRatio
+            } else {
+                aspectRatio = 2.0 / 3.0
+            }
+        } else {
+            aspectRatio = resolvedMatchesContent ? resolvedAspectRatio : (2.0 / 3.0)
+        }
+
+        return SiloControlRemoteArtworkSelection(
+            background: background,
+            foreground: selectedForeground?.slot,
+            foregroundAspectRatio: aspectRatio
+        )
+    }
 }
 
 /// A title on its way to the TV, from the moment the user taps Play (or Next)
@@ -200,10 +314,15 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
         let tilePosterSlot: SiloControlArtworkSlot?
         let posterAspectRatio: Double
 
-        static func aspectRatio(for detail: ItemDetail) -> Double {
-            let hasPoster = detail.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            let hasBackdrop = detail.backdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            if SiloMediaType.isEpisode(detail.type) {
+        static func aspectRatio(for detail: ItemDetail, seriesBackdropURL: String? = nil) -> Double {
+            func nonEmpty(_ text: String?) -> Bool {
+                text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            }
+            let isEpisode = SiloMediaType.isEpisode(detail.type)
+            let hasPoster = nonEmpty(detail.posterUrl)
+            let hasBackdrop = nonEmpty(detail.backdropUrl)
+                || (isEpisode && (nonEmpty(detail.seriesBackdropUrl) || nonEmpty(seriesBackdropURL)))
+            if isEpisode {
                 return (hasPoster || hasBackdrop) ? 16.0 / 9.0 : 2.0 / 3.0
             }
             if hasPoster {
@@ -215,7 +334,11 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
             return 2.0 / 3.0
         }
 
-        static func from(_ detail: ItemDetail, seriesPosterURL: String? = nil) -> MetadataSeed {
+        static func from(
+            _ detail: ItemDetail,
+            seriesPosterURL: String? = nil,
+            seriesBackdropURL: String? = nil
+        ) -> MetadataSeed {
             func clean(_ text: String?) -> String? {
                 guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines),
                       !trimmed.isEmpty else { return nil }
@@ -252,13 +375,44 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
                     isEpisodeStill: isEpisode ? detail.posterIsEpisodeStill : false
                 )
             }
-            let backdropSlot = clean(detail.backdropUrl).map {
-                SiloControlArtworkSlot(
-                    url: $0,
-                    isEpisode: isEpisode,
-                    watchState: watchState,
-                    isEpisodeStill: isEpisode ? detail.backdropIsEpisodeStill : false
-                )
+            let backdropSlot: SiloControlArtworkSlot?
+            if isEpisode {
+                // Prefer non-still season/series backdrop artwork (matching
+                // Continue Watching and Next Up) before falling back to a still
+                // or legacy backdrop.
+                if let url = clean(detail.backdropUrl), detail.backdropIsEpisodeStill == false {
+                    backdropSlot = SiloControlArtworkSlot(
+                        url: url,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: false
+                    )
+                } else if let url = clean(detail.seriesBackdropUrl) ?? clean(seriesBackdropURL) {
+                    backdropSlot = SiloControlArtworkSlot(
+                        url: url,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: false
+                    )
+                } else if let url = clean(detail.backdropUrl) {
+                    backdropSlot = SiloControlArtworkSlot(
+                        url: url,
+                        isEpisode: true,
+                        watchState: watchState,
+                        isEpisodeStill: detail.backdropIsEpisodeStill
+                    )
+                } else {
+                    backdropSlot = nil
+                }
+            } else {
+                backdropSlot = clean(detail.backdropUrl).map {
+                    SiloControlArtworkSlot(
+                        url: $0,
+                        isEpisode: false,
+                        watchState: nil,
+                        isEpisodeStill: false
+                    )
+                }
             }
             let resolvedSeriesPoster = clean(seriesPosterURL) ?? clean(detail.seriesPosterUrl)
             let tilePosterSlot: SiloControlArtworkSlot?
@@ -279,7 +433,7 @@ struct SiloControlPendingLaunch: Equatable, Sendable {
                 posterSlot: posterSlot,
                 backdropSlot: backdropSlot,
                 tilePosterSlot: tilePosterSlot,
-                posterAspectRatio: aspectRatio(for: detail)
+                posterAspectRatio: aspectRatio(for: detail, seriesBackdropURL: seriesBackdropURL)
             )
         }
     }

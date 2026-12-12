@@ -65,24 +65,6 @@ struct DownloadCapability: Codable, Hashable, Sendable {
         format.label(maxHeight: qualityOptions.first { $0.preset == format.rawValue }?.maxHeight)
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case state
-        case allowed
-        case enabled
-        case downloadAllowed
-        case qualityPresets
-        case qualityOptions
-        case transcodeEnabled
-        case transcodeUserAllowed
-        case seasonDownload
-        case seriesMonitoring
-        case monitoringModes
-        case bulkQuality
-        case monitorQuality
-        case batchVersion
-        case revokedRemovesLocal
-    }
-
     init(_ wire: APIv2DownloadCapability) {
         state = wire.state
         allowed = wire.allowed
@@ -332,53 +314,9 @@ struct OfflineManifest: Codable, Hashable, Sendable {
         return delivery != "original"
     }
 
-    private enum CodingKeys: String, CodingKey {
-        case downloadId
-        case contentId
-        case episodeId
-        case type
-        case revision
-        case quality
-        case format
-        case effectiveQuality
-        case deliveryFormat
-        case targetBitrateKbps
-        case mediaFileId
-        case fileSize
-        case title
-        case year
-        case overview
-        case runtime
-        case contentRating
-        case genres
-        case seriesId
-        case seriesTitle
-        case seasonNumber
-        case episodeNumber
-        case posterThumbhash
-        case backdropThumbhash
-        case seriesPosterThumbhash
-        case artworkUrls
-        case container
-        case codecVideo
-        case codecAudio
-        case resolution
-        case hdr
-        case durationSeconds
-        case selectedAudioTrackIndex
-        case audioTracks
-        case chapters
-        case intro
-        case credits
-        case recap
-        case preview
-        case markerSegments
-        case subtitles
-        case stableIdentity
-        case integrity
-        case manifestVersion
-        case generatedAt
-    }
+    // Older manifests used format. Encoding always uses quality and the
+    // synthesized CodingKeys for the on-disk representation.
+    private enum LegacyKeys: CodingKey { case format }
 
     init(from decoder: Decoder) throws {
         let keyed = try decoder.container(keyedBy: CodingKeys.self)
@@ -388,7 +326,7 @@ struct OfflineManifest: Codable, Hashable, Sendable {
         type = try keyed.decode(String.self, forKey: .type)
         revision = try keyed.decodeIfPresent(Int.self, forKey: .revision)
         quality = try keyed.decodeIfPresent(String.self, forKey: .quality)
-            ?? keyed.decodeIfPresent(String.self, forKey: .format)
+            ?? decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(String.self, forKey: .format)
             ?? DownloadFormat.original.rawValue
         effectiveQuality = try keyed.decodeIfPresent(String.self, forKey: .effectiveQuality)
         deliveryFormat = try keyed.decodeIfPresent(String.self, forKey: .deliveryFormat)
@@ -428,54 +366,6 @@ struct OfflineManifest: Codable, Hashable, Sendable {
         integrity = try keyed.decodeIfPresent(OfflineIntegrity.self, forKey: .integrity)
         manifestVersion = try keyed.decodeIfPresent(Int.self, forKey: .manifestVersion)
         generatedAt = try keyed.decodeIfPresent(Date.self, forKey: .generatedAt)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var keyed = encoder.container(keyedBy: CodingKeys.self)
-        try keyed.encode(downloadId, forKey: .downloadId)
-        try keyed.encode(contentId, forKey: .contentId)
-        try keyed.encodeIfPresent(episodeId, forKey: .episodeId)
-        try keyed.encode(type, forKey: .type)
-        try keyed.encodeIfPresent(revision, forKey: .revision)
-        try keyed.encode(quality, forKey: .quality)
-        try keyed.encodeIfPresent(effectiveQuality, forKey: .effectiveQuality)
-        try keyed.encodeIfPresent(deliveryFormat, forKey: .deliveryFormat)
-        try keyed.encodeIfPresent(targetBitrateKbps, forKey: .targetBitrateKbps)
-        try keyed.encode(mediaFileId, forKey: .mediaFileId)
-        try keyed.encodeIfPresent(fileSize, forKey: .fileSize)
-        try keyed.encode(title, forKey: .title)
-        try keyed.encodeIfPresent(year, forKey: .year)
-        try keyed.encodeIfPresent(overview, forKey: .overview)
-        try keyed.encodeIfPresent(runtime, forKey: .runtime)
-        try keyed.encodeIfPresent(contentRating, forKey: .contentRating)
-        try keyed.encodeIfPresent(genres, forKey: .genres)
-        try keyed.encodeIfPresent(seriesId, forKey: .seriesId)
-        try keyed.encodeIfPresent(seriesTitle, forKey: .seriesTitle)
-        try keyed.encodeIfPresent(seasonNumber, forKey: .seasonNumber)
-        try keyed.encodeIfPresent(episodeNumber, forKey: .episodeNumber)
-        try keyed.encodeIfPresent(posterThumbhash, forKey: .posterThumbhash)
-        try keyed.encodeIfPresent(backdropThumbhash, forKey: .backdropThumbhash)
-        try keyed.encodeIfPresent(seriesPosterThumbhash, forKey: .seriesPosterThumbhash)
-        try keyed.encodeIfPresent(artworkUrls, forKey: .artworkUrls)
-        try keyed.encodeIfPresent(container, forKey: .container)
-        try keyed.encodeIfPresent(codecVideo, forKey: .codecVideo)
-        try keyed.encodeIfPresent(codecAudio, forKey: .codecAudio)
-        try keyed.encodeIfPresent(resolution, forKey: .resolution)
-        try keyed.encodeIfPresent(hdr, forKey: .hdr)
-        try keyed.encodeIfPresent(durationSeconds, forKey: .durationSeconds)
-        try keyed.encodeIfPresent(selectedAudioTrackIndex, forKey: .selectedAudioTrackIndex)
-        try keyed.encodeIfPresent(audioTracks, forKey: .audioTracks)
-        try keyed.encodeIfPresent(chapters, forKey: .chapters)
-        try keyed.encodeIfPresent(intro, forKey: .intro)
-        try keyed.encodeIfPresent(credits, forKey: .credits)
-        try keyed.encodeIfPresent(recap, forKey: .recap)
-        try keyed.encodeIfPresent(preview, forKey: .preview)
-        try keyed.encodeIfPresent(markerSegments, forKey: .markerSegments)
-        try keyed.encodeIfPresent(subtitles, forKey: .subtitles)
-        try keyed.encodeIfPresent(stableIdentity, forKey: .stableIdentity)
-        try keyed.encodeIfPresent(integrity, forKey: .integrity)
-        try keyed.encodeIfPresent(manifestVersion, forKey: .manifestVersion)
-        try keyed.encodeIfPresent(generatedAt, forKey: .generatedAt)
     }
 
     struct ArtworkUrls: Codable, Hashable, Sendable {
@@ -1065,10 +955,6 @@ struct QueuedProgress: Codable, Identifiable, Sendable {
         self.duration = duration
         self.updatedAt = updatedAt
         self.state = state
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case id, mediaItemId, position, duration, updatedAt, state
     }
 
     /// Entries written before `state` existed were never claimed for a v2

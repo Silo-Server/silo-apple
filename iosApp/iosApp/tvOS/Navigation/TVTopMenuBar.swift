@@ -111,21 +111,10 @@ enum TVLibraryTabType: String, CaseIterable, Hashable {
     /// quiet type cue, mirroring the empty-state glyphs elsewhere.
     var systemImage: String {
         switch self {
-        case .movies: return "film.stack"
-        case .series: return "tv"
-        case .music: return "music.note"
-        case .audiobooks: return "book.closed"
-        }
-    }
-
-    /// Mono section header for the cascade level-1 panel (§5.3), e.g.
-    /// `MOVIE LIBRARIES`.
-    var librariesHeader: LocalizedStringResource {
-        switch self {
-        case .movies: return .menuLibrariesMovies
-        case .series: return .menuLibrariesSeries
-        case .music: return .menuLibrariesMusic
-        case .audiobooks: return .menuLibrariesAudiobooks
+        case .movies: return LibraryIcon.movies
+        case .series: return LibraryIcon.series
+        case .music: return LibraryIcon.music
+        case .audiobooks: return LibraryIcon.audiobooks
         }
     }
 
@@ -944,19 +933,7 @@ struct TVSkylinePanelChrome: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         return content
-            .background(shape.fill(.regularMaterial))
-            .background(
-                shape.fill(
-                    LinearGradient(
-                        colors: [
-                            Color(hex: "#23252C").opacity(0.92),
-                            Color(hex: "#141519").opacity(0.95),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            )
+            .siloGlass(in: shape, tint: Color.siloGlassStrong)
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(
@@ -972,26 +949,6 @@ struct TVSkylinePanelChrome: ViewModifier {
             }
             .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
             .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
-    }
-}
-
-/// Mono section header shared by the Skyline panels and the action popover.
-struct TVSkylinePanelHeader: View {
-    let text: String
-    var size: CGFloat = SiloTheme.Skyline.dropdownHeaderSize
-    var horizontalPadding: CGFloat = 16
-    var topPadding: CGFloat = 8
-    var bottomPadding: CGFloat = 10
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: size, design: .monospaced))
-            .tracking(size * 0.26)
-            .foregroundStyle(Color.white.opacity(0.38))
-            .lineLimit(1)
-            .padding(.horizontal, horizontalPadding)
-            .padding(.top, topPadding)
-            .padding(.bottom, bottomPadding)
     }
 }
 
@@ -1157,116 +1114,24 @@ struct TVForYouDropdown: View {
     let onFavorites: () -> Void
     let onRecommendations: () -> Void
 
-    @FocusState private var focusedAction: TVForYouAction?
-    @State private var lastAppliedEntryGeneration = 0
-    /// Identity of the rows; changed to rebuild them for a handed-in entry.
-    @State private var rowsIdentity = 0
-    /// Identifies the pending repeat claim. Bumped when a newer claim starts
-    /// or the menu stops being entered, so a deferred claim cannot land late.
-    @State private var reclaimGeneration = 0
-
     var body: some View {
-        panel
-            .onChange(of: focusEntryGeneration) { _, generation in
-                applyEntryGeneration(generation)
-            }
-            .onChange(of: focusEntryRetry) { _, _ in
-                reclaimEntryFocus()
-            }
-            .onChange(of: focusedAction) { _, newValue in
-                onPanelFocusChanged(newValue != nil)
-            }
-            .onChange(of: entersPanel) { _, entered in
-                if !entered {
-                    reclaimGeneration += 1
-                    focusedAction = nil
-                }
-            }
-            .onAppear {
-                if entersPanel { applyEntryGeneration(focusEntryGeneration) }
-            }
-    }
-
-    private func applyEntryGeneration(_ generation: Int) {
-        guard entersPanel,
-              generation > 0,
-              generation != lastAppliedEntryGeneration else { return }
-        lastAppliedEntryGeneration = generation
-        // Focus that arrived natively is already on a row.
-        guard focusedAction == nil else { return }
-        // A menu that has only just appeared ignores a focus claim on its
-        // existing rows. Rows created in the same update as the claim take it.
-        rowsIdentity += 1
-        focusedAction = .watchlist
-    }
-
-    /// The host found focus still on the tab after handing it in. This state
-    /// can read as if the claim had taken, so clear it and claim again a turn
-    /// later, on fresh rows.
-    private func reclaimEntryFocus() {
-        guard entersPanel else { return }
-        reclaimGeneration += 1
-        let generation = reclaimGeneration
-        focusedAction = nil
-        DispatchQueue.main.async {
-            // Skip if the menu was left, a newer claim started, or focus
-            // reached a row in the meantime.
-            guard generation == reclaimGeneration, focusedAction == nil else { return }
-            rowsIdentity += 1
-            focusedAction = .watchlist
-        }
-    }
-
-    private var panel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            panelHeader
-
-            actionButton(.menuWatchlist, systemImage: "bookmark.fill", id: .watchlist, action: onWatchlist)
+        TVDropdownPanel(
+            firstAction: TVForYouAction.watchlist,
+            label: .menuForYouSpoken,
+            entersPanel: entersPanel,
+            focusEntryGeneration: focusEntryGeneration,
+            focusEntryRetry: focusEntryRetry,
+            onPanelFocusChanged: onPanelFocusChanged
+        ) { focus in
+            dropdownButton(.menuWatchlist, systemImage: "bookmark.fill", action: onWatchlist)
+                .focused(focus, equals: .watchlist)
                 .modifier(TVDropdownBoundaryMoveHandler(onMoveUp: onClose, onMoveDown: nil))
-            actionButton(.menuFavorites, systemImage: "heart.fill", id: .favorites, action: onFavorites)
-            actionButton(.forYouRecommendations, systemImage: "sparkles", id: .recommendations, action: onRecommendations)
+            dropdownButton(.menuFavorites, systemImage: "heart.fill", action: onFavorites)
+                .focused(focus, equals: .favorites)
+            dropdownButton(.forYouRecommendations, systemImage: "sparkles", action: onRecommendations)
+                .focused(focus, equals: .recommendations)
                 .modifier(TVDropdownBoundaryMoveHandler(onMoveUp: nil, onMoveDown: onExitToContent))
         }
-        .id(rowsIdentity)
-        .padding(SiloTheme.Skyline.dropdownPadding)
-        .frame(width: SiloTheme.Skyline.dropdownWidth, alignment: .leading)
-        .modifier(TVSkylinePanelChrome())
-        .focusSection()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(.menuForYouSpoken)
-    }
-
-    private var panelHeader: some View {
-        TVSkylinePanelHeader(text: AppLanguage.string(.menuForYouHeader), bottomPadding: 2)
-            .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private func actionButton(
-        _ title: LocalizedStringResource,
-        systemImage: String,
-        id: TVForYouAction,
-        action: @escaping () -> Void
-    ) -> some View {
-        let label = HStack(spacing: 14) {
-            Image(systemName: systemImage)
-                .font(.system(size: 20, weight: .semibold))
-                .frame(width: 30)
-
-            Text(title)
-                .font(.system(size: SiloTheme.Skyline.dropdownRowTextSize, weight: .semibold))
-                .lineLimit(1)
-
-            Spacer(minLength: 0)
-        }
-
-        // A real button in the preview too, so Down from the tab reaches the
-        // menu natively. The shell disables a closed menu.
-        Button(action: action) {
-            label
-        }
-        .buttonStyle(TVProfileMenuButtonStyle(isDestructive: false))
-        .focused($focusedAction, equals: id)
     }
 }
 
@@ -1341,98 +1206,48 @@ struct TVProfileDropdown: View {
     let onChangeAccount: () -> Void
     let onSignOut: () -> Void
 
-    @FocusState private var focusedAction: TVProfileAction?
-    @State private var lastAppliedEntryGeneration = 0
-    /// Identity of the rows; changed to rebuild them for a handed-in entry.
-    @State private var rowsIdentity = 0
-    /// Identifies the pending repeat claim. Bumped when a newer claim starts
-    /// or the menu stops being entered, so a deferred claim cannot land late.
-    @State private var reclaimGeneration = 0
-
     var body: some View {
-        panel
-            .onChange(of: focusEntryGeneration) { _, generation in
-                applyEntryGeneration(generation)
-            }
-            .onChange(of: focusEntryRetry) { _, _ in
-                reclaimEntryFocus()
-            }
-            .onChange(of: focusedAction) { _, newValue in
-                onPanelFocusChanged(newValue != nil)
-            }
-            .onChange(of: entersPanel) { _, entered in
-                if !entered {
-                    reclaimGeneration += 1
-                    focusedAction = nil
-                }
-            }
-            .onAppear {
-                if entersPanel { applyEntryGeneration(focusEntryGeneration) }
-            }
-    }
-
-    private func applyEntryGeneration(_ generation: Int) {
-        guard entersPanel,
-              generation > 0,
-              generation != lastAppliedEntryGeneration else { return }
-        lastAppliedEntryGeneration = generation
-        // See `TVForYouDropdown.applyEntryGeneration`.
-        guard focusedAction == nil else { return }
-        rowsIdentity += 1
-        focusedAction = .history
-    }
-
-    /// See `TVForYouDropdown.reclaimEntryFocus`.
-    private func reclaimEntryFocus() {
-        guard entersPanel else { return }
-        reclaimGeneration += 1
-        let generation = reclaimGeneration
-        focusedAction = nil
-        DispatchQueue.main.async {
-            guard generation == reclaimGeneration, focusedAction == nil else { return }
-            rowsIdentity += 1
-            focusedAction = .history
-        }
-    }
-
-    private var panel: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        TVDropdownPanel(
+            firstAction: TVProfileAction.history,
+            label: .menuProfileMenuLabel,
+            entersPanel: entersPanel,
+            focusEntryGeneration: focusEntryGeneration,
+            focusEntryRetry: focusEntryRetry,
+            onPanelFocusChanged: onPanelFocusChanged
+        ) { focus in
             header
-
-            // Watchlist and Favorites live under For You, not here.
-            actionButton(.menuHistory, systemImage: "clock.fill", id: .history, action: onHistory)
+            dropdownButton(.menuHistory, systemImage: "clock.fill", action: onHistory)
+                .focused(focus, equals: .history)
             if showsRequests {
-                actionButton(.menuRequests, systemImage: "paperplane.fill", id: .requests, action: onRequests)
+                dropdownButton(.menuRequests, systemImage: "paperplane.fill", action: onRequests)
+                    .focused(focus, equals: .requests)
             }
             if showsWatchParty {
-                actionButton(WatchPartySession.shared.isEngaged ? LocalizedStringResource.watchPartyMenuReturn : .watchPartyMenuOpen, systemImage: "person.3", id: .watchParty, action: onWatchParty)
+                dropdownButton(
+                    WatchPartySession.shared.isEngaged ? .watchPartyMenuReturn : .watchPartyMenuOpen,
+                    systemImage: "person.3",
+                    action: onWatchParty
+                )
+                .focused(focus, equals: .watchParty)
             }
 
             divider
 
-            actionButton(.menuSettings, systemImage: "gearshape.fill", id: .settings, action: onSettings)
-            // Who is watching sits together, in the phones' order: the open
-            // account's profiles, then Change Account, which in Switch
-            // Server's place lists every saved account by server (spec §4.3).
-            // Servers are managed in Settings › Accounts.
+            dropdownButton(.menuSettings, systemImage: "gearshape.fill", action: onSettings)
+                .focused(focus, equals: .settings)
             if let profileRow {
-                actionButton(
+                dropdownButton(
                     profileRow.title,
                     systemImage: profileRow.systemImage,
-                    id: .profileRow,
                     action: profileRow == .addProfile ? onAddProfile : onSwitchProfile
                 )
+                .focused(focus, equals: .profileRow)
             }
-            actionButton(.menuChangeAccount, systemImage: "person.crop.circle.badge.checkmark", id: .changeAccount, action: onChangeAccount)
-            actionButton(.menuSignOut, systemImage: "rectangle.portrait.and.arrow.forward", id: .signOut, isDestructive: true, action: onSignOut)
+            dropdownButton(.menuChangeAccount, systemImage: "person.crop.circle.badge.checkmark", action: onChangeAccount)
+                .focused(focus, equals: .changeAccount)
+            dropdownButton(.menuSignOut, systemImage: "rectangle.portrait.and.arrow.forward", isDestructive: true, action: onSignOut)
+                .focused(focus, equals: .signOut)
         }
-        .id(rowsIdentity)
-        .padding(SiloTheme.Skyline.dropdownPadding)
-        .frame(width: SiloTheme.Skyline.dropdownWidth, alignment: .leading)
-        .modifier(TVSkylinePanelChrome())
-        .focusSection()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(.menuProfileMenuLabel)
     }
 
     private var header: some View {
@@ -1471,16 +1286,100 @@ struct TVProfileDropdown: View {
             .frame(height: 1)
             .padding(.horizontal, 12)
     }
+}
 
-    @ViewBuilder
-    private func actionButton(
-        _ title: LocalizedStringResource,
-        systemImage: String,
-        id: TVProfileAction,
-        isDestructive: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        let label = HStack(spacing: 14) {
+// MARK: - Dropdown focus and rows
+
+/// Each dropdown owns a separate focus state and the same entry/retry policy.
+/// Keep the buttons mounted in preview so a native Down can reach them.
+private struct TVDropdownPanel<Action: Hashable, Rows: View>: View {
+    let firstAction: Action
+    let label: LocalizedStringResource
+    let entersPanel: Bool
+    let focusEntryGeneration: Int
+    let focusEntryRetry: Int
+    let onPanelFocusChanged: (Bool) -> Void
+    @ViewBuilder let rows: (FocusState<Action?>.Binding) -> Rows
+
+    @FocusState private var focusedAction: Action?
+    @State private var lastAppliedEntryGeneration = 0
+    /// Identity of the rows; changed to rebuild them for a handed-in entry.
+    @State private var rowsIdentity = 0
+    /// Identifies the pending repeat claim. Bumped when a newer claim starts
+    /// or the menu stops being entered, so a deferred claim cannot land late.
+    @State private var reclaimGeneration = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            rows($focusedAction)
+        }
+        .id(rowsIdentity)
+        .padding(SiloTheme.Skyline.dropdownPadding)
+        .frame(width: SiloTheme.Skyline.dropdownWidth, alignment: .leading)
+        .modifier(TVSkylinePanelChrome())
+        .focusSection()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+        .onChange(of: focusEntryGeneration) { _, generation in
+            applyEntryGeneration(generation)
+        }
+        .onChange(of: focusEntryRetry) { _, _ in
+            reclaimEntryFocus()
+        }
+        .onChange(of: focusedAction) { _, newValue in
+            onPanelFocusChanged(newValue != nil)
+        }
+        .onChange(of: entersPanel) { _, entered in
+            if !entered {
+                reclaimGeneration += 1
+                focusedAction = nil
+            }
+        }
+        .onAppear {
+            if entersPanel { applyEntryGeneration(focusEntryGeneration) }
+        }
+    }
+
+    private func applyEntryGeneration(_ generation: Int) {
+        guard entersPanel,
+              generation > 0,
+              generation != lastAppliedEntryGeneration else { return }
+        lastAppliedEntryGeneration = generation
+        // Focus that arrived natively is already on a row.
+        guard focusedAction == nil else { return }
+        // A menu that has only just appeared ignores a focus claim on its
+        // existing rows. Rows created in the same update as the claim take it.
+        rowsIdentity += 1
+        focusedAction = firstAction
+    }
+
+    /// The host found focus still on the tab after handing it in. This state
+    /// can read as if the claim had taken, so clear it and claim again a turn
+    /// later, on fresh rows.
+    private func reclaimEntryFocus() {
+        guard entersPanel else { return }
+        reclaimGeneration += 1
+        let generation = reclaimGeneration
+        focusedAction = nil
+        DispatchQueue.main.async {
+            // Skip if the menu was left, a newer claim started, or focus
+            // reached a row in the meantime.
+            guard generation == reclaimGeneration, focusedAction == nil else { return }
+            rowsIdentity += 1
+            focusedAction = firstAction
+        }
+    }
+}
+
+@MainActor
+private func dropdownButton(
+    _ title: LocalizedStringResource,
+    systemImage: String,
+    isDestructive: Bool = false,
+    action: @escaping () -> Void
+) -> some View {
+    Button(action: action) {
+        HStack(spacing: 14) {
             Image(systemName: systemImage)
                 .font(.system(size: 20, weight: .semibold))
                 .frame(width: 30)
@@ -1491,29 +1390,22 @@ struct TVProfileDropdown: View {
 
             Spacer(minLength: 0)
         }
-
-        // A real button in the preview too, so Down from the avatar reaches
-        // the menu natively. The shell disables a closed menu.
-        Button(action: action) {
-            label
-        }
-        .buttonStyle(TVProfileMenuButtonStyle(isDestructive: isDestructive))
-        .focused($focusedAction, equals: id)
     }
+    .buttonStyle(TVDropdownButtonStyle(isDestructive: isDestructive))
 }
 
-private struct TVProfileMenuButtonStyle: ButtonStyle {
+private struct TVDropdownButtonStyle: ButtonStyle {
     let isDestructive: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        TVProfileMenuButtonBody(
+        TVDropdownButtonBody(
             configuration: configuration,
             isDestructive: isDestructive
         )
     }
 }
 
-private struct TVProfileMenuButtonBody: View {
+private struct TVDropdownButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let isDestructive: Bool
 

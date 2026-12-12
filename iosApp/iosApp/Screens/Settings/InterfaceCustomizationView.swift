@@ -65,6 +65,7 @@ struct InterfaceCustomizationView: View {
                         Text(size.title).tag(size)
                     }
                 }
+                .settingsPickerStyle()
 
                 if preferences.cardPresentationUsesFamilyOverride {
                     Button(.settingsCardsUseProfileDefault) {
@@ -98,27 +99,20 @@ struct InterfaceCustomizationView: View {
                 )
             }
         }
-        #if os(macOS)
         .settingsListChrome()
-        #else
-        .siloGroupedListStyle()
-        #endif
         .settingsPage(title: .settingsInterfaceTitle)
-        .task {
-            async let preferencesRefresh: Void = preferences.refresh()
-            async let titleArtRefresh: Void = titleArt.refresh()
-            async let themeMusicRefresh: Void = themeMusic.refresh()
-            _ = await (preferencesRefresh, titleArtRefresh, themeMusicRefresh)
-        }
+        .task { await refresh() }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
-            Task {
-                async let preferencesRefresh: Void = preferences.refresh()
-                async let titleArtRefresh: Void = titleArt.refresh()
-                async let themeMusicRefresh: Void = themeMusic.refresh()
-                _ = await (preferencesRefresh, titleArtRefresh, themeMusicRefresh)
-            }
+            Task { await refresh() }
         }
+    }
+
+    private func refresh() async {
+        async let preferencesRefresh: Void = preferences.refresh()
+        async let titleArtRefresh: Void = titleArt.refresh()
+        async let themeMusicRefresh: Void = themeMusic.refresh()
+        _ = await (preferencesRefresh, titleArtRefresh, themeMusicRefresh)
     }
 
     private var posterSize: Binding<CardPosterSize> {
@@ -132,16 +126,11 @@ struct InterfaceCustomizationView: View {
 
 /// The settings family this device syncs card settings with, and the
 /// whole-sentence texts that name it.
-private enum DeviceFamily {
-    case mobile, tablet, desktop, other
+private enum DeviceFamily: String {
+    case mobile, tablet, desktop, tv, other
 
     static var current: DeviceFamily {
-        switch AppleDeviceIdentity.current.clientFamily {
-        case "mobile": return .mobile
-        case "tablet": return .tablet
-        case "desktop": return .desktop
-        default: return .other
-        }
+        DeviceFamily(rawValue: AppleDeviceIdentity.current.clientFamily) ?? .other
     }
 
     var useSyncedSettings: LocalizedStringResource {
@@ -149,7 +138,7 @@ private enum DeviceFamily {
         case .mobile: return .settingsInterfaceUseSyncedMobile
         case .tablet: return .settingsInterfaceUseSyncedTablet
         case .desktop: return .settingsInterfaceUseSyncedDesktop
-        case .other: return .settingsInterfaceUseSyncedFamily
+        case .tv, .other: return .settingsInterfaceUseSyncedFamily
         }
     }
 
@@ -158,7 +147,7 @@ private enum DeviceFamily {
         case .mobile: return .settingsInterfacePosterSizeSyncsMobile
         case .tablet: return .settingsInterfacePosterSizeSyncsTablet
         case .desktop: return .settingsInterfacePosterSizeSyncsDesktop
-        case .other: return .settingsInterfacePosterSizeSyncsOther
+        case .tv, .other: return .settingsInterfacePosterSizeSyncsOther
         }
     }
 }
@@ -208,9 +197,9 @@ private struct TitleArtSettingsSection: View {
             Text(.settingsTitleArtTitle)
         } footer: {
             if preferences.appliesToAllDevices {
-                Text(TitlePagesDevice.current.applyToAllFooter)
+                Text(DeviceFamily.current.applyToAllFooter)
             } else {
-                Text(TitlePagesDevice.current.onlyThisDeviceFooter)
+                Text(DeviceFamily.current.onlyThisDeviceFooter)
             }
         }
         .disabled(!preferences.allowsEditing)
@@ -219,42 +208,31 @@ private struct TitleArtSettingsSection: View {
 
 /// The device the "this device" footers name. Each footer is one whole
 /// sentence per device, so translators can fit the device's name to it.
-private enum TitlePagesDevice {
-    case iPhone, iPad, mac, appleTV
-
-    static var current: TitlePagesDevice {
-        switch AppleDeviceIdentity.current.clientFamily {
-        case "tablet": return .iPad
-        case "desktop": return .mac
-        case "tv": return .appleTV
-        default: return .iPhone
-        }
-    }
-
+private extension DeviceFamily {
     var applyToAllFooter: LocalizedStringResource {
         switch self {
-        case .iPhone: return .settingsInterfaceApplyToAllFooterIphone
-        case .iPad: return .settingsInterfaceApplyToAllFooterIpad
-        case .mac: return .settingsInterfaceApplyToAllFooterMac
-        case .appleTV: return .settingsInterfaceApplyToAllFooterAppleTv
+        case .mobile, .other: return .settingsInterfaceApplyToAllFooterIphone
+        case .tablet: return .settingsInterfaceApplyToAllFooterIpad
+        case .desktop: return .settingsInterfaceApplyToAllFooterMac
+        case .tv: return .settingsInterfaceApplyToAllFooterAppleTv
         }
     }
 
     var onlyThisDeviceFooter: LocalizedStringResource {
         switch self {
-        case .iPhone: return .settingsInterfaceOnlyThisDeviceFooterIphone
-        case .iPad: return .settingsInterfaceOnlyThisDeviceFooterIpad
-        case .mac: return .settingsInterfaceOnlyThisDeviceFooterMac
-        case .appleTV: return .settingsInterfaceOnlyThisDeviceFooterAppleTv
+        case .mobile, .other: return .settingsInterfaceOnlyThisDeviceFooterIphone
+        case .tablet: return .settingsInterfaceOnlyThisDeviceFooterIpad
+        case .desktop: return .settingsInterfaceOnlyThisDeviceFooterMac
+        case .tv: return .settingsInterfaceOnlyThisDeviceFooterAppleTv
         }
     }
 
     var themeMusicFooter: LocalizedStringResource {
         switch self {
-        case .iPhone: return .settingsInterfaceThemeMusicFooterIphone
-        case .iPad: return .settingsInterfaceThemeMusicFooterIpad
-        case .mac: return .settingsInterfaceThemeMusicFooterMac
-        case .appleTV: return .settingsInterfaceThemeMusicFooterAppleTv
+        case .mobile, .other: return .settingsInterfaceThemeMusicFooterIphone
+        case .tablet: return .settingsInterfaceThemeMusicFooterIpad
+        case .desktop: return .settingsInterfaceThemeMusicFooterMac
+        case .tv: return .settingsInterfaceThemeMusicFooterAppleTv
         }
     }
 }
@@ -293,7 +271,7 @@ private struct ThemeMusicSettingsSection: View {
         } header: {
             Text(.settingsSectionThemeMusic)
         } footer: {
-            Text(TitlePagesDevice.current.themeMusicFooter)
+            Text(DeviceFamily.current.themeMusicFooter)
         }
         .disabled(!preferences.allowsEditing)
     }

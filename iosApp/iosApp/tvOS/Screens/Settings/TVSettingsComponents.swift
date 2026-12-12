@@ -286,7 +286,7 @@ private struct TVSettingsPaneRowBody: View {
 
     private var foreground: Color {
         if isDestructive {
-            return isFocused ? Color(hex: "#D22F3F") : .siloError
+            return isFocused ? .siloErrorFocused : .siloError
         }
         return isFocused ? .siloBackground : .siloOnSurface
     }

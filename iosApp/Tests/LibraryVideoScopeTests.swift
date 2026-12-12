@@ -255,6 +255,19 @@ final class LibraryVideoScopeTests: XCTestCase {
         XCTAssertFalse(LibraryVideoScope.series.contains("audiobook"))
     }
 
+    func testFilmAliasSurvivesLibraryAndHomeFilteringAndCanPlay() throws {
+        let type = " FiLm "
+        let library = Library(id: 8, name: "Cinema", type: type, sortOrder: nil)
+        let movie = try item("m1", type)
+        let section = row(items: [movie, try item("unrelated", "unknown")], total: 2)
+
+        XCTAssertTrue(LibraryVideoScope.movie.contains(type))
+        XCTAssertEqual(LibrariesResponse(libraries: [library]).libraries.map(\.id), [8])
+        XCTAssertEqual(SectionsResponse(sections: [section]).sections.first?.items.map(\.id), ["m1"])
+        XCTAssertTrue(PersonalMediaSection.movies.includes(type: type))
+        XCTAssertTrue(SiloMediaType.isDirectlyPlayable(type))
+    }
+
     func testScopesAcceptEverySiloMediaTypeSpelling() {
         for type in ["movie", "Movies", "film"] {
             XCTAssertTrue(LibraryVideoScope.movie.contains(type), type)

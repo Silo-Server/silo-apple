@@ -95,16 +95,13 @@ enum ArtworkSurface: Sendable {
     #endif
 
     #if os(macOS)
-    /// The narrowest sidebar; the content column is the rest of the window.
-    private static let sidebarWidth: CGFloat = 240
-
     private func macSlots(screen: CGSize) -> ArtworkSlotWidths {
-        let column = max(screen.width - Self.sidebarWidth, 0)
+        let column = max(screen.width - SiloTheme.macSidebarMinWidth, 0)
         switch self {
         case .home:
             // `MacFeaturedHero` fills the column at a share of the window
             // height; landscape cards are 340 pt.
-            let heroHeight = SiloTheme.macHeroHeight(forWindowHeight: screen.height)
+            let heroHeight = MacFeaturedHeroMetrics.height(forWindowHeight: screen.height)
             return ArtworkSlotWidths(
                 poster: 185, backdrop: Self.fillWidth(CGSize(width: column, height: heroHeight)), logo: 320
             )

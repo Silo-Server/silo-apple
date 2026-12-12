@@ -6,8 +6,8 @@ import Foundation
 /// `not_interested` change.
 @MainActor
 enum HomeWatchStateRealtime {
-    private static let wireProtocol = "silo.events.v2"
-    private static let channel = "user_state"
+    private nonisolated static let wireProtocol = "silo.events.v2"
+    private nonisolated static let channel = "user_state"
 
     /// `changes` narrows the events to those `user_state.changed` kinds
     /// (`data.change`); nil passes every one. `onChange` gets the event's

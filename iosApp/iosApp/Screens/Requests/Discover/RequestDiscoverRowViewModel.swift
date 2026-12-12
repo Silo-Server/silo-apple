@@ -27,8 +27,6 @@ final class RequestDiscoverRowViewModel {
         self.api = api
     }
 
-    var endReached: Bool { nextPage == nil }
-
     func loadMore() async {
         guard let page = nextPage, !isLoading, !isLoadingMore, !notFound else { return }
         if results.isEmpty { isLoading = true } else { isLoadingMore = true }

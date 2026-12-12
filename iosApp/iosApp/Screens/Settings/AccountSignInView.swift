@@ -57,7 +57,7 @@ struct AccountSignInView: View {
                 }
             }
         }
-        .siloGroupedListStyle()
+        .settingsListChrome()
         .settingsPage(title: .settingsSignInTitle)
         .siloNavigationTitleDisplayMode(.inline)
         .overlay {

@@ -1,47 +1,49 @@
 #if os(iOS)
 import SwiftUI
 
-/// The pages of the iPhone For You tab, in the dock's order.
-enum ForYouPage: String, CaseIterable, Identifiable, PageDockSegment {
+/// The pages of For You on iPhone and iPad, in menu order.
+enum ForYouPage: String, CaseIterable, Identifiable {
     case forYou
     case watchlist
     case favorites
 
     var id: String { rawValue }
 
-    var dockIcon: String {
+    var headerTitle: LocalizedStringResource {
         switch self {
-        case .forYou: return "sparkles"
-        case .watchlist: return "bookmark"
-        case .favorites: return "heart"
-        }
-    }
-
-    var dockTitle: LocalizedStringResource {
-        switch self {
-        case .forYou: return .topBarForYou
+        case .forYou: return .forYouRecommendations
         case .watchlist: return .personalWatchlistTitle
         case .favorites: return .personalFavoritesTitle
         }
     }
 
-    /// The header's title for the page.
-    var headerTitle: LocalizedStringResource {
-        self == .forYou ? .forYouRecommendations : dockTitle
+    /// Toolbar SF Symbol for each For You page. Uses `rectangle.grid.1x2` for
+    /// Recommendations so the menu trigger stays distinct from the For You
+    /// tab's `sparkles` glyph when both share the toolbar, matching
+    /// Libraries' Recommended section icon.
+    var toolbarIcon: String {
+        switch self {
+        case .forYou: return "rectangle.grid.1x2"
+        case .watchlist: return "bookmark"
+        case .favorites: return "heart"
+        }
+    }
+
+    /// Keep the shorter For You label on iPhone and Duo.
+    @MainActor var menuTitle: LocalizedStringResource {
+        self == .forYou && UIDevice.current.userInterfaceIdiom == .phone ? .topBarForYou : headerTitle
     }
 }
 
-/// The iPhone For You tab's dock: which page is on screen, and the type
-/// (All, Movies, TV Shows, Audiobooks) every page is narrowed to. The tab
-/// owns it. The type opens on All, then on the one used last.
+/// The selected page and media filter for For You.
+/// The type opens on All, then remembers the one used last.
 @Observable
 @MainActor
-final class ForYouDockModel: PageDockModel {
+final class ForYouDockModel {
     private(set) var selectedTab: ForYouPage = .forYou
     var mediaFilter: PersonalMediaFilter {
         didSet { defaults.set(mediaFilter.rawValue, forKey: Self.mediaFilterKey) }
     }
-    private(set) var feedbackCount = 0
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let navPreferences = AppNavPreferences.shared
@@ -68,73 +70,19 @@ final class ForYouDockModel: PageDockModel {
 
     @ObservationIgnored var onScrollToTop: (ForYouPage) -> Void = { _ in }
 
-    var visibleTabs: [ForYouPage] { ForYouPage.allCases }
-    var allTabs: [ForYouPage] { ForYouPage.allCases }
-    var leadingButtonIsInteractive: Bool { true }
-
     func select(_ tab: ForYouPage) {
-        feedbackCount += 1
         if tab == selectedTab {
             onScrollToTop(tab)
         } else {
             selectedTab = tab
         }
     }
-
-    func commitDrag(to tab: ForYouPage) {
-        guard tab != selectedTab else { return }
-        selectedTab = tab
-    }
-
-    func leadingButton(style: PageDockStyle) -> ForYouDockTypeButton {
-        ForYouDockTypeButton(model: self, style: style)
-    }
 }
 
-/// The dock's leading button: a system menu of All, Movies, TV Shows and
-/// (with audiobooks on) Audiobooks, with a checkmark on the type showing.
-/// Its glyph is that type's.
-struct ForYouDockTypeButton: View {
-    @Bindable var model: ForYouDockModel
-    let style: PageDockStyle
-
-    var body: some View {
-        Menu {
-            Picker(selection: Binding(get: { model.activeFilter }, set: { model.mediaFilter = $0 })) {
-                ForEach(model.availableFilters) { filter in
-                    Label {
-                        Text(filter.label)
-                    } icon: {
-                        Image(systemName: filter.systemImage)
-                    }
-                    .tag(filter)
-                }
-            } label: {
-                Text(.personalMediaType)
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } label: {
-            PageDockGlyph(systemName: model.activeFilter.systemImage, style: style)
-        }
-        .menuOrder(.fixed)
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(.personalMediaType))
-        .accessibilityValue(Text(model.activeFilter.label))
-        .accessibilityShowsLargeContentViewer {
-            Label {
-                Text(model.activeFilter.label)
-            } icon: {
-                Image(systemName: model.activeFilter.systemImage)
-            }
-        }
-    }
-}
-
-/// The iPhone For You tab: recommendations, the watchlist and favorites as
-/// three pages under a plain header, switched from the dock, as the
-/// Libraries tab switches a library's pages. Every page shown so far stays
-/// alive, so each keeps its scroll position.
+/// The For You tab: recommendations, watchlist, and favorites as
+/// three pages under the native navigation bar with the native toolbar menu
+/// matching Libraries and Calendar. Every page shown so far stays alive so
+/// each preserves its scroll position.
 struct ForYouDockedView: View {
     let viewModel: RecommendationsViewModel
 
@@ -143,48 +91,31 @@ struct ForYouDockedView: View {
     @State private var pageChromeStates: [ForYouPage: PageChromeScrollState] = Dictionary(
         uniqueKeysWithValues: ForYouPage.allCases.map { ($0, PageChromeScrollState()) }
     )
-    @State private var scrollClaimLinks: [ForYouPage: LibraryPageScrollClaimLink] = Dictionary(
-        uniqueKeysWithValues: ForYouPage.allCases.map { ($0, LibraryPageScrollClaimLink()) }
-    )
     @State private var scrollToTopRequests: [ForYouPage: Int] = [:]
     /// Bumped when a saved list is switched to, so it reads again.
     @State private var reloadRequests: [ForYouPage: Int] = [:]
     /// How many titles each saved list is showing, for the header.
     @State private var listCounts: [ForYouPage: Int] = [:]
-    @State private var isDockVisible = false
 
     @Environment(AppRouter.self) private var router
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
-    @Environment(SiloControlClient.self) private var siloControl
-    @Environment(AudioPlaybackStore.self) private var audioStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.locale) private var locale
-    @Environment(\.statusColumn) private var statusColumn
 
     private var selectedPage: ForYouPage { dock.selectedTab }
 
     var body: some View {
-        let chrome = pageChromeStates[selectedPage] ?? PageChromeScrollState()
         pages
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPage)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                header
-                    .background {
-                        PageChromeGlass(scrollState: chrome)
-                    }
+            .siloRootLeadingTitle(selectedPage.headerTitle, subtitle: caption)
+            .siloToolbarColorSchemeDark()
+            .siloRootToolbar {
+                forYouSectionsToolbarMenu
             }
-            // Exactly one dock shows: here, or in the tab bar's slot.
-            .floatingPageDock(dock, isShown: !dockIsInSlot)
             .onAppear {
                 dock.onScrollToTop = { page in
                     scrollToTopRequests[page, default: 0] += 1
                 }
-                isDockVisible = true
-                dockHost?.present(dock)
-            }
-            .onDisappear {
-                isDockVisible = false
-                dockHost?.withdraw(dock)
             }
             .onChange(of: selectedPage) {
                 // A list already built reads again when it is switched to;
@@ -194,37 +125,67 @@ struct ForYouDockedView: View {
                 }
                 mountedPages.insert(selectedPage)
             }
-            .onChange(of: visibleSections.isEmpty) { _, isEmpty in
-                // The empty state has no scroll view to report an offset,
-                // so the last one would keep the title faded out.
-                if isEmpty { pageChromeStates[.forYou]?.update(0) }
-            }
     }
 
-    /// The tab bar shows the dock in its accessory slot (iOS 26.1 and
-    /// later) unless a now-playing bar holds the slot or navigation lives in
-    /// the folded iPhone Duo status column.
-    private var dockIsInSlot: Bool {
-        guard statusColumn == nil, PageDockHost.slotIsAvailable, isDockVisible,
-              let dockHost, dockHost.dock === dock else { return false }
-        return !NowPlayingShelf.hasActiveAccessory(control: siloControl, audio: audioStore)
+    private var forYouSectionsToolbarMenu: some View {
+        SectionToolbarMenu(
+            title: selectedPage.menuTitle,
+            systemImage: selectedPage.toolbarIcon,
+            usesAccessibilitySize: typeSize.isAccessibilitySize
+        ) { close in
+            Section {
+                Picker(selection: Binding(
+                    get: { selectedPage },
+                    set: { page in
+                        dock.select(page)
+                        close()
+                    }
+                )) {
+                    ForEach(ForYouPage.allCases) { page in
+                        Label(page.menuTitle, systemImage: page.toolbarIcon)
+                            .tag(page)
+                    }
+                } label: {
+                    Text(.topBarForYou)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+
+            Section {
+                Picker(selection: Binding(
+                    get: { dock.activeFilter },
+                    set: { filter in
+                        dock.mediaFilter = filter
+                        close()
+                    }
+                )) {
+                    ForEach(dock.availableFilters) { filter in
+                        Label(filter.label, systemImage: filter.systemImage)
+                            .tag(filter)
+                    }
+                } label: {
+                    Text(.personalMediaType)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } header: {
+                Text(.personalMediaType)
+            }
+        }
     }
 
     // MARK: Pages
 
-    /// Only the selected page is visible and reachable. It comes first:
-    /// the tab bar minimises with the first scroll view it finds in the tab.
+    /// Only the selected page is visible and reachable.
     private var pages: some View {
         let ordered = [selectedPage] + ForYouPage.allCases.filter { $0 != selectedPage }
         return ZStack {
             ForEach(ordered) { page in
                 if page == selectedPage || mountedPages.contains(page) {
                     let isSelected = page == selectedPage
-                    let claimLink = scrollClaimLinks[page, default: LibraryPageScrollClaimLink()]
                     content(for: page)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .environment(\.libraryPageScrollClaimLink, claimLink)
-                        .background(LibraryPageScrollClaim(isActive: isSelected, link: claimLink))
                         .environment(pageChromeStates[page] ?? PageChromeScrollState())
                         .environment(\.libraryPageScrollToTopRequest, scrollToTopRequests[page, default: 0])
                         .opacity(isSelected ? 1 : 0)
@@ -240,7 +201,12 @@ struct ForYouDockedView: View {
     private func content(for page: ForYouPage) -> some View {
         switch page {
         case .forYou:
-            recommendations
+            let sections = visibleSections
+            recommendations(sections)
+                .onChange(of: sections.isEmpty) { _, isEmpty in
+                    // The empty state has no scroll view to reset the title offset.
+                    if isEmpty { pageChromeStates[.forYou]?.update(0) }
+                }
         case .watchlist:
             WatchlistView(showsNavigationTitle: false, dockPage: dockPage(for: page))
         case .favorites:
@@ -260,7 +226,7 @@ struct ForYouDockedView: View {
 
     // MARK: Recommendations
 
-    /// The recommendation rows narrowed to the dock's type; a row left
+    /// The recommendation rows narrowed to the menu's type; a row left
     /// with nothing is dropped.
     private var visibleSections: [ResolvedSection] {
         let filter = dock.activeFilter
@@ -272,8 +238,7 @@ struct ForYouDockedView: View {
     }
 
     @ViewBuilder
-    private var recommendations: some View {
-        let sections = visibleSections
+    private func recommendations(_ sections: [ResolvedSection]) -> some View {
         if !sections.isEmpty {
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(spacing: SiloTheme.largePadding) {
@@ -291,13 +256,13 @@ struct ForYouDockedView: View {
                         )
                     }
                 }
+                .padding(.top, SiloTheme.smallPadding)
                 .padding(.bottom, SiloTheme.largePadding)
             }
-            .scrollClipDisabled(statusColumn != nil)
+            .siloScrollEdgeEffect()
             .reportsPageChromeScroll()
             .scrollsToTopOnLibraryDockRequest()
         } else if !viewModel.sections.isEmpty {
-            // Recommendations exist, none of the dock's type.
             EmptyStateView(
                 icon: dock.activeFilter.systemImage,
                 title: AppLanguage.string(.forYouEmpty, locale: locale)
@@ -315,52 +280,13 @@ struct ForYouDockedView: View {
         }
     }
 
-    // MARK: Header
-
-    /// The page's name, the count of a saved list under it, and the shared
-    /// actions.
-    private var header: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(selectedPage.headerTitle)
-                    .rootPageTitleFont()
-                    .foregroundStyle(Color.siloOnSurface)
-                    .lineLimit(1)
-                if let caption {
-                    Text(caption)
-                        .font(.siloCaption)
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .lineLimit(1)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            .pageChromeBacking(
-                scrollState: pageChromeStates[selectedPage] ?? PageChromeScrollState(),
-                outset: EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
-            )
-            .pageChromeTitleFadesOut(scrollState: pageChromeStates[selectedPage])
-
-            Spacer(minLength: 8)
-
-            TabTopBarActions(
-                onSearch: { router.navigate(to: .search) },
-                onOpenSettings: { router.navigate(to: .settings) },
-                onOpenRequests: { router.navigate(to: .requestsHub) },
-                onSwitchProfile: { router.switchProfile() },
-                onSignOut: { router.signOutAndReset() },
-                chromeScrollState: pageChromeStates[selectedPage]
-            )
-        }
-        .systemStatusBandHeaderRow()
-        .padding(.horizontal, SiloTheme.padding)
-        .padding(.top, SiloTheme.smallPadding + (statusColumn == nil ? 0 : 6))
-        .padding(.bottom, SiloTheme.smallPadding)
-    }
-
-    /// "9 movies": what a saved list is showing, once it has loaded.
+    /// "Movies" when Recommendations is narrowed to one media type, or
+    /// "9 movies" for what a saved list is showing once loaded.
     private var caption: LocalizedStringResource? {
-        guard selectedPage != .forYou, let count = listCounts[selectedPage] else { return nil }
+        if selectedPage == .forYou {
+            return dock.activeFilter == .all ? nil : dock.activeFilter.label
+        }
+        guard let count = listCounts[selectedPage] else { return nil }
         return dock.activeFilter.countLabel(count)
     }
 }

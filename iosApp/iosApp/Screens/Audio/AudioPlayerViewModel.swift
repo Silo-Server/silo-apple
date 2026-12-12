@@ -52,6 +52,15 @@ final class AudioPlayerViewModel {
     /// automatic part advance) releases the target only if no newer seek
     /// has claimed it.
     private var seekSequence = 0
+    /// Engine epoch whose `.ended` transition was deferred while an explicit
+    /// seek was in flight. If the seek fails or cancels without replacing that
+    /// epoch, the deferred track-end advance/completion retries immediately.
+    @ObservationIgnored private var deferredTrackEndEpoch: AetherAudioPlaybackController.LoadEpoch?
+    /// Active seek-settle filter window: drops queued pre-seek clock ticks
+    /// nearer `origin` than `target` right after an explicit seek commits.
+    @ObservationIgnored private var seekFilterWindow: AudioPlayheadTickFilter.SeekWindow?
+    @ObservationIgnored private var seekFilterTimeoutTask: Task<Void, Never>?
+    private static let seekFilterTimeout: Duration = .seconds(3)
     /// Profile-wide audiobook skip intervals, read at each press so a change
     /// applies without restarting the book.
     let seekIntervalPreferences = SeekIntervalPreferences.shared
@@ -105,7 +114,7 @@ final class AudioPlayerViewModel {
     /// The chapter the playhead is currently inside, if any. Written only when
     /// the playhead crosses into another chapter, so readers do not re-render
     /// on every engine time tick.
-    private(set) var currentChapter: AudioPlaybackChapter?
+    private(set) var currentChapterIndex: Int?
     /// Cover-derived colors for the player backdrop and control tint.
     /// Stays on `.fallback` until sampling resolves so the UI never
     /// blocks on image work.
@@ -118,6 +127,9 @@ final class AudioPlayerViewModel {
 
     var playbackRate: Double = 1.0
     let sleepTimer = SleepTimer()
+    /// Chapter targeted by `.endOfChapter` sleep mode; re-anchored on explicit
+    /// user seeks and cleared once the chapter ends or the timer is cancelled.
+    @ObservationIgnored private var sleepEndOfChapterID: String?
 
     var hasActiveSession: Bool { context != nil }
     /// True while an asynchronous `closePlayback()` teardown (final progress
@@ -147,6 +159,38 @@ final class AudioPlayerViewModel {
     var posterUrl: String? { context?.posterUrl ?? loadingPreview?.posterUrl }
     /// Sorted by start time; `AudiobookPlaybackContext` sorts them once.
     var chapters: [AudioPlaybackChapter] { context?.chapters ?? [] }
+
+    var currentChapter: AudioPlaybackChapter? {
+        guard let currentChapterIndex, chapters.indices.contains(currentChapterIndex) else { return nil }
+        return chapters[currentChapterIndex]
+    }
+
+    /// Completion fraction (`0...1`) inside the active chapter, if any.
+    var currentChapterProgress: Double? {
+        AudioPlaybackTimeline.chapterProgress(at: currentTime, in: chapters, totalDuration: duration)
+    }
+
+    /// Raw audio seconds left in the active chapter.
+    var currentChapterRemainingSeconds: Double? {
+        AudioPlaybackTimeline.chapterRemaining(at: currentTime, in: chapters, totalDuration: duration)
+    }
+
+    /// Wall-clock seconds left in the active chapter adjusted for `playbackRate`.
+    var effectiveChapterRemainingSeconds: Double? {
+        currentChapterRemainingSeconds.map {
+            AudioPlaybackTimeline.speedAdjustedDuration($0, rate: playbackRate)
+        }
+    }
+
+    /// Wall-clock seconds left in the entire book adjusted for `playbackRate`.
+    var effectiveBookRemainingSeconds: Double {
+        AudioPlaybackTimeline.speedAdjustedDuration(max(0, duration - currentTime), rate: playbackRate)
+    }
+
+    /// True when the active book has chapters and the playhead is inside one.
+    var canSleepEndOfChapter: Bool {
+        currentChapter != nil
+    }
 
     /// The intervals the audiobook controls use right now.
     var skipIntervals: SeekIntervalPair {
@@ -191,6 +235,7 @@ final class AudioPlayerViewModel {
         loadingPreview = preview?.contentId == contentId ? preview : nil
         error = nil
         pendingSeekTarget = nil
+        deferredTrackEndEpoch = nil
         defer {
             if generation == startGeneration {
                 isLoading = false
@@ -407,9 +452,12 @@ final class AudioPlayerViewModel {
         seekSequence += 1
         let sequence = seekSequence
         pendingSeekTarget = target
+        if engineState == .ended, let activeEngineEpoch {
+            deferredTrackEndEpoch = activeEngineEpoch
+        }
         Task {
             do {
-                try await loadTrack(at: target)
+                try await loadTrack(at: target, isExplicitSeek: true)
                 releasePendingSeek(sequence)
                 await syncNow()
             } catch where Self.isCancellation(error) {
@@ -417,11 +465,23 @@ final class AudioPlayerViewModel {
                 // superseded this load (close, scope/owner change, or an
                 // automatic part advance) abandoned the target, so later skips
                 // must start from the playhead again.
+                if seekSequence == sequence {
+                    refreshEndOfChapterSleepRemaining(at: currentTime)
+                }
                 releasePendingSeek(sequence)
+                if seekSequence == sequence {
+                    await retryDeferredTrackEndIfNeeded()
+                }
                 return
             } catch {
+                if seekSequence == sequence {
+                    refreshEndOfChapterSleepRemaining(at: currentTime)
+                }
                 releasePendingSeek(sequence)
                 handlePlaybackError(error)
+                if seekSequence == sequence {
+                    await retryDeferredTrackEndIfNeeded()
+                }
             }
         }
     }
@@ -471,7 +531,105 @@ final class AudioPlayerViewModel {
     func setPlaybackRate(_ rate: Double) {
         playbackRate = min(max(rate, 0.5), 3.0)
         engine.setRate(playbackRate, shouldResume: isPlaying)
+        refreshEndOfChapterSleepRemaining(at: currentTime)
         pushNowPlaying()
+    }
+
+    func startSleepTimer(minutes: Int) {
+        sleepEndOfChapterID = nil
+        sleepTimer.start(minutes: minutes)
+    }
+
+    func startSleepEndOfChapter() {
+        guard let chapter = currentChapter else { return }
+        sleepEndOfChapterID = chapter.id
+        let remaining = Int(ceil(effectiveChapterRemainingSeconds ?? 0))
+        sleepTimer.startEndOfChapter(remainingSeconds: remaining)
+    }
+
+    func cancelSleepTimer() {
+        sleepEndOfChapterID = nil
+        sleepTimer.cancel()
+    }
+
+    #if DEBUG
+    func installPreviewSession(
+        context: AudiobookPlaybackContext,
+        currentTime: Double,
+        isPlaying: Bool = true,
+        playbackRate: Double = 1.0,
+        palette: AudioCoverPalette = .fallback
+    ) {
+        self.context = context
+        self.duration = context.totalDurationSeconds
+        self.currentTime = min(max(0, currentTime), context.totalDurationSeconds)
+        self.currentChapterIndex = AudioPlaybackTimeline.chapterIndex(at: self.currentTime, in: context.chapters)
+        self.engineState = isPlaying ? .playing : .paused
+        self.playbackRate = playbackRate
+        self.palette = palette
+        self.isLoading = false
+        self.error = nil
+    }
+
+    /// Exercises the exact playhead/sleep-timer commit transition that
+    /// `loadTrack` performs once a seek or automatic advance commits.
+    func commitPlayheadForTesting(at globalTime: Double, isExplicitSeek: Bool) {
+        let clampedTarget = clampGlobal(globalTime)
+        applyCommittedPlayhead(clampedTarget, isExplicitSeek: isExplicitSeek)
+        pendingSeekTarget = nil
+    }
+
+    var sleepEndOfChapterTargetIDForTesting: String? { sleepEndOfChapterID }
+    #endif
+
+    private func applyCommittedPlayhead(_ clampedTarget: Double, isExplicitSeek: Bool) {
+        setPlayhead(clampedTarget)
+        if isExplicitSeek, sleepTimer.isEndOfChapter {
+            reanchorEndOfChapterSleep(at: clampedTarget)
+        }
+    }
+
+    private func reanchorEndOfChapterSleep(at globalTime: Double) {
+        guard let chapter = AudioPlaybackTimeline.chapter(at: globalTime, in: chapters) else {
+            cancelSleepTimer()
+            return
+        }
+        sleepEndOfChapterID = chapter.id
+        refreshEndOfChapterSleepRemaining(at: globalTime)
+    }
+
+    private func refreshEndOfChapterSleepRemaining(at globalTime: Double) {
+        guard sleepTimer.isEndOfChapter,
+              let targetID = sleepEndOfChapterID,
+              let targetIndex = chapters.firstIndex(where: { $0.id == targetID }) else { return }
+        let chapterEnd = AudioPlaybackTimeline.chapterEnd(at: targetIndex, in: chapters, totalDuration: duration)
+        let remaining = AudioPlaybackTimeline.speedAdjustedDuration(max(0, chapterEnd - globalTime), rate: playbackRate)
+        sleepTimer.updateEndOfChapterRemaining(Int(ceil(remaining)))
+    }
+
+    private func evaluateEndOfChapterSleepBoundary() {
+        // Suppress boundary evaluation while an asynchronous seek is still in
+        // flight so old-chapter engine ticks cannot fire the timer after
+        // `seek(to:)` re-anchored `sleepEndOfChapterID` to the destination.
+        guard pendingSeekTarget == nil,
+              sleepTimer.isEndOfChapter,
+              let targetID = sleepEndOfChapterID else { return }
+        switch AudioEndOfChapterSleepPolicy.evaluate(
+            currentTime: currentTime,
+            currentChapterID: currentChapter?.id,
+            targetChapterID: targetID,
+            chapters: chapters,
+            totalDuration: duration,
+            playbackRate: playbackRate
+        ) {
+        case .fire:
+            sleepEndOfChapterID = nil
+            sleepTimer.triggerEndOfChapter()
+        case .remaining(let seconds):
+            sleepTimer.updateEndOfChapterRemaining(seconds)
+        case .cancel:
+            cancelSleepTimer()
+        }
     }
 
     func close() async {
@@ -541,13 +699,16 @@ final class AudioPlayerViewModel {
     private func resetSessionState() {
         syncTask?.cancel()
         syncTask = nil
+        clearSeekFilter()
         loadGeneration += 1
         requestedPlayback = false
         pendingSeekTarget = nil
+        deferredTrackEndEpoch = nil
         loadingEngineEpoch = nil
         activeEngineEpoch = nil
         engine.stop()
         nowPlaying.detach()
+        sleepEndOfChapterID = nil
         sleepTimer.cancel()
         context = nil
         isOfflineSession = false
@@ -561,12 +722,12 @@ final class AudioPlayerViewModel {
         activeTimeline = nil
         engineState = .idle
         currentTime = 0
-        currentChapter = nil
+        currentChapterIndex = nil
         duration = 0
         palette = .fallback
     }
 
-    private func loadTrack(at globalTime: Double) async throws {
+    private func loadTrack(at globalTime: Double, isExplicitSeek: Bool = false) async throws {
         guard let context,
               let index = AudioPlaybackTimeline.trackIndex(at: globalTime, tracks: context.tracks),
               let track = context.tracks.first(where: { $0.index == index }) else {
@@ -717,7 +878,15 @@ final class AudioPlayerViewModel {
         }
 
         try requireCurrentLoad(generation)
-        setPlayhead(clampGlobal(resolvedGlobalTime))
+        deferredTrackEndEpoch = nil
+        let previousGlobalTime = currentTime
+        let clampedTarget = clampGlobal(resolvedGlobalTime)
+        applyCommittedPlayhead(clampedTarget, isExplicitSeek: isExplicitSeek)
+        if abs(clampedTarget - previousGlobalTime) > AudioPlayheadTickFilter.backwardJitterTolerance {
+            armSeekFilter(origin: previousGlobalTime, target: clampedTarget)
+        } else {
+            clearSeekFilter()
+        }
         if didLoadNewTrack {
             attachNowPlaying()
         }
@@ -918,9 +1087,13 @@ final class AudioPlayerViewModel {
             let reachedEnd = isActiveEpoch && state == .ended && engineState != .ended
             engineState = state
             if reachedEnd {
-                let generation = loadGeneration
-                Task { [weak self] in
-                    await self?.advanceAfterTrackEnd(expectedGeneration: generation)
+                if pendingSeekTarget != nil {
+                    deferredTrackEndEpoch = activeEngineEpoch
+                } else {
+                    let generation = loadGeneration
+                    Task { [weak self] in
+                        await self?.advanceAfterTrackEnd(expectedGeneration: generation)
+                    }
                 }
             }
             pushNowPlaying()
@@ -955,49 +1128,145 @@ final class AudioPlayerViewModel {
               let activeTrackIndex,
               let activeTimeline,
               let track = context.tracks.first(where: { $0.index == activeTrackIndex }) else { return }
-        setPlayhead(clampGlobal(
+        let candidate = clampGlobal(
             AudioPlaybackTimeline.globalTime(
                 for: activeTimeline.sourcePosition(forPlayerTime: localTime),
                 in: track
             )
-        ))
+        )
+        switch AudioPlayheadTickFilter.evaluate(
+            candidate: candidate,
+            currentTime: currentTime,
+            seekWindow: seekFilterWindow
+        ) {
+        case .ignore:
+            return
+        case .accept(let clearsSeekWindow):
+            if clearsSeekWindow {
+                clearSeekFilter()
+            }
+        }
+        setPlayhead(candidate)
+        evaluateEndOfChapterSleepBoundary()
         // A tick only advances the playhead, which the system extrapolates
         // from the published rate, so the coordinator republishes it at most
         // every couple of seconds. Transport changes still publish at once.
         nowPlaying.updatePlayhead(position: currentTime)
     }
 
+    private func armSeekFilter(origin: Double, target: Double) {
+        seekFilterTimeoutTask?.cancel()
+        let window = AudioPlayheadTickFilter.SeekWindow(origin: origin, target: target)
+        seekFilterWindow = window
+        seekFilterTimeoutTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: Self.seekFilterTimeout)
+            guard !Task.isCancelled, let self, self.seekFilterWindow == window else { return }
+            self.clearSeekFilter()
+        }
+    }
+
+    private func clearSeekFilter() {
+        seekFilterWindow = nil
+        seekFilterTimeoutTask?.cancel()
+        seekFilterTimeoutTask = nil
+    }
+
     /// Moves the playhead, replacing `currentChapter` only when the playhead
     /// lands in a different chapter.
     private func setPlayhead(_ globalTime: Double) {
         currentTime = globalTime
-        let chapter = AudioPlaybackTimeline.chapter(at: globalTime, in: chapters)
-        if chapter != currentChapter {
-            currentChapter = chapter
+        let index = AudioPlaybackTimeline.chapterIndex(at: globalTime, in: chapters)
+        if index != currentChapterIndex {
+            currentChapterIndex = index
             // Now Playing names the chapter; republish when it changes.
             if context != nil { pushNowPlaying() }
         }
     }
 
+    static func shouldRetryDeferredTrackEnd<Epoch: Equatable>(
+        pendingSeekTarget: Double?,
+        deferredTrackEndEpoch: Epoch?,
+        activeEngineEpoch: Epoch?,
+        isEnded: Bool
+    ) -> Bool {
+        guard pendingSeekTarget == nil,
+              let deferredTrackEndEpoch,
+              let activeEngineEpoch,
+              deferredTrackEndEpoch == activeEngineEpoch else {
+            return false
+        }
+        return isEnded
+    }
+
+    private func retryDeferredTrackEndIfNeeded() async {
+        guard Self.shouldRetryDeferredTrackEnd(
+            pendingSeekTarget: pendingSeekTarget,
+            deferredTrackEndEpoch: deferredTrackEndEpoch,
+            activeEngineEpoch: activeEngineEpoch,
+            isEnded: engineState == .ended
+        ) else {
+            if deferredTrackEndEpoch != nil, deferredTrackEndEpoch != activeEngineEpoch {
+                deferredTrackEndEpoch = nil
+            }
+            return
+        }
+        deferredTrackEndEpoch = nil
+        await advanceAfterTrackEnd(expectedGeneration: loadGeneration)
+    }
+
     private func advanceAfterTrackEnd(expectedGeneration: Int) async {
+        // Yield to an in-flight explicit seek so EOF on the departing track
+        // cannot cancel the user's seek or fire End-of-Chapter against it.
+        // Record the ended epoch so a failed/canceled seek retries EOF if the
+        // ended track is still installed.
         guard expectedGeneration == loadGeneration else { return }
+        if pendingSeekTarget != nil {
+            if let activeEngineEpoch {
+                deferredTrackEndEpoch = activeEngineEpoch
+            }
+            return
+        }
+        deferredTrackEndEpoch = nil
         guard let context,
               let activeTrackIndex,
               let current = context.tracks.first(where: { $0.index == activeTrackIndex }) else { return }
         let nextStart = current.startOffsetSeconds + current.durationSeconds + 0.01
+        var didTriggerEndOfChapterSleep = false
+        if sleepTimer.isEndOfChapter, let targetID = sleepEndOfChapterID {
+            let nextChapterID = AudioPlaybackTimeline.chapter(at: clampGlobal(nextStart), in: chapters)?.id
+            if case .fire = AudioEndOfChapterSleepPolicy.evaluate(
+                currentTime: clampGlobal(nextStart),
+                currentChapterID: nextChapterID,
+                targetChapterID: targetID,
+                chapters: chapters,
+                totalDuration: duration,
+                playbackRate: playbackRate
+            ) {
+                sleepEndOfChapterID = nil
+                // Triggers `pause()` (`requestedPlayback = false`), so loading
+                // the successor track below leaves it paused and immediately
+                // resumable at the next chapter when the listener presses Play.
+                sleepTimer.triggerEndOfChapter()
+                didTriggerEndOfChapterSleep = true
+            }
+        }
         if AudioPlaybackTimeline.trackIndex(at: nextStart, tracks: context.tracks) != activeTrackIndex,
            nextStart < duration {
-            // The advance replaces any in-flight seek load, so that seek's
-            // target no longer describes where playback is heading.
-            pendingSeekTarget = nil
             do {
                 try await loadTrack(at: nextStart)
+                self.error = nil
+                if didTriggerEndOfChapterSleep {
+                    await syncNow()
+                }
             } catch is CancellationError {
                 return
             } catch {
                 handlePlaybackError(error)
             }
         } else {
+            if sleepTimer.isEndOfChapter {
+                cancelSleepTimer()
+            }
             setPlayhead(duration)
             pushNowPlaying()
             await syncNow()
@@ -1122,7 +1391,6 @@ final class AudioPlayerViewModel {
 
     private func pushNowPlaying() {
         guard let context else { return }
-        let chapterIndex = currentChapter.flatMap { current in chapters.firstIndex { $0.id == current.id } }
         nowPlaying.update(
             title: context.title,
             artist: context.subtitle,
@@ -1134,7 +1402,7 @@ final class AudioPlayerViewModel {
             position: currentTime,
             isPlaying: isPlaying,
             playbackRate: playbackRate,
-            chapter: chapterIndex.map { (number: $0, count: chapters.count) }
+            chapter: currentChapterIndex.map { (number: $0, count: chapters.count) }
         )
     }
 

@@ -6,18 +6,15 @@ struct SearchMediaTypeMenu: View {
 
     var body: some View {
         Menu {
-            ForEach(availableTypes) { mediaType in
-                Button {
-                    selectedMediaType = mediaType
-                } label: {
-                    if selectedMediaType == mediaType {
-                        Label(mediaType.title, systemImage: "checkmark")
-                    } else {
-                        Text(mediaType.title)
-                    }
+            Picker(selection: $selectedMediaType) {
+                ForEach(availableTypes) { mediaType in
+                    Text(mediaType.title).tag(mediaType)
                 }
-                .accessibilityAddTraits(selectedMediaType == mediaType ? .isSelected : [])
+            } label: {
+                Text(.searchMediaType)
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
             HStack(spacing: 6) {
                 Text(selectedMediaType.title)

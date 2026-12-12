@@ -56,15 +56,7 @@ final class BrowseViewModelTests: XCTestCase {
             ResponseCache.shared.remove(cacheKey)
             ResponseCache.shared.remove("browseletters:" + cacheKey)
         }
-        let viewModel = BrowseViewModel(
-            readFirstPage: { libraryId, state, mediaScope in
-                try await api.catalogPage(CatalogQueryBuilder.build(
-                    state, libraryId: libraryId, mediaType: .movie, limit: 60, includeType: false, enforcedScope: mediaScope
-                ))
-            },
-            readPage: { try await api.catalogPage($0) },
-            readLetters: { try await api.catalogLetters($0) }
-        )
+        let viewModel = makeGrid(api)
         await viewModel.configure(libraryId: 811, libraryType: "movies")
         await viewModel.loadItems(reset: true)
         await viewModel.loadLetterIndex()
@@ -114,15 +106,7 @@ final class BrowseViewModelTests: XCTestCase {
         ])
         let cacheKey = CacheKey.browse(libraryId: 812, filterKey: CatalogFilterState.none.cacheKeyFragment)
         defer { ResponseCache.shared.remove(cacheKey) }
-        let viewModel = BrowseViewModel(
-            readFirstPage: { libraryId, state, mediaScope in
-                try await api.catalogPage(CatalogQueryBuilder.build(
-                    state, libraryId: libraryId, mediaType: .movie, limit: 60, includeType: false, enforcedScope: mediaScope
-                ))
-            },
-            readPage: { try await api.catalogPage($0) },
-            readLetters: { try await api.catalogLetters($0) }
-        )
+        let viewModel = makeGrid(api)
         await viewModel.configure(libraryId: 812, libraryType: "movies")
         await viewModel.loadItems(reset: true)
         XCTAssertNil(viewModel.pager, "no letter index yet: the grid shows the loaded titles")
@@ -158,15 +142,7 @@ final class BrowseViewModelTests: XCTestCase {
             ResponseCache.shared.remove(cacheKey)
             ResponseCache.shared.remove("browseletters:" + cacheKey)
         }
-        let viewModel = BrowseViewModel(
-            readFirstPage: { libraryId, state, mediaScope in
-                try await api.catalogPage(CatalogQueryBuilder.build(
-                    state, libraryId: libraryId, mediaType: .movie, limit: 60, includeType: false, enforcedScope: mediaScope
-                ))
-            },
-            readPage: { try await api.catalogPage($0) },
-            readLetters: { try await api.catalogLetters($0) }
-        )
+        let viewModel = makeGrid(api)
         await viewModel.configure(libraryId: 812, libraryType: "movies")
         await viewModel.loadItems(reset: true)
         await viewModel.loadLetterIndex()
@@ -204,18 +180,13 @@ final class BrowseViewModelTests: XCTestCase {
         var parking = false
         var failing = false
         var parked: CheckedContinuation<Void, Never>?
-        let viewModel = BrowseViewModel(
-            readFirstPage: { libraryId, state, mediaScope in
-                try await api.catalogPage(CatalogQueryBuilder.build(
-                    state, libraryId: libraryId, mediaType: .movie, limit: 60, includeType: false, enforcedScope: mediaScope
-                ))
-            },
+        let viewModel = makeGrid(
+            api,
             readPage: { query in
                 if failing { throw URLError(.notConnectedToInternet) }
                 if parking { await withCheckedContinuation { parked = $0 } }
                 return try await api.catalogPage(query)
-            },
-            readLetters: { try await api.catalogLetters($0) }
+            }
         )
         await viewModel.configure(libraryId: 813, libraryType: "movies")
         await viewModel.loadItems(reset: true)
@@ -259,15 +230,7 @@ final class BrowseViewModelTests: XCTestCase {
                 ResponseCache.shared.remove(CacheKey.browse(libraryId: 812, filterKey: state.cacheKeyFragment))
             }
         }
-        let viewModel = BrowseViewModel(
-            readFirstPage: { libraryId, state, mediaScope in
-                try await api.catalogPage(CatalogQueryBuilder.build(
-                    state, libraryId: libraryId, mediaType: .movie, limit: 60, includeType: false, enforcedScope: mediaScope
-                ))
-            },
-            readPage: { try await api.catalogPage($0) },
-            readLetters: { _ in nil }
-        )
+        let viewModel = makeGrid(api, readLetters: { _ in nil })
         await viewModel.configure(libraryId: 812, libraryType: "movies")
         await viewModel.loadItems(reset: true)
         XCTAssertNil(viewModel.filteredTotal, "the header counts the whole library itself")
@@ -311,6 +274,42 @@ final class BrowseViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.filteredTotal, .uncounted, "loading")
         await viewModel.loadItems(reset: true)
         XCTAssertEqual(viewModel.filteredTotal, .uncounted, "the first page failed")
+    }
+
+    func testPagingSkipsEmptyAndOverlappingPagesWithoutLosingTheNextTrigger() async throws {
+        let stub = APIv2TestStub()
+        let api = try await stubbedAPI(stub)
+        stub.sequence([
+            .json(200, Self.page(["movie:a", "movie:a"], nextCursor: "overlap")),
+            .json(200, Self.page(["movie:a"], nextCursor: "empty")),
+            .json(200, Self.page([], nextCursor: "last")),
+            .json(200, Self.page(["movie:b", "movie:c", "movie:c"])),
+        ])
+        defer { ResponseCache.shared.remove(CacheKey.browse(libraryId: 818, filterKey: CatalogFilterState.none.cacheKeyFragment)) }
+        let viewModel = makeGrid(api)
+        await viewModel.configure(libraryId: 818, libraryType: "movies")
+        await viewModel.loadItems(reset: true)
+        XCTAssertEqual(viewModel.items.map(\.contentId), ["movie:a"])
+        XCTAssertTrue(viewModel.hasMore)
+        await viewModel.loadItems()
+        XCTAssertEqual(viewModel.items.map(\.contentId), ["movie:a", "movie:b", "movie:c"])
+        XCTAssertFalse(viewModel.hasMore)
+        XCTAssertEqual(stub.requests.compactMap { $0.query["cursor"] }, ["overlap", "empty", "last"])
+    }
+
+    private func makeGrid(
+        _ api: SiloAPI, readPage: BrowseViewModel.PageRead? = nil, readLetters: BrowseViewModel.LettersRead? = nil
+    ) -> BrowseViewModel {
+        BrowseViewModel(
+            api: api,
+            readFirstPage: { libraryId, state, mediaScope in
+                try await api.catalogPage(CatalogQueryBuilder.build(
+                    state, libraryId: libraryId, mediaType: .movie, limit: 60, includeType: false, enforcedScope: mediaScope
+                ))
+            },
+            readPage: readPage,
+            readLetters: readLetters
+        )
     }
 
     private func stubbedAPI(_ stub: APIv2TestStub) async throws -> SiloAPI {

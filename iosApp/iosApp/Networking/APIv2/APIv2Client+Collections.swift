@@ -28,14 +28,14 @@ extension APIv2Client {
 
     /// `201` with the new collection. A lost answer may still have created it.
     func createCollection(name: String, auth: CapturedOrdinaryRequestAuth) async throws -> UserCollection {
-        let body = try Self.collectionEncoder.encode(CreateCollectionRequest(name: name, collectionType: "manual"))
+        let body = try Self.sortedSnakeCaseEncoder.encode(CreateCollectionRequest(name: name, collectionType: "manual"))
         let raw = try await collectionRequest("POST", path: "/api/v2/collections", body: body, status: 201, auth: auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(UserCollection.self, from: raw.data)
     }
 
     /// `201` with the new group. A lost answer may still have created it.
     func createCollectionGroup(name: String, auth: CapturedOrdinaryRequestAuth) async throws -> CollectionGroup {
-        let body = try Self.collectionEncoder.encode(CollectionGroupNameBody(name: name))
+        let body = try Self.sortedSnakeCaseEncoder.encode(CollectionGroupNameBody(name: name))
         let raw = try await collectionRequest("POST", path: "/api/v2/collections/groups", body: body, status: 201, auth: auth)
         return try HTTPClient.makeJSONDecoder().decode(CollectionGroup.self, from: raw.data)
     }
@@ -51,14 +51,14 @@ extension APIv2Client {
     /// Moves the collection into `groupId`, or out of any group for `nil`
     /// (sent as an explicit JSON `null`; an omitted member means "unchanged").
     func moveCollection(_ version: CollectionEditVersion, toGroupId groupId: String?) async throws -> UserCollection {
-        let body = try Self.collectionEncoder.encode(UpdateUserCollectionGroupBody(groupId: groupId))
+        let body = try Self.sortedSnakeCaseEncoder.encode(UpdateUserCollectionGroupBody(groupId: groupId))
         let raw = try await collectionRequest("PATCH", path: version.path, body: body, ifMatch: version.etag,
                                               status: 200, auth: version.auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(UserCollection.self, from: raw.data)
     }
 
     func renameCollectionGroup(_ version: CollectionEditVersion, name: String) async throws -> CollectionGroup {
-        let body = try Self.collectionEncoder.encode(CollectionGroupNameBody(name: name))
+        let body = try Self.sortedSnakeCaseEncoder.encode(CollectionGroupNameBody(name: name))
         let raw = try await collectionRequest("PATCH", path: version.path, body: body, ifMatch: version.etag,
                                               status: 200, auth: version.auth)
         return try HTTPClient.makeJSONDecoder().decode(CollectionGroup.self, from: raw.data)
@@ -84,7 +84,7 @@ extension APIv2Client {
     ) async throws {
         struct AddItemBody: Encodable { let position: Int }
         let path = "/api/v2/collections/\(try catalogPathSegment(collectionId))/items/\(try catalogPathSegment(itemId))"
-        let body = try Self.collectionEncoder.encode(AddItemBody(position: position))
+        let body = try Self.sortedSnakeCaseEncoder.encode(AddItemBody(position: position))
         _ = try await collectionRequest("PUT", path: path, body: body, status: 204, auth: auth)
     }
 
@@ -101,7 +101,7 @@ extension APIv2Client {
     /// `200`: updates whether the collection is shared with household profiles.
     func setCollectionShared(_ version: CollectionEditVersion, isShared: Bool) async throws -> UserCollection {
         struct UpdateSharedBody: Encodable { let isShared: Bool }
-        let body = try Self.collectionEncoder.encode(UpdateSharedBody(isShared: isShared))
+        let body = try Self.sortedSnakeCaseEncoder.encode(UpdateSharedBody(isShared: isShared))
         let raw = try await collectionRequest("PATCH", path: version.path, body: body, ifMatch: version.etag,
                                               status: 200, auth: version.auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(UserCollection.self, from: raw.data)
@@ -156,13 +156,6 @@ extension APIv2Client {
         let value = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(Value.self, from: raw.data)
         guard value.id == id else { throw APIv2Error.incompleteCollection }
         return CollectionEditor(value: value, version: CollectionEditVersion(path: path, etag: tag, auth: auth))
-    }
-
-    private static var collectionEncoder: JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = [.sortedKeys]
-        return encoder
     }
 }
 

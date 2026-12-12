@@ -595,6 +595,315 @@ final class SiloControlPhoneMultiControllerTests: XCTestCase {
         )
         XCTAssertFalse(movieSlot.hidesSpoiler(with: hideSpoilers))
     }
+
+    func testRemoteForegroundPrefersBackdropForEpisodesAndPosterForMovies() throws {
+        let hideSpoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
+        let decoder = HTTPClient.makeJSONDecoder()
+
+        let episodeWithBackdropJSON = #"""
+            {
+                "content_id": "ep-10",
+                "type": "episode",
+                "title": "My Wonderful Life",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "series_title": "Scrubs (2026)",
+                "season_number": 2,
+                "episode_number": 10,
+                "poster_url": "https://img.example/ep10-still.jpg",
+                "poster_is_episode_still": true,
+                "backdrop_url": "https://img.example/scrubs-backdrop.jpg",
+                "backdrop_is_episode_still": false,
+                "series_poster_url": "https://img.example/scrubs-poster.jpg"
+            }
+            """#
+        let episodeDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(episodeWithBackdropJSON.utf8))
+        )
+        let episodeSeed = SiloControlPendingLaunch.MetadataSeed.from(episodeDetail)
+        let episodeForeground = SiloControlArtworkSlot.remoteForeground(
+            poster: episodeSeed.posterSlot,
+            backdrop: episodeSeed.backdropSlot
+        )
+        XCTAssertEqual(episodeForeground?.url, "https://img.example/scrubs-backdrop.jpg")
+        XCTAssertEqual(episodeForeground?.hidesSpoiler(with: hideSpoilers), false)
+        XCTAssertEqual(episodeSeed.posterAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+
+        // When an episode has no backdrop anywhere, fall back to its still with spoiler protection.
+        let stillOnlyJSON = #"""
+            {
+                "content_id": "ep-11",
+                "type": "episode",
+                "title": "Still Only",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "poster_url": "https://img.example/ep11-still.jpg",
+                "poster_is_episode_still": true
+            }
+            """#
+        let stillOnlyDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(stillOnlyJSON.utf8))
+        )
+        let stillOnlySeed = SiloControlPendingLaunch.MetadataSeed.from(stillOnlyDetail)
+        let stillOnlyForeground = SiloControlArtworkSlot.remoteForeground(
+            poster: stillOnlySeed.posterSlot,
+            backdrop: stillOnlySeed.backdropSlot
+        )
+        XCTAssertEqual(stillOnlyForeground?.url, "https://img.example/ep11-still.jpg")
+        XCTAssertEqual(stillOnlyForeground?.hidesSpoiler(with: hideSpoilers), true)
+
+        // When `backdrop_url` is itself an episode still, prefer `series_backdrop_url` (or parent series backdrop).
+        let stillBackdropJSON = #"""
+            {
+                "content_id": "ep-12",
+                "type": "episode",
+                "title": "Legacy Still Backdrop",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "poster_url": "https://img.example/ep12-still.jpg",
+                "poster_is_episode_still": true,
+                "backdrop_url": "https://img.example/ep12-still.jpg",
+                "backdrop_is_episode_still": true,
+                "series_backdrop_url": "https://img.example/series-backdrop.jpg"
+            }
+            """#
+        let stillBackdropDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(stillBackdropJSON.utf8))
+        )
+        let stillBackdropSeed = SiloControlPendingLaunch.MetadataSeed.from(stillBackdropDetail)
+        XCTAssertEqual(stillBackdropSeed.backdropSlot?.url, "https://img.example/series-backdrop.jpg")
+        XCTAssertEqual(stillBackdropSeed.backdropSlot?.hidesSpoiler(with: hideSpoilers), false)
+
+        // A parent series backdrop supplied out-of-band also promotes an episode's backdrop and 16:9 ratio.
+        let parentFallbackJSON = #"""
+            {
+                "content_id": "ep-13",
+                "type": "episode",
+                "title": "Parent Backdrop Only",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": []
+            }
+            """#
+        let parentFallbackDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(parentFallbackJSON.utf8))
+        )
+        let parentFallbackSeed = SiloControlPendingLaunch.MetadataSeed.from(
+            parentFallbackDetail,
+            seriesBackdropURL: "https://img.example/parent-series-backdrop.jpg"
+        )
+        XCTAssertEqual(parentFallbackSeed.backdropSlot?.url, "https://img.example/parent-series-backdrop.jpg")
+        XCTAssertEqual(parentFallbackSeed.posterAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+        XCTAssertEqual(
+            SiloControlArtworkSlot.remoteForeground(
+                poster: parentFallbackSeed.posterSlot,
+                backdrop: parentFallbackSeed.backdropSlot
+            )?.url,
+            "https://img.example/parent-series-backdrop.jpg"
+        )
+
+        // Movies keep their 2:3 poster in the foreground and fall back to backdrop only when poster is absent.
+        let movieJSON = #"""
+            {
+                "content_id": "mov-1",
+                "type": "movie",
+                "title": "The Movie",
+                "status": "available",
+                "genres": [],
+                "keywords": [],
+                "cast": [],
+                "crew": [],
+                "versions": [],
+                "subtitles": [],
+                "poster_url": "https://img.example/movie-poster.jpg",
+                "backdrop_url": "https://img.example/movie-backdrop.jpg"
+            }
+            """#
+        let movieDetail = try ItemDetail(
+            catalog: try decoder.decode(APIv2CatalogRead.CatalogItemDetail.self, from: Data(movieJSON.utf8))
+        )
+        let movieSeed = SiloControlPendingLaunch.MetadataSeed.from(movieDetail)
+        XCTAssertEqual(
+            SiloControlArtworkSlot.remoteForeground(
+                poster: movieSeed.posterSlot,
+                backdrop: movieSeed.backdropSlot
+            )?.url,
+            "https://img.example/movie-poster.jpg"
+        )
+        XCTAssertEqual(movieSeed.posterAspectRatio, 2.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(
+            SiloControlArtworkSlot.remoteForeground(poster: nil, backdrop: movieSeed.backdropSlot)?.url,
+            "https://img.example/movie-backdrop.jpg"
+        )
+    }
+
+    /// When a pending launch has no artwork of its own (defaulting to a 2:3
+    /// ratio) and the artwork resolver asynchronously loads a 16:9 parent
+    /// series backdrop, the foreground aspect ratio must come from the resolver
+    /// that supplied the selected image rather than the stale pending fallback.
+    func testRemoteArtworkSelectionUsesAspectRatioFromWinningSource() {
+        let pendingEpisodeWithoutArt = SiloControlPendingLaunch(
+            contentId: "ep-no-art",
+            posterSlot: nil,
+            backdropSlot: nil,
+            posterAspectRatio: 2.0 / 3.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let seriesBackdrop = SiloControlArtworkSlot(
+            url: "https://img.example/series-backdrop.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let upgradedEpisode = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingEpisodeWithoutArt,
+            resolvedPoster: nil,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+
+        // When a pending episode only carries an episode still and the resolver
+        // finishes fetching the series backdrop for the same content, prefer the
+        // series backdrop immediately instead of letting the still mask it.
+        let episodeStill = SiloControlArtworkSlot(
+            url: "https://img.example/episode-still.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: true
+        )
+        let pendingEpisodeWithStill = SiloControlPendingLaunch(
+            contentId: "ep-still",
+            posterSlot: episodeStill,
+            backdropSlot: episodeStill,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedStillEpisode = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingEpisodeWithStill,
+            resolvedPoster: episodeStill,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedStillEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedStillEpisode.background?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedStillEpisode.foreground?.isEpisodeStill, false)
+        XCTAssertEqual(upgradedStillEpisode.foregroundAspectRatio, 16.0 / 9.0, accuracy: 0.001)
+
+        // Unknown provenance (isEpisodeStill == nil) on a pending episode
+        // backdrop also upgrades once a non-still series backdrop resolves.
+        let unknownProvenanceEpisode = SiloControlArtworkSlot(
+            url: "https://img.example/episode-unknown.jpg",
+            isEpisode: true,
+            watchState: nil,
+            isEpisodeStill: nil
+        )
+        let pendingUnknownEpisode = SiloControlPendingLaunch(
+            contentId: "ep-unknown",
+            posterSlot: unknownProvenanceEpisode,
+            backdropSlot: unknownProvenanceEpisode,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedUnknownEpisode = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingUnknownEpisode,
+            resolvedPoster: unknownProvenanceEpisode,
+            resolvedBackdrop: seriesBackdrop,
+            resolvedAspectRatio: 16.0 / 9.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedUnknownEpisode.foreground?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedUnknownEpisode.background?.url, seriesBackdrop.url)
+        XCTAssertEqual(upgradedUnknownEpisode.foreground?.isEpisodeStill, false)
+
+        // When a pending movie only has a 16:9 backdrop and the resolver supplies
+        // the 2:3 movie poster, the poster wins and uses the resolver's 2:3 ratio.
+        let movieBackdrop = SiloControlArtworkSlot(
+            url: "https://img.example/movie-backdrop.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let moviePoster = SiloControlArtworkSlot(
+            url: "https://img.example/movie-poster.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let pendingMovieBackdropOnly = SiloControlPendingLaunch(
+            contentId: "mov-backdrop",
+            posterSlot: nil,
+            backdropSlot: movieBackdrop,
+            posterAspectRatio: 16.0 / 9.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .starting
+        )
+        let upgradedMovie = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingMovieBackdropOnly,
+            resolvedPoster: moviePoster,
+            resolvedBackdrop: movieBackdrop,
+            resolvedAspectRatio: 2.0 / 3.0,
+            resolvedMatchesContent: true
+        )
+        XCTAssertEqual(upgradedMovie.foreground?.url, moviePoster.url)
+        XCTAssertEqual(upgradedMovie.foregroundAspectRatio, 2.0 / 3.0, accuracy: 0.001)
+
+        // When pending itself supplies a 1:1 audiobook cover while the resolver
+        // hasn't caught up, keep pending's 1:1 ratio.
+        let audiobookCover = SiloControlArtworkSlot(
+            url: "https://img.example/book-cover.jpg",
+            isEpisode: false,
+            watchState: nil,
+            isEpisodeStill: false
+        )
+        let pendingBook = SiloControlPendingLaunch(
+            contentId: "book-1",
+            posterSlot: audiobookCover,
+            backdropSlot: nil,
+            posterAspectRatio: 1.0,
+            isSwitching: false,
+            replacingContentId: nil,
+            phase: .preparing
+        )
+        let selectedBook = SiloControlRemoteArtworkSelection.resolve(
+            pending: pendingBook,
+            resolvedPoster: nil,
+            resolvedBackdrop: nil,
+            resolvedAspectRatio: 2.0 / 3.0,
+            resolvedMatchesContent: false
+        )
+        XCTAssertEqual(selectedBook.foreground?.url, audiobookCover.url)
+        XCTAssertEqual(selectedBook.foregroundAspectRatio, 1.0, accuracy: 0.001)
+    }
 }
 
 /// Finding and dialing a Roku (silo-roku `docs/silocontrol.md` sections 4.4,

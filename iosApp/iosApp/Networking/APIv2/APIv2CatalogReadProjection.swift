@@ -25,26 +25,26 @@ extension ItemDetail {
         self.originalTitle = value.originalTitle
         self.originalLanguage = value.originalLanguage
         self.showStatus = value.showStatus
-        self.year = try value.year.map { try catalogLegacyInt($0) }
+        self.year = try value.year.map(catalogLegacyInt)
         self.overview = value.overview
         self.tagline = value.tagline
-        self.runtime = try value.runtime.map { try catalogLegacyInt($0) }
+        self.runtime = try value.runtime.map(catalogLegacyInt)
         self.contentRating = value.contentRating
-        self.advisoryAge = try value.advisoryAge.map { try catalogLegacyInt($0) }
+        self.advisoryAge = try value.advisoryAge.map(catalogLegacyInt)
         self.advisorySource = value.advisorySource
         self.genres = value.genres
         self.ratingImdb = value.ratingImdb
         self.ratingTmdb = value.ratingTmdb
-        self.ratingRtCritic = try value.ratingRtCritic.map { try catalogLegacyInt($0) }
-        self.ratingRtAudience = try value.ratingRtAudience.map { try catalogLegacyInt($0) }
+        self.ratingRtCritic = try value.ratingRtCritic.map(catalogLegacyInt)
+        self.ratingRtAudience = try value.ratingRtAudience.map(catalogLegacyInt)
         self.ratings = value.ratings?.map {
             DisplayRating(source: $0.source, name: $0.name, score: $0.score, display: $0.display)
         }
         self.imdbId = value.imdbId
         self.tmdbId = value.tmdbId
         self.tvdbId = value.tvdbId
-        self.cast = try value.cast.map { try CastMember(catalog: $0) }
-        self.crew = value.crew.map { CrewMember(catalog: $0) }
+        self.cast = try value.cast.map(CastMember.init(catalog:))
+        self.crew = value.crew.map(CrewMember.init(catalog:))
         self.studios = value.studios
         self.networks = value.networks
         self.countries = value.countries
@@ -53,41 +53,39 @@ extension ItemDetail {
         self.lastAirDate = value.lastAirDate
         self.posterThumbhash = value.posterThumbhash
         self.backdropThumbhash = value.backdropThumbhash
-        self.seasonCount = try value.seasonCount.map { try catalogLegacyInt($0) }
+        self.seasonCount = try value.seasonCount.map(catalogLegacyInt)
         self.seriesId = value.seriesId
         self.seriesTitle = value.seriesTitle
-        self.seasonNumber = try value.seasonNumber.map { try catalogLegacyInt($0) }
-        self.episodeNumber = try value.episodeNumber.map { try catalogLegacyInt($0) }
-        self.episodeCount = try value.episodeCount.map { try catalogLegacyInt($0) }
+        self.seasonNumber = try value.seasonNumber.map(catalogLegacyInt)
+        self.episodeNumber = try value.episodeNumber.map(catalogLegacyInt)
+        self.episodeCount = try value.episodeCount.map(catalogLegacyInt)
         self.airDate = value.airDate
         self.episodeLabels = value.episodeLabels
         self.isSpecials = value.isSpecials
-        self.userData = try value.userData.map { try LeafItemUserData(catalog: $0) }
-        self.versions = try value.versions.map { try FileVersion(catalog: $0) }
-        self.playbackVariants = try value.playbackVariants.map { variants in
-            try variants.map { try PlaybackVariant(catalog: $0) }
-        }
-        self.subtitles = value.subtitles.map { SubtitleInfoBasic(catalog: $0) }
-        self.intro = value.intro.map { TimeRange(catalog: $0) }
-        self.credits = value.credits.map { TimeRange(catalog: $0) }
+        self.userData = try value.userData.map(LeafItemUserData.init(catalog:))
+        self.versions = try value.versions.map(FileVersion.init(catalog:))
+        self.playbackVariants = try value.playbackVariants?.map(PlaybackVariant.init(catalog:))
+        self.subtitles = value.subtitles.map(SubtitleInfoBasic.init(catalog:))
+        self.intro = value.intro.map(TimeRange.init(catalog:))
+        self.credits = value.credits.map(TimeRange.init(catalog:))
         self.effectiveSubtitleMode = value.effectiveSubtitleMode
         self.effectiveShowForcedSubtitles = value.effectiveShowForcedSubtitles
-        self.effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map { SubtitleTrackSignature(catalog: $0) }
-        self.overlaySummary = value.overlaySummary.map { OverlaySummary(catalog: $0) }
-        self.audiobook = try value.audiobook.map { try AudiobookDetail(catalog: $0) }
+        self.effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map(SubtitleTrackSignature.init(catalog:))
+        self.overlaySummary = value.overlaySummary.map(OverlaySummary.init(catalog:))
+        self.audiobook = try value.audiobook.map(AudiobookDetail.init(catalog:))
         self.pendingTranslationLanguage = value.pendingTranslationLanguage
         self.machineTranslatedFields = value.machineTranslatedFields
         self.themes = value.themes
-        self.videos = value.videos.map { $0.map { ItemVideo(catalog: $0) } }
-        self.extras = try value.extras.map { try $0.map { try ItemExtra(catalog: $0) } }
+        self.videos = value.videos?.map(ItemVideo.init(catalog:))
+        self.extras = try value.extras?.map(ItemExtra.init(catalog:))
         self.userState = try value.userState.map {
             MediaItemUserState(
                 played: $0.played,
                 isFavorite: $0.isFavorite,
                 inWatchlist: $0.inWatchlist,
                 notInterested: $0.notInterested,
-                watchedCount: try $0.watchedCount.map { try catalogLegacyInt($0) },
-                unplayedCount: try $0.unplayedCount.map { try catalogLegacyInt($0) }
+                watchedCount: try $0.watchedCount.map(catalogLegacyInt),
+                unplayedCount: try $0.unplayedCount.map(catalogLegacyInt)
             )
         }
         self.userRating = value.userRating.flatMap { (1...10).contains($0) ? $0 : nil }
@@ -114,17 +112,17 @@ extension PlaybackVariant {
         self.presentationGroupKey = value.presentationGroupKey
         self.partCount = try catalogLegacyInt(value.partCount)
         self.totalDuration = value.totalDuration.map(Double.init)
-        self.defaultFileId = try value.defaultFileId.map { try catalogLegacyID($0) }
-        self.parts = try value.parts.map { try PlaybackVariantPart(catalog: $0) }
+        self.defaultFileId = try value.defaultFileId.map(catalogLegacyID)
+        self.parts = try value.parts.map(PlaybackVariantPart.init(catalog:))
     }
 }
 
 extension PlaybackVariantPart {
     init(catalog value: APIv2CatalogRead.PlaybackVariantPart) throws {
         self.partIndex = try catalogLegacyInt(value.partIndex)
-        self.defaultFileId = try value.defaultFileId.map { try catalogLegacyID($0) }
+        self.defaultFileId = try value.defaultFileId.map(catalogLegacyID)
         self.totalDuration = value.totalDuration.map(Double.init)
-        self.versions = try value.versions.map { try FileVersion(catalog: $0) }
+        self.versions = try value.versions.map(FileVersion.init(catalog:))
     }
 }
 
@@ -138,7 +136,7 @@ extension Season {
         self.airDate = value.airDate
         self.episodeCount = try catalogLegacyInt(value.episodeCount)
         self.posterThumbhash = value.posterThumbhash
-        self.userData = try value.userData.map { try SeasonUserData(catalog: $0) }
+        self.userData = try value.userData.map(SeasonUserData.init(catalog:))
         self.posterUrl = value.posterUrl
         self.machineTranslatedFields = value.machineTranslatedFields
     }
@@ -157,13 +155,13 @@ extension EpisodeListItem {
         self.tmdbId = value.tmdbId
         self.tvdbId = value.tvdbId
         self.stillThumbhash = value.stillThumbhash
-        self.userData = try value.userData.map { try LeafItemUserData(catalog: $0) }
-        self.files = try value.files.map { try $0.map { try EpisodeFile(catalog: $0) } }
+        self.userData = try value.userData.map(LeafItemUserData.init(catalog:))
+        self.files = try value.files?.map(EpisodeFile.init(catalog:))
         self.stillIsEpisodeStill = value.stillIsEpisodeStill
         self.stillUrl = value.stillUrl
         self.machineTranslatedFields = value.machineTranslatedFields
         self.pendingTranslationLanguage = value.pendingTranslationLanguage
-        self.episodeNumberEnd = try value.episodeNumberEnd.map { try catalogLegacyInt($0) }
+        self.episodeNumberEnd = try value.episodeNumberEnd.map(catalogLegacyInt)
         self.spannedEpisodes = try value.spannedEpisodes.map { parts in
             try parts.map {
                 SpannedEpisode(
@@ -227,7 +225,7 @@ extension LeafItemUserData {
         self.isInProgress = value.isInProgress
         self.positionSeconds = value.positionSeconds
         self.durationSeconds = value.durationSeconds
-        self.lastFileId = try value.lastFileId.map { try catalogLegacyID($0) }
+        self.lastFileId = try value.lastFileId.map(catalogLegacyID)
         self.lastResolution = value.lastResolution
         self.lastEditionKey = value.lastEditionKey
     }
@@ -245,21 +243,21 @@ extension FileVersion {
         self.fileSize = value.fileSize
         self.duration = Double(value.duration)
         self.bitrate = try catalogLegacyInt(value.bitrate)
-        self.videoTracks = try value.videoTracks.map { try $0.map { try VideoTrack(catalog: $0) } }
-        self.audioTracks = try value.audioTracks.map { try $0.map { try AudioTrack(catalog: $0) } }
-        self.subtitleTracks = try value.subtitleTracks.map { try $0.map { try SubtitleTrack(catalog: $0) } }
-        self.chapters = try value.chapters.map { try $0.map { try VersionChapter(catalog: $0) } }
-        self.intro = value.intro.map { TimeRange(catalog: $0) }
-        self.credits = value.credits.map { TimeRange(catalog: $0) }
-        self.recap = value.recap.map { TimeRange(catalog: $0) }
+        self.videoTracks = try value.videoTracks?.map(VideoTrack.init(catalog:))
+        self.audioTracks = try value.audioTracks?.map(AudioTrack.init(catalog:))
+        self.subtitleTracks = try value.subtitleTracks?.map(SubtitleTrack.init(catalog:))
+        self.chapters = try value.chapters?.map(VersionChapter.init(catalog:))
+        self.intro = value.intro.map(TimeRange.init(catalog:))
+        self.credits = value.credits.map(TimeRange.init(catalog:))
+        self.recap = value.recap.map(TimeRange.init(catalog:))
         self.markerSegments = nil
         self.presentationKind = value.presentationKind
         self.presentationGroupKey = value.presentationGroupKey
-        self.presentationPartIndex = try value.presentationPartIndex.map { try catalogLegacyInt($0) }
-        self.presentationPartTotal = try value.presentationPartTotal.map { try catalogLegacyInt($0) }
+        self.presentationPartIndex = try value.presentationPartIndex.map(catalogLegacyInt)
+        self.presentationPartTotal = try value.presentationPartTotal.map(catalogLegacyInt)
         self.editionRaw = value.editionRaw
         self.editionKey = value.editionKey
-        self.effectiveAudioTrackIndex = try value.effectiveAudioTrackIndex.map { try catalogLegacyInt($0) }
+        self.effectiveAudioTrackIndex = try value.effectiveAudioTrackIndex.map(catalogLegacyInt)
         self.effectiveAudioLanguage = value.effectiveAudioLanguage
         self.trickplayAvailable = nil
     }
@@ -277,21 +275,21 @@ extension FileVersion {
         self.fileSize = value.fileSize
         self.duration = Double(value.duration)
         self.bitrate = try catalogLegacyInt(value.bitrate)
-        self.videoTracks = try value.videoTracks.map { try $0.map { try VideoTrack(catalog: $0) } }
-        self.audioTracks = try value.audioTracks.map { try $0.map { try AudioTrack(catalog: $0) } }
-        self.subtitleTracks = try value.subtitleTracks.map { try $0.map { try SubtitleTrack(catalog: $0) } }
-        self.chapters = try value.chapters.map { try $0.map { try VersionChapter(catalog: $0) } }
-        self.intro = value.intro.map { TimeRange(watch: $0) }
-        self.credits = value.credits.map { TimeRange(watch: $0) }
-        self.recap = value.recap.map { TimeRange(watch: $0) }
+        self.videoTracks = try value.videoTracks?.map(VideoTrack.init(catalog:))
+        self.audioTracks = try value.audioTracks?.map(AudioTrack.init(catalog:))
+        self.subtitleTracks = try value.subtitleTracks?.map(SubtitleTrack.init(catalog:))
+        self.chapters = try value.chapters?.map(VersionChapter.init(catalog:))
+        self.intro = value.intro.map(TimeRange.init(watch:))
+        self.credits = value.credits.map(TimeRange.init(watch:))
+        self.recap = value.recap.map(TimeRange.init(watch:))
         self.markerSegments = value.markerSegments
         self.presentationKind = value.presentationKind
         self.presentationGroupKey = value.presentationGroupKey
-        self.presentationPartIndex = try value.presentationPartIndex.map { try catalogLegacyInt($0) }
-        self.presentationPartTotal = try value.presentationPartTotal.map { try catalogLegacyInt($0) }
+        self.presentationPartIndex = try value.presentationPartIndex.map(catalogLegacyInt)
+        self.presentationPartTotal = try value.presentationPartTotal.map(catalogLegacyInt)
         self.editionRaw = value.editionRaw
         self.editionKey = value.editionKey
-        self.effectiveAudioTrackIndex = try value.effectiveAudioTrackIndex.map { try catalogLegacyInt($0) }
+        self.effectiveAudioTrackIndex = try value.effectiveAudioTrackIndex.map(catalogLegacyInt)
         self.effectiveAudioLanguage = value.effectiveAudioLanguage
         self.trickplayAvailable = value.trickplayAvailable
     }
@@ -304,12 +302,12 @@ extension WatchDetail {
         title = value.title
         year = value.year
         overview = value.overview
-        versions = try value.versions.map { try FileVersion(watch: $0) }
-        subtitles = value.subtitles.map { SubtitleInfoBasic(catalog: $0) }
-        intro = value.intro.map { TimeRange(watch: $0) }
-        credits = value.credits.map { TimeRange(watch: $0) }
-        recap = value.recap.map { TimeRange(watch: $0) }
-        userData = try value.userData.map { try LeafItemUserData(catalog: $0) }
+        versions = try value.versions.map(FileVersion.init(watch:))
+        subtitles = value.subtitles.map(SubtitleInfoBasic.init(catalog:))
+        intro = value.intro.map(TimeRange.init(watch:))
+        credits = value.credits.map(TimeRange.init(watch:))
+        recap = value.recap.map(TimeRange.init(watch:))
+        userData = try value.userData.map(LeafItemUserData.init(catalog:))
         seriesId = value.seriesId
         seriesTitle = value.seriesTitle
         seasonNumber = value.seasonNumber
@@ -319,8 +317,8 @@ extension WatchDetail {
         effectiveSubtitleLanguage = value.effectiveSubtitleLanguage
         effectiveSubtitleMode = value.effectiveSubtitleMode
         effectiveShowForcedSubtitles = value.effectiveShowForcedSubtitles
-        effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map { SubtitleTrackSignature(catalog: $0) }
-        playbackVariants = try value.playbackVariants.map { try $0.map { try PlaybackVariant(watch: $0) } }
+        effectiveSubtitleTrackSignature = value.effectiveSubtitleTrackSignature.map(SubtitleTrackSignature.init(catalog:))
+        playbackVariants = try value.playbackVariants?.map(PlaybackVariant.init(watch:))
     }
 }
 
@@ -333,13 +331,13 @@ extension PlaybackVariant {
         self.presentationGroupKey = value.presentationGroupKey
         self.partCount = try catalogLegacyInt(value.partCount)
         self.totalDuration = value.totalDurationSeconds.map(Double.init)
-        self.defaultFileId = try value.defaultFileId.map { try catalogLegacyID($0) }
+        self.defaultFileId = try value.defaultFileId.map(catalogLegacyID)
         self.parts = try value.parts.map { part in
             PlaybackVariantPart(
                 partIndex: try catalogLegacyInt(part.partIndex),
-                defaultFileId: try part.defaultFileId.map { try catalogLegacyID($0) },
+                defaultFileId: try part.defaultFileId.map(catalogLegacyID),
                 totalDuration: part.totalDurationSeconds.map(Double.init),
-                versions: try part.versions.map { try FileVersion(watch: $0) }
+                versions: try part.versions.map(FileVersion.init(watch:))
             )
         }
     }
@@ -398,12 +396,12 @@ extension OverlaySummary {
 
 extension AudiobookDetail {
     init(catalog value: APIv2CatalogRead.AudiobookDetailExtension) throws {
-        self.authors = value.authors.map { AudiobookPerson(catalog: $0) }
-        self.narrators = value.narrators.map { AudiobookPerson(catalog: $0) }
+        self.authors = value.authors.map(AudiobookPerson.init(catalog:))
+        self.narrators = value.narrators.map(AudiobookPerson.init(catalog:))
         self.publisher = value.publisher
         self.totalDurationSeconds = try catalogLegacyInt(value.totalDurationSeconds)
-        self.series = try value.series.map { try AudiobookSeriesGroup(catalog: $0) }
-        self.otherNarrations = try value.otherNarrations.map { try AudiobookNarration(catalog: $0) }
+        self.series = try value.series.map(AudiobookSeriesGroup.init(catalog:))
+        self.otherNarrations = try value.otherNarrations.map(AudiobookNarration.init(catalog:))
         self.related = try AudiobookRelatedContent(catalog: value.related)
     }
 }
@@ -424,8 +422,8 @@ extension ItemExtra {
         self.contentId = value.contentId
         self.kind = value.kind
         self.title = value.title
-        self.durationSeconds = try value.durationSeconds.map { try catalogLegacyInt($0) }
-        self.fileId = try value.fileId.map { try catalogLegacyInt($0) }
+        self.durationSeconds = try value.durationSeconds.map(catalogLegacyInt)
+        self.fileId = try value.fileId.map(catalogLegacyInt)
         self.stillUrl = value.stillUrl
         self.stillThumbhash = value.stillThumbhash
     }
@@ -446,7 +444,7 @@ extension EpisodeFile {
         self.resolution = value.resolution
         self.codecVideo = value.codecVideo
         self.hdr = value.hdr
-        self.audioChannels = try value.audioChannels.map { try catalogLegacyInt($0) }
+        self.audioChannels = try value.audioChannels.map(catalogLegacyInt)
         self.container = value.container
         self.fileSize = value.fileSize
     }
@@ -456,13 +454,13 @@ extension VideoTrack {
     init(catalog value: APIv2CatalogRead.VideoTrack) throws {
         self.index = nil
         self.codec = value.codec
-        self.width = try value.width.map { try catalogLegacyInt($0) }
-        self.height = try value.height.map { try catalogLegacyInt($0) }
+        self.width = try value.width.map(catalogLegacyInt)
+        self.height = try value.height.map(catalogLegacyInt)
         self.frameRate = value.frameRate
-        self.bitrate = try value.bitrate.map { try catalogLegacyInt($0) }
+        self.bitrate = try value.bitrate.map(catalogLegacyInt)
         self.profile = value.profile
-        self.level = try value.level.map { try catalogLegacyInt($0) }
-        self.bitDepth = try value.bitDepth.map { try catalogLegacyInt($0) }
+        self.level = try value.level.map(catalogLegacyInt)
+        self.bitDepth = try value.bitDepth.map(catalogLegacyInt)
         self.colorRange = value.colorRange
         self.colorSpace = value.colorSpace
         self.colorPrimaries = value.colorPrimaries
@@ -480,10 +478,10 @@ extension AudioTrack {
     init(catalog value: APIv2CatalogRead.AudioTrack) throws {
         self.index = nil
         self.codec = value.codec
-        self.channels = try value.channels.map { try catalogLegacyInt($0) }
+        self.channels = try value.channels.map(catalogLegacyInt)
         self.channelLayout = value.layout
-        self.bitrate = try value.bitrate.map { try catalogLegacyInt($0) }
-        self.sampleRate = try value.sampleRate.map { try catalogLegacyInt($0) }
+        self.bitrate = try value.bitrate.map(catalogLegacyInt)
+        self.sampleRate = try value.sampleRate.map(catalogLegacyInt)
         self.language = value.language
         self.title = value.title
         self.embeddedTitle = value.embeddedTitle
@@ -493,7 +491,7 @@ extension AudioTrack {
 
 extension SubtitleTrack {
     init(catalog value: APIv2CatalogRead.VersionSubtitleTrack) throws {
-        self.index = try value.index.map { try catalogLegacyInt($0) }
+        self.index = try value.index.map(catalogLegacyInt)
         self.codec = value.codec
         self.language = value.language
         self.title = value.title
@@ -530,7 +528,7 @@ extension AudiobookPerson {
 extension AudiobookSeriesGroup {
     init(catalog value: APIv2CatalogRead.AudiobookSeriesGroup) throws {
         self.name = value.name
-        self.entries = try value.entries.map { try AudiobookRelatedItem(catalog: $0) }
+        self.entries = try value.entries.map(AudiobookRelatedItem.init(catalog:))
     }
 }
 
@@ -538,15 +536,15 @@ extension AudiobookNarration {
     init(catalog value: APIv2CatalogRead.AudiobookNarration) throws {
         self.contentId = value.contentId
         self.title = value.title
-        self.year = try value.year.map { try catalogLegacyInt($0) }
+        self.year = try value.year.map(catalogLegacyInt)
         self.narrators = value.narrators
     }
 }
 
 extension AudiobookRelatedContent {
     init(catalog value: APIv2CatalogRead.AudiobookRelatedContent) throws {
-        self.alsoByAuthor = try value.alsoByAuthor.map { try AudiobookRelatedItem(catalog: $0) }
-        self.similar = try value.similar.map { try AudiobookRelatedItem(catalog: $0) }
+        self.alsoByAuthor = try value.alsoByAuthor.map(AudiobookRelatedItem.init(catalog:))
+        self.similar = try value.similar.map(AudiobookRelatedItem.init(catalog:))
     }
 }
 
@@ -554,8 +552,8 @@ extension AudiobookRelatedItem {
     init(catalog value: APIv2CatalogRead.AudiobookRelatedItem) throws {
         self.contentId = value.contentId
         self.title = value.title
-        self.year = try value.year.map { try catalogLegacyInt($0) }
-        self.seriesIndex = try value.seriesIndex.map { try catalogLegacyInt($0) }
+        self.year = try value.year.map(catalogLegacyInt)
+        self.seriesIndex = try value.seriesIndex.map(catalogLegacyInt)
         self.posterUrl = value.posterUrl
     }
 }

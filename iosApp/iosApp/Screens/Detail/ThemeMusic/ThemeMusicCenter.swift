@@ -32,7 +32,7 @@ final class ThemeMusicCenter {
             makeOutput: { AVThemeAudioOutput(grant: $0) }
         ),
         identity: {
-            TitleArtPreferences.activeRequestIdentity()?.profileKey
+            HTTPRequestIdentity.activeProfile()?.profileKey
         },
         capability: { try await SiloAPI.shared.themeSongsCapability().isAvailable },
         seasonThemes: { try await MetadataRequestPool.shared.itemDetail(contentId: $0).themes }

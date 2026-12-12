@@ -59,6 +59,65 @@ final class AdvisoryAgePreferenceStoreTests: XCTestCase {
         XCTAssertTrue(transport.writes.isEmpty)
     }
 
+    func testFailedRefreshKeepsDisplayButBlocksWritesUntilRetry() async {
+        transport.effectiveValue = true
+        let store = makeStore()
+        await store.refresh()
+
+        transport.capabilities = .unavailable
+        await store.refresh()
+        XCTAssertTrue(store.isSupported)
+        XCTAssertFalse(store.canEdit)
+        await store.setShowsAdvisoryAge(false)
+        XCTAssertTrue(transport.writes.isEmpty)
+        XCTAssertTrue(store.showsAdvisoryAge)
+
+        transport.capabilities = .available(advisoryCapabilities(revision: 14))
+        await store.hydrateIfNeeded()
+        XCTAssertEqual(transport.readIdentities.count, 2)
+        XCTAssertTrue(store.canEdit)
+
+        transport.effectiveError = TestWriteError.failed
+        await store.refresh()
+        XCTAssertFalse(store.canEdit)
+        await store.setShowsAdvisoryAge(false)
+        XCTAssertTrue(transport.writes.isEmpty)
+        XCTAssertTrue(store.showsAdvisoryAge)
+
+        transport.effectiveError = nil
+        await store.hydrateIfNeeded()
+        await store.setShowsAdvisoryAge(false)
+        XCTAssertEqual(transport.readIdentities.count, 4)
+        XCTAssertEqual(transport.writes, [.init(enabled: false, identity: Self.profileA)])
+    }
+
+    func testMissingEffectiveValueDoesNotEnableEditing() async {
+        transport.effectiveValue = nil
+        let store = makeStore()
+        await store.refresh()
+        XCTAssertFalse(store.isSupported)
+        await store.setShowsAdvisoryAge(true)
+        XCTAssertTrue(transport.writes.isEmpty)
+    }
+
+    func testProfileSwitchRequiresItsOwnReadBeforeEditing() async {
+        transport.effectiveValue = true
+        let store = makeStore()
+        await store.refresh()
+
+        identity = Self.profileB
+        XCTAssertFalse(store.canEdit)
+        await store.setShowsAdvisoryAge(false)
+        XCTAssertTrue(transport.writes.isEmpty)
+
+        transport.effectiveValue = false
+        await store.hydrateIfNeeded()
+        XCTAssertEqual(transport.readIdentities, [Self.profileA, Self.profileB])
+        XCTAssertFalse(store.showsAdvisoryAge)
+        await store.setShowsAdvisoryAge(true)
+        XCTAssertEqual(transport.writes, [.init(enabled: true, identity: Self.profileB)])
+    }
+
     func testRefreshCannotOverwriteANewerToggle() async {
         let store = makeStore()
         await store.refresh()
@@ -269,14 +328,14 @@ final class AdvisoryAgePreferenceStoreTests: XCTestCase {
 }
 
 @MainActor
-private final class FakeAdvisoryAgePreferenceTransport: AdvisoryAgePreferenceTransport, @unchecked Sendable {
+private final class FakeAdvisoryAgePreferenceTransport: ProfileScopedSettingTransport, @unchecked Sendable {
     struct Write: Equatable {
         let enabled: Bool
         let identity: HTTPRequestIdentity
     }
 
     var capabilities: SettingsCapabilitiesResult = .available(advisoryCapabilities(revision: 14))
-    var effectiveValue = false
+    var effectiveValue: Bool? = false
     var capabilityGate: AsyncTestGate?
     var readGate: AsyncTestGate?
     var writeGate: AsyncTestGate?
@@ -292,14 +351,18 @@ private final class FakeAdvisoryAgePreferenceTransport: AdvisoryAgePreferenceTra
         return capabilities
     }
 
-    func effectiveValue(requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
+    func effectiveValues(keys: [SettingKey], requestIdentity: HTTPRequestIdentity) async throws -> EffectiveSettingValuesResponse {
+        XCTAssertEqual(keys, [.catalogShowAdvisoryAge])
         readIdentities.append(requestIdentity)
         await readGate?.wait()
         if let effectiveError { throw effectiveError }
+        guard let effectiveValue else { return EffectiveSettingValuesResponse(settings: [], revision: 14) }
         return try advisoryEffectiveResponse(effectiveValue)
     }
 
-    func putValue(_ enabled: Bool, requestIdentity: HTTPRequestIdentity) async throws {
+    func putProfileValue(key: SettingKey, value: SettingJSONValue, requestIdentity: HTTPRequestIdentity) async throws {
+        XCTAssertEqual(key, .catalogShowAdvisoryAge)
+        guard case .bool(let enabled) = value else { return XCTFail("Expected an advisory age flag") }
         writes.append(.init(enabled: enabled, identity: requestIdentity))
         await writeGate?.wait()
         if let writeError { throw writeError }

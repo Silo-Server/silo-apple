@@ -296,16 +296,6 @@ struct APIv2CatalogLetters: Decodable, Equatable {
     /// comes from these rather than from `letters`.
     let runs: [Run]
 
-    /// The letter whose titles the list shows at `position`.
-    func letter(at position: Int) -> String? {
-        var current: String?
-        for run in runs {
-            if run.position > position { break }
-            current = run.letter
-        }
-        return current
-    }
-
     /// The first position of `letter`, or nil when no title files under it.
     func position(of letter: String) -> Int? {
         letters.first { $0.letter == letter }?.position
@@ -323,6 +313,21 @@ struct CatalogListPage {
     /// This is a fresh first page read in place of a rejected cursor, so the
     /// caller replaces its list instead of appending.
     let startsOver: Bool
+
+    /// Both browse grids follow the server's continuation. A missing cursor
+    /// (including a view hydrated from cache) reads from the top.
+    @MainActor
+    static func read(
+        after continuation: APIv2CatalogContinuation?,
+        api: SiloAPI = .shared,
+        firstPage: () async throws -> CatalogListPage
+    ) async throws -> (page: CatalogListPage, replacesItems: Bool) {
+        if let continuation {
+            let page = try await api.nextCatalogPage(continuation)
+            return (page, page.startsOver)
+        }
+        return (try await firstPage(), true)
+    }
 
     init(_ result: APIv2CatalogResult, startsOver: Bool = false) {
         auth = result.auth

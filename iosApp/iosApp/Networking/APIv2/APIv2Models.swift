@@ -227,6 +227,7 @@ struct APIv2ProfileCollection: Decodable {
     /// The server accepts and enforces `requests_allowed`. Absent on a server
     /// that predates the per-profile requests switch.
     let requestsAllowedSupported: Bool?
+    let farmAvatarsSupported: Bool?
     /// How many profiles the account may have. Absent on a remote-playback
     /// handoff session, when the server could not read the limit, and on a
     /// server that predates it.

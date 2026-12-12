@@ -3,14 +3,12 @@ import SwiftUI
 /// First-load placeholders for the requests screens. Each one draws the
 /// real layout's geometry — rails, grouped rows, the detail hero — with
 /// quiet static fills, the same treatment as `PhoneEpisodeRailSkeleton` and
-/// `TVLibraryBrowseLoadingView`: no shimmer, blur, or timer. Content replaces
+/// `TVFeedLoadingView`: no shimmer, blur, or timer. Content replaces
 /// the placeholders in place, so opening Requests reads like opening any
 /// other page instead of a relaunch.
 enum RequestsSkeleton {
     static func bar(width: CGFloat, height: CGFloat, opacity: Double = 0.12) -> some View {
-        RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-            .fill(Color.white.opacity(opacity))
-            .frame(width: width, height: height)
+        block(width: width, height: height, cornerRadius: height / 2, opacity: opacity)
     }
 
     static func block(width: CGFloat?, height: CGFloat, cornerRadius: CGFloat, opacity: Double = 0.09) -> some View {
@@ -69,37 +67,17 @@ struct RequestRailSkeleton: View {
         .accessibilityHidden(true)
     }
 
-    private var titleWidth: CGFloat {
-        #if os(tvOS)
-        300
-        #else
-        160
-        #endif
-    }
-
-    private var titleHeight: CGFloat {
-        #if os(tvOS)
-        28
-        #else
-        18
-        #endif
-    }
-
-    private var captionHeight: CGFloat {
-        #if os(tvOS)
-        18
-        #else
-        10
-        #endif
-    }
-
-    private var captionSpacing: CGFloat {
-        #if os(tvOS)
-        14
-        #else
-        7
-        #endif
-    }
+    #if os(tvOS)
+    private var titleWidth: CGFloat { 300 }
+    private var titleHeight: CGFloat { 28 }
+    private var captionHeight: CGFloat { 18 }
+    private var captionSpacing: CGFloat { 14 }
+    #else
+    private var titleWidth: CGFloat { 160 }
+    private var titleHeight: CGFloat { 18 }
+    private var captionHeight: CGFloat { 10 }
+    private var captionSpacing: CGFloat { 7 }
+    #endif
 }
 
 #if !os(tvOS)

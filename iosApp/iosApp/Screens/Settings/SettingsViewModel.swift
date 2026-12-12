@@ -549,6 +549,8 @@ final class SettingsViewModel {
         let auth = showsLearnedLimit || showsConnectionGroup
             ? await TokenStore.shared.captureOrdinaryRequestAuth()
             : nil
+        // A plan summary on its way can change what the server answers.
+        if auth != nil { await PlanSummaryJournal.shared.waitForSends() }
         let connection: APIv2PlaybackConnection? = if let auth {
             try? await SiloAPI.shared.apiV2Client.playbackConnection(auth: auth)
         } else {

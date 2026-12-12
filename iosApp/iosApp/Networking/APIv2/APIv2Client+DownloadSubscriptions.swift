@@ -79,7 +79,7 @@ extension APIv2Client {
             throw DownloadSubscriptionError.invalidRequest
         }
         let response = try await downloadRegistryRequest(method: "POST", path: "/api/v2/downloads/subscriptions",
-            body: try Self.snakeCaseBody(request), auth: auth)
+            body: try Self.sortedSnakeCaseEncoder.encode(request), auth: auth)
         guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
         return try Self.decodeMonitor(response, id: nil, seriesId: request.seriesId)
     }
@@ -98,7 +98,7 @@ extension APIv2Client {
         auth: CapturedOrdinaryRequestAuth
     ) async throws -> ServerSubscription {
         let path = try Self.downloadSubscriptionPath(id)
-        let body = try Self.snakeCaseBody(patch)
+        let body = try Self.sortedSnakeCaseEncoder.encode(patch)
         var validator = etag
         var reapplied = false
         while true {
@@ -283,13 +283,6 @@ extension APIv2Client {
     private static func downloadSubscriptionPath(_ id: String) throws -> String {
         guard let segment = CatalogPathSegment.encode(id) else { throw DownloadSubscriptionError.invalidRequest }
         return "/api/v2/downloads/subscriptions/\(segment)"
-    }
-
-    private static func snakeCaseBody<Body: Encodable>(_ body: Body) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = .sortedKeys
-        return try encoder.encode(body)
     }
 
     /// Decodes a monitor answer and checks that it describes the monitor or

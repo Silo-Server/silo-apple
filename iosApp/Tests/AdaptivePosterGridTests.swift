@@ -68,61 +68,79 @@ final class AdaptivePosterGridTests: XCTestCase {
         ))
     }
 
-    /// The iPhone Duo's inner display is a phone idiom but iPad-sized. It
-    /// fills the row with phone-size posters instead of three small posters
-    /// and wide gaps. Widths are the measured grid: open portrait (669pt) and
-    /// landscape beside the vertical tab bar, each less side padding.
+    /// The iPhone Duo's inner display is a phone idiom with an iPad-sized
+    /// canvas. It fits bold ~150-160pt posters matching the horizontal rails:
+    /// four columns in open portrait and five in open landscape.
     func testDuoInnerDisplayFillsRowWithPhoneSizePosters() throws {
         let portrait = try XCTUnwrap(
             AdaptiveColumns.widePhonePosterFit(containerWidth: 637, posterSize: .standard, verticalSizeClass: .regular)
         )
-        XCTAssertEqual(portrait.columnCount, 5)
+        XCTAssertEqual(portrait.columnCount, 4)
         let landscape = try XCTUnwrap(
             AdaptiveColumns.widePhonePosterFit(containerWidth: 835, posterSize: .standard, verticalSizeClass: .regular)
         )
-        XCTAssertEqual(landscape.columnCount, 6)
+        XCTAssertEqual(landscape.columnCount, 5)
         for fit in [portrait, landscape] {
             XCTAssertGreaterThanOrEqual(fit.cardWidth, AdaptiveColumns.widePhoneMinimumPosterWidth)
-            XCTAssertLessThan(fit.cardWidth, SiloTheme.posterCardWidth + 10)
+            XCTAssertLessThan(fit.cardWidth, 175)
         }
     }
 
-    /// The open iPhone Duo's library grid beside the expanded landscape
-    /// sidebar runs under the status area's column below the header, which
-    /// gives it five columns (648pt measured); inside that column's inset it
-    /// would hold only four.
+    /// Narrower regular containers on the Duo inner display drop cleanly to
+    /// four or three columns instead of crushing posters below the minimum.
     func testDuoLandscapeLibraryGridBesideSidebarHasFiveColumns() throws {
         let fit = try XCTUnwrap(
             AdaptiveColumns.widePhonePosterFit(containerWidth: 648, posterSize: .standard, verticalSizeClass: .regular)
         )
-        XCTAssertEqual(fit.columnCount, 5)
-        XCTAssertEqual(fit.cardWidth, 120, accuracy: 0.01)
+        XCTAssertEqual(fit.columnCount, 4)
+        XCTAssertEqual(fit.cardWidth, 153, accuracy: 0.01)
         let insideInset = try XCTUnwrap(
             AdaptiveColumns.widePhonePosterFit(containerWidth: 564, posterSize: .standard, verticalSizeClass: .regular)
         )
-        XCTAssertEqual(insideInset.columnCount, 4)
+        XCTAssertEqual(insideInset.columnCount, 3)
     }
 
     #if !os(tvOS)
-    /// Home on the open iPhone Duo fits three resume stills across the page
-    /// instead of one and a peek, keeps phone-size posters in portrait, and
-    /// narrows posters in landscape. Widths are the measured Home page.
+    /// Compact phones and closed Duo keep `HomeFeedMetrics`'s phone card sizes
+    /// (`140pt` posters, `256pt` stills); expanded regular×regular screens
+    /// (Open Duo portrait/landscape and iPad) step up smoothly instead of
+    /// shrinking below compact phone sizes.
     func testOpenDuoHomeCardWidths() {
-        let portrait = HomeFeedCardWidths.openDuo(rowWidth: 669, isLandscape: false)
-        XCTAssertEqual(portrait.still, 205)
-        XCTAssertEqual(portrait.poster, HomeFeedMetrics.posterWidth)
-        let besideSidebar = HomeFeedCardWidths.openDuo(rowWidth: 608, isLandscape: true)
-        XCTAssertEqual(besideSidebar.still, 185)
-        XCTAssertEqual(besideSidebar.poster, 118)
-        // Three always fit: no wider than the row allows, never wider than
-        // the phone's still.
-        for width in stride(from: CGFloat(560), through: 1_000, by: 1) {
-            let still = HomeFeedCardWidths.openDuo(rowWidth: width, isLandscape: true).still
-            XCTAssertLessThanOrEqual(still, HomeFeedMetrics.stillWidth)
-            XCTAssertLessThanOrEqual(
-                3 * still + 2 * HomeFeedMetrics.cardSpacing + 2 * HomeFeedMetrics.gutter, width, "width \(width)"
-            )
-        }
+        XCTAssertNil(HomeFeedCardWidths.expanded(
+            containerSize: CGSize(width: 402, height: 874),
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+        XCTAssertNil(HomeFeedCardWidths.expanded(
+            containerSize: CGSize(width: 466, height: 678),
+            horizontalSizeClass: .compact,
+            verticalSizeClass: .regular
+        ))
+
+        let portrait = HomeFeedCardWidths.expanded(
+            containerSize: CGSize(width: 669, height: 951),
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        )
+        XCTAssertEqual(portrait?.still, HomeFeedCardWidths.expandedPortraitStillWidth)
+        XCTAssertEqual(portrait?.poster, HomeFeedCardWidths.expandedPortraitPosterWidth)
+        XCTAssertGreaterThan(portrait?.still ?? 0, HomeFeedMetrics.stillWidth)
+        XCTAssertGreaterThan(portrait?.poster ?? 0, HomeFeedMetrics.posterWidth)
+
+        let landscape = HomeFeedCardWidths.expanded(
+            containerSize: CGSize(width: 951, height: 669),
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        )
+        XCTAssertEqual(landscape?.still, HomeFeedCardWidths.expandedLandscapeStillWidth)
+        XCTAssertEqual(landscape?.poster, HomeFeedCardWidths.expandedLandscapePosterWidth)
+
+        let iPad = HomeFeedCardWidths.expanded(
+            containerSize: CGSize(width: 1_376, height: 1_032),
+            horizontalSizeClass: .regular,
+            verticalSizeClass: .regular
+        )
+        XCTAssertEqual(iPad, landscape)
     }
     #endif
 

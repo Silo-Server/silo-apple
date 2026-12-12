@@ -25,7 +25,7 @@ struct DiagnosticsReportDetailView: View {
                         dismiss()
                     }
                 }
-                .disabled(!model.featureState.isUploadAvailable || model.isWorking)
+                .disabled(!model.canSend(report) || model.isWorking)
 
                 Button(.diagnosticsReportDelete, systemImage: "trash", role: .destructive) {
                     Task {
@@ -36,11 +36,8 @@ struct DiagnosticsReportDetailView: View {
                 .disabled(model.isWorking)
             }
         }
-        .siloGroupedListStyle()
-        .navigationTitle(Text(.diagnosticsReportDetailsTitle))
-        // Settings pushes this page itself; its send and erase buttons end
-        // the list and must scroll clear of the open Duo's now-playing card.
-        .reservesOpenDuoNowPlayingCardRoom()
+        .settingsListChrome()
+        .settingsPage(title: .diagnosticsReportDetailsTitle)
         .task {
             summary = await model.summary(for: report)
         }

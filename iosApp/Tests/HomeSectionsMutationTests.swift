@@ -148,10 +148,20 @@ final class HomeSectionsMutationTests: XCTestCase {
         XCTAssertEqual(viewModel.sections.first?.items.map(\.contentId), ["other"])
     }
 
+    /// A signed-in test host may already be fetching For You. Do not join
+    /// that request or initialize the test model with its cached rows.
+    @MainActor
+    private func isolateRecommendations() {
+        StartupContentPrefetcher.resetProfileScopedPrefetches()
+        ResponseCache.shared.remove(CacheKey.recommendations)
+    }
+
     /// A For You load the server answered before the mark still lists the
     /// title; it must not bring the card back.
     @MainActor
     func testForYouLoadStartedBeforeAMarkLeavesTheTitleOut() async throws {
+        isolateRecommendations()
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
         let target = try makeItem(contentId: "target")
         let other = try makeItem(contentId: "other")
         let staleResponse = SectionsResponse(sections: [
@@ -170,6 +180,151 @@ final class HomeSectionsMutationTests: XCTestCase {
         await load.value
 
         XCTAssertEqual(viewModel.sections.flatMap(\.items).map(\.contentId), ["other"])
+    }
+
+    @MainActor
+    func testForYouRetriesInvalidatedLoadAndRefreshWithoutPublishingOldRows() async throws {
+        isolateRecommendations()
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
+        let old = makeSection(id: "old", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "a")])
+        let fresh = makeSection(id: "fresh", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "b")])
+        for refreshing in [false, true] {
+            var calls = 0
+            let viewModel = RecommendationsViewModel(fetchRecommendations: {
+                calls += 1
+                if calls == 1 {
+                    // A personal-state change lands after the server assembled
+                    // the rows. Cancellation may or may not beat the response.
+                    if refreshing { StartupContentPrefetcher.invalidateDerivedListsInFlight() }
+                    ResponseCache.shared.remove(CacheKey.recommendations)
+                    if refreshing { throw CancellationError() }
+                    return SectionsResponse(sections: [old])
+                }
+                return SectionsResponse(sections: [fresh])
+            })
+            viewModel.sections = refreshing ? [old] : []
+            if refreshing {
+                await viewModel.refresh()
+            } else {
+                await viewModel.loadRecommendations()
+            }
+
+            XCTAssertEqual(viewModel.sections.map(\.id), ["fresh"])
+            let cached: SectionsResponse? = ResponseCache.shared.get(CacheKey.recommendations)
+            XCTAssertEqual(cached?.sections.map(\.id), ["fresh"])
+            XCTAssertNil(viewModel.error)
+            XCTAssertFalse(viewModel.isLoading)
+            XCTAssertFalse(viewModel.isRefreshing)
+            XCTAssertEqual(calls, 2)
+        }
+    }
+
+    @MainActor
+    func testForYouReusesNewerRowsWhenAnInvalidatedReadFinishesLast() async throws {
+        isolateRecommendations()
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
+        let fresh = makeSection(id: "fresh", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "b")])
+        var calls = 0
+        let viewModel = RecommendationsViewModel(fetchRecommendations: {
+            calls += 1
+            StartupContentPrefetcher.invalidateDerivedListsInFlight()
+            ResponseCache.shared.remove(CacheKey.recommendations)
+            ResponseCache.shared.set(SectionsResponse(sections: [fresh]), for: CacheKey.recommendations)
+            return SectionsResponse(sections: [])
+        })
+
+        await viewModel.loadRecommendations()
+
+        XCTAssertEqual(viewModel.sections.map(\.id), ["fresh"])
+        XCTAssertEqual(calls, 1)
+    }
+
+    @MainActor
+    func testForYouRejectsAnAccountChangeWithTheSameProfileID() async throws {
+        for (invalidated, hasReplacement) in [(false, false), (true, false), (true, true)] {
+            isolateRecommendations()
+            defer { ResponseCache.shared.remove(CacheKey.recommendations) }
+            var owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "same")
+            let rows = SectionsResponse(sections: [])
+            var attempts = 0
+            do {
+                try await StartupContentPrefetcher.fetchRecommendations(using: {
+                    attempts += 1
+                    owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "same")
+                    if invalidated {
+                        ResponseCache.shared.remove(CacheKey.recommendations)
+                        if hasReplacement { ResponseCache.shared.set(rows, for: CacheKey.recommendations) }
+                    }
+                    return rows
+                }, currentOwner: { owner }) { _ in
+                    XCTFail("The old account must not update For You")
+                }
+                XCTFail("The old request must be cancelled")
+            } catch is CancellationError {}
+            XCTAssertEqual(attempts, 1)
+            if !hasReplacement {
+                XCTAssertNil(ResponseCache.shared.get(CacheKey.recommendations, as: SectionsResponse.self))
+            }
+        }
+    }
+
+    @MainActor
+    func testForYouStartsANewReadOnAccountSwitchBeforeProfileReset() async throws {
+        isolateRecommendations()
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
+        var owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "same")
+        let fresh = makeSection(id: "new", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "a")])
+        let gate = AsyncStream<Void>.makeStream()
+        let started = expectation(description: "The previous account starts loading recommendations")
+        let oldRead = Task {
+            try await StartupContentPrefetcher.fetchRecommendations(using: {
+                started.fulfill()
+                for await _ in gate.stream { break }
+                return SectionsResponse(sections: [])
+            }, currentOwner: { owner }) { _ in
+                XCTFail("The previous account must not publish")
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "same")
+        // Release the old read once the new caller yields the main actor.
+        Task { gate.continuation.finish() }
+        var published: [String] = []
+        try await StartupContentPrefetcher.fetchRecommendations(using: {
+            SectionsResponse(sections: [fresh])
+        }, currentOwner: { owner }) { published = $0.sections.map(\.id) }
+        do {
+            try await oldRead.value
+            XCTFail("The previous read must be cancelled")
+        } catch is CancellationError {}
+        XCTAssertEqual(published, ["new"])
+        let cached: SectionsResponse? = ResponseCache.shared.get(CacheKey.recommendations)
+        XCTAssertEqual(cached?.sections.map(\.id), ["new"])
+    }
+
+    @MainActor
+    func testForYouDoesNotRetryOrPublishAfterProfileReset() async throws {
+        isolateRecommendations()
+        defer { ResponseCache.shared.remove(CacheKey.recommendations) }
+        let old = makeSection(id: "old", type: "top_picks", totalCount: 1, items: [try makeItem(contentId: "a")])
+        var calls = 0
+        let viewModel = RecommendationsViewModel(fetchRecommendations: {
+            calls += 1
+            if calls == 1 {
+                StartupContentPrefetcher.resetProfileScopedPrefetches()
+                ResponseCache.shared.remove(CacheKey.recommendations)
+            }
+            return SectionsResponse(sections: [old])
+        })
+        viewModel.sections = []
+
+        await viewModel.loadRecommendations()
+
+        XCTAssertTrue(viewModel.sections.isEmpty)
+        XCTAssertNil(ResponseCache.shared.get(CacheKey.recommendations, as: SectionsResponse.self))
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertNil(viewModel.error)
+        XCTAssertEqual(calls, 1)
     }
 
     @MainActor

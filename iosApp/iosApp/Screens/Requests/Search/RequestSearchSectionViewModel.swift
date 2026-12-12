@@ -9,7 +9,6 @@ import Foundation
 @MainActor
 final class RequestSearchSectionViewModel {
     private(set) var results: [RequestMediaResult] = []
-    private(set) var isLoading = false
 
     private var searchTask: Task<Void, Never>?
     private let api: SiloAPI
@@ -27,7 +26,6 @@ final class RequestSearchSectionViewModel {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard RequestsFeatureStore.shared.isEnabled, trimmed.count > 1 else {
             results = []
-            isLoading = false
             return
         }
         searchTask = Task {
@@ -39,31 +37,19 @@ final class RequestSearchSectionViewModel {
     }
 
     private func performSearch(_ trimmed: String) async {
-        isLoading = true
-        // Cancellation paths must still clear the spinner: a replacement
-        // search re-raises `isLoading` after its own 300ms debounce, so a
-        // cancelled task's `false` can never stomp a successor's `true`.
         do {
             let page = try await api.requestsSearch(query: trimmed)
-            guard !Task.isCancelled else {
-                isLoading = false
-                return
-            }
+            guard !Task.isCancelled else { return }
             // Only titles the library can't already answer — in-library
             // matches are what the catalog grid above is for.
-            results = page.results
+            results = Array(page.results.lazy
                 .filter { $0.availability != .available && $0.mediaType != .unknown }
-                .prefix(maxResults)
-                .map { $0 }
+                .prefix(maxResults))
         } catch {
-            guard !Task.isCancelled else {
-                isLoading = false
-                return
-            }
+            guard !Task.isCancelled else { return }
             // Silent: this is a supplementary strip, not the primary search.
             results = []
         }
-        isLoading = false
     }
 
     /// Bus consumer: flip ribbons in place after a create elsewhere.

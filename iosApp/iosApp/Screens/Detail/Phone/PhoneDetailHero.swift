@@ -8,6 +8,11 @@ import SwiftUI
 @MainActor
 final class PhoneDetailScrollState {
     private(set) var offset: CGFloat = 0
+    /// Whether the open Duo canvas's inline Play has scrolled off the top,
+    /// so the toolbar rail shows its own Play. `DuoCanvasPlayRow` measures
+    /// it, and it changes only when it crosses, so scrolling doesn't
+    /// re-render the toolbar.
+    private(set) var isHeroScrolledPast = false
 
     /// Takes an offset already folded by `phoneDetailScrollTracking`.
     func update(_ offset: CGFloat) {
@@ -15,9 +20,22 @@ final class PhoneDetailScrollState {
         self.offset = offset
     }
 
+    func setHeroScrolledPast(_ scrolledPast: Bool) {
+        guard isHeroScrolledPast != scrolledPast else { return }
+        isHeroScrolledPast = scrolledPast
+    }
+
+    /// Leaves `isHeroScrolledPast` to `DuoCanvasPlayRow`'s measurement, which
+    /// follows the page back from the player at whatever position it kept.
     func reset() {
         offset = 0
     }
+}
+
+extension EnvironmentValues {
+    /// The open Duo canvas's scroll state, for `DuoCanvasPlayRow` to report
+    /// whether its Play has scrolled off.
+    @Entry var duoDetailScrollState: PhoneDetailScrollState? = nil
 }
 
 extension View {
@@ -110,7 +128,7 @@ private struct PhoneDetailPageBackdrop: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private static let defaultTint = Color(red: 0.04, green: 0.12, blue: 0.14)
+    private static let defaultTint = Color.siloDefaultHeroTint
 
     init(url: String?, thumbhash: String?, enablesArtworkGlass: Bool, fallbackUrl: String?) {
         self.url = url
@@ -274,6 +292,8 @@ private struct PhoneDetailParallaxArtwork: View {
     let isEnabled: Bool
     var style: PhoneDetailArtworkStyle = .backdrop
     var fallbackUrl: String? = nil
+    var statusColumnEdge: Edge.Set = .trailing
+    var statusColumnWidth: CGFloat = 0
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -329,7 +349,9 @@ private struct PhoneDetailParallaxArtwork: View {
                 placeholderSymbol: placeholderSymbol,
                 coverHeight: min(max(height * 0.48, 190), 250),
                 coverTopInset: 100,
-                fallbackUrl: fallbackUrl
+                fallbackUrl: fallbackUrl,
+                statusColumnEdge: statusColumnEdge,
+                statusColumnWidth: statusColumnWidth
             )
         }
     }
@@ -358,7 +380,7 @@ private struct PhoneDetailParallaxArtwork: View {
     }
 }
 
-/// The parts of `PhoneDetailHero` a split page lays out separately.
+/// The parts of `PhoneDetailHero` a split or Duo landscape page lays out separately.
 enum PhoneDetailHeroPane {
     /// The artwork, spread behind the whole page.
     case artwork
@@ -366,6 +388,10 @@ enum PhoneDetailHeroPane {
     case sidebar
     /// Overview and credits, at the top of the content pane.
     case overview
+    /// The whole hero, leading-aligned over the artwork, for the flat open
+    /// iPhone Duo in landscape. Close, Remote, Rate and the secondary actions
+    /// sit in iOS's trailing vertical toolbar instead.
+    case duoCanvas
 }
 
 /// Chooses between `PhoneDetailHero`'s compact and expanded compositions.
@@ -392,24 +418,28 @@ enum PhoneDetailHeroLayout {
         return horizontalSizeClass == .regular
     }
 
-    /// The open iPhone Duo held in portrait (669 x 951pt) is the one
-    /// iPhone-idiom window regular in both size classes. Its page is too
-    /// narrow for the editorial layout's text column beside the artwork,
-    /// which left the right part of the page empty, and too wide for the
-    /// compact stack stretched edge to edge. It gets one centred column
-    /// under full-width artwork instead (see `centeredColumnWidth`).
-    /// iPads (pad idiom), iPhones in landscape (compact height) and the
-    /// folded Duo (compact width) never match. A split page lays out its
-    /// panes separately and never reaches the column.
+    /// The open Duo and iPad movie and series pages centre the controls under
+    /// full-width artwork. Compact windows keep the compact hero.
     static func usesCenteredColumn(
         isPhoneIdiom: Bool,
+        isPadVideo: Bool = false,
         horizontalSizeClass: UserInterfaceSizeClass?,
         verticalSizeClass: UserInterfaceSizeClass?
     ) -> Bool {
-        isPhoneIdiom && horizontalSizeClass == .regular && verticalSizeClass == .regular
+        (isPhoneIdiom || isPadVideo) && horizontalSizeClass == .regular && verticalSizeClass == .regular
     }
 
     #if os(iOS)
+    /// Keep other detail pages and the iPad app running on a Mac on their existing layouts.
+    static func isPadVideo(
+        itemType: String?,
+        idiom: UIUserInterfaceIdiom,
+        isiOSAppOnMac: Bool
+    ) -> Bool {
+        guard idiom == .pad, !isiOSAppOnMac, let itemType else { return false }
+        return SiloMediaType.isMovieLibrary(itemType) || SiloMediaType.isSeries(itemType)
+    }
+
     /// An iPhone, not an iPad and not an iPhone app running on a Mac.
     static var isPhoneIdiom: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && !ProcessInfo.processInfo.isiOSAppOnMac
@@ -438,14 +468,6 @@ enum PhoneDetailHeroLayout {
         return min(max(width * 0.6, 360), 460)
     }
 
-    /// Artwork height for `PhoneDetailHero.keepsDuoArtworkShort`: a band
-    /// just tall enough for the title on the folded iPhone Duo, and on the
-    /// open Duo in portrait short enough that the seasons and the first
-    /// episodes join the title and actions on the first screen.
-    static func duoShortArtworkHeight(isFolded: Bool) -> CGFloat {
-        isFolded ? 100 : 226
-    }
-
     /// Compact artwork height on the folded iPhone Duo. Its cover screen is
     /// wider than it is tall for a phone, so the width-derived height would
     /// push the overview off the first screen. A book cover keeps the full
@@ -456,19 +478,32 @@ enum PhoneDetailHeroLayout {
         return min(fullHeight, 340)
     }
 
-    /// Title logo height over the folded Duo's short band, leaving room for
-    /// the band's top edge and the title's bottom padding.
-    static func duoShortLogoHeight(forArtworkHeight artworkHeight: CGFloat) -> CGFloat {
-        min(compactLogoHeight(forArtworkHeight: artworkHeight), max(artworkHeight - 28, 0))
-    }
-
     /// How far a split page's sidebar floats in from the window's edges.
     static let splitSidebarMargin: CGFloat = 14
 
-    /// Where the Close button sits in a split page's sidebar: 10pt inside
-    /// both edges, so the 44pt button is concentric with the sidebar's 32pt
-    /// corner (22 + 10).
-    static let splitCloseButtonInset: CGFloat = splitSidebarMargin + 10
+    /// Fallback corner radius for the split sidebar when the display corner
+    /// doesn't demand a larger concentric radius (e.g. iPad / Mac).
+    static let splitSidebarMinimumCornerRadius: CGFloat = 32
+
+    /// Concentric corner radius for the split sidebar on an iPhone Duo's
+    /// unfolded display (55pt display corners minus `splitSidebarMargin`),
+    /// keeping the outer gap equidistant around both edges and corners.
+    static var splitSidebarCornerRadius: CGFloat {
+        isPhoneIdiom ? 55 - splitSidebarMargin : splitSidebarMinimumCornerRadius
+    }
+
+    /// Distance from the split sidebar's inner top/leading/trailing edges to
+    /// the 44pt Close and Remote buttons so each 22pt-radius circle stays
+    /// concentric with the sidebar's top corners (`radius - 22`).
+    static var splitSidebarButtonInset: CGFloat {
+        splitSidebarCornerRadius - SiloTheme.topBarIconHitSize / 2
+    }
+
+    /// Where the Close and Remote buttons sit from the page's top edge on a
+    /// split detail page (`splitSidebarMargin + splitSidebarButtonInset`).
+    static var splitCloseButtonInset: CGFloat {
+        splitSidebarMargin + splitSidebarButtonInset
+    }
 
     /// Width of the floating glass sidebar on a split detail page. Shared by
     /// `PhoneDetailSplitPage` and `PhoneDetailTopChrome` so Close and Remote
@@ -480,15 +515,8 @@ enum PhoneDetailHeroLayout {
     /// Narrowest page that splits into a hero pane and a content pane.
     static let splitMinimumWidth: CGFloat = 760
 
-    /// A wide, short page — the iPhone Duo's open inner display held in
-    /// landscape — leaves a single hero-first column showing little more
-    /// than artwork. It splits instead: the artwork spans the window, the
-    /// title and actions hold still in a sidebar, and the rest of the page
-    /// scrolls beside it (see `PhoneDetailPageLayout`). An iPad window in
-    /// landscape splits the same way.
-    /// Taller pages (portrait, including iPad page sheets) keep one column,
-    /// and so do compact-height ones: an iPhone turned to landscape for the
-    /// player also rotates the pages beneath it, which must not re-lay out.
+    /// Wide windows have room for a canvas or split page. Compact-height
+    /// phones keep the same page when rotating for playback.
     static func usesSplitLayout(pageSize: CGSize, verticalSizeClass: UserInterfaceSizeClass?) -> Bool {
         #if os(macOS)
         // Mac detail pages have their own header beside the sidebar.
@@ -499,6 +527,23 @@ enum PhoneDetailHeroLayout {
             && pageSize.width >= pageSize.height * 1.2
         #endif
     }
+
+    #if os(iOS)
+    /// iPad movies and series use the same canvas as the open Duo. Its
+    /// actions go in the native top bar on iPad and the vertical bar on Duo.
+    /// An active fold keeps the panes on opposite sides of the hinge.
+    static func usesDuoLandscapeCanvas(
+        isPhoneIdiom: Bool,
+        isPadVideo: Bool = false,
+        pageSize: CGSize,
+        verticalSizeClass: UserInterfaceSizeClass?,
+        hasVerticalEdgeBar: Bool,
+        activeFold: ActiveFoldDivision?
+    ) -> Bool {
+        guard activeFold == nil, isPadVideo || (isPhoneIdiom && hasVerticalEdgeBar) else { return false }
+        return usesSplitLayout(pageSize: pageSize, verticalSizeClass: verticalSizeClass)
+    }
+    #endif
 
     /// Height of the compact composition's artwork on a page `width` points
     /// wide. `DetailPrewarmer` decodes the hero at this size ahead of a tap.
@@ -516,6 +561,29 @@ enum PhoneDetailHeroLayout {
     static let compactTitleInset: CGFloat = 28
 }
 
+#if os(macOS)
+private enum MacDetailMetrics {
+    /// Width of the poster beside a detail page's title and facts.
+    static let posterWidth: CGFloat = 230
+    /// Widest the detail page's title, facts and synopsis column may grow.
+    static let textWidth: CGFloat = 620
+    /// Space above the detail header's poster, clearing the window's title bar.
+    static let topInset: CGFloat = 72
+    /// Where a detail page's details column would like to start, as a
+    /// fraction of the page's height, when the title has a backdrop. The
+    /// poster stays at `topInset`.
+    static let columnTopFraction: CGFloat = 0.2
+    /// The lowest the details column starts, for very tall windows.
+    static let columnMaxTop: CGFloat = 240
+    /// Room the details column leaves below the header on the first screen:
+    /// a series' season posters, its episode heading, and the top of the
+    /// episode row.
+    static let belowHeaderReserve: CGFloat = 370
+    /// How much slower than the page the detail backdrop scrolls away.
+    static let backdropParallax: CGFloat = 0.3
+}
+#endif
+
 /// Artwork-led mobile detail header used inside the bottom-presented detail
 /// card. Compact widths use the approved portrait composition: sharp artwork,
 /// title art at its lower edge, then metadata and actions. Wide iPad panes use
@@ -532,7 +600,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     let sourceTokens: [String]
     let ratingChip: String?
     let overview: String?
-    let factsLine: [PhoneHeroFactToken]
+    let factsLine: [DetailHeroFactToken]
     /// External ratings in server order, shown as a row under the facts: the
     /// first `DisplayRating.phoneLimit` on one line in the compact layout,
     /// all of them in the expanded one.
@@ -551,13 +619,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// matters more than its art, such as a box set's movies, passes less
     /// than 1 so that content starts in the first screen.
     var compactArtworkHeightFactor: CGFloat = 1
-    /// A page whose list matters more than its art on the iPhone Duo, such
-    /// as a series and its episodes, passes true so that list starts on the
-    /// first screen. The open Duo in portrait gets shorter artwork over the
-    /// centred column. The folded Duo gets a short band behind the title and
-    /// draws neither the overview, the credits nor `belowOverview`; the page
-    /// places them after its list. Every other window ignores it.
-    var keepsDuoArtworkShort = false
     /// Sizes the regular-width (iPad and Mac) hero to its text and actions
     /// rather than the fixed backdrop height, with the backdrop filling
     /// whatever height that is. For the same pages as
@@ -575,7 +636,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    @Environment(\.detailSplitCoverSlot) private var splitCoverSlot
     @Environment(\.detailPageTopSafeArea) private var detailPageTopSafeArea
     @Environment(\.detailUsesCenteredColumn) private var detailUsesCenteredColumn
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -607,6 +667,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 case .artwork: paneArtwork
                 case .sidebar: paneSidebar
                 case .overview: paneOverview
+                case .duoCanvas: paneDuoCanvas
                 }
             } else if usesCenteredColumn {
                 centeredHeader
@@ -647,16 +708,10 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     // MARK: - Compact iPhone layout
 
     private var compactHeader: some View {
-        let isShortFoldedBand = usesShortFoldedDuoBand
-        let artworkHeight = isShortFoldedBand
-            ? PhoneDetailHeroLayout.duoShortArtworkHeight(isFolded: true)
-            : compactArtworkHeight
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             compactArtwork(
-                height: artworkHeight,
-                logoHeight: isShortFoldedBand
-                    ? PhoneDetailHeroLayout.duoShortLogoHeight(forArtworkHeight: artworkHeight)
-                    : compactLogoHeight
+                height: compactArtworkHeight,
+                logoHeight: compactLogoHeight
             )
 
             VStack(spacing: 16) {
@@ -665,14 +720,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 actions()
                     .padding(.top, 2)
 
-                // The short folded band leaves the overview, credits and
-                // what follows them to the page, after the episodes.
-                if !isShortFoldedBand {
-                    // The column's width, inside the padding below.
-                    overviewBlock(width: layoutWidth - 2 * SiloTheme.safePadding)
-                    creditBlock(alignment: .leading)
-                    belowOverview()
-                }
+                // The column's width, inside the padding below.
+                overviewBlock(
+                    width: layoutWidth - 2 * SiloTheme.safePadding,
+                    textAlignment: isBesideStatusColumn ? .center : .leading
+                )
+                creditBlock(alignment: isBesideStatusColumn ? .center : .leading)
+                belowOverview()
             }
             .padding(.horizontal, SiloTheme.safePadding)
             .padding(.top, 8)
@@ -694,7 +748,9 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 height: height,
                 isEnabled: enablesArtworkParallax,
                 style: artworkStyle,
-                fallbackUrl: resolvedFallbackArtworkURL
+                fallbackUrl: resolvedFallbackArtworkURL,
+                statusColumnEdge: statusColumnEdge,
+                statusColumnWidth: statusColumnWidth
             )
 
             LinearGradient(
@@ -716,6 +772,14 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         // stays centred on the page beside it.
         .padding(statusColumnEdge, -statusColumnWidth)
         .accessibilityElement(children: .contain)
+    }
+
+    private var isBesideStatusColumn: Bool {
+        #if os(iOS)
+        statusColumn != nil
+        #else
+        false
+        #endif
     }
 
     private var statusColumnEdge: Edge.Set {
@@ -753,15 +817,6 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         PhoneDetailHeroLayout.compactLogoHeight(forArtworkHeight: compactArtworkHeight)
     }
 
-    /// The folded iPhone Duo's short artwork band (see `keepsDuoArtworkShort`).
-    private var usesShortFoldedDuoBand: Bool {
-        #if os(iOS)
-        keepsDuoArtworkShort && statusColumn != nil
-        #else
-        false
-        #endif
-    }
-
     // MARK: - Centred column (open iPhone Duo, portrait)
 
     /// Book covers keep the editorial cover header, which already fills
@@ -775,9 +830,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// with the title on its lower edge, then the facts, actions, overview
     /// and selectors in one centred column.
     private var centeredHeader: some View {
-        let artworkHeight = keepsDuoArtworkShort
-            ? PhoneDetailHeroLayout.duoShortArtworkHeight(isFolded: false)
-            : PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: layoutWidth) * compactArtworkHeightFactor
+        let artworkHeight = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: layoutWidth)
+            * compactArtworkHeightFactor
         let columnWidth = PhoneDetailHeroLayout.centeredColumnWidth(forPageWidth: layoutWidth)
         return VStack(spacing: 0) {
             compactArtwork(
@@ -855,6 +909,134 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
             overviewBlock()
             creditBlock(alignment: .leading)
         }
+    }
+
+    /// The open Duo landscape hero: title, a one-line metadata strip, a
+    /// three-line overview, and Play with its track droplets. The page sets
+    /// it low so the top of the artwork stays clear.
+    @ViewBuilder
+    private var paneDuoCanvas: some View {
+        if case .cover(let aspectRatio, let placeholderSymbol) = artworkStyle {
+            duoCanvasCoverHero(aspectRatio: aspectRatio, placeholderSymbol: placeholderSymbol)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                duoCanvasEyebrow
+
+                titleBlock(textAlignment: .leading, logoHeight: 62)
+                    .frame(maxWidth: 400, alignment: .leading)
+
+                duoCanvasMetadataBlock
+
+                overviewBlock(width: 540, textAlignment: .leading)
+                    .frame(maxWidth: 540, alignment: .leading)
+
+                creditBlock(alignment: .leading)
+                    .frame(maxWidth: 540, alignment: .leading)
+
+                belowOverview()
+                    .frame(maxWidth: 540, alignment: .leading)
+
+                actions()
+                    .padding(.top, 4)
+            }
+            .frame(maxWidth: 760, alignment: .leading)
+            .preference(key: SplitSidebarOwnsCoverKey.self, value: false)
+        }
+    }
+
+    @ViewBuilder
+    private var duoCanvasEyebrow: some View {
+        if let eyebrow, !eyebrow.isEmpty {
+            Text(eyebrow.uppercased(with: locale))
+                .siloScaledFont(size: 11, weight: .bold, relativeTo: .caption2)
+                .tracking(1.2)
+                .foregroundStyle(Color.siloOnSurface.opacity(0.72))
+        }
+    }
+
+    /// Pairs facts, certification badges, and external scores onto one compact
+    /// horizontal strip on Open Duo landscape so the hero stays low and leaves
+    /// more backdrop open above it, falling back to stacked rows when narrow or
+    /// at Accessibility Dynamic Type sizes.
+    @ViewBuilder
+    private var duoCanvasMetadataBlock: some View {
+        let hasFacts = !metadataTokens.isEmpty || !ratingChips.isEmpty
+        if hasFacts || !ratings.isEmpty {
+            if !dynamicTypeSize.isAccessibilitySize, hasFacts, !ratings.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 14) {
+                        HStack(spacing: 8) {
+                            metadataText(textAlignment: .leading)
+                                .lineLimit(1)
+                            ratingView
+                        }
+                        RatingsRow(ratings: ratings, size: ratingSize, alignment: .leading)
+                            .foregroundStyle(Color.siloOnSurface)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    metadataBlock(
+                        alignment: .leading,
+                        textAlignment: .leading,
+                        isCompact: false,
+                        includesPersonalRating: false
+                    )
+                }
+            } else {
+                metadataBlock(
+                    alignment: .leading,
+                    textAlignment: .leading,
+                    isCompact: false,
+                    includesPersonalRating: false
+                )
+            }
+        }
+    }
+
+    /// Cover-forward variant of `paneDuoCanvas` for audiobooks without wide
+    /// backdrop art: crisp square cover beside the title, facts, synopsis, and
+    /// Play control so Chapters begin cleanly above the fold.
+    private func duoCanvasCoverHero(aspectRatio: CGFloat, placeholderSymbol: String) -> some View {
+        let coverHeight: CGFloat = 156
+        let coverWidth = coverHeight * max(aspectRatio, 0.5)
+        return HStack(alignment: .top, spacing: 22) {
+            AsyncImageView(
+                url: resolvedArtworkURL ?? "",
+                thumbhash: resolvedArtworkThumbhash,
+                targetSize: CGSize(width: coverWidth, height: coverHeight),
+                contentMode: .fill,
+                placeholderStyle: .artwork,
+                placeholderSymbol: placeholderSymbol,
+                fallbackUrl: resolvedFallbackArtworkURL
+            )
+            .frame(width: coverWidth, height: coverHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 22, y: 12)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 10) {
+                duoCanvasEyebrow
+
+                titleBlock(textAlignment: .leading, logoHeight: 72)
+                metadataBlock(
+                    alignment: .leading,
+                    textAlignment: .leading,
+                    isCompact: false,
+                    includesPersonalRating: false
+                )
+                overviewBlock(width: 480, textAlignment: .leading)
+                creditBlock(alignment: .leading)
+                belowOverview()
+                actions()
+                    .padding(.top, 2)
+            }
+            .frame(maxWidth: 520, alignment: .leading)
+        }
+        .preference(key: SplitSidebarOwnsCoverKey.self, value: true)
     }
 
     /// The artwork the page spreads across the whole window, from edge to
@@ -1071,14 +1253,14 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         return macContent(detailsOffset: offset)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(alignment: .top) {
-                macBackdrop(detailsTop: SiloTheme.macDetailTopInset + offset)
+                macBackdrop(detailsTop: MacDetailMetrics.topInset + offset)
             }
     }
 
     /// How much lower than the poster the details column starts. With a
     /// backdrop, enough to put the column's top about a fifth of the way down
     /// the page (capped for very tall windows), but never so much that the
-    /// column and `macDetailBelowHeaderReserve` below it (a series' seasons
+    /// column and `belowHeaderReserve` below it (a series' seasons
     /// and the top of its episode row) stop fitting on the first screen.
     /// Box sets, which want their movies on the first screen, and titles
     /// without a backdrop keep the column level with the poster.
@@ -1087,13 +1269,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
               case .backdrop = artworkStyle,
               nonEmpty(backdropUrl) != nil,
               macPageHeight > 0 else { return 0 }
-        let inset = SiloTheme.macDetailTopInset
+        let inset = MacDetailMetrics.topInset
         let preferredTop = min(
-            macPageHeight * SiloTheme.macDetailColumnTopFraction,
-            SiloTheme.macDetailColumnMaxTop
+            macPageHeight * MacDetailMetrics.columnTopFraction,
+            MacDetailMetrics.columnMaxTop
         )
         let roomBelow = macPageHeight - inset - macDetailsHeight
-            - SiloTheme.padding - SiloTheme.macDetailBelowHeaderReserve
+            - SiloTheme.padding - MacDetailMetrics.belowHeaderReserve
         return max(0, min(preferredTop - inset, roomBelow))
     }
 
@@ -1116,7 +1298,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 belowOverview()
                 actions()
             }
-            .frame(maxWidth: SiloTheme.macDetailTextWidth, alignment: .leading)
+            .frame(maxWidth: MacDetailMetrics.textWidth, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 guard abs(height - macDetailsHeight) > 1 else { return }
                 macDetailsHeight = height
@@ -1125,7 +1307,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
         }
         // Same gutter as the rows below, so the poster lines up with them.
         .padding(.horizontal, SiloTheme.padding)
-        .padding(.top, SiloTheme.macDetailTopInset)
+        .padding(.top, MacDetailMetrics.topInset)
         .padding(.bottom, SiloTheme.padding)
     }
 
@@ -1138,7 +1320,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     @ViewBuilder
     private func macBackdrop(detailsTop: CGFloat) -> some View {
         if case .backdrop = artworkStyle, let url = nonEmpty(backdropUrl) {
-            let parallax = reduceMotion ? 0 : SiloTheme.macDetailBackdropParallax
+            let parallax = reduceMotion ? 0 : MacDetailMetrics.backdropParallax
             GeometryReader { proxy in
                 // Where the details column starts, as a fraction of the backdrop.
                 let detailsStart = min(max(detailsTop / max(proxy.size.height, 1), 0), 0.8)
@@ -1173,8 +1355,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     /// The details column's trailing edge, measured from the header's
     /// leading edge, when the column is at its widest.
     private var macDetailsTrailingEdge: CGFloat {
-        SiloTheme.padding + SiloTheme.macDetailPosterWidth + SiloTheme.largePadding
-            + SiloTheme.macDetailTextWidth
+        SiloTheme.padding + MacDetailMetrics.posterWidth + SiloTheme.largePadding
+            + MacDetailMetrics.textWidth
     }
 
     /// A light shade at the very top for the toolbar's back button, nothing
@@ -1238,7 +1420,7 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var macPosterSize: CGSize {
-        let width = SiloTheme.macDetailPosterWidth
+        let width = MacDetailMetrics.posterWidth
         if case .cover(let aspectRatio, _) = artworkStyle, aspectRatio > 0 {
             return CGSize(width: width, height: width / aspectRatio)
         }
@@ -1331,7 +1513,8 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                 url: logoUrl,
                 title: title,
                 textAlignment: textAlignment,
-                logoHeight: logoHeight
+                logoHeight: logoHeight,
+                bottomAligned: pane == .duoCanvas
             )
         } else {
             PhoneHeroTitle(title: title, textAlignment: textAlignment)
@@ -1344,14 +1527,16 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     private func metadataBlock(
         alignment: Alignment,
         textAlignment: TextAlignment,
-        isCompact: Bool
+        isCompact: Bool,
+        includesPersonalRating: Bool = true
     ) -> some View {
         let stackAlignment: HorizontalAlignment = textAlignment == .leading ? .leading : .center
+        let activePersonalRating = includesPersonalRating ? personalRating : nil
         let hasFacts = !metadataTokens.isEmpty || !ratingChips.isEmpty
-        if hasFacts || !ratings.isEmpty || personalRating != nil {
+        if hasFacts || !ratings.isEmpty || activePersonalRating != nil {
             // The rating line is a 44pt slot with its content centred; the
             // design sets it 4pt under the facts.
-            VStack(alignment: stackAlignment, spacing: personalRating == nil ? 10 : 4) {
+            VStack(alignment: stackAlignment, spacing: activePersonalRating == nil ? 10 : 4) {
                 if hasFacts {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) {
@@ -1367,13 +1552,13 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
                         .frame(maxWidth: .infinity, alignment: alignment)
                     }
                 }
-                if let personalRating {
+                if let activePersonalRating {
                     PhoneRatingLine(
                         ratings: ratings,
                         ratingSize: ratingSize,
                         ratingLimit: isCompact ? DisplayRating.phoneLimit : .max,
                         alignment: alignment,
-                        slot: personalRating
+                        slot: activePersonalRating
                     )
                 } else if !ratings.isEmpty {
                     Group {
@@ -1433,9 +1618,10 @@ struct PhoneDetailHero<Actions: View, BelowOverview: View>: View {
     }
 
     private var metadataTokens: [String] {
-        var values = factsLine.compactMap { token -> String? in
-            guard case .text(let value) = token else { return nil }
-            return value
+        var values = factsLine.map { token -> String in
+            switch token {
+            case .text(let value): return value
+            }
         }
         values.append(contentsOf: sourceTokens.filter { !values.contains($0) })
         return values
@@ -1700,6 +1886,10 @@ private struct PhoneDetailCoverArtwork: View {
     let coverTopInset: CGFloat?
     /// See `AsyncImageView.fallbackUrl`.
     var fallbackUrl: String? = nil
+    /// Keeps the floating cover centered in the content column beside the
+    /// iPhone Duo's status column while the ambient wash bleeds behind it.
+    var statusColumnEdge: Edge.Set = .trailing
+    var statusColumnWidth: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: coverTopInset == nil ? .center : .top) {
@@ -1708,6 +1898,7 @@ private struct PhoneDetailCoverArtwork: View {
             if coverHeight > 0 {
                 cover
                     .padding(.top, coverTopInset ?? 0)
+                    .padding(statusColumnEdge, statusColumnWidth)
             }
         }
     }
@@ -1770,6 +1961,9 @@ private struct PhoneDetailTitleLogo: View {
     let title: String
     let textAlignment: TextAlignment
     let logoHeight: CGFloat
+    /// Bottom-aligns the logo in its slot. Only the open Duo landscape canvas
+    /// sets it; other layouts keep their alignment.
+    var bottomAligned: Bool = false
 
     /// The logo URL whose last load failed with nothing on screen.
     @State private var failedURL: String?
@@ -1785,6 +1979,9 @@ private struct PhoneDetailTitleLogo: View {
     var body: some View {
         let isKnownMissing = Self.missingURLs.contains(url)
         let showsText = isKnownMissing || failedURL == url
+        let bottom: Alignment = textAlignment == .leading ? .bottomLeading : .bottom
+        let overlayAlignment: Alignment = bottomAligned ? bottom : (textAlignment == .leading ? .topLeading : .top)
+        let imageAlignment: Alignment = bottomAligned ? bottom : .center
         Group {
             if showsText {
                 PhoneHeroTitle(title: title, textAlignment: textAlignment)
@@ -1804,11 +2001,12 @@ private struct PhoneDetailTitleLogo: View {
                     .accessibilityLabel(title)
             }
         }
-        .overlay(alignment: textAlignment == .leading ? .topLeading : .top) {
+        .overlay(alignment: overlayAlignment) {
             if !isKnownMissing {
                 AsyncImageView(
                     url: url,
                     contentMode: .fit,
+                    contentAlignment: imageAlignment,
                     placeholderStyle: .clear,
                     onImageLoaded: {
                         shownURL = url
@@ -1840,7 +2038,7 @@ private struct PhoneHeroTitle: View {
     let textAlignment: TextAlignment
 
     var body: some View {
-        let parts = PhoneHeroMetadata.splitTitle(title)
+        let parts = DetailHeroMetadata.splitTitle(title)
         VStack(spacing: 4) {
             Text(parts.primary)
                 .siloScaledFont(size: 32, weight: .heavy, relativeTo: .largeTitle)
@@ -1875,10 +2073,15 @@ private struct DetailHeroTopCardClip: ViewModifier {
     func body(content: Content) -> some View {
         #if os(iOS)
         if #available(iOS 26.0, *) {
+            // Resolve each top corner independently so asymmetric displays
+            // (such as Closed iPhone Duo, which has a square hinge edge on one
+            // side and a rounded corner on the other) keep the hinge edge flat.
             content.clipShape(
                 ConcentricRectangle(
-                    uniformTopCorners: .concentric(minimum: .fixed(32)),
-                    uniformBottomCorners: .fixed(0)
+                    topLeadingCorner: .concentric,
+                    topTrailingCorner: .concentric,
+                    bottomLeadingCorner: .fixed(0),
+                    bottomTrailingCorner: .fixed(0)
                 )
             )
         } else {

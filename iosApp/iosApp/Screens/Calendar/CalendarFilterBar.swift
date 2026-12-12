@@ -39,12 +39,12 @@ struct CalendarFilterBar: View {
 
     #if !os(tvOS)
     private var phoneBody: some View {
-        HStack(spacing: segmentSpacing) {
+        HStack(spacing: 4) {
             ForEach(CalendarFilter.allCases) { filter in
                 phoneSegment(filter)
             }
         }
-        .padding(containerPadding)
+        .padding(4)
         .background(
             Capsule(style: .continuous).fill(Color.white.opacity(0.07))
         )
@@ -61,11 +61,11 @@ struct CalendarFilterBar: View {
             onSelect(filter)
         } label: {
             Text(filter.displayLabel)
-                .font(segmentFont)
+                .font(.system(size: 13, weight: .semibold))
                 .lineLimit(1)
                 .foregroundColor(isSelected ? Color.siloBackground : Color.siloOnSurface.opacity(0.6))
-                .padding(.horizontal, segmentHorizontalPadding)
-                .frame(height: segmentHeight)
+                .padding(.horizontal, 16)
+                .frame(height: 30)
                 .background {
                     if isSelected {
                         Capsule(style: .continuous)
@@ -84,12 +84,12 @@ struct CalendarFilterBar: View {
 
     #if os(tvOS)
     private var tvBody: some View {
-        HStack(spacing: segmentSpacing) {
+        HStack(spacing: 6) {
             ForEach(CalendarFilter.allCases) { filter in
                 tvSegmentButton(filter)
             }
         }
-        .padding(containerPadding)
+        .padding(6)
         .siloGlass(in: .capsule)
         // Full-width focus section: the capsule only occupies the leading
         // corner, and a narrow section can't catch up-moves from day
@@ -123,11 +123,11 @@ struct CalendarFilterBar: View {
             onSelect(filter)
         } label: {
             Text(filter.displayLabel)
-                .font(segmentFont)
+                .font(.system(size: 22, weight: .semibold))
                 .lineLimit(1)
                 .foregroundColor(foreground(isSelected: isSelected, isFocused: isFocused))
-                .padding(.horizontal, segmentHorizontalPadding)
-                .frame(height: segmentHeight)
+                .padding(.horizontal, 26)
+                .frame(height: 54)
                 .background(
                     Capsule().fill(fill(isSelected: isSelected, isFocused: isFocused))
                 )
@@ -151,46 +151,4 @@ struct CalendarFilterBar: View {
         return .clear
     }
     #endif
-
-    // MARK: - Metrics
-
-    private var segmentSpacing: CGFloat {
-        #if os(tvOS)
-        return 6
-        #else
-        return 4
-        #endif
-    }
-
-    private var containerPadding: CGFloat {
-        #if os(tvOS)
-        return 6
-        #else
-        return 4
-        #endif
-    }
-
-    private var segmentFont: Font {
-        #if os(tvOS)
-        return .system(size: 22, weight: .semibold)
-        #else
-        return .system(size: 13, weight: .semibold)
-        #endif
-    }
-
-    private var segmentHorizontalPadding: CGFloat {
-        #if os(tvOS)
-        return 26
-        #else
-        return 16
-        #endif
-    }
-
-    private var segmentHeight: CGFloat {
-        #if os(tvOS)
-        return 54
-        #else
-        return 30
-        #endif
-    }
 }

@@ -5,7 +5,7 @@ import Foundation
 struct RequestCarousel: Identifiable, Equatable {
     let id: String
     let title: String
-    let results: [RequestMediaResult]
+    var results: [RequestMediaResult]
     /// A row of the server's layout with more pages: it has a See all page.
     var seeAll: Bool = false
 }

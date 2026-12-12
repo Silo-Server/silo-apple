@@ -177,16 +177,6 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
         ) == expected
     }
 
-    /// `servers` attributes an untagged task; see `isOwned`.
-    func cancel(taskId: Int, expecting expected: DownloadTaskTag, servers: [(id: String, url: String)]) {
-        session.getAllTasks { tasks in
-            guard let task = tasks.first(where: {
-                $0.taskIdentifier == taskId && Self.isOwned($0, by: expected, servers: servers)
-            }) else { return }
-            task.cancel()
-        }
-    }
-
     /// Cancels the task only while it still requests a retired URL, so an
     /// identifier the session has since given a current transfer is left
     /// alone.

@@ -254,6 +254,20 @@ struct CatalogFilterState: Equatable, Codable, Hashable {
 
     /// Reset filter facets and matching mode to defaults (keeps sort/order
     /// and namePrefix).
+    func selectingSort(_ key: CatalogSortKey) -> Self {
+        var next = self
+        next.order = sort == key ? effectiveOrder.flipped : nil
+        next.sort = key
+        return next
+    }
+
+    func clearingFilters() -> Self {
+        var next = self
+        next.resetFilters()
+        next.namePrefix = nil
+        return next
+    }
+
     mutating func resetFilters() {
         let currentSort = sort
         let currentOrder = order

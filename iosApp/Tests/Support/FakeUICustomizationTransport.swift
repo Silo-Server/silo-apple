@@ -1,7 +1,7 @@
 import Foundation
 @testable import Silo
 
-/// Scriptable in-memory `UICustomizationTransport` for store tests.
+/// Scriptable in-memory `ScopedSettingTransport` for store tests.
 ///
 /// **Reads.** A fixed `effectiveResponse`, when set, is returned unchanged.
 /// Otherwise each requested key resolves, in request order, to its
@@ -21,7 +21,7 @@ import Foundation
 /// suspension point, and only when a gate matches, so a test that waits for a
 /// call to start cannot change the failure rules before that call decides
 /// its outcome.
-actor FakeUICustomizationTransport: UICustomizationTransport {
+actor FakeUICustomizationTransport: ScopedSettingTransport {
     // MARK: Server model
 
     struct Row: Sendable {
@@ -316,7 +316,7 @@ actor FakeUICustomizationTransport: UICustomizationTransport {
         }
     }
 
-    // MARK: UICustomizationTransport
+    // MARK: ScopedSettingTransport
 
     func contractCapabilities(
         requestIdentity: HTTPRequestIdentity

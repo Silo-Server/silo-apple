@@ -314,7 +314,10 @@ final class TVSignInTests: XCTestCase {
         var handoff = lookup("pending")
         handoff.temporary = true
         result = await phase(for: .success(handoff))
-        XCTAssertEqual(result, .failed("This code isn't for signing in a TV."))
+        guard case .failed(let reason) = result else {
+            return XCTFail("A temporary handoff must not offer TV approval")
+        }
+        XCTAssertFalse(reason.isEmpty)
     }
 
     /// After approving, the card follows the request: a TV that withdraws

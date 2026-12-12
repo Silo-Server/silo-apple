@@ -58,86 +58,6 @@ extension CardPresentationPreference: Codable {
     }
 }
 
-// MARK: - Transport
-
-protocol UICustomizationTransport: AnyObject, Sendable {
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult
-    func effectiveValues(
-        keys: [SettingKey],
-        requestIdentity: HTTPRequestIdentity
-    ) async throws -> EffectiveSettingValuesResponse
-    func putValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        value: SettingJSONValue,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws
-}
-
-extension UICustomizationTransport {
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult {
-        .serverUpgradeRequired
-    }
-
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        throw URLError(.unsupportedURL)
-    }
-}
-
-final class SiloUICustomizationTransport: UICustomizationTransport {
-    private let api: SiloAPI
-
-    init(api: SiloAPI = .shared) {
-        self.api = api
-    }
-
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult {
-        await api.getContractCapabilities(requestIdentity: requestIdentity)
-    }
-
-    func effectiveValues(
-        keys: [SettingKey],
-        requestIdentity: HTTPRequestIdentity
-    ) async throws -> EffectiveSettingValuesResponse {
-        try await api.getEffectiveValues(
-            keys: keys,
-            requestIdentity: requestIdentity
-        )
-    }
-
-    func putValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        value: SettingJSONValue,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        try await api.putValue(key: key, scope: scope, value: value, requestIdentity: requestIdentity)
-    }
-
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        try await api.deleteValue(key: key, scope: scope, requestIdentity: requestIdentity)
-    }
-}
-
 enum UICustomizationCapabilityState: Equatable, Sendable {
     case checking
     case supported
@@ -202,7 +122,7 @@ final class UICustomizationPreferences {
     var capabilityMessage: String? { capabilityState.userMessage }
 
     @ObservationIgnored private let defaults: SharedDefaults
-    @ObservationIgnored private let transport: UICustomizationTransport
+    @ObservationIgnored private let transport: ScopedSettingTransport
     @ObservationIgnored private let cacheKey: @MainActor () -> String?
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     @ObservationIgnored private var refreshSequence = 0
@@ -335,9 +255,9 @@ final class UICustomizationPreferences {
 
     init(
         defaults: SharedDefaults = .shared,
-        transport: UICustomizationTransport = SiloUICustomizationTransport(),
+        transport: ScopedSettingTransport = SiloSettingTransport(),
         cacheKey: @escaping @MainActor () -> String? = UICustomizationPreferences.activeCacheKey,
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = UICustomizationPreferences.activeRequestIdentity,
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile,
         initialCapabilityState: UICustomizationCapabilityState = .checking,
         writeRetryPolicy: SettingWriteRetryPolicy = .default
     ) {
@@ -1043,12 +963,8 @@ final class UICustomizationPreferences {
     /// The active identity's cache key, after the legacy owner takes over
     /// the cache (and its outbox) saved before accounts.
     private static func activeCacheKey() -> String? {
-        guard let identity = activeRequestIdentity() else { return nil }
+        guard let identity = HTTPRequestIdentity.activeProfile() else { return nil }
         return identity.adoptedAccountScopedKey(cachePrefix, suffix: identity.clientFamily, defaults: .shared)
-    }
-
-    private static func activeRequestIdentity() -> HTTPRequestIdentity? {
-        HTTPRequestIdentity.activeProfile()
     }
 
     nonisolated static let cachePrefix = "silo.uiCustomization"

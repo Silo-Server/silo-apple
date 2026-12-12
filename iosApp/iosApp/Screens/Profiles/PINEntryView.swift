@@ -13,9 +13,15 @@ struct PINEntryView: View {
     /// Bumped on each rejection so the dots shake and the entry clears.
     var errorCount: Int = 0
     var isVerifying: Bool = false
+    /// True when the hosting `NavigationStack` provides the Back/Close button
+    /// in its native toolbar (placing it in iPhone Duo's vertical sidebar).
+    var usesNativeToolbarBack: Bool = false
 
     @State private var pin: String = ""
     @FocusState private var focusedPadKey: String?
+    #if os(macOS)
+    @FocusState private var isMacKeySinkFocused: Bool
+    #endif
     @Environment(\.dismiss) private var dismiss
 
     private let maxDigits = ProfilePIN.length
@@ -25,6 +31,7 @@ struct PINEntryView: View {
         errorMessage: String? = nil,
         errorCount: Int = 0,
         isVerifying: Bool = false,
+        usesNativeToolbarBack: Bool = false,
         onCancel: (() -> Void)? = nil,
         onComplete: @escaping (String) -> Void
     ) {
@@ -32,6 +39,7 @@ struct PINEntryView: View {
         self.errorMessage = errorMessage
         self.errorCount = errorCount
         self.isVerifying = isVerifying
+        self.usesNativeToolbarBack = usesNativeToolbarBack
         self.onCancel = onCancel
         self.onComplete = onComplete
     }
@@ -52,23 +60,63 @@ struct PINEntryView: View {
                 ScrollView { phoneBody(compact: true) }
             }
                 #if os(iOS)
+                .marqueeDisplayCentered(maxContentWidth: 440, horizontalPadding: 24)
                 .marqueeSwipeBack(isVerifying ? nil : cancel)
                 #endif
             #endif
         }
-        .onChange(of: errorCount) { _, _ in pin = "" }
+        #if os(macOS)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($isMacKeySinkFocused)
+        .task {
+            await Task.yield()
+            isMacKeySinkFocused = true
+        }
+        .onKeyPress(phases: .down) { press in
+            if press.key == .escape {
+                cancel()
+                return .handled
+            }
+            if press.key == .delete {
+                deleteDigit()
+                return .handled
+            }
+            if press.characters.count == 1, let ch = press.characters.first, ch.isASCII, ch.isNumber {
+                appendDigit(String(ch))
+                return .handled
+            }
+            return .ignored
+        }
+        #endif
+        .onChange(of: errorCount) { _, _ in
+            pin = ""
+            #if os(macOS)
+            isMacKeySinkFocused = true
+            #endif
+        }
     }
 
     #if !os(tvOS)
+    private var showsInlineBackButton: Bool {
+        #if os(iOS)
+        !usesNativeToolbarBack
+        #else
+        true
+        #endif
+    }
+
     private func phoneBody(compact: Bool) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.commonBack), action: cancel)
-                    .disabled(isVerifying)
-                Spacer()
+            if showsInlineBackButton {
+                HStack {
+                    MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.commonBack), action: cancel)
+                        .disabled(isVerifying)
+                    Spacer()
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 6)
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 6)
 
             Spacer(minLength: compact ? 8 : 12)
 
@@ -86,7 +134,7 @@ struct PINEntryView: View {
 
             if !compact {
                 Text(.pinForgot)
-                    .font(.system(size: 13))
+                    .siloScaledFont(size: 13, relativeTo: .footnote)
                     .foregroundStyle(Color.siloOnSurface.opacity(0.4))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
@@ -137,7 +185,7 @@ struct PINEntryView: View {
             .padding(.bottom, 8)
 
             Text(profile.name)
-                .font(.system(size: nameFont, weight: .bold))
+                .siloScaledFont(size: nameFont, weight: .bold, relativeTo: .title2)
                 .foregroundStyle(Color.siloOnSurface)
                 .lineLimit(1)
         }
@@ -149,8 +197,8 @@ struct PINEntryView: View {
     private var statusLine: some View {
         if let errorMessage {
             Text(errorMessage)
-                .font(.system(size: statusFont))
-                .foregroundStyle(Color(hex: "#FF6961"))
+                .siloScaledFont(size: statusFont, relativeTo: .subheadline)
+                .foregroundStyle(Color.siloErrorInk)
                 .multilineTextAlignment(.center)
                 // The lockout message can wrap; the status line grows for it.
                 .fixedSize(horizontal: false, vertical: true)
@@ -160,7 +208,7 @@ struct PINEntryView: View {
             ProgressView()
         } else {
             Text(.pinPrompt)
-                .font(.system(size: statusFont))
+                .siloScaledFont(size: statusFont, relativeTo: .subheadline)
                 .foregroundStyle(Color.siloOnSurface.opacity(0.62))
         }
     }
@@ -180,7 +228,7 @@ struct PINEntryView: View {
     }
 
     private var dotColor: Color {
-        errorMessage != nil && pin.isEmpty ? Color(hex: "#FF6961") : Color.siloOnSurface
+        errorMessage != nil && pin.isEmpty ? Color.siloErrorInk : Color.siloOnSurface
     }
 
     private func numberPad(verticalSpacing: CGFloat) -> some View {
@@ -347,7 +395,7 @@ private struct NumberPadButtonBody: View {
 
     var body: some View {
         configuration.label
-            .foregroundColor(isFocused ? .siloBackground : .siloOnSurface)
+            .foregroundStyle(isFocused ? Color.siloBackground : Color.siloOnSurface)
             .frame(width: NumberPadButton.size, height: NumberPadButton.size)
             .background(background)
             .overlay(border)

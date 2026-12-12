@@ -75,8 +75,7 @@ struct CardOverlays: View {
             )
             let context = BadgeContext(preset: preset, scale: scale)
             let inset = Self.edgeInset * scale
-            // Poster cards keep the top-right corner clear for the
-            // watch-status indicator; wide cards never draw it.
+            // Posters can show an episode count. Wide cards only show a check.
             let topTrailing = variant == .poster
                 ? inset + (CardWatchStatus.size + Self.edgeGap) * scale
                 : inset

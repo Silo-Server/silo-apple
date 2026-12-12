@@ -1936,30 +1936,25 @@ final class FakeProfileSettingsTransport: ProfileSettingsTransport, @unchecked S
     // MARK: ProfileSettingsTransport
 
     func effectiveValues(keys: [SettingKey]) async throws -> EffectiveSettingValuesResponse {
-        lock.lock()
-        recordedEffectiveCalls.append(keys)
-        let settings = effective
-        let failure = failReadsWith
-        let delay = effectiveDelay
-        lock.unlock()
+        let (settings, failure, delay) = lock.withLock {
+            recordedEffectiveCalls.append(keys)
+            return (effective, failReadsWith, effectiveDelay)
+        }
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
         return EffectiveSettingValuesResponse(settings: settings, revision: SettingKey.revision)
     }
 
     func putValue(key: SettingKey, value: SettingJSONValue, profileId: String?) async throws {
-        lock.lock()
         let write = Write(key: key, value: value, profileId: profileId)
-        recordedWrites.append(write)
-        let failure = failWritesByKey[key] ?? failWritesWith
-        let delay = writeDelays[value]
-        lock.unlock()
+        let (failure, delay) = lock.withLock {
+            recordedWrites.append(write)
+            return (failWritesByKey[key] ?? failWritesWith, writeDelays[value])
+        }
         await writeGate.waitIfBlocked(value)
         if let delay { try? await Task.sleep(for: delay) }
         if let failure { throw failure }
-        lock.lock()
-        recordedCompletions.append(write)
-        lock.unlock()
+        lock.withLock { recordedCompletions.append(write) }
     }
 }
 

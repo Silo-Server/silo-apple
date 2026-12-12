@@ -844,10 +844,14 @@ final class SiloControlClient {
         var needsAsyncMetadata = false
         if let contentId, !contentId.isEmpty {
             if let cached: ItemDetail = ResponseCache.shared.get(CacheKey.itemDetail(contentId)) {
-                let seriesPoster = cached.seriesId.flatMap {
-                    (ResponseCache.shared.get(CacheKey.itemDetail($0)) as ItemDetail?)?.posterUrl
+                let cachedSeries: ItemDetail? = cached.seriesId.flatMap {
+                    ResponseCache.shared.get(CacheKey.itemDetail($0))
                 }
-                pending.apply(.from(cached, seriesPosterURL: seriesPoster))
+                pending.apply(.from(
+                    cached,
+                    seriesPosterURL: cachedSeries?.posterUrl,
+                    seriesBackdropURL: cachedSeries?.backdropUrl
+                ))
             } else {
                 needsAsyncMetadata = true
             }
@@ -872,10 +876,14 @@ final class SiloControlClient {
                       AuthService.shared.accountID == capturedAccountId,
                       TokenStore.shared.ownerSnapshot == capturedOwner,
                       !ResponseCache.shared.wasInvalidated(detailKey, after: capturedCacheToken) else { return }
-                let seriesPoster = detail.seriesId.flatMap {
-                    (ResponseCache.shared.get(CacheKey.itemDetail($0)) as ItemDetail?)?.posterUrl
+                let cachedSeries: ItemDetail? = detail.seriesId.flatMap {
+                    ResponseCache.shared.get(CacheKey.itemDetail($0))
                 }
-                self.pendingLaunch?.apply(.from(detail, seriesPosterURL: seriesPoster))
+                self.pendingLaunch?.apply(.from(
+                    detail,
+                    seriesPosterURL: cachedSeries?.posterUrl,
+                    seriesBackdropURL: cachedSeries?.backdropUrl
+                ))
             }
         }
         return pending.id
@@ -1518,13 +1526,14 @@ final class SiloControlClient {
         ))
     }
 
-    private func updateNowPlaying(for state: SiloControlPlaybackState) {
+    func updateNowPlaying(for state: SiloControlPlaybackState) {
         guard let contentId = state.contentId, !contentId.isEmpty else {
             detachNowPlaying()
             return
         }
 
         attachNowPlayingIfNeeded()
+        updateNowPlayingArtwork(contentId: contentId)
         nowPlaying.update(
             title: state.title.isEmpty ? "Silo TV" : state.title, // i18n-ignore: product name on the lock screen
             duration: state.duration,
@@ -1535,7 +1544,6 @@ final class SiloControlClient {
             albumTitle: activeTarget.map { AppLanguage.string(.castPlayingOn($0.name)) },
             playbackRate: state.playbackSpeed
         )
-        updateNowPlayingArtwork(contentId: contentId)
     }
 
     private func attachNowPlayingIfNeeded() {
@@ -1574,31 +1582,18 @@ final class SiloControlClient {
         nowPlayingArtworkTask?.cancel()
 
         if let cached: ItemDetail = ResponseCache.shared.get(CacheKey.itemDetail(contentId)) {
-            applyNowPlayingArtwork(from: cached)
+            nowPlaying.setArtwork(from: cached)
             return
         }
 
+        // Do not publish the previous cover while the new item's URL is unknown.
+        nowPlaying.setArtworkURL(nil)
         nowPlayingArtworkTask = Task { [weak self] in
-            do {
-                let detail = try await SiloAPI.shared.itemDetail(contentId: contentId)
-                try Task.checkCancellation()
-                self?.applyNowPlayingArtwork(from: detail)
-            } catch is CancellationError {
-                return
-            } catch {
-                self?.nowPlaying.setArtworkURL(nil)
-            }
+            guard !Task.isCancelled,
+                  let detail = try? await SiloAPI.shared.itemDetail(contentId: contentId),
+                  !Task.isCancelled else { return }
+            self?.nowPlaying.setArtwork(from: detail)
         }
-    }
-
-    private func applyNowPlayingArtwork(from detail: ItemDetail) {
-        let poster = detail.posterUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let backdrop = detail.backdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidate = [poster, backdrop].compactMap { value -> String? in
-            guard let value, !value.isEmpty else { return nil }
-            return value
-        }.first
-        nowPlaying.setArtworkURL(candidate.flatMap(URL.init(string:)))
     }
 
     private func detachNowPlaying() {
