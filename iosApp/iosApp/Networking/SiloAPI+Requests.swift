@@ -57,6 +57,14 @@ extension SiloAPI {
         }
     }
 
+    /// The profile's finished downloads still waiting on the library,
+    /// loaded completely or not at all.
+    func myCompletedActiveRequests() async throws -> [MediaRequest] {
+        try await reprobingWhenRequestsAreOff {
+            try await apiV2Client.myCompletedActiveRequests()
+        }
+    }
+
     /// Owner-cancel; the server only allows this while the request hasn't
     /// been submitted to an integration yet.
     func cancelRequest(id: String, reason: String? = nil) async throws -> MediaRequest {

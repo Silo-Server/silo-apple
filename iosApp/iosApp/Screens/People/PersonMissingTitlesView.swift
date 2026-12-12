@@ -130,12 +130,13 @@ final class PersonMissingTitlesModel {
     private var mutatedStates: [String: (revision: Int, state: RequestState)] = [:]
     private var heldSince: [String: Int] = [:]
 
-    private let cache: RequestDetailCache
+    /// The viewer's finished downloads being read for a tap. Taps made
+    /// while it runs share it.
+    private var ownActiveRead: Task<[MediaRequest], Error>?
 
-    init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared, cache: RequestDetailCache = .shared) {
+    init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.api = api
         self.features = features
-        self.cache = cache
     }
 
     var hasMore: Bool { list?.nextCursor != nil }
@@ -354,8 +355,13 @@ final class PersonMissingTitlesModel {
     }
 
     /// Sends the request in one tap, as the request page's button does.
-    /// First it reads the viewer's own requests the way the request page
-    /// does, so a title already on its way is shown as such, not sent again.
+    /// First it reads the viewer's finished downloads still waiting on the
+    /// library and decides as the request page does, so such a title shows
+    /// as on its way instead of being sent again. The list's own state, the
+    /// title detail and the server's duplicate check all leave that request
+    /// out; a pending or downloading one already makes the card
+    /// unrequestable. An uncertain create is still confirmed from the
+    /// detail, which shows a fresh pending request.
     @discardableResult
     func request(_ title: PersonMissingTitle) async -> RequestOutcome {
         let result = title.result
@@ -366,7 +372,7 @@ final class PersonMissingTitlesModel {
         defer { requesting.remove(title.id) }
         let mine: [MediaRequest]
         do {
-            mine = try await api.myRequests()
+            mine = try await readOwnActiveRequests()
         } catch {
             // A refusal (requests off, no permission), an owner change or a
             // cancellation is not something the request page can fix: the
@@ -375,7 +381,6 @@ final class PersonMissingTitlesModel {
             guard Self.isTransient(error), loaded == sentFrom, viewEpoch == tappedIn else { return .handled }
             return .opensRequestPage
         }
-        cache.storeOwnRecords(mine)
         let own = RequestDetailCache.currentRecord(
             among: mine.filter { $0.mediaType == result.mediaType && $0.tmdbId == result.tmdbId }
         )
@@ -413,6 +418,14 @@ final class PersonMissingTitlesModel {
             }
         }
         return .handled
+    }
+
+    private func readOwnActiveRequests() async throws -> [MediaRequest] {
+        if let ownActiveRead { return try await ownActiveRead.value }
+        let read = Task { try await api.myCompletedActiveRequests() }
+        ownActiveRead = read
+        defer { ownActiveRead = nil }
+        return try await read.value
     }
 
     private static func isTransient(_ error: Error) -> Bool {

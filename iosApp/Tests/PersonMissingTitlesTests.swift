@@ -834,4 +834,30 @@ final class PersonMissingTitlesTests: XCTestCase {
         let outcome = await sending.value
         XCTAssertEqual(outcome, .handled)
     }
+
+    /// The tap reads only the viewer's finished downloads still waiting on
+    /// the library, and titles tapped together share one read.
+    @MainActor
+    func testRequestReadsOnlyFinishedOwnRequestsOnce() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1, 2]))])
+        await model.load(personId: "7", mediaType: .all)
+        let first = try XCTUnwrap(model.list?.items.first)
+        let second = try XCTUnwrap(model.list?.items.last)
+        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
+        stub.reply(path: Self.createPath, 201, Self.ownRecord(tmdbId: 1, status: "pending"))
+        stub.hold(path: Self.minePath)
+
+        let one = Task { await model.request(first) }
+        await stub.waitUntilHeld()
+        let two = Task { await model.request(second) }
+        while !model.isRequesting(second) { await Task.yield() }
+        stub.release()
+        _ = await (one.value, two.value)
+
+        let reads = stub.requests.filter { $0.path == Self.minePath }
+        XCTAssertEqual(reads.count, 1)
+        XCTAssertEqual(reads.first?.query["outcome"], "active")
+        XCTAssertEqual(reads.first?.query["status"], "completed")
+    }
 }

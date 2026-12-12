@@ -71,6 +71,14 @@ extension APIv2Client {
         try await requestList(path: "/api/v2/requests/mine", maxPages: 100)
     }
 
+    /// The acting profile's finished downloads still waiting on the library
+    /// (`status=completed&outcome=active`): the active requests the title
+    /// detail and the server's duplicate check leave out.
+    func myCompletedActiveRequests() async throws -> [MediaRequest] {
+        try await requestList(path: "/api/v2/requests/mine", maxPages: 100,
+                              filter: ["status": "completed", "outcome": "active"])
+    }
+
     // MARK: cancelRequest (non_retryable)
 
     func cancelRequest(id: String, reason: String?) async throws -> MediaRequest {
@@ -132,7 +140,7 @@ extension APIv2Client {
     /// Follows `page.next_cursor` under one owner captured at the start. A
     /// failed page, a missing or repeated cursor, or the page bound fails the
     /// whole load instead of returning a partial list.
-    private func requestList(path: String, maxPages: Int) async throws -> [MediaRequest] {
+    private func requestList(path: String, maxPages: Int, filter: [String: String] = [:]) async throws -> [MediaRequest] {
         guard let auth = await tokenStore.captureOrdinaryRequestAuth(),
               let profile = auth.profileId else { throw HTTPError.requestIdentityChanged }
         let identity = Self.requestIdentity(auth, profile: profile)
@@ -141,7 +149,7 @@ extension APIv2Client {
         var seen: Set<String> = []
         for _ in 0..<maxPages {
             try await gate()
-            var query = ["limit": "50"]
+            var query = filter.merging(["limit": "50"]) { _, limit in limit }
             if let cursor { query["cursor"] = cursor }
             let requestQuery = query
             let raw = try await tokenStore.withOwnerFence(auth) {
