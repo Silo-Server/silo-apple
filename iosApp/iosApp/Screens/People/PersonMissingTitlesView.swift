@@ -245,6 +245,13 @@ final class PersonMissingTitlesModel {
         return true
     }
 
+    /// Whether `owner` is still the owner of the displayed list: an answer
+    /// to a read or create made for another one is dropped
+    /// (docs/native-api-v2.md, "Displayed reads authorize card actions").
+    private func isOwner(_ owner: CapturedOrdinaryRequestAuth) -> Bool {
+        self.owner?.sameCredentialIdentity(as: owner) == true
+    }
+
     /// Whether the owner of the displayed list is still the current one.
     /// When it is not, the list is forgotten: its cards act for nobody.
     func ownerIsCurrent() async -> Bool {
@@ -588,7 +595,7 @@ final class PersonMissingTitlesModel {
         // and request state: the answer, and any publication of it, belongs
         // to the owner the create went out for (docs/native-api-v2.md,
         // "Displayed reads authorize card actions").
-        guard self.owner?.sameCredentialIdentity(as: owner) == true else { return }
+        guard isOwner(owner) else { return }
         switch outcome {
         case .success(let record):
             bus.publish(record)
@@ -601,12 +608,13 @@ final class PersonMissingTitlesModel {
             unconfirmed.insert(title.id)
             heldSince[title.id] = mutationRevision
             if !RequestMutationFailure.isOwnerChanged(error) {
-                await confirm(title)
+                await confirm(title, owner: owner)
             }
         case .failure(let error):
-            if RequestMutationFailure.isCreateConflict(error) { await settleConflict(title) }
-            // The note belongs to the list the title was tapped on.
-            if loaded == sentFrom {
+            if RequestMutationFailure.isCreateConflict(error) { await settleConflict(title, owner: owner) }
+            // The note belongs to the list the title was tapped on, for the
+            // owner it was read for.
+            if loaded == sentFrom, isOwner(owner) {
                 actionError = RequestErrorCopy.message(for: error)
             }
         }
@@ -621,9 +629,10 @@ final class PersonMissingTitlesModel {
     /// create is refused every time. Without a detail the card only stops
     /// offering Request until the next read: the conflict alone does not say
     /// which of the two it is.
-    private func settleConflict(_ title: PersonMissingTitle) async {
+    private func settleConflict(_ title: PersonMissingTitle, owner: CapturedOrdinaryRequestAuth) async {
         let result = title.result
-        guard let detail = await showDetail(of: result) else {
+        guard let detail = await showDetail(of: result, owner: owner) else {
+            guard isOwner(owner) else { return }
             patchRequest(RequestState(status: nil, state: nil, requestable: false, reason: nil, requestId: nil),
                          mediaType: result.mediaType, tmdbId: result.tmdbId)
             return
@@ -644,10 +653,12 @@ final class PersonMissingTitlesModel {
 
     /// Reads the title's detail and shows it on the card wherever it
     /// shows: its request state, and whether and as what the library holds
-    /// it. Nil when the read failed.
-    private func showDetail(of result: RequestMediaResult) async -> RequestMediaDetail? {
-        guard let owner,
-              let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId, auth: owner)
+    /// it. Nil when the read failed or another owner's list shows by then.
+    private func showDetail(of result: RequestMediaResult,
+                            owner: CapturedOrdinaryRequestAuth) async -> RequestMediaDetail? {
+        guard let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId,
+                                                         auth: owner),
+              isOwner(owner)
         else {
             return nil
         }
@@ -660,8 +671,8 @@ final class PersonMissingTitlesModel {
     /// patches the title wherever it shows and leaves the list alone, so a
     /// filter picked while the create was out keeps its titles. A failed
     /// read keeps the title held.
-    private func confirm(_ title: PersonMissingTitle) async {
-        guard await showDetail(of: title.result) != nil else { return }
+    private func confirm(_ title: PersonMissingTitle, owner: CapturedOrdinaryRequestAuth) async {
+        guard await showDetail(of: title.result, owner: owner) != nil else { return }
         unconfirmed.remove(title.id)
     }
 

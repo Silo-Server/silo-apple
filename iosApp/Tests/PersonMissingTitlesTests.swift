@@ -831,6 +831,31 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(model.opensRequestPage(shown, access: model.requestsAccess))
     }
 
+    /// A conflict's detail read that answers after the profile switched and
+    /// the list was read again leaves the new profile's card and note alone.
+    @MainActor
+    func testAConflictDetailAfterAnOwnerSwitchLeavesTheNewList() async throws {
+        let (api, tokens) = try await apiAndTokens()
+        let model = PersonMissingTitlesModel(api: api, bus: RequestsEventBus())
+        stub.reply(path: Self.path, 200, try page([1]))
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.createPath, 409, conflict("The media already has an active request."))
+        stub.reply(path: Self.detailPath, 200, Self.availableDetail)
+        stub.hold(path: Self.detailPath)
+        let sending = Task { await model.request(title) }
+        await stub.waitUntilHeld()
+        await tokens.setProfileId("profile-two")
+        await model.load(personId: "7", mediaType: .all, force: true)
+
+        stub.release()
+        await sending.value
+
+        let shown = try XCTUnwrap(model.list?.items.first)
+        XCTAssertTrue(shown.result.request.requestable)
+        XCTAssertEqual(shown.result.availability, .missing)
+        XCTAssertNil(model.actionError)
+    }
 
     /// A conflict whose detail could not be read settles nothing for later
     /// reads: a refresh shows the request the server reports.
