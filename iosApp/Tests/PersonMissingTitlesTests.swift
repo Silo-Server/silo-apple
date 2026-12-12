@@ -301,7 +301,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testAnUncertainRequestIsNeverSentTwice() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1]))])
         await model.load(personId: "7", mediaType: .all)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -320,7 +319,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testAnUncertainRequestLeavesANewerFilterAlone() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2, 3]))])
         await model.load(personId: "7", mediaType: .movie)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -341,7 +339,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testARequestErrorClearsWhenTheListChanges() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2]))])
         await model.load(personId: "7", mediaType: .movie)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -607,10 +604,6 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(viewModel.items.map(\.contentId), ["movie:heat"])
     }
 
-    private static let minePath = "/api/v2/requests/mine"
-
-    private static let noOwnRequests = #"{"items":[],"page":{"has_more":false}}"#
-
     private static func ownRecord(tmdbId: Int, status: String, state: String? = nil) -> String {
         let stateMember = state.map { #","state":"\#($0)""# } ?? ""
         return #"{"id":"request-\#(tmdbId)","provider":"tmdb","media_type":"movie","tmdb_id":\#(tmdbId),"title":"Title \#(tmdbId)","status":"\#(status)"\#(stateMember),"outcome":"active","is_anime":false,"targets":[],"created_at":"2026-01-02T03:04:05.000Z","updated_at":"2026-01-02T03:04:05.000Z"}"#
@@ -621,7 +614,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testAReadStartedBeforeARequestKeepsTheRequestedState() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([1]))])
         await model.load(personId: "7", mediaType: .all)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -645,7 +637,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testConfirmingAHeldTitleClearsItsNote() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, Self.requestedPage)])
         await model.load(personId: "7", mediaType: .all)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -664,7 +655,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testTheHeldNoteFollowsTheTitleInView() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2]))])
         await model.load(personId: "7", mediaType: .movie)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -687,7 +677,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testARequestErrorFromAnotherFilterStaysOffTheNewList() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2, 3]))])
         await model.load(personId: "7", mediaType: .movie)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -703,40 +692,6 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertNil(model.actionError)
     }
 
-    /// Like the request page, one-tap Request reads the viewer's own record
-    /// for the title first. A request that finished downloading and waits on
-    /// the library scan is still on its way: no second POST.
-    @MainActor
-    func testRequestDoesNotResendATitleWhoseOwnRequestIsOnItsWay() async throws {
-        let model = PersonMissingTitlesModel(api: try await api())
-        stub.sequence(path: Self.path, [.json(200, try page([1]))])
-        await model.load(personId: "7", mediaType: .all)
-        let title = try XCTUnwrap(model.list?.items.first)
-        let downloaded = Self.ownRecord(tmdbId: 1, status: "completed", state: "processing")
-        stub.reply(path: Self.minePath, 200, #"{"items":[\#(downloaded)],"page":{"has_more":false}}"#)
-
-        await model.request(title)
-
-        XCTAssertFalse(stub.requests.contains { $0.method == "POST" })
-        XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
-    }
-
-    /// When the viewer's own records cannot be read, Request opens the
-    /// request page, which decides with its own reads, instead of sending.
-    @MainActor
-    func testAFailedOwnRequestsReadOpensTheRequestPageInsteadOfSending() async throws {
-        let model = PersonMissingTitlesModel(api: try await api())
-        stub.sequence(path: Self.path, [.json(200, try page([1]))])
-        await model.load(personId: "7", mediaType: .all)
-        let title = try XCTUnwrap(model.list?.items.first)
-        stub.reply(path: Self.minePath, 500, fixture("not_found", setting: ["status": 500, "title": "Internal Server Error"]))
-
-        let outcome = await model.request(title)
-
-        XCTAssertEqual(outcome, .opensRequestPage)
-        XCTAssertFalse(stub.requests.contains { $0.method == "POST" })
-    }
-
     @MainActor
     private func enabledFeatures() -> RequestsFeatureStore {
         RequestsFeatureStore(probe: { RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true) })
@@ -747,7 +702,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testAHeldTitleDoesNotOpenTheRequestPage() async throws {
         let model = PersonMissingTitlesModel(api: try await api(), features: enabledFeatures())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1]))])
         await model.load(personId: "7", mediaType: .all)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -765,7 +719,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testARequestingTitleDoesNotOpenTheRequestPage() async throws {
         let model = PersonMissingTitlesModel(api: try await api(), features: enabledFeatures())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1]))])
         await model.load(personId: "7", mediaType: .all)
         let title = try XCTUnwrap(model.list?.items.first)
@@ -780,7 +733,8 @@ final class PersonMissingTitlesTests: XCTestCase {
     }
 
     /// A page of titles already shown whose next cursor is the one just
-    /// sent ends in the retry instead of stalling with more to read.
+    /// sent ends in the retry instead of stalling with more to read. A last
+    /// page of titles already shown just ends the list.
     @MainActor
     func testAPageThatRepeatsItsCursorEndsInTheRetry() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
@@ -794,71 +748,12 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertTrue(model.moreFailed)
         XCTAssertEqual(stub.requests.filter { $0.path == Self.path }.count, 2)
-    }
 
-    /// The own-requests read refused because requests are off: nothing is
-    /// sent and the request page does not open.
-    @MainActor
-    func testARefusedOwnRequestsReadStaysPut() async throws {
-        let model = PersonMissingTitlesModel(api: try await api())
-        stub.sequence(path: Self.path, [.json(200, try page([1]))])
-        await model.load(personId: "7", mediaType: .all)
-        let title = try XCTUnwrap(model.list?.items.first)
-        stub.reply(path: Self.minePath, 409, fixture("not_found", setting: [
-            "type": "https://siloserver.org/docs/api/v2/problems/capability_disabled",
-            "status": 409, "title": "Capability disabled",
-        ]))
-
-        let outcome = await model.request(title)
-
-        XCTAssertEqual(outcome, .handled)
-        XCTAssertFalse(stub.requests.contains { $0.method == "POST" })
-    }
-
-    /// A transient own-requests failure after the viewer moved to another
-    /// filter does not open a request page over the new list.
-    @MainActor
-    func testAFailedOwnRequestsReadAfterAFilterChangeStaysPut() async throws {
-        let model = PersonMissingTitlesModel(api: try await api())
-        stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2]))])
-        await model.load(personId: "7", mediaType: .movie)
-        let title = try XCTUnwrap(model.list?.items.first)
-        stub.sequence(path: Self.minePath, [.failure(URLError(.timedOut))])
-        stub.hold(path: Self.minePath)
-
-        let sending = Task { await model.request(title) }
-        await stub.waitUntilHeld()
-        await model.load(personId: "7", mediaType: .series)
-        stub.release()
-
-        let outcome = await sending.value
-        XCTAssertEqual(outcome, .handled)
-    }
-
-    /// The tap reads only the viewer's finished downloads still waiting on
-    /// the library, and titles tapped together share one read.
-    @MainActor
-    func testRequestReadsOnlyFinishedOwnRequestsOnce() async throws {
-        let model = PersonMissingTitlesModel(api: try await api())
-        stub.sequence(path: Self.path, [.json(200, try page([1, 2]))])
-        await model.load(personId: "7", mediaType: .all)
-        let first = try XCTUnwrap(model.list?.items.first)
-        let second = try XCTUnwrap(model.list?.items.last)
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
-        stub.reply(path: Self.createPath, 201, Self.ownRecord(tmdbId: 1, status: "pending"))
-        stub.hold(path: Self.minePath)
-
-        let one = Task { await model.request(first) }
-        await stub.waitUntilHeld()
-        let two = Task { await model.request(second) }
-        while !model.isRequesting(second) { await Task.yield() }
-        stub.release()
-        _ = await (one.value, two.value)
-
-        let reads = stub.requests.filter { $0.path == Self.minePath }
-        XCTAssertEqual(reads.count, 1)
-        XCTAssertEqual(reads.first?.query["outcome"], "active")
-        XCTAssertEqual(reads.first?.query["status"], "completed")
+        stub.sequence(path: Self.path, [.json(200, try page([1], next: "c2")), .json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all, force: true)
+        await model.loadMore()
+        XCTAssertFalse(model.moreFailed)
+        XCTAssertFalse(model.hasMore)
     }
 
     /// A create refused as already available (a series the library holds
@@ -867,7 +762,6 @@ final class PersonMissingTitlesTests: XCTestCase {
     @MainActor
     func testAnAlreadyAvailableConflictShowsTheTitleInTheLibrary() async throws {
         let model = PersonMissingTitlesModel(api: try await api())
-        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
         stub.sequence(path: Self.path, [.json(200, try page([1]))])
         await model.load(personId: "7", mediaType: .all)
         let title = try XCTUnwrap(model.list?.items.first)

@@ -123,7 +123,7 @@ final class PersonDetailViewModel {
     func selectView(_ view: PersonFilmographyView) async {
         guard view != filmographyView else { return }
         filmographyView = view
-        missingTitles.leftView()
+        missingTitles.clearRequestError()
         await settleLibraryFilterIfShown()
         await loadMissingTitlesIfShown()
     }
@@ -141,7 +141,7 @@ final class PersonDetailViewModel {
         await missingTitles.load(personId: personId, mediaType: selectedFilter.requestMediaType, force: true)
     }
 
-    func requestMissingTitle(_ title: PersonMissingTitle) async -> PersonMissingTitlesModel.RequestOutcome {
+    func requestMissingTitle(_ title: PersonMissingTitle) async {
         await missingTitles.request(title)
     }
 
@@ -429,7 +429,6 @@ struct PersonDetailView: View {
             }
             .onDisappear {
                 viewModel.stopMetadataRefresh()
-                viewModel.missingTitles.leftView()
             }
     }
 

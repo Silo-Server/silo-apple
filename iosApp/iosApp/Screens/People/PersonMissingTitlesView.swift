@@ -101,9 +101,6 @@ final class PersonMissingTitlesModel {
     }
 
     private var loaded: ListKey?
-    /// Counts `leftView()` calls, so a tap can tell the grid it was made on
-    /// is still on screen.
-    private var viewEpoch = 0
     private var generation = 0
     /// The list started over after the server refused a cursor, and no
     /// later page has loaded since. A second refusal then fails the page
@@ -129,10 +126,6 @@ final class PersonMissingTitlesModel {
     private var mutationRevision = 0
     private var mutatedStates: [String: (revision: Int, state: RequestState)] = [:]
     private var heldSince: [String: Int] = [:]
-
-    /// The viewer's finished downloads being read for a tap. Taps made
-    /// while it runs share it.
-    private var ownActiveRead: Task<[MediaRequest], Error>?
 
     init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.api = api
@@ -306,14 +299,6 @@ final class PersonMissingTitlesModel {
         if hasMore { await loadMore() }
     }
 
-    /// The grid left the screen: the viewer switched view or left the page.
-    /// It clears the request error, and a tap still reading the viewer's
-    /// own requests no longer opens a request page.
-    func leftView() {
-        viewEpoch += 1
-        clearRequestError()
-    }
-
     /// A failed Request's note belongs to the list it was tried on: a new
     /// filter, view, reload or request clears it. Held cards keep their own
     /// note (`heldNote`).
@@ -343,51 +328,15 @@ final class PersonMissingTitlesModel {
         access.offersRequest(for: title) && !isHeld(title)
     }
 
-    /// What a one-tap Request did.
-    enum RequestOutcome: Equatable {
-        /// Sent, held, failed with a note, or settled from the viewer's
-        /// own records.
-        case handled
-        /// A transient failure kept the viewer's own records from being
-        /// read while the list stayed in view, so nothing was sent. The
-        /// request page decides with its own reads.
-        case opensRequestPage
-    }
-
     /// Sends the request in one tap, as the request page's button does.
-    /// First it reads the viewer's finished downloads still waiting on the
-    /// library and decides as the request page does, so such a title shows
-    /// as on its way instead of being sent again. The list's own state, the
-    /// title detail and the server's duplicate check all leave that request
-    /// out; a pending or downloading one already makes the card
-    /// unrequestable. An uncertain create is still confirmed from the
-    /// detail, which shows a fresh pending request.
-    @discardableResult
-    func request(_ title: PersonMissingTitle) async -> RequestOutcome {
+    /// The server's duplicate check decides whether the title can still be
+    /// requested.
+    func request(_ title: PersonMissingTitle) async {
         let result = title.result
-        guard result.request.requestable, !isHeld(title), requesting.insert(title.id).inserted else { return .handled }
+        guard result.request.requestable, !isHeld(title), requesting.insert(title.id).inserted else { return }
         clearRequestError()
         let sentFrom = loaded
-        let tappedIn = viewEpoch
         defer { requesting.remove(title.id) }
-        let mine: [MediaRequest]
-        do {
-            mine = try await readOwnActiveRequests()
-        } catch {
-            // A refusal (requests off, no permission), an owner change or a
-            // cancellation is not something the request page can fix: the
-            // requests status re-probe updates the cards and note. Nor does a
-            // page open over a list the viewer has left.
-            guard Self.isTransient(error), loaded == sentFrom, viewEpoch == tappedIn else { return .handled }
-            return .opensRequestPage
-        }
-        let own = RequestDetailCache.currentRecord(
-            among: mine.filter { $0.mediaType == result.mediaType && $0.tmdbId == result.tmdbId }
-        )
-        if let own, RequestDisplayState.active(own) != nil {
-            patchRequest(RequestState(from: own), mediaType: result.mediaType, tmdbId: result.tmdbId)
-            return .handled
-        }
         do {
             let record = try await api.createRequest(CreateRequestInput(
                 mediaType: result.mediaType,
@@ -418,7 +367,6 @@ final class PersonMissingTitlesModel {
                 actionError = RequestErrorCopy.message(for: error)
             }
         }
-        return .handled
     }
 
     private static func isConflict(_ error: Error) -> Bool {
@@ -441,33 +389,6 @@ final class PersonMissingTitlesModel {
             state = detail.request
         }
         patchRequest(state, mediaType: result.mediaType, tmdbId: result.tmdbId)
-    }
-
-    private func readOwnActiveRequests() async throws -> [MediaRequest] {
-        if let ownActiveRead { return try await ownActiveRead.value }
-        let read = Task { try await api.myCompletedActiveRequests() }
-        ownActiveRead = read
-        defer { ownActiveRead = nil }
-        return try await read.value
-    }
-
-    private static func isTransient(_ error: Error) -> Bool {
-        if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
-            return false
-        }
-        if case HTTPError.network(let underlying, _) = error, (underlying as? URLError)?.code == .cancelled {
-            return false
-        }
-        if case .ownerChanged = APIv2MutationOutcome(error) { return false }
-        if RequestsFeatureStore.shouldReprobe(after: error) || RequestMutationFailure.isOwnerChanged(error) {
-            return false
-        }
-        switch error {
-        case APIv2Error.httpStatus(let status), HTTPError.http(let status, _) where status == 401 || status == 403:
-            return false
-        default:
-            return true
-        }
     }
 
     /// Reads the one title's request state after an uncertain create. It
@@ -516,7 +437,7 @@ final class PersonMissingTitlesModel {
 struct PersonMissingTitlesSection: View {
     let model: PersonMissingTitlesModel
     let onRetry: () -> Void
-    let onRequest: (PersonMissingTitle) async -> PersonMissingTitlesModel.RequestOutcome
+    let onRequest: (PersonMissingTitle) async -> Void
 
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
@@ -599,9 +520,7 @@ struct PersonMissingTitlesSection: View {
     }
 
     private func request(_ title: PersonMissingTitle) {
-        Task {
-            if await onRequest(title) == .opensRequestPage { router.openRequestResult(title.result) }
-        }
+        Task { await onRequest(title) }
     }
 
     private func note(_ text: String, isError: Bool) -> some View {
