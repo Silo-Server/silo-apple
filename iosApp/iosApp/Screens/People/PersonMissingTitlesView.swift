@@ -597,17 +597,12 @@ final class PersonMissingTitlesModel {
                 await confirm(title)
             }
         case .failure(let error):
-            if Self.isConflict(error) { await settleConflict(title) }
+            if RequestMutationFailure.isCreateConflict(error) { await settleConflict(title) }
             // The note belongs to the list the title was tapped on.
             if loaded == sentFrom {
                 actionError = RequestErrorCopy.message(for: error)
             }
         }
-    }
-
-    private static func isConflict(_ error: Error) -> Bool {
-        guard case APIv2Error.problem(let problem) = error else { return false }
-        return problem.identifier == "conflict"
     }
 
     /// The server refused the create because the title is already requested
