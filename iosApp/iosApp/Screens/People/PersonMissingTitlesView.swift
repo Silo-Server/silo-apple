@@ -446,14 +446,16 @@ struct PersonMissingTitlesSection: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity, minHeight: minimumStateHeight)
             } else {
+                // Read once per render: it scans the whole list.
+                let access = model.requestsAccess
                 VStack(alignment: .leading, spacing: noteSpacing) {
-                    if model.requestsAccess.showsOffNote {
+                    if access.showsOffNote {
                         note(AppLanguage.string(.personMissingRequestsOff, locale: locale), isError: false)
                     }
                     if let error = model.actionError {
                         note(error, isError: true)
                     }
-                    grid(list.items)
+                    grid(list.items, access: access)
                     nextPageStatus
                 }
             }
@@ -510,9 +512,8 @@ struct PersonMissingTitlesSection: View {
         .foregroundColor(isError ? .siloError : .siloSecondaryText)
     }
 
-    private func card(_ title: PersonMissingTitle, width: CGFloat) -> RequestMediaCard {
-        let access = model.requestsAccess
-        return RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
+    private func card(_ title: PersonMissingTitle, width: CGFloat, access: PersonMissingRequestsAccess) -> RequestMediaCard {
+        RequestMediaCard(result: title.result, progress: title.cardProgress, onTap: {
             if model.opensRequestPage(title, access: access) { router.openRequestResult(title.result) }
         })
         .cardWidth(width)
@@ -531,9 +532,9 @@ struct PersonMissingTitlesSection: View {
         Color.clear.frame(maxWidth: .infinity, minHeight: minimumStateHeight)
     }
 
-    private func grid(_ items: [PersonMissingTitle]) -> some View {
+    private func grid(_ items: [PersonMissingTitle], access: PersonMissingRequestsAccess) -> some View {
         TVPersonMissingGrid(items: items, hasMore: model.hasMore, onNearEnd: loadMore) { title, width in
-            card(title, width: width)
+            card(title, width: width, access: access)
         }
     }
     #else
@@ -544,8 +545,8 @@ struct PersonMissingTitlesSection: View {
         RequestPosterGrid(results: [], placeholderCount: 9)
     }
 
-    private func grid(_ items: [PersonMissingTitle]) -> some View {
-        RequestPosterGrid(results: items, onReachEnd: loadMore) { title, width in card(title, width: width) }
+    private func grid(_ items: [PersonMissingTitle], access: PersonMissingRequestsAccess) -> some View {
+        RequestPosterGrid(results: items, onReachEnd: loadMore) { title, width in card(title, width: width, access: access) }
     }
     #endif
 }
