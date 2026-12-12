@@ -93,12 +93,12 @@ class RecommendationsViewModel {
             if loadsInFlight == 0 { markedDuringLoad.removeAll() }
         }
         do {
-            try await StartupContentPrefetcher.fetchRecommendations(using: fetchRecommendations) { response in
+            try await StartupContentPrefetcher.fetchRecommendations(using: fetchRecommendations, publish: { response in
                 let unmarked = markedDuringLoad.reduce(response.sections) { sections, contentId in
                     HomeSectionsMutation.removingNotInterestedFromRecommendations(contentId: contentId, from: sections)
                 }
                 sections = sortedNonEmptySections(from: unmarked)
-            }
+            })
         } catch where Task.isCancelled || error is CancellationError {
             return
         }
