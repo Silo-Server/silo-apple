@@ -391,4 +391,22 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(ids(model), [1, 2])
         XCTAssertFalse(model.hasMore)
     }
+
+    /// The list pages live, so a page can hold only titles already shown.
+    /// Nothing new means no new last card to ask for more: read on.
+    @MainActor
+    func testAPageOfOnlyShownTitlesReadsTheNextOne() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1, 2], next: "c1")),
+            .json(200, try page([2], next: "c2")),
+            .json(200, try page([3])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+
+        await model.loadMore()
+
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", "c2"])
+        XCTAssertEqual(ids(model), [1, 2, 3])
+    }
 }

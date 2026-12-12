@@ -151,10 +151,19 @@ final class PersonMissingTitlesModel {
             )
             guard current == generation, var shown = self.list else { return }
             let ids = Set(shown.items.map(\.id))
-            shown.items += page.items.filter { !ids.contains($0.id) }
+            let fresh = page.items.filter { !ids.contains($0.id) }
+            shown.items += fresh
             shown.page = page.page
             self.list = shown
             restartedForRefusedCursor = false
+            // The list pages live, so a page can hold only titles already
+            // shown. With no new last card, nothing on screen will ask for
+            // the next page: read it now.
+            if fresh.isEmpty, let next = shown.nextCursor, next != cursor {
+                isLoadingMore = false
+                await loadMore()
+                return
+            }
         } catch where APIv2Error.isCatalogRestart(error) && !restartedForRefusedCursor {
             // The server refused the cursor (invalid_cursor): start over.
             guard current == generation else { return }
