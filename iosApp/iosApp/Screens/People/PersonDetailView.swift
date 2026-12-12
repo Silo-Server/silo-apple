@@ -96,21 +96,23 @@ final class PersonDetailViewModel {
     struct RequestsStatus: Equatable {
         let isEnabled: Bool
         let isSwitchedOff: Bool
-        /// The capability's `allowed` follows the profile's access even while
-        /// the server's switch is off.
-        let isAllowed: Bool
     }
 
     var requestsStatus: RequestsStatus? {
-        guard features.isResolved else { return nil }
-        return RequestsStatus(isEnabled: features.isEnabled, isSwitchedOff: features.isSwitchedOff,
-                              isAllowed: features.isAllowed)
+        features.isResolved ? RequestsStatus(isEnabled: features.isEnabled, isSwitchedOff: features.isSwitchedOff) : nil
     }
 
     /// Requests opened, closed or turned to a refusal for this profile: the
     /// capability's `allowed` follows the profile's access, so read it again.
     /// A denied profile loses the list and the toggle, and gets them back
     /// once requests are open to it again.
+    /// The app came back to the foreground. With requests switched off the
+    /// status reads the same for every profile, so only the capability can
+    /// tell that this profile was blocked or unblocked meanwhile.
+    func returnedToForeground() async {
+        await recheckMissingTitles()
+    }
+
     func requestsStatusChanged() async {
         await recheckMissingTitles()
         if activeView == .missing { await missingTitles.reloadIfRequestsTurnedOn() }
@@ -190,6 +192,11 @@ final class PersonDetailViewModel {
         guard view != filmographyView else { return }
         filmographyView = view
         missingTitles.clearRequestError()
+        // Back on a list already read: read the capability again, for a
+        // block or unblock the requests status cannot show while it is off.
+        if view == .missing, missingTitles.shows(personId: personId, mediaType: selectedFilter.requestMediaType) {
+            await recheckMissingTitles()
+        }
         await settleLibraryFilterIfShown()
         await loadMissingTitlesIfShown()
     }
@@ -479,6 +486,7 @@ final class PersonDetailViewModel {
 
 struct PersonDetailView: View {
     @State private var viewModel: PersonDetailViewModel
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
 
     init(personId: String) {
@@ -495,6 +503,10 @@ struct PersonDetailView: View {
             }
             .onDisappear {
                 viewModel.stopMetadataRefresh()
+            }
+            .onChange(of: scenePhase) { old, phase in
+                guard old == .background, phase != .background else { return }
+                Task { await viewModel.returnedToForeground() }
             }
             .onChange(of: viewModel.requestsStatus) { old, _ in
                 // The first answer comes with the page's own capability read.

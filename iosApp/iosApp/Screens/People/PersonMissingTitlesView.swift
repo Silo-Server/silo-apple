@@ -162,6 +162,11 @@ final class PersonMissingTitlesModel {
                                    restarting: false)
     }
 
+    /// Whether this person's list for `mediaType` has been read and shows.
+    func shows(personId: String, mediaType: RequestMediaType) -> Bool {
+        loaded == ListKey(personId: personId, mediaType: mediaType) && list != nil
+    }
+
     /// Forgets the list, for a profile that may no longer read it. Reads
     /// still out are discarded when they land.
     func drop() {

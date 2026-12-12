@@ -976,22 +976,53 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertTrue(viewModel.showsViewToggle)
     }
 
-    /// A profile blocked or unblocked while the server's switch is off
-    /// still changes the status the page watches.
     @MainActor
-    func testTheWatchedRequestsStatusIncludesTheProfilesAccess() async throws {
-        var allowed = true
-        let features = RequestsFeatureStore(probe: {
-            RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: allowed)
-        })
-        let viewModel = PersonDetailViewModel(personId: "7", api: try await api(), features: features)
-        await features.refresh()
-        let before = viewModel.requestsStatus
-        allowed = false
+    private func requestsOffFeatures() -> RequestsFeatureStore {
+        // The server's real shape with requests switched off.
+        RequestsFeatureStore(probe: { RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: false) })
+    }
 
-        await features.refresh()
+    @MainActor
+    private func requestsOffPersonPage() async throws -> PersonDetailViewModel {
+        let viewModel = PersonDetailViewModel(personId: "7", api: try await api(), features: requestsOffFeatures())
+        viewModel.person = Person(id: "7", name: "Al Pacino", bio: nil, birthDate: nil, deathDate: nil,
+            birthplace: nil, photoThumbhash: nil, tmdbId: "1158", imdbId: nil, tvdbId: nil)
+        viewModel.availableFilters = [.all, .movies]
+        return viewModel
+    }
 
-        XCTAssertNotNil(before)
-        XCTAssertNotEqual(viewModel.requestsStatus, before)
+    /// With requests off, only the capability tells a blocked profile: going
+    /// back to a loaded Not in library list reads it again, and a denied
+    /// answer drops the list and selects In library.
+    @MainActor
+    func testReturningToTheListReadsTheCapabilityAgain() async throws {
+        let viewModel = try await requestsOffPersonPage()
+        viewModel.missingTitlesAvailable = true
+        stub.reply(path: Self.path, 200, Self.requestsOffPage)
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        await viewModel.selectView(.missing)
+        XCTAssertNotNil(viewModel.missingTitles.list)
+        await viewModel.selectView(.library)
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false]))
+
+        await viewModel.selectView(.missing)
+
+        XCTAssertFalse(viewModel.showsViewToggle)
+        XCTAssertEqual(viewModel.filmographyView, .library)
+        XCTAssertNil(viewModel.missingTitles.list)
+    }
+
+    /// Coming back to the app reads the capability again, so a profile
+    /// unblocked while requests are off gets the toggle back.
+    @MainActor
+    func testComingBackToTheAppReadsTheCapabilityAgain() async throws {
+        let viewModel = try await requestsOffPersonPage()
+        viewModel.missingTitlesAvailable = false
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok"))
+
+        await viewModel.returnedToForeground()
+
+        XCTAssertTrue(viewModel.showsViewToggle)
     }
 }
