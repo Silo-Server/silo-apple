@@ -549,4 +549,34 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(ids(model), [1, 2])
         XCTAssertFalse(model.moreFailed)
     }
+
+    /// Reading on past pages of only shown titles stops at a cursor already
+    /// read, and after three such pages in a row, with the retry showing.
+    @MainActor
+    func testReadingOnPastShownTitlesIsBounded() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1, 2], next: "c1")),
+            .json(200, try page([2], next: "c2")),
+            .json(200, try page([1], next: "c1")),
+            .json(200, try page([3])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", "c2"])
+        XCTAssertTrue(model.moreFailed)
+
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1, 2], next: "d1")),
+            .json(200, try page([2], next: "d2")),
+            .json(200, try page([1], next: "d3")),
+            .json(200, try page([2], next: "d4")),
+            .json(200, try page([3])),
+        ])
+        await model.load(personId: "7", mediaType: .all, force: true)
+        let sent = stub.requests.count
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.dropFirst(sent).map { $0.query["cursor"] }, ["d1", "d2", "d3"])
+        XCTAssertTrue(model.moreFailed)
+    }
 }
