@@ -111,13 +111,20 @@ final class LoginViewModel {
         #endif
     }
 
-    /// Authenticate with username and password. Returns whether the
+    /// Trims leading and trailing whitespace and newlines from a typed or
+    /// pasted sign-in identifier (username or email). Returns nil when blank.
+    nonisolated static func normalizedIdentifier(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// Authenticate with username or email and password. Returns whether the
     /// sign-in succeeded (and routed on).
     @discardableResult
     @MainActor
     func login(router: AppRouter) async -> Bool {
-        guard !username.trimmingCharacters(in: .whitespaces).isEmpty else {
-            error = FormError(AppLanguage.string(.signInErrorUsernameMissing), field: .username)
+        guard let identifier = Self.normalizedIdentifier(username) else {
+            error = FormError(AppLanguage.string(.signInForgotErrorLoginRequired), field: .username)
             return false
         }
         guard !password.isEmpty else {
@@ -131,7 +138,7 @@ final class LoginViewModel {
         defer { isLoading = false }
 
         do {
-            try await auth.login(username: username, password: password)
+            try await auth.login(username: identifier, password: password)
             StartupContentPrefetcher.prefetchProfiles()
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
