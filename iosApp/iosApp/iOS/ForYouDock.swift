@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// The pages of the iPhone For You tab, in menu order.
+/// The pages of For You on iPhone and iPad, in menu order.
 enum ForYouPage: String, CaseIterable, Identifiable {
     case forYou
     case watchlist
@@ -9,9 +9,9 @@ enum ForYouPage: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    var dockTitle: LocalizedStringResource {
+    var headerTitle: LocalizedStringResource {
         switch self {
-        case .forYou: return .topBarForYou
+        case .forYou: return .forYouRecommendations
         case .watchlist: return .personalWatchlistTitle
         case .favorites: return .personalFavoritesTitle
         }
@@ -29,13 +29,13 @@ enum ForYouPage: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The header's title for the page.
-    var headerTitle: LocalizedStringResource {
-        self == .forYou ? .forYouRecommendations : dockTitle
+    /// Keep the shorter For You label on iPhone and Duo.
+    @MainActor var menuTitle: LocalizedStringResource {
+        self == .forYou && UIDevice.current.userInterfaceIdiom == .phone ? .topBarForYou : headerTitle
     }
 }
 
-/// The iPhone For You tab's section & media-type filter state.
+/// The selected page and media filter for For You.
 /// The type opens on All, then remembers the one used last.
 @Observable
 @MainActor
@@ -70,8 +70,6 @@ final class ForYouDockModel {
 
     @ObservationIgnored var onScrollToTop: (ForYouPage) -> Void = { _ in }
 
-    var visibleTabs: [ForYouPage] { ForYouPage.allCases }
-
     func select(_ tab: ForYouPage) {
         if tab == selectedTab {
             onScrollToTop(tab)
@@ -104,7 +102,6 @@ struct ForYouDockedView: View {
     @Environment(\.locale) private var locale
 
     private var selectedPage: ForYouPage { dock.selectedTab }
-    private var showsPagePicker: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     private var pageSelection: Binding<ForYouPage> {
         Binding(get: { selectedPage }, set: { dock.select($0) })
@@ -112,26 +109,10 @@ struct ForYouDockedView: View {
 
     var body: some View {
         pages
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if showsPagePicker {
-                    Picker(selection: pageSelection) {
-                        ForEach(dock.visibleTabs) { page in
-                            Text(page.headerTitle).tag(page)
-                        }
-                    } label: {
-                        Text(.topBarForYou)
-                    }
-                    .pickerStyle(.segmented)
-                    .siloFormWidth(600)
-                    .padding(.horizontal, SiloTheme.padding)
-                    .padding(.vertical, SiloTheme.smallPadding)
-                    .background(Color.siloBackground)
-                }
-            }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedPage)
             .siloRootLeadingTitle(selectedPage.headerTitle, subtitle: caption)
             .siloToolbarColorSchemeDark()
-            .siloRootToolbar(showsLeadingAction: true) {
+            .siloRootToolbar {
                 forYouSectionsToolbarMenu
             }
             .onAppear {
@@ -149,28 +130,19 @@ struct ForYouDockedView: View {
             }
     }
 
-    /// Native dynamic toolbar menu for switching For You pages (For You,
-    /// Watchlist, Favorites) and narrowing them by media type (All, Movies,
-    /// TV Shows, Audiobooks).
     private var forYouSectionsToolbarMenu: some View {
         Menu {
-            if !showsPagePicker {
-                Section {
-                    Picker(selection: pageSelection) {
-                        ForEach(dock.visibleTabs) { page in
-                            Label {
-                                Text(page.dockTitle)
-                            } icon: {
-                                Image(systemName: page.toolbarIcon)
-                            }
+            Section {
+                Picker(selection: pageSelection) {
+                    ForEach(ForYouPage.allCases) { page in
+                        Label(page.menuTitle, systemImage: page.toolbarIcon)
                             .tag(page)
-                        }
-                    } label: {
-                        Text(.topBarForYou)
                     }
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+                } label: {
+                    Text(.topBarForYou)
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
 
             Section {
@@ -195,11 +167,7 @@ struct ForYouDockedView: View {
                 Text(.personalMediaType)
             }
         } label: {
-            if showsPagePicker {
-                Label(dock.activeFilter.label, systemImage: dock.activeFilter.systemImage)
-            } else {
-                Label(selectedPage.dockTitle, systemImage: selectedPage.toolbarIcon)
-            }
+            Label(selectedPage.menuTitle, systemImage: selectedPage.toolbarIcon)
         }
         .menuOrder(.fixed)
     }
