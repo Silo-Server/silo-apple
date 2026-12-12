@@ -27,8 +27,9 @@ enum PersonFilmographyView: String, CaseIterable, Identifiable {
 /// status (`RequestsFeatureStore`, from `GET /api/v2/requests/status`)
 /// decides, read again with every first page: a title with an active
 /// request never carries `requests_disabled`, so the titles alone cannot
-/// tell. A title that does carry it overrides a cached "on" until the
-/// status agrees, since the request page would answer 409.
+/// tell. A title that does carry it overrides an "on" status, since the
+/// request page would answer 409, until the list is read again: a fresh
+/// "on" status reads it again (`reloadIfRequestsTurnedOn()`).
 struct PersonMissingRequestsAccess {
     /// Cards open the request page and may offer Request. False until the
     /// status is known.
@@ -148,6 +149,19 @@ final class PersonMissingTitlesModel {
         self.features = features
     }
 
+    /// Reads the list again when its titles were read while requests were
+    /// off and the status now says they are on: the titles' own
+    /// `requests_disabled` would keep the note and inert cards otherwise.
+    /// Returns whether a page arrived.
+    @discardableResult
+    func reloadIfRequestsTurnedOn() async -> Bool {
+        guard features.isEnabled, !isLoading, let loaded,
+              list?.items.contains(where: { $0.result.request.reason == RequestState.requestsDisabledReason }) == true
+        else { return false }
+        return await loadFirstPage(personId: loaded.personId, mediaType: loaded.mediaType, force: true,
+                                   restarting: false)
+    }
+
     /// Forgets the list, for a profile that may no longer read it. Reads
     /// still out are discarded when they land.
     func drop() {
@@ -216,7 +230,7 @@ final class PersonMissingTitlesModel {
             // Coming back to a list already shown still reads the requests
             // status: it may have changed while the list was out of view.
             await features.refresh()
-            return false
+            return await reloadIfRequestsTurnedOn()
         }
         generation += 1
         let current = generation

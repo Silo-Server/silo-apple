@@ -932,4 +932,27 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(viewModel.showsViewToggle)
         XCTAssertEqual(stub.requests.filter { $0.path == Self.capabilityPath }.count, 1)
     }
+
+    private static let offPage = #"{"tmdb_linked":true,"items":[{"media_type":"movie","tmdb_id":1,"title":"Title 1","availability":"missing","in_watchlist":false,"roles":[],"request":{"requestable":false,"reason":"requests_disabled"}}],"page":{"has_more":false}}"#
+
+    /// Titles read while requests were off are read again once a fresh
+    /// status says requests are on, so the note and inert cards go.
+    @MainActor
+    func testTitlesReadWhileRequestsWereOffReloadWhenTheyTurnOn() async throws {
+        var enabled = false
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: enabled, state: "available", allowed: true)
+        })
+        let model = PersonMissingTitlesModel(api: try await api(), features: features)
+        stub.sequence(path: Self.path, [.json(200, Self.offPage), .json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        XCTAssertTrue(model.requestsAccess.showsOffNote)
+        enabled = true
+
+        await model.load(personId: "7", mediaType: .all)
+
+        XCTAssertEqual(stub.requests.filter { $0.path == Self.path }.count, 2)
+        XCTAssertFalse(model.requestsAccess.showsOffNote)
+        XCTAssertTrue(model.requestsAccess.isUsable)
+    }
 }

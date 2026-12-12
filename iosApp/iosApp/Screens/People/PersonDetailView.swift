@@ -106,6 +106,7 @@ final class PersonDetailViewModel {
     /// once requests are open to it again.
     func requestsStatusChanged() async {
         await recheckMissingTitles()
+        if activeView == .missing { await missingTitles.reloadIfRequestsTurnedOn() }
     }
 
     private func missingTitlesAccessLost() async {
