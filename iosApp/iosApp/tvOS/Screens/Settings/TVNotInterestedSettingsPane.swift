@@ -37,6 +37,11 @@ struct TVNotInterestedSettingsPane: View {
         }
         .onChange(of: model.items.map(\.contentId)) { old, new in
             followRemovedRow(old: old, new: new)
+            // A clear or refresh can move the end of the list up to a row
+            // that still has focus. No focus change will ask for that page.
+            if ownsFocus, let focus = detailFocus.wrappedValue {
+                prefetchIfNear(focus)
+            }
         }
     }
 

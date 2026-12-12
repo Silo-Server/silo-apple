@@ -47,7 +47,10 @@ final class NotInterestedListModel {
     /// presents it with `personalStateNoticeAlert`.
     var notice: PersonalStateNotice?
 
-    var hasMore: Bool { nextCursor != nil }
+    // A rejected cursor cannot be sent again. Keep Retry available even
+    // if the first page of the replacement list also fails.
+    private var needsRestart = false
+    var hasMore: Bool { nextCursor != nil || needsRestart }
 
     /// Bumped by every read that replaces the list, so an older read or a
     /// page fetched before it lands nowhere.
@@ -55,6 +58,8 @@ final class NotInterestedListModel {
     /// A reload is reading. Paging waits for it: the cursor it would use
     /// belongs to the list the reload replaces.
     private var isReloading = false
+    private var refreshPending = false
+    @ObservationIgnored private var scheduledRefresh: Task<Void, Never>?
     /// Paging was asked for during a reload; it runs once the reload lands.
     private var loadMorePending = false
     /// Numbers every page read in the order it started.
@@ -93,12 +98,34 @@ final class NotInterestedListModel {
         await reload(keeping: items.count)
     }
 
+    /// Coalesce socket events and foreground transitions. A clear may have
+    /// arrived after a newer snapshot, so reconcile it like a mark.
+    func scheduleRefresh() {
+        guard scheduledRefresh == nil else { return }
+        scheduledRefresh = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            self?.scheduledRefresh = nil
+            await self?.refresh()
+        }
+    }
+
+    func cancelScheduledRefresh() {
+        scheduledRefresh?.cancel()
+        scheduledRefresh = nil
+    }
+
     func loadMore() async {
         if isReloading {
             loadMorePending = true
             return
         }
-        guard phase == .loaded, var cursor = nextCursor, !isLoadingMore else { return }
+        guard phase == .loaded, !isLoadingMore else { return }
+        if needsRestart {
+            // Include the next visible row in this bounded retry.
+            await reload(keeping: items.count + 1)
+            return
+        }
+        guard var cursor = nextCursor else { return }
         let gen = generation
         isLoadingMore = true
         loadMoreFailed = false
@@ -126,6 +153,10 @@ final class NotInterestedListModel {
         } catch {
             guard gen == generation else { return }
             isLoadingMore = false
+            if case APIv2Error.problem(let problem) = error, problem.identifier == "invalid_cursor" {
+                nextCursor = nil
+                needsRestart = true
+            }
             loadMoreFailed = !Self.isCancellation(error)
         }
     }
@@ -180,14 +211,16 @@ final class NotInterestedListModel {
     /// finds it gone and reads the list again.
     func clearedElsewhere(contentId: String) {
         if restoring.contains(contentId) { clearReportedDuringRestore.insert(contentId) }
+        let affectsSnapshot = isReloading || isLoadingMore || items.contains { $0.contentId == contentId }
         cleared(contentId: contentId)
+        if affectsSnapshot { scheduleRefresh() }
         Task { await continueIfEmptied() }
     }
 
     /// The last row on screen left while more pages remain: no row is left
     /// to ask for the next page, so read it now.
     private func continueIfEmptied() async {
-        guard phase == .loaded, items.isEmpty, hasMore else { return }
+        guard phase == .loaded, items.isEmpty, hasMore, !loadMoreFailed else { return }
         await loadMore()
     }
 
@@ -213,9 +246,29 @@ final class NotInterestedListModel {
     }
 
     private func reload(keeping shown: Int) async {
+        // Publish each completed read even while events keep arriving.
+        // All invalidations during that read share one following snapshot.
+        guard !isReloading else {
+            refreshPending = true
+            return
+        }
+        isReloading = true
+        var target = shown
+        repeat {
+            refreshPending = false
+            await replaceRows(keeping: target)
+            target = items.count
+        } while refreshPending
+        isReloading = false
+        if loadMorePending {
+            loadMorePending = false
+            await loadMore()
+        }
+    }
+
+    private func replaceRows(keeping shown: Int) async {
         generation &+= 1
         let gen = generation
-        isReloading = true
         // A page read in flight is discarded with the list it extends; read
         // it again once this reload lands, or the footer that asked for it,
         // already on screen, never asks again.
@@ -251,7 +304,9 @@ final class NotInterestedListModel {
             } while cursor != nil && loaded.count < shown && pages < Self.refreshPageBudget
             // The same last row may still hold focus, so it won't trigger
             // prefetch again. A new last row and cursor can page normally.
-            let keepRetry = loadMoreFailed && (cursor == nextCursor || loaded.last?.contentId == items.last?.contentId)
+            let keepRetry = !needsRestart && loadMoreFailed
+                && (cursor == nextCursor || loaded.last?.contentId == items.last?.contentId)
+            needsRestart = false
             let exhaustedEmptyBatch = loaded.isEmpty && pages == Self.refreshPageBudget
             items = loaded
             nextCursor = cursor
@@ -267,11 +322,6 @@ final class NotInterestedListModel {
             guard gen == generation else { return }
             // A refresh that fails keeps what the last read showed.
             if phase != .loaded, !Self.isCancellation(error) { phase = .failed }
-        }
-        isReloading = false
-        if loadMorePending {
-            loadMorePending = false
-            await loadMore()
         }
     }
 

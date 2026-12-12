@@ -55,6 +55,35 @@ final class NotInterestedListAPITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testRejectedCursorRestartsOnRetryEvenAfterAFailedRestart() async throws {
+        let stub = APIv2TestStub()
+        let api = try await client(stub: stub)
+        stub.sequence([
+            .json(200, page(["movie:old"], next: "expired")),
+            .json(400, #"{"type":"https://siloserver.org/docs/api/v2/problems/invalid_cursor","title":"Invalid cursor","status":400,"detail":"Restart from the first page."}"#),
+            .failure(URLError(.networkConnectionLost)),
+            .json(200, page(["movie:new"], next: "fresh")),
+            .json(200, page(["movie:next"], next: nil)),
+        ])
+        let model = NotInterestedListModel(dependencies: .init(
+            page: { try await api.notInterestedPage(cursor: $0) }, clear: { _, _ in .skipped }
+        ))
+        await model.loadIfNeeded()
+        await model.loadMore()
+        XCTAssertTrue(model.loadMoreFailed)
+        XCTAssertNil(model.nextCursor)
+        await model.loadMore()
+        XCTAssertTrue(model.loadMoreFailed)
+        XCTAssertTrue(model.hasMore)
+        XCTAssertEqual(model.items.map(\.contentId), ["movie:old"])
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "expired", nil, nil, "fresh"])
+        XCTAssertEqual(model.items.map(\.contentId), ["movie:new", "movie:next"])
+        XCTAssertFalse(model.hasMore)
+        XCTAssertFalse(model.loadMoreFailed)
+    }
+
     func testMorePagesWithoutACursorFail() async throws {
         let stub = APIv2TestStub()
         let api = try await client(stub: stub)
@@ -168,9 +197,9 @@ final class NotInterestedListModelTests: XCTestCase {
         /// Fails the test instead of hanging when a regression never
         /// starts the operation the test waits for: it opens every gate and
         /// throws, which ends the test there.
-        private func waitUntil(
+        func waitUntil(
             _ what: String, timeout: Duration = .seconds(5),
-            file: StaticString, line: UInt, _ condition: () -> Bool
+            file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool
         ) async throws {
             let deadline = ContinuousClock.now + timeout
             while !condition() {
@@ -429,6 +458,41 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["b"], "a re-mark right behind the clear must find the title gone")
     }
 
+    func testOverlappingRefreshesPublishAndMakeOneFollowUpRead() async throws {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        server.pages[""] = .success(.init(items: [item("b")], nextCursor: nil))
+        server.park(nil)
+        let first = Task { await model.refresh() }
+        try await server.waitUntilParked(nil)
+        server.pages[""] = .failure(Failure())
+        await model.refresh()
+        await model.refresh()
+        XCTAssertEqual(server.reads.count, 2)
+        server.release(nil)
+        await first.value
+        XCTAssertEqual(ids(model), ["b"], "A failed follow-up must keep the completed snapshot")
+        XCTAssertEqual(server.reads.count, 3)
+    }
+
+    func testDelayedSocketClearReconcilesWithTheNewerMark() async throws {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        // The socket delivers an old clear after the server has already
+        // shown us the subsequent mark. No other event follows.
+        server.park(nil)
+        model.clearedElsewhere(contentId: "a")
+        XCTAssertEqual(ids(model), ["b"])
+        try await server.waitUntilParked(nil)
+        server.release(nil)
+        try await server.waitUntil("the authoritative snapshot") { self.ids(model) == ["a", "b"] }
+        XCTAssertEqual(server.reads.count, 2)
+    }
+
     func testAMarkDuringARefreshReadsAgain() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: nil))
@@ -660,7 +724,9 @@ final class NotInterestedListModelTests: XCTestCase {
     }
 
     func testSubtitleShowsYearAndKind() {
-        XCTAssertEqual(item("m").notInterestedSubtitle, "2001 · Movie")
-        XCTAssertEqual(item("s", type: "series").notInterestedSubtitle, "2001 · Series")
+        AppLanguage.inEnglish {
+            XCTAssertEqual(item("m").notInterestedSubtitle, "2001 · Movie")
+            XCTAssertEqual(item("s", type: "series").notInterestedSubtitle, "2001 · Series")
+        }
     }
 }

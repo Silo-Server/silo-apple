@@ -71,7 +71,7 @@ struct NotInterestedSettingsView: View {
                     restore: { Task { await model.restore(item) } }
                 )
                 .onAppear {
-                    if item.contentId == model.items.last?.contentId {
+                    if !model.loadMoreFailed, item.contentId == model.items.last?.contentId {
                         Task { await model.loadMore() }
                     }
                 }
