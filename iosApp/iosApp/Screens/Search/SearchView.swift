@@ -1,7 +1,9 @@
 import SwiftUI
 
 #if os(iOS)
-/// Chooses the Search layout for iPhone Duo and iPad windows.
+/// Pure layout selector for Search master-detail on Open iPhone Duo landscape
+/// (`951 x 669` collapsed, `~693 x 669` beside the open sidebar) and wide
+/// landscape iPads.
 enum SearchMasterDetailLayout {
     struct ResolvedArtwork: Equatable {
         let url: String
@@ -240,7 +242,8 @@ struct SearchResultSection: Identifiable {
         }
     }
 
-    /// Posters per row on the open iPhone Duo in either orientation.
+    /// Posters this many across fill the open iPhone Duo's page in either
+    /// orientation and either sidebar state.
     static let postersAcross = 5
     static let posterSpacing: CGFloat = 12
 
@@ -260,8 +263,9 @@ struct SearchResultSection: Identifiable {
 #endif
 
 #if os(iOS)
-/// The shell keeps the query, results, filters and preview selection across
-/// tab changes, folding, rotation and window resizing.
+/// Shell-owned Search state so query, media-type filter, loaded results,
+/// request matches, and selected preview item survive folding, unfolding,
+/// orientation changes, and iPad sidebar/compact transitions without loss.
 @MainActor
 @Observable
 final class SearchSessionState {
@@ -275,7 +279,9 @@ final class SearchSessionState {
         self.viewModel = model
     }
 
-    /// All Search screens share the same session when the server or profile changes.
+    /// Resets search state in place when the server or profile changes so any
+    /// mounted sidebar `SearchView` and any newly pushed compact `SearchView`
+    /// continue sharing one session identity.
     func reset(audiobooksEnabled: Bool? = nil) {
         viewModel.query = ""
         viewModel.onQueryChanged()
@@ -520,8 +526,10 @@ struct SearchView: View {
         .siloToolbarColorSchemeDark()
         .siloNavigationBarSurfaceBackground()
         #if os(iOS)
-        .siloVerticalBarPrefersTabBar()
-        .siloNavigationBarMinimizeOnScroll(isEnabled: false)
+        .siloRootToolbar(
+            showsSearch: false,
+            isEnabled: UIDevice.current.userInterfaceIdiom == .pad && router.activeDestinationID == .app(.search) && router.path.isEmpty
+        )
         #endif
     }
 

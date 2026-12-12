@@ -14,7 +14,7 @@ final class TabBarExpansionHost {
     var tabBarMinimizesOnScroll: Bool { expandedHolds == 0 }
 }
 
-/// The iOS Libraries tab's section state: which library page
+/// The iPhone Libraries tab's section state: which library page
 /// (Recommended, Browse, Collections) is active and the libraries offered in
 /// the native toolbar menu.
 @Observable

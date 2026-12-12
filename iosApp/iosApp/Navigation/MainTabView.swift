@@ -25,7 +25,7 @@ private struct MacRootPageTopInset: ViewModifier {
 
 enum MainTabDestinationID: Hashable {
     case app(AppTab)
-    /// A Mac sidebar library row.
+    /// An iPad or Mac sidebar library row.
     case library(Int)
 }
 
@@ -173,20 +173,21 @@ struct MainTabView: View {
     /// zoom transitions are enabled).
     @Namespace private var detailZoomNamespace
     #endif
-    @State private var serverRegistry = ServerRegistry.shared
-    #if os(macOS)
+    /// The local audiobook opt-in; it hides audiobook libraries.
     @State private var navPrefs = AppNavPreferences.shared
-    @Environment(\.scenePhase) private var scenePhase
+    @State private var serverRegistry = ServerRegistry.shared
     /// Tagged with the server/profile that authorized the library list. A
     /// profile transition fails direct roots closed immediately, even before
     /// its cache invalidation and network refresh finish.
     @State private var librarySnapshot = MainTabLibrarySnapshot.cachedForCurrentAuthority()
     @State private var librariesStaleSinceBackground = false
+    #if os(macOS)
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     /// The sidebar's state before the player hid it, restored afterwards.
     @State private var columnVisibilityBeforePlayback: NavigationSplitViewVisibility?
     #endif
     @Environment(AudioPlaybackStore.self) private var audioStore
+    @Environment(\.scenePhase) private var scenePhase
     /// Tab and sidebar labels resolve through `AppLanguage.string`; reading
     /// the locale redraws them when the app language changes.
     @Environment(\.locale) private var locale
@@ -199,12 +200,16 @@ struct MainTabView: View {
     private var recommendationsViewModel: RecommendationsViewModel {
         recommendationsSlot.value { RecommendationsViewModel() }
     }
-    /// Share Search state across tabs and window sizes.
+    /// Shell-owned Search state so query, results, media-type filter, request
+    /// results, and preview selection survive folding, unfolding, rotation,
+    /// and iPad sidebar/compact transitions without losing state.
     @State private var searchSessionSlot = LazyModel<SearchSessionState>()
     private var searchSession: SearchSessionState {
         searchSessionSlot.value { SearchSessionState() }
     }
-    /// Reset the shared session only when the server or profile changes.
+    /// Tracks the last server/profile authority bound to `searchSession` so
+    /// first appearance preserves restored sidebar Search state while actual
+    /// server or profile switches reset the shared session in place.
     @State private var searchSessionAuthority: MainTabLibraryAuthority?
     /// The Siri request Search fills its field from; Search clears it.
     @State private var siriSearchRequest: AppRouter.SearchRequest?
@@ -215,8 +220,33 @@ struct MainTabView: View {
     /// Duo and iPad) supply larger horizontal rail cards across Home, Libraries,
     /// and For You.
     @State private var shellWindowSize: CGSize = .zero
+    /// Latest section and media-type scope for each direct iPad sidebar library
+    /// root, transferred into the compact Libraries tab when narrowing.
+    @State private var sidebarLibraryPresentationById: [Int: LibrariesTabPresentationState] = [:]
+    /// Latest live library, section, and media-type scope from the compact
+    /// Libraries tab so widening back to regular width targets the library the
+    /// user actually navigated to while compact and preserves its section/scope.
+    @State private var compactLibrariesPresentation: LibrariesTabPresentationState?
+    /// Propagates a direct-library selection (plus section and media scope) to
+    /// the Libraries tab when an iPad narrows into compact width.
+    @State private var requestedLibrariesTabPresentation: LibrariesTabPresentationState?
+    @State private var requestedLibrariesTabNonce = 0
+    /// Propagates compact section and media-type scope back into a direct iPad
+    /// sidebar library root when widening from compact to regular width.
+    @State private var requestedSidebarPresentations: [Int: (state: LibrariesTabPresentationState, nonce: Int)] = [:]
+    /// Tracks a sidebar-only Search or Requests tab folded into `.app(.home)`
+    /// while compact so widening back restores both Home's prefix and the
+    /// sidebar tab's stack.
+    @State private var compactFoldedSidebarTab: CompactFoldedSidebarTab?
     @Environment(\.horizontalSizeClass) private var hSize
     @Environment(\.verticalSizeClass) private var vSize
+
+    private struct CompactFoldedSidebarTab: Equatable {
+        let destination: MainTabDestinationID
+        let separatorRoute: Route
+        let homePrefixCount: Int
+        let reusedHomeRoute: Bool
+    }
     #endif
 
     /// Single authoritative selection binding: `router.activeDestinationID` on
@@ -274,13 +304,16 @@ struct MainTabView: View {
             #if os(iOS)
             if let previous = searchSessionAuthority, previous != currentLibraryAuthority {
                 searchSession.reset()
+                sidebarLibraryPresentationById.removeAll()
+                compactLibrariesPresentation = nil
+                requestedLibrariesTabPresentation = nil
+                requestedSidebarPresentations.removeAll()
+                compactFoldedSidebarTab = nil
             }
             searchSessionAuthority = currentLibraryAuthority
-            #else
-            await loadVisibleLibraries(for: currentLibraryAuthority)
             #endif
+            await loadVisibleLibraries(for: currentLibraryAuthority)
         }
-        #if os(macOS)
         .onChange(of: scenePhase) { _, phase in
             // Only a real return from background, not an `.inactive` blip.
             if phase == .background { librariesStaleSinceBackground = true }
@@ -289,7 +322,7 @@ struct MainTabView: View {
             let authority = currentLibraryAuthority
             Task { await loadVisibleLibraries(for: authority) }
         }
-        #endif
+        #if !os(tvOS)
         // Load the saved downloads scope while the splash is up: its cached
         // capability decides whether Downloads is a tab, so the tab bar is
         // final at reveal. This is disk-only and idempotent; onAppActive()
@@ -312,6 +345,7 @@ struct MainTabView: View {
             currentDestinationID = .app(.downloads)
             #endif
         }
+        #endif
         #if os(iOS)
         // Cold-launch path for silent remote-control resume: scenePhase may
         // already be .active when the authenticated UI first appears, so the
@@ -340,7 +374,14 @@ struct MainTabView: View {
                 router.activeDestinationID = .app(.home)
             }
         }
-        #else
+        .onChange(of: hSize, initial: true) { _, newSize in
+            if newSize == .compact {
+                reconcileCompactDestinationIfNeeded()
+            } else if newSize == .regular {
+                reconcileRegularDestinationIfNeeded()
+            }
+        }
+        #endif
         .onChange(of: navPrefs.showAudiobooks) { _, _ in
             currentDestinationID = resolvedVisibleMainTabDestination(
                 currentDestinationID,
@@ -354,6 +395,7 @@ struct MainTabView: View {
             )
         }
         .onChange(of: librarySnapshot) { _, _ in
+            #if os(macOS)
             // The fallback Libraries row gives way to the real library rows
             // once the list loads; stay in libraries instead of going Home.
             if selectedDestinationID == .app(.libraries) {
@@ -363,6 +405,7 @@ struct MainTabView: View {
                 )
                 return
             }
+            #endif
             currentDestinationID = resolvedVisibleMainTabDestination(
                 currentDestinationID,
                 visibleDestinations: visibleDestinations
@@ -375,7 +418,6 @@ struct MainTabView: View {
             else { return }
             librarySnapshot = .init(authority: authority, libraries: response.libraries)
         }
-        #endif
         #if os(iOS)
         .modifier(AudioPlayerPresentationModifier(router: router))
         .modifier(PlayerPresentationModifier(router: router))
@@ -439,6 +481,8 @@ struct MainTabView: View {
         router.activeDestinationID = .app(.downloads)
     }
 
+    /// Opens Search for a Siri request: the iPad sidebar Search tab when
+    /// regular width on iPad, else Search pushed onto the active tab's stack.
     private func openRequestedSearch() {
         guard let request = router.requestedSearch else { return }
         router.requestedSearch = nil
@@ -449,12 +493,195 @@ struct MainTabView: View {
         audioStore.dismissFullPlayer()
         siloControl.hideRemoteControl()
         router.dismissItemDetail()
-        Self.routeRequestedSearch(on: router)
+        Self.routeRequestedSearch(
+            on: router,
+            usesSidebarSearchTab: usesSidebarCapableIdiom && hSize != .compact
+        )
     }
 
-    static func routeRequestedSearch(on router: AppRouter) {
-        router.popToRoot()
-        router.navigate(to: .search)
+    static func routeRequestedSearch(on router: AppRouter, usesSidebarSearchTab: Bool) {
+        if usesSidebarSearchTab {
+            router.popToRoot(for: .app(.search))
+            router.activeDestinationID = .app(.search)
+        } else {
+            router.popToRoot()
+            router.navigate(to: .search)
+        }
+    }
+
+    private var isPad: Bool {
+        UIDevice.current.userInterfaceIdiom == .pad
+    }
+
+    /// Only iPad and iOS-app-on-Mac expose a sidebar in `TabView(.sidebarAdaptable)`.
+    /// Regular iPhones and iPhone Duo (across all poses: closed, open portrait,
+    /// open landscape, and half-folded) use native adaptive tabs and dynamic
+    /// vertical/horizontal toolbars with no sidebar.
+    private var usesSidebarCapableIdiom: Bool {
+        Self.allowsSidebarPlacement(
+            isPad: isPad,
+            isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac
+        )
+    }
+
+    static func allowsSidebarPlacement(isPad: Bool, isiOSAppOnMac: Bool) -> Bool {
+        isPad || isiOSAppOnMac
+    }
+
+    /// Direct library destinations shown inside the iPad sidebar's Libraries
+    /// section. Filtered by the profile's audiobook preference.
+    private var iPadSidebarLibraryDestinations: [MainTabDestination] {
+        librarySnapshot
+            .availableLibraries(for: currentLibraryAuthority)
+            .filter { navPrefs.showAudiobooks || !$0.isAudiobookLibrary }
+            .map(MainTabDestination.library(_:))
+    }
+
+    /// Fallback destination when an iPad sidebar-only tab adapts into a compact
+    /// presentation (Split View / Slide Over) where only core tabs exist.
+    enum CompactFallbackDestination: Equatable {
+        case librariesTab(showing: Int)
+        case home(opening: Route)
+        case unchanged
+    }
+
+    static func compactFallbackDestination(
+        from current: MainTabDestinationID
+    ) -> CompactFallbackDestination {
+        switch current {
+        case .library(let libraryId):
+            return .librariesTab(showing: libraryId)
+        case .app(.search):
+            return .home(opening: .search)
+        case .app(.requests):
+            return .home(opening: .requestsHub)
+        default:
+            return .unchanged
+        }
+    }
+
+    /// Preserves the user's current screen and pushed routes when an iPad
+    /// window narrows to compact width while a sidebar-only destination is open.
+    private func reconcileCompactDestinationIfNeeded() {
+        let current = router.activeDestinationID
+        switch Self.compactFallbackDestination(from: current) {
+        case .librariesTab(let libraryId):
+            let presentation = sidebarLibraryPresentationById[libraryId]
+                ?? LibrariesTabPresentationState(libraryId: libraryId, tab: .recommended, videoScope: .movie)
+            if let key = librarySelectionStorageKey(fixedLibraryId: nil) {
+                UserDefaults.standard.set(presentation.libraryId, forKey: key)
+            }
+            compactLibrariesPresentation = presentation
+            requestedLibrariesTabPresentation = presentation
+            requestedLibrariesTabNonce &+= 1
+            router.transferStack(from: current, to: .app(.libraries))
+            router.activeDestinationID = .app(.libraries)
+        case .home(let route):
+            let existingHomeRoutes = router.visiblePushedRoutes(for: .app(.home))
+            let separatorIndex = existingHomeRoutes.last == route
+                ? max(0, existingHomeRoutes.count - 1)
+                : existingHomeRoutes.count
+            compactFoldedSidebarTab = CompactFoldedSidebarTab(
+                destination: current,
+                separatorRoute: route,
+                homePrefixCount: separatorIndex,
+                reusedHomeRoute: existingHomeRoutes.last == route
+            )
+            router.transferStack(
+                from: current,
+                to: .app(.home),
+                prepending: route,
+                preservingDestination: true
+            )
+            router.activeDestinationID = .app(.home)
+        case .unchanged:
+            break
+        }
+    }
+
+    /// Locate Search or Requests opened through the compact toolbar.
+    static func regularSidebarRestoreCandidate(
+        activeDestination: MainTabDestinationID,
+        visibleRoutesOnActiveTab: [Route],
+        visibleDestinations: [MainTabDestination]
+    ) -> (destination: MainTabDestinationID, separatorRoute: Route, prefixCount: Int)? {
+        // Handle Search or Requests opened directly via the compact toolbar on
+        // any core tab: pick the topmost `.search` or `.requestsHub` route whose
+        // dedicated sidebar tab is visible at regular width.
+        for (index, route) in visibleRoutesOnActiveTab.enumerated().reversed() {
+            let target: MainTabDestinationID?
+            switch route {
+            case .search: target = .app(.search)
+            case .requestsHub: target = .app(.requests)
+            default: target = nil
+            }
+            if let target,
+               target != activeDestination,
+               visibleDestinations.contains(where: { $0.id == target }) {
+                return (destination: target, separatorRoute: route, prefixCount: index)
+            }
+        }
+        return nil
+    }
+
+    /// Reverses compact fallback when an iPad window widens back to regular
+    /// width so the user doesn't stay stranded on the sidebar-hidden
+    /// `.app(.libraries)` tab or with Search/Requests still stacked under a
+    /// compact tab.
+    private func reconcileRegularDestinationIfNeeded() {
+        guard usesSidebarCapableIdiom else { return }
+
+        let active = router.activeDestinationID
+        if let folded = compactFoldedSidebarTab {
+            compactFoldedSidebarTab = nil
+            // Home still owns the folded stack even if another tab became active.
+            if visibleDestinations.contains(where: { $0.id == folded.destination }),
+               router.restoreTransferredStack(
+                   from: .app(.home), to: folded.destination,
+                   separatorRoute: folded.separatorRoute, prefixCount: folded.homePrefixCount,
+                   keepSeparator: folded.reusedHomeRoute
+               ), active == .app(.home) {
+                router.activeDestinationID = folded.destination
+                return
+            }
+        }
+        if let candidate = Self.regularSidebarRestoreCandidate(
+            activeDestination: active,
+            visibleRoutesOnActiveTab: router.visiblePushedRoutes(for: active),
+            visibleDestinations: visibleDestinations
+        ),
+           router.restoreTransferredStack(
+               from: active,
+               to: candidate.destination,
+               separatorRoute: candidate.separatorRoute,
+               prefixCount: candidate.prefixCount
+           ) {
+            router.activeDestinationID = candidate.destination
+            return
+        }
+
+        let directLibraries = iPadSidebarLibraryDestinations
+        guard !directLibraries.isEmpty, router.activeDestinationID == .app(.libraries) else { return }
+        let livePresentation = compactLibrariesPresentation
+        let preferredId: Int? = livePresentation?.libraryId
+            ?? librarySelectionStorageKey(fixedLibraryId: nil)
+                .flatMap { UserDefaults.standard.object(forKey: $0) as? Int }
+            ?? requestedLibrariesTabPresentation?.libraryId
+        let target: MainTabDestinationID
+        if let preferredId, directLibraries.contains(where: { $0.id == .library(preferredId) }) {
+            target = .library(preferredId)
+        } else {
+            target = directLibraries[0].id
+        }
+        if case .library(let targetId) = target,
+           let livePresentation,
+           livePresentation.libraryId == targetId {
+            let nonce = (requestedSidebarPresentations[targetId]?.nonce ?? 0) &+ 1
+            requestedSidebarPresentations[targetId] = (livePresentation, nonce)
+            sidebarLibraryPresentationById[targetId] = livePresentation
+        }
+        router.transferStack(from: .app(.libraries), to: target)
+        router.activeDestinationID = target
     }
     #endif
 
@@ -466,6 +693,15 @@ struct MainTabView: View {
     private var visibleDestinations: [MainTabDestination] {
         #if os(macOS)
         macSidebarSectionList.flatMap(\.items)
+        #elseif os(iOS)
+        if usesSidebarCapableIdiom {
+            var all = projectedDestinations + iPadSidebarLibraryDestinations + [.app(.search)]
+            if RequestsFeatureStore.shared.isEnabled {
+                all.append(.app(.requests))
+            }
+            return all
+        }
+        return projectedDestinations
         #else
         projectedDestinations
         #endif
@@ -491,7 +727,6 @@ struct MainTabView: View {
         )
     }
 
-    #if os(macOS)
     private func loadVisibleLibraries(for authority: MainTabLibraryAuthority?) async {
         let retainedLibraries = librarySnapshot.authority == authority
             ? librarySnapshot.libraries
@@ -516,18 +751,75 @@ struct MainTabView: View {
     private var sidebarTitle: String {
         serverRegistry.activeServer?.displayName ?? "Silo"
     }
-    #endif
 
     #if os(iOS)
-    /// Each tab keeps its stack while the system moves the bars on fold,
-    /// rotation or window resize.
+    /// Single unified adaptive navigation shell across Regular iPhone, Closed
+    /// iPhone Duo, Open iPhone Duo (Portrait & Landscape), Partially Folded
+    /// iPhone Duo (Book & Tabletop), and iPad (Sidebar, Top Tabs, Split View,
+    /// Slide Over).
+    ///
+    /// Putting each tab's `NavigationStack` inside its `Tab` lets iOS 27.1+
+    /// place navigation bars, toolbars, and tabs natively along the system's
+    /// preferred edge on iPhone Duo (trailing vertical bar when closed or open
+    /// landscape; bottom tabs + top bar when open portrait or on standard
+    /// iPhone) with zero shell teardown on fold/rotate, while iPad gets a
+    /// native collapsible sidebar with direct library sections.
     private var iOSTabLayout: some View {
-        TabView(selection: $router.activeDestinationID) {
-            ForEach(projectedDestinations) { destination in
-                tabItem(for: destination)
+        let compactPad = usesSidebarCapableIdiom && hSize == .compact
+        let showsSidebar = usesSidebarCapableIdiom && !compactPad
+        let directLibraries = showsSidebar ? iPadSidebarLibraryDestinations : []
+        return TabView(selection: $router.activeDestinationID) {
+            tabItem(for: .app(.home))
+
+            if !directLibraries.isEmpty {
+                tabItem(for: .app(.libraries))
+                    .defaultVisibility(.hidden, for: .sidebar)
+            } else {
+                tabItem(for: .app(.libraries))
+            }
+
+            tabItem(for: .app(.recommendations))
+            tabItem(for: .app(.calendar))
+
+            if DownloadManager.shared.downloadsEnabled {
+                tabItem(for: .app(.downloads))
+            }
+
+            if showsSidebar {
+                if !directLibraries.isEmpty {
+                    TabSection(AppLanguage.string(.shellSidebarSectionLibraries, locale: locale)) {
+                        ForEach(directLibraries) { destination in
+                            tabItem(for: destination)
+                                .tabPlacement(.sidebarOnly)
+                        }
+                    }
+                }
+
+                TabSection(AppLanguage.string(.shellSidebarSectionDiscover, locale: locale)) {
+                    tabItem(for: .app(.search))
+                        .tabPlacement(.sidebarOnly)
+                    if RequestsFeatureStore.shared.isEnabled {
+                        tabItem(for: .app(.requests))
+                            .tabPlacement(.sidebarOnly)
+                    }
+                }
             }
         }
-        .tabViewStyle(.tabBarOnly)
+        .tabViewStyle(.sidebarAdaptable)
+        .modifier(AdaptiveTabBarPlacementModifier(prefersSidebar: showsSidebar))
+        .tabViewSidebarHeader {
+            if showsSidebar {
+                HStack(spacing: 10) {
+                    SiloWordmarkView(width: 68)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4)
+            }
+        }
+        // UIKit cannot rebuild an existing compact tab bar with sidebar-only
+        // entries. Recreate just the iPad tab controller across that boundary.
+        // The router owns the stacks, and iPhone/Duo keep a single controller.
+        .id(compactPad)
         .siloTabBarMinimizeOnScroll(isEnabled: tabBarExpansionHost.tabBarMinimizesOnScroll)
         .modifier(NowPlayingShelfAttachment(showsCard: false))
         .environment(tabBarExpansionHost)
@@ -644,23 +936,29 @@ struct MainTabView: View {
         case .app(let tab):
             tabContent(for: tab)
         case .library(let libraryId):
-            librariesTab(fixedLibraryId: libraryId)
+            #if os(iOS)
+            LibrariesTabView(
+                fixedLibraryId: libraryId,
+                libraryAuthority: currentLibraryAuthority,
+                onLibrariesLoaded: acceptLoadedLibraries,
+                requestedPresentation: requestedSidebarPresentations[libraryId]?.state,
+                requestedPresentationNonce: requestedSidebarPresentations[libraryId]?.nonce ?? 0,
+                onPresentationStateChange: { presentation in
+                    if sidebarLibraryPresentationById[libraryId] != presentation {
+                        sidebarLibraryPresentationById[libraryId] = presentation
+                    }
+                }
+            )
+            #else
+            LibrariesTabView(
+                fixedLibraryId: libraryId,
+                libraryAuthority: currentLibraryAuthority,
+                onLibrariesLoaded: acceptLoadedLibraries
+            )
+            #endif
         }
     }
 
-    private func librariesTab(fixedLibraryId: Int? = nil) -> some View {
-        #if os(macOS)
-        LibrariesTabView(
-            fixedLibraryId: fixedLibraryId,
-            libraryAuthority: currentLibraryAuthority,
-            onLibrariesLoaded: acceptLoadedLibraries
-        )
-        #else
-        LibrariesTabView(libraryAuthority: currentLibraryAuthority)
-        #endif
-    }
-
-    #if os(macOS)
     private func acceptLoadedLibraries(
         authority: MainTabLibraryAuthority?,
         libraries: [Library]
@@ -668,7 +966,6 @@ struct MainTabView: View {
         guard let authority, authority == currentLibraryAuthority else { return }
         librarySnapshot = .init(authority: authority, libraries: libraries)
     }
-    #endif
 
     @ViewBuilder
     private func tabContent(for tab: AppTab) -> some View {
@@ -677,7 +974,24 @@ struct MainTabView: View {
             HomeView()
 
         case .libraries:
-            librariesTab()
+            #if os(iOS)
+            LibrariesTabView(
+                libraryAuthority: currentLibraryAuthority,
+                onLibrariesLoaded: acceptLoadedLibraries,
+                requestedPresentation: requestedLibrariesTabPresentation,
+                requestedPresentationNonce: requestedLibrariesTabNonce,
+                onPresentationStateChange: { presentation in
+                    if compactLibrariesPresentation != presentation {
+                        compactLibrariesPresentation = presentation
+                    }
+                }
+            )
+            #else
+            LibrariesTabView(
+                libraryAuthority: currentLibraryAuthority,
+                onLibrariesLoaded: acceptLoadedLibraries
+            )
+            #endif
 
         case .search:
             #if os(iOS)
@@ -798,6 +1112,25 @@ struct MainTabView: View {
 #endif
 
 #if os(iOS)
+/// Applies the default tab bar placement for `TabView(.sidebarAdaptable)`:
+/// `.sidebar` on iPad / iOS-app-on-Mac, and `.automatic` on iPhone / iPhone Duo
+/// so iPhone Duo uses native dynamic vertical/horizontal bars with no sidebar.
+private struct AdaptiveTabBarPlacementModifier: ViewModifier {
+    let prefersSidebar: Bool
+
+    func body(content: Content) -> some View {
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.0, *) {
+            content.defaultTabBarPlacement(prefersSidebar ? .sidebar : .automatic)
+        } else {
+            content.defaultAdaptableTabBarPlacement(prefersSidebar ? .sidebar : .automatic)
+        }
+        #else
+        content.defaultAdaptableTabBarPlacement(prefersSidebar ? .sidebar : .automatic)
+        #endif
+    }
+}
+
 /// Controls whether catalog details use the card-originating `.zoom` full-screen
 /// transition. On iOS 27.1+, `.navigationTransition(.zoom(...))` dismissal
 /// restores stale horizontal bar traits after folding (`open Details → unfold

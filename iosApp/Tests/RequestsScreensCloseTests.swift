@@ -151,7 +151,7 @@ final class RequestsScreensCloseTests: XCTestCase {
         router.authState = .authenticated
         router.navigate(to: .settings)
         router.navigate(to: .requestsHub)
-        router.activeDestinationID = .app(.calendar)
+        router.activeDestinationID = .app(.search)
         router.navigate(to: .myRequests)
         router.navigate(to: .settings)
 

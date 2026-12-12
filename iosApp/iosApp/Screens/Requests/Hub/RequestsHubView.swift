@@ -38,8 +38,9 @@ private struct PhoneRequestsHubView: View {
         .siloNavigationTitleDisplayMode(.large)
         .siloToolbarColorSchemeDark()
         #if os(iOS)
-        .siloVerticalBarPrefersTabBar()
-        .siloNavigationBarMinimizeOnScroll(isEnabled: false)
+        .siloRootToolbar(
+            isEnabled: UIDevice.current.userInterfaceIdiom == .pad && router.activeDestinationID == .app(.requests) && router.path.isEmpty
+        )
         #endif
         .siloSearchable(text: $viewModel.query, prompt: AppLanguage.string(.requestsSearchPlaceholder))
         .task {

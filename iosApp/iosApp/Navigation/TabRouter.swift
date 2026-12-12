@@ -21,7 +21,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
-    /// The tab's label on the iPhone and iPad tab bar or Mac sidebar,
+    /// The tab's label on the iPhone tab bar and the iPad and Mac sidebars,
     /// in the app language. The raw value stays an English identifier.
     var title: String {
         switch self {

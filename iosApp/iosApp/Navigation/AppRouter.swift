@@ -308,6 +308,75 @@ final class AppRouter {
         tabPaths[destinationID] = NavigationPath()
         tabPushedRoutes[destinationID] = []
     }
+
+    /// Moves all visible routes from `source`'s stack onto `destination`'s
+    /// stack, optionally inserting `bottomRoute` underneath them. When
+    /// `preservingDestination` is true, keeps `destination`'s existing visible
+    /// stack underneath the transferred chain so Back returns through the
+    /// user's prior screen on that tab. Used when an iPad sidebar-only
+    /// destination (Search, Requests, or a direct library) adapts into compact
+    /// tabs so pushed sub-screens stay intact with working Back navigation.
+    func transferStack(
+        from source: MainTabDestinationID,
+        to destination: MainTabDestinationID,
+        prepending bottomRoute: Route? = nil,
+        preservingDestination: Bool = false
+    ) {
+        guard source != destination else { return }
+        let sourcePath = tabPaths[source] ?? NavigationPath()
+        let sourceRoutes = Array((tabPushedRoutes[source] ?? []).prefix(sourcePath.count))
+        tabPaths[source] = NavigationPath()
+        tabPushedRoutes[source] = []
+
+        var combined: [PushedRoute]
+        if preservingDestination {
+            let destinationPath = tabPaths[destination] ?? NavigationPath()
+            combined = Array((tabPushedRoutes[destination] ?? []).prefix(destinationPath.count))
+        } else {
+            combined = []
+        }
+        if let bottomRoute, combined.last?.route != bottomRoute {
+            combined.append(PushedRoute(route: bottomRoute, fromRelatedRail: false))
+        }
+        combined.append(contentsOf: sourceRoutes)
+        tabPushedRoutes[destination] = combined
+        tabPaths[destination] = NavigationPath(combined.map(\.route))
+    }
+
+    /// Reverses a compact-mode `transferStack(..., prepending: separatorRoute,
+    /// preservingDestination: true)` when an iPad window widens back to regular
+    /// width. If `separatorRoute` is still sitting at `prefixCount` on `source`
+    /// (typically `.app(.home)`), restores `source`'s original prefix and moves
+    /// any routes pushed above `separatorRoute` back onto `destination`.
+    /// Returns `true` when the stack was restored.
+    @discardableResult
+    func restoreTransferredStack(
+        from source: MainTabDestinationID,
+        to destination: MainTabDestinationID,
+        separatorRoute: Route,
+        prefixCount: Int,
+        keepSeparator: Bool = false
+    ) -> Bool {
+        // A toolbar push must not erase a sidebar destination's own history.
+        // Leave the push on its original tab if both stacks are in use.
+        guard source != destination, prefixCount >= 0,
+              tabPaths[destination]?.isEmpty != false else { return false }
+        let sourcePath = tabPaths[source] ?? NavigationPath()
+        let visible = Array((tabPushedRoutes[source] ?? []).prefix(sourcePath.count))
+        guard visible.indices.contains(prefixCount),
+              visible[prefixCount].route == separatorRoute else {
+            return false
+        }
+
+        let restoredPrefix = Array(visible.prefix(keepSeparator ? prefixCount + 1 : prefixCount))
+        let restoredTail = Array(visible.dropFirst(prefixCount + 1))
+
+        tabPushedRoutes[source] = restoredPrefix
+        tabPaths[source] = NavigationPath(restoredPrefix.map(\.route))
+        tabPushedRoutes[destination] = restoredTail
+        tabPaths[destination] = NavigationPath(restoredTail.map(\.route))
+        return true
+    }
     #endif
 
     private func recordPush(_ route: Route, replacingTop: Bool = false, fromRelatedRail: Bool = false) {

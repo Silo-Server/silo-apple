@@ -1,7 +1,7 @@
 import Foundation
 
 /// SF Symbols for library media types. Every surface that shows a library
-/// or a library type (the Mac sidebar, the iPhone and iPad library menu,
+/// or a library type (the Mac and iPad sidebars, the iPhone library menu,
 /// the Apple TV library cascade, and empty states) reads them from here.
 enum LibraryIcon {
     static let movies = "film.stack"
