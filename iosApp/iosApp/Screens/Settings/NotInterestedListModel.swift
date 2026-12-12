@@ -251,9 +251,11 @@ final class NotInterestedListModel {
             } while cursor != nil && loaded.count < shown && pages < Self.refreshPageBudget
             items = loaded
             nextCursor = cursor
-            // A footer already on screen won't appear again. If the refresh
-            // used its whole budget without a row, let Retry resume here.
-            loadMoreFailed = loaded.isEmpty && hasMore && pages == Self.refreshPageBudget
+            // Refreshing the visible rows doesn't retry a failed continuation.
+            // Focus may stay on the last row, so keep Retry until paging starts
+            // or the list ends. An empty batch also needs a way to continue.
+            let exhaustedEmptyBatch = loaded.isEmpty && pages == Self.refreshPageBudget
+            loadMoreFailed = hasMore && (loadMoreFailed || exhaustedEmptyBatch)
             phase = .loaded
             if let failed = restoreFailedId, !loaded.contains(where: { $0.contentId == failed }) {
                 restoreFailedId = nil

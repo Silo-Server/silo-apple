@@ -279,6 +279,45 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["a", "b"])
     }
 
+    func testRefreshKeepsRetryWhenFocusStaysOnTheLastRow() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "c2"))
+        let model = model(server)
+        await model.loadIfNeeded()
+        await model.loadMore()
+        XCTAssertTrue(model.loadMoreFailed)
+
+        // The server recovers. Neither the focused row nor the cursor changes,
+        // so tvOS has no new focus event to trigger another prefetch.
+        server.pages["c2"] = .success(.init(items: [item("b")], nextCursor: nil))
+        await model.refresh()
+        XCTAssertEqual(ids(model), ["a"])
+        XCTAssertEqual(model.nextCursor, "c2")
+        XCTAssertTrue(model.loadMoreFailed, "Retry must stay reachable after a refresh")
+        XCTAssertEqual(server.reads, [nil, "c2", nil])
+
+        await model.loadMore()
+        XCTAssertEqual(server.reads, [nil, "c2", nil, "c2"])
+        XCTAssertEqual(ids(model), ["a", "b"])
+        XCTAssertFalse(model.loadMoreFailed)
+        XCTAssertFalse(model.hasMore)
+    }
+
+    func testRefreshRetiresRetryWhenTheListEnds() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "old"))
+        let model = model(server)
+        await model.loadIfNeeded()
+        await model.loadMore()
+        XCTAssertTrue(model.loadMoreFailed)
+
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: nil))
+        await model.refresh()
+        XCTAssertFalse(model.hasMore)
+        XCTAssertFalse(model.loadMoreFailed)
+        XCTAssertEqual(server.reads, [nil, "old", nil])
+    }
+
     func testRefreshCoversThePagesAlreadyShownAndKeepsRowsOnFailure() async {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a"), item("b")], nextCursor: "c2"))
