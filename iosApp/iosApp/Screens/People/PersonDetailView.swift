@@ -79,11 +79,46 @@ final class PersonDetailViewModel {
     #endif
 
     private let api: SiloAPI
+    private let features: RequestsFeatureStore
 
     init(personId: String, api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.personId = personId
         self.api = api
+        self.features = features
         self.missingTitles = PersonMissingTitlesModel(api: api, features: features)
+        missingTitles.onAccessLost = { [weak self] in await self?.missingTitlesAccessLost() }
+    }
+
+    /// The requests status once known: the page re-checks the Not in
+    /// library capability when it changes (`requestsStatusChanged()`).
+    struct RequestsStatus: Equatable {
+        let isEnabled: Bool
+        let isSwitchedOff: Bool
+    }
+
+    var requestsStatus: RequestsStatus? {
+        features.isResolved ? RequestsStatus(isEnabled: features.isEnabled, isSwitchedOff: features.isSwitchedOff) : nil
+    }
+
+    /// Requests opened, closed or turned to a refusal for this profile: the
+    /// capability's `allowed` follows the profile's access, so read it again.
+    /// A denied profile loses the list and the toggle, and gets them back
+    /// once requests are open to it again.
+    func requestsStatusChanged() async {
+        await recheckMissingTitles()
+    }
+
+    private func missingTitlesAccessLost() async {
+        missingTitlesAvailable = false
+        await settleLibraryFilterIfShown()
+        await recheckMissingTitles()
+    }
+
+    private func recheckMissingTitles() async {
+        guard let available = await api.personMissingTitlesAvailable() else { return }
+        missingTitlesAvailable = available
+        if !available { missingTitles.drop() }
+        await settleLibraryFilterIfShown()
     }
 
     /// Cancel the manually-spawned refresh poll when this page leaves the
@@ -185,6 +220,7 @@ final class PersonDetailViewModel {
         // viewer off Not in library.
         if let available = await missingCapability {
             missingTitlesAvailable = available
+            if !available { missingTitles.drop() }
         }
         // Losing the capability moves the page to In library.
         await settleLibraryFilterIfShown()
@@ -429,6 +465,11 @@ struct PersonDetailView: View {
             }
             .onDisappear {
                 viewModel.stopMetadataRefresh()
+            }
+            .onChange(of: viewModel.requestsStatus) { old, _ in
+                // The first answer comes with the page's own capability read.
+                guard old != nil else { return }
+                Task { await viewModel.requestsStatusChanged() }
             }
     }
 

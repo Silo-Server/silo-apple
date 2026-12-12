@@ -139,9 +139,42 @@ final class PersonMissingTitlesModel {
     }
     private var heldSince: [String: Int] = [:]
 
+    /// Called after the server refused the list to this profile (403) and
+    /// the list was dropped: the page hides the view and asks again.
+    var onAccessLost: (@MainActor () async -> Void)?
+
     init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.api = api
         self.features = features
+    }
+
+    /// Forgets the list, for a profile that may no longer read it. Reads
+    /// still out are discarded when they land.
+    func drop() {
+        generation += 1
+        list = nil
+        loaded = nil
+        failed = false
+        moreFailed = false
+        isLoading = false
+        isLoadingMore = false
+        restartPending = false
+        readCursors = []
+        emptyPagesInARow = 0
+        clearRequestError()
+    }
+
+    private static func isAccessRefusal(_ error: Error) -> Bool {
+        switch error {
+        case APIv2Error.problem(let problem): problem.status == 403
+        case APIv2Error.httpStatus(403): true
+        default: false
+        }
+    }
+
+    private func loseAccess() async {
+        drop()
+        await onAccessLost?()
     }
 
     var hasMore: Bool { list?.nextCursor != nil }
@@ -203,9 +236,19 @@ final class PersonMissingTitlesModel {
         // inert until a read succeeds.
         async let statusRead: Void = features.refresh()
         let startedAt = mutationRevision
-        let read = try? await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: Self.pageSize)
+        var read: PersonMissingTitles?
+        var refused = false
+        do {
+            read = try await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: Self.pageSize)
+        } catch {
+            refused = Self.isAccessRefusal(error)
+        }
         await statusRead
         guard current == generation else { return false }
+        if refused {
+            await loseAccess()
+            return false
+        }
         isLoading = false
         guard var page = read else {
             if list == nil { failed = true }
@@ -285,6 +328,10 @@ final class PersonMissingTitlesModel {
             return
         } catch {
             guard current == generation else { return }
+            if Self.isAccessRefusal(error) {
+                await loseAccess()
+                return
+            }
             moreFailed = true
         }
         isLoadingMore = false

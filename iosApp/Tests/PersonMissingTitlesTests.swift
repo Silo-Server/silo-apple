@@ -880,4 +880,51 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertEqual(probes, 2)
     }
+
+    private static let capabilityPath = "/api/v2/capabilities/person-missing-titles"
+
+    /// A requests status change re-checks the capability: a profile denied
+    /// requests loses the list and the toggle, and gets both back once
+    /// requests are open to it again, without reopening the page.
+    @MainActor
+    func testTheToggleFollowsTheCapabilityWhenRequestsChange() async throws {
+        let viewModel = try await personPage(view: .missing)
+        stub.reply(path: Self.path, 200, try page([1]))
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        await viewModel.reloadMissingTitles()
+        XCTAssertNotNil(viewModel.missingTitles.list)
+
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false]))
+        await viewModel.requestsStatusChanged()
+        XCTAssertFalse(viewModel.showsViewToggle)
+        XCTAssertEqual(viewModel.activeView, .library)
+        XCTAssertNil(viewModel.missingTitles.list)
+
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok"))
+        await viewModel.requestsStatusChanged()
+        XCTAssertTrue(viewModel.showsViewToggle)
+    }
+
+    /// The list refused for this profile (403) is an access loss: the list
+    /// goes, the toggle hides, and the capability is read again.
+    @MainActor
+    func testARefusedListHidesTheToggle() async throws {
+        let viewModel = try await personPage(view: .missing)
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false]))
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1], next: "c1")),
+            .json(403, fixture("not_found", setting: [
+                "type": "https://siloserver.org/docs/api/v2/problems/permission_denied",
+                "status": 403, "title": "Permission denied",
+            ])),
+        ])
+        await viewModel.reloadMissingTitles()
+
+        await viewModel.missingTitles.loadMore()
+
+        XCTAssertNil(viewModel.missingTitles.list)
+        XCTAssertFalse(viewModel.showsViewToggle)
+        XCTAssertEqual(stub.requests.filter { $0.path == Self.capabilityPath }.count, 1)
+    }
 }
