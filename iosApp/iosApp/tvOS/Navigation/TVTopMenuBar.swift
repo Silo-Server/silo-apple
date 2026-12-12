@@ -118,17 +118,6 @@ enum TVLibraryTabType: String, CaseIterable, Hashable {
         }
     }
 
-    /// Mono section header for the cascade level-1 panel (§5.3), e.g.
-    /// `MOVIE LIBRARIES`.
-    var librariesHeader: LocalizedStringResource {
-        switch self {
-        case .movies: return .menuLibrariesMovies
-        case .series: return .menuLibrariesSeries
-        case .music: return .menuLibrariesMusic
-        case .audiobooks: return .menuLibrariesAudiobooks
-        }
-    }
-
     /// Whether a server library belongs under this tab. A mixed library
     /// (movies + series in one folder) belongs to both video tabs — it stays
     /// one browsable library, reachable from either dropdown.
@@ -963,26 +952,6 @@ struct TVSkylinePanelChrome: ViewModifier {
     }
 }
 
-/// Mono section header shared by the Skyline panels and the action popover.
-struct TVSkylinePanelHeader: View {
-    let text: String
-    var size: CGFloat = SiloTheme.Skyline.dropdownHeaderSize
-    var horizontalPadding: CGFloat = 16
-    var topPadding: CGFloat = 8
-    var bottomPadding: CGFloat = 10
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: size, design: .monospaced))
-            .tracking(size * 0.26)
-            .foregroundStyle(Color.white.opacity(0.38))
-            .lineLimit(1)
-            .padding(.horizontal, horizontalPadding)
-            .padding(.top, topPadding)
-            .padding(.bottom, bottomPadding)
-    }
-}
-
 /// Hands d-pad **down** on a panel-bearing bar element (library tab or
 /// avatar) to the host, which opens the element's panel if needed and moves
 /// focus into it (§5.3). Toggling the attachment on a focused button rebuilds
@@ -1154,8 +1123,6 @@ struct TVForYouDropdown: View {
             focusEntryRetry: focusEntryRetry,
             onPanelFocusChanged: onPanelFocusChanged
         ) { focus in
-            TVSkylinePanelHeader(text: AppLanguage.string(.menuForYouHeader), bottomPadding: 2)
-                .accessibilityHidden(true)
             dropdownButton(.menuWatchlist, systemImage: "bookmark.fill", action: onWatchlist)
                 .focused(focus, equals: .watchlist)
                 .modifier(TVDropdownBoundaryMoveHandler(onMoveUp: onClose, onMoveDown: nil))
