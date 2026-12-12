@@ -716,6 +716,8 @@ struct PersonMissingTitlesSection: View {
             #if !os(tvOS)
             .buttonStyle(.bordered)
             #endif
+            // A retry is already reading the list.
+            .disabled(model.isLoading)
         }
     }
 
