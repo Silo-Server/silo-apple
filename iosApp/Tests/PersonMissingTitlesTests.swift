@@ -1156,4 +1156,24 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(stub.requests.filter { $0.path == Self.path }.count, 3)
         XCTAssertFalse(model.refreshFailed)
     }
+
+    /// A later page repeating a title whose conflict was settled here keeps
+    /// the settled state.
+    @MainActor
+    func testALaterPageKeepsAConflictSettledHere() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1, 2], next: "c1"))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.reply(path: Self.createPath, 409, conflict("The media already has an active request."))
+        stub.reply(path: Self.detailPath, 503, fixture("not_found", setting: ["status": 503]))
+        await model.request(title)
+        XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
+        stub.sequence(path: Self.path, [.json(200, try page([1, 3]))])
+
+        await model.loadMore()
+
+        XCTAssertEqual(ids(model), [1, 2, 3])
+        XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
+    }
 }

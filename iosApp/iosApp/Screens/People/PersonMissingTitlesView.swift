@@ -137,6 +137,10 @@ final class PersonMissingTitlesModel {
     private struct TitlePatch {
         let request: RequestState
         var library: (availability: RequestAvailability, contentId: String?)?
+        /// Kept over every later list read, not only reads that started
+        /// before it: a refused create settled here (the server would list
+        /// the title as requestable again).
+        var keepsOverReads = false
 
         func apply(to result: inout RequestMediaResult) {
             result.request = request
@@ -349,7 +353,7 @@ final class PersonMissingTitlesModel {
     private func settled(_ items: [PersonMissingTitle], readStartedAt revision: Int) -> [PersonMissingTitle] {
         items.map { item in
             var item = item
-            if let mutated = mutatedStates[item.id], mutated.revision > revision {
+            if let mutated = mutatedStates[item.id], mutated.revision > revision || mutated.patch.keepsOverReads {
                 mutated.patch.apply(to: &item.result)
             }
             if let held = heldSince[item.id], held <= revision {
@@ -549,7 +553,7 @@ final class PersonMissingTitlesModel {
         } else {
             state = RequestState(status: nil, state: nil, requestable: false, reason: nil, requestId: nil)
         }
-        patchRequest(state, mediaType: result.mediaType, tmdbId: result.tmdbId)
+        patch(TitlePatch(request: state, keepsOverReads: true), mediaType: result.mediaType, tmdbId: result.tmdbId)
     }
 
     /// Reads the title's detail and shows it on the card wherever it
