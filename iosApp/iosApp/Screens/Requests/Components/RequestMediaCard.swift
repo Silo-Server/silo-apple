@@ -148,7 +148,7 @@ struct RequestMediaCard: View {
         .accessibilityLabel(accessibilityTitle)
         .overlay(alignment: .top) {
             if let requestAction {
-                RequestCardActionButton(isRequesting: isRequesting, action: requestAction)
+                RequestCardActionButton(title: title, isRequesting: isRequesting, action: requestAction)
                     .padding(badgeInset)
                     .frame(width: width, height: height, alignment: .bottom)
             }
@@ -260,8 +260,14 @@ struct RequestMediaCard: View {
 #if !os(tvOS)
 /// The Request button on a card's poster: one tap sends the request.
 private struct RequestCardActionButton: View {
+    /// The card's title, so VoiceOver says which title the button requests.
+    let title: String
     let isRequesting: Bool
     let action: () -> Void
+
+    private var actionKey: LocalizedStringResource {
+        isRequesting ? .requestsActionRequesting : .requestsActionRequest
+    }
 
     var body: some View {
         Button(action: action) {
@@ -274,7 +280,7 @@ private struct RequestCardActionButton: View {
                     Image(systemName: "plus")
                         .font(.siloSmall.weight(.bold))
                 }
-                Text(isRequesting ? .requestsActionRequesting : .requestsActionRequest)
+                Text(actionKey)
                     .font(.siloSmall.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -288,6 +294,8 @@ private struct RequestCardActionButton: View {
         }
         .buttonStyle(.plain)
         .disabled(isRequesting)
+        // Joined like the card's own label, so no new string is needed.
+        .accessibilityLabel(Text(actionKey) + Text(verbatim: ", " + title))
     }
 }
 #endif
