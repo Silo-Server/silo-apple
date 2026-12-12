@@ -509,6 +509,19 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     /// Series reserves one compact width across Play/Resume episode labels.
     /// Movies leave this nil so short labels use their natural pill width.
     var primaryButtonWidth: CGFloat? = nil
+    /// The Series hero turns the main button into Request Season (or an air
+    /// date) while an upcoming or missing episode card has focus, and hides
+    /// it when that card offers nothing. A disabled one is drawn dimmed.
+    var showsPlayButton = true
+    var playIcon = "play.fill"
+    /// The gap card's request state while the main button acts for it, so
+    /// VoiceOver reads it as the card does (Notify me as a toggle).
+    var playGapRequest: (state: EpisodeGapRequestState, season: Int)? = nil
+    var isPlayDisabled = false
+    /// Off when the main button does something other than play (the
+    /// Series hero's Request Season), so the remote's Play/Pause never
+    /// triggers it.
+    var handlesPlayPauseCommand = true
     var isPlaybackLoading = false
     var allowsInitialPlayFocus = true
     var tracksInitialFocusNavigation = false
@@ -544,28 +557,34 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     var body: some View {
         HStack(spacing: stabilizesFocusMotion ? 18 : 36) {
             if playTitle != nil || stabilizesFocusMotion {
-                TVPrimaryPillButton(
-                    icon: "play.fill",
-                    title: playTitle ?? AppLanguage.string(
-                        isPlaybackLoading ? .detailEpisodesLoading : .commonPlay,
-                        locale: locale
-                    ),
-                    subtitle: playSubtitle,
-                    progress: playProgress,
-                    stabilizesFocusMotion: stabilizesFocusMotion,
-                    fixedWidth: primaryButtonWidth,
-                    action: onPlay
-                )
-                .disabled(playTitle == nil || isEditingRating)
-                .tvDetailActionFocus(.play, actionFocus)
-                .onGeometryChange(for: Bool.self) { proxy in
-                    proxy.size.width > 0 && proxy.size.height > 0
-                } action: { isLaidOut in
-                    // Series mounts a disabled placeholder while its first
-                    // playable episode is still loading. Do not consume
-                    // the page's one-shot focus claim until Play is live.
-                    guard isLaidOut, playTitle != nil else { return }
-                    resetInitialPlayFocus()
+                if showsPlayButton {
+                    TVPrimaryPillButton(
+                        icon: playIcon,
+                        title: playTitle ?? AppLanguage.string(
+                            isPlaybackLoading ? .detailEpisodesLoading : .commonPlay,
+                            locale: locale
+                        ),
+                        subtitle: playSubtitle,
+                        progress: playProgress,
+                        stabilizesFocusMotion: stabilizesFocusMotion,
+                        fixedWidth: primaryButtonWidth,
+                        action: onPlay
+                    )
+                    .accessibilityEpisodeGapAction(
+                        playGapRequest?.state ?? .none, season: playGapRequest?.season ?? 0, locale: locale
+                    )
+                    .disabled(playTitle == nil || isPlayDisabled || isEditingRating)
+                    .tvDetailActionFocus(.play, actionFocus)
+                    .onGeometryChange(for: Bool.self) { proxy in
+                        proxy.size.width > 0 && proxy.size.height > 0
+                    } action: { isLaidOut in
+                        // Series mounts a disabled placeholder while its first
+                        // playable episode is still loading. Do not consume
+                        // the page's one-shot focus claim until Play is live.
+                        guard isLaidOut, playTitle != nil else { return }
+                        resetInitialPlayFocus()
+                    }
+                    .opacity(isPlayDisabled ? 0.45 : 1)
                 }
 
                 if let onStartOver {
@@ -671,7 +690,8 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
             }
         }
         .onPlayPauseCommand {
-            if playTitle != nil, !ratingEditor.isEditing { onPlay() }
+            if handlesPlayPauseCommand, playTitle != nil, showsPlayButton, !isPlayDisabled,
+               !ratingEditor.isEditing { onPlay() }
         }
         .onChange(of: allowsInitialPlayFocus) { _, allowed in
             if !allowed {
@@ -757,13 +777,15 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
     /// Play stands in for an action that cannot take focus: Start Over once
     /// the episode is no longer in progress, or a selector disabled while a
     /// newly focused episode's versions load. Watchlist, always enabled,
-    /// stands in for Play while Series episodes are still loading.
+    /// stands in for Play while Series episodes are still loading, and while
+    /// Play is hidden or disabled (the Series hero's air date or Requested
+    /// for a gap card).
     private var entryAction: TVDetailAction {
         var action = lastFocusedAction
         if action == .startOver, onStartOver == nil { action = .play }
         if action == .rating, rating == nil { action = .play }
         if disabledActions.contains(action) { action = .play }
-        if action == .play, playTitle == nil { return .watchlist }
+        if action == .play, playTitle == nil || !showsPlayButton || isPlayDisabled { return .watchlist }
         return action
     }
 

@@ -172,6 +172,9 @@ struct DetailDuoToolbarRail<DownloadItems: View, OverflowItems: View>: ToolbarCo
     let playTitle: String
     /// Whether Play takes an engaged TV's glyph; a book plays here.
     var playsOnTV = true
+    /// False hides Play, as when a series selects a season the library has
+    /// none of: the hero's Play is gone, so its scroll report is stale.
+    var offersPlay = true
     let canPlay: Bool
     let play: () -> Void
     let ratingSlot: PhoneRatingSlot?
@@ -185,7 +188,7 @@ struct DetailDuoToolbarRail<DownloadItems: View, OverflowItems: View>: ToolbarCo
     @Environment(\.detailDuoRemoteControl) private var remote
 
     var body: some ToolbarContent {
-        if scrollState.isHeroScrolledPast {
+        if offersPlay, scrollState.isHeroScrolledPast {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: play) {
                     Image(systemName: playsOnTV && siloControl?.engagedStatus != nil ? "play.tv.fill" : "play.fill")

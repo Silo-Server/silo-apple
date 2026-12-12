@@ -226,6 +226,32 @@ final class EpisodeSpoilerPreferencesTests: XCTestCase {
         XCTAssertFalse(store.allowsEditing)
     }
 
+    /// Upcoming and missing cards take the safe path until an answer
+    /// applies to the profile: no still and no overview before the first
+    /// read, or after one that failed with nothing cached. Real episode
+    /// cards keep showing both. The profile's answer then applies, and a
+    /// server without the switches hides nothing.
+    func testGapCardsHideStillsAndOverviewsUntilTheProfilesAnswerArrives() async {
+        let safe = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+        let store = makeStore()
+        XCTAssertEqual(store.gapCardSettings, safe)
+        XCTAssertEqual(store.settings, .off)
+
+        transport.capabilities = .failed(.transport(description: "offline"))
+        await store.refresh()
+        XCTAssertEqual(store.gapCardSettings, safe)
+
+        transport.capabilities = .available(spoilerCapabilities(revision: 16))
+        let older = makeStore()
+        await older.refresh()
+        XCTAssertEqual(older.gapCardSettings, .off)
+
+        transport.capabilities = .available(spoilerCapabilities(revision: 17))
+        transport.effective = ["catalog.hide_unwatched_episode_images": true]
+        await store.refresh()
+        XCTAssertEqual(store.gapCardSettings, EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false))
+    }
+
     func testRevisionSixteenHidesTheRowsAndNeverReadsOrWrites() async {
         transport.capabilities = .available(spoilerCapabilities(revision: 16))
         let store = makeStore()

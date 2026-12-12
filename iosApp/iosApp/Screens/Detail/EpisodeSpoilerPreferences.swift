@@ -104,6 +104,14 @@ final class EpisodeSpoilerPreferences {
     /// What every surface applies right now. Off until a server that serves
     /// both keys has answered for this profile.
     var settings: EpisodeSpoilerSettings { currentValues() ?? .off }
+    /// What upcoming and missing cards apply. Until an answer, live or
+    /// cached, applies to this profile, both switches read as on, so those
+    /// cards show no still or overview the profile may hide. A server that
+    /// does not serve the switches hides nothing.
+    var gapCardSettings: EpisodeSpoilerSettings {
+        if let current = currentValues() { return current }
+        return syncState == .serverUpgradeRequired ? .off : EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+    }
     /// The settings rows appear only for a server known to serve the keys, or
     /// while a cached answer from one is on screen.
     var showsSettings: Bool { syncState == .supported || values != nil }

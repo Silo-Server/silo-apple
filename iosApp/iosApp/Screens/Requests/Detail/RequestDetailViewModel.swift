@@ -367,17 +367,7 @@ final class RequestDetailViewModel {
         isSubmitting = true
         actionErrorMessage = nil
         do {
-            let record = try await api.createRequest(CreateRequestInput(
-                mediaType: detail.mediaType,
-                tmdbId: detail.tmdbId,
-                tvdbId: detail.tvdbId,
-                imdbId: detail.imdbId,
-                title: detail.title,
-                year: detail.year,
-                overview: detail.overview,
-                posterPath: detail.posterPath,
-                backdropPath: detail.backdropPath
-            ))
+            let record = try await api.createRequest(CreateRequestInput(detail: detail))
             RequestsEventBus.shared.publish(record)
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state

@@ -112,6 +112,8 @@ struct RequestsFeatureStatus: Decodable {
     /// remove their own failed request. Absent on older servers, which
     /// reads as unsupported.
     var removeFailedSupported: Bool? = nil
+    /// The series page may offer requesting a season the library is missing.
+    var missingSeasonsRequestable: Bool? = nil
 
     /// The feature is on and this profile may use it. A blocked account sees
     /// `requests_enabled: true` with `allowed: false`.
@@ -290,7 +292,9 @@ struct MediaRequest: Codable, Identifiable, Hashable {
 
 // MARK: - Mutations
 
-struct CreateRequestInput: Encodable {
+/// Decodable too: a season's request state (`EpisodeGapSeasonRequest`)
+/// carries the body to post.
+struct CreateRequestInput: Codable, Equatable {
     let mediaType: RequestMediaType
     let tmdbId: Int
     let tvdbId: Int?
@@ -300,6 +304,25 @@ struct CreateRequestInput: Encodable {
     let overview: String?
     let posterPath: String?
     let backdropPath: String?
+    /// The seasons a series request asks for; nil lets the server pick.
+    var seasons: [Int]? = nil
+}
+
+extension CreateRequestInput {
+    /// A request for the title `detail` describes.
+    init(detail: RequestMediaDetail) {
+        self.init(
+            mediaType: detail.mediaType,
+            tmdbId: detail.tmdbId,
+            tvdbId: detail.tvdbId,
+            imdbId: detail.imdbId,
+            title: detail.title,
+            year: detail.year,
+            overview: detail.overview,
+            posterPath: detail.posterPath,
+            backdropPath: detail.backdropPath
+        )
+    }
 }
 
 struct CancelRequestBody: Encodable {

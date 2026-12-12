@@ -100,6 +100,7 @@ final class MetadataRequestPool: Sendable {
     private struct SeasonsKey: Hashable, Sendable {
         let scope: RequestScope
         let seriesID: String
+        let posters: Bool
     }
 
     private struct EpisodesKey: Hashable, Sendable {
@@ -141,10 +142,10 @@ final class MetadataRequestPool: Sendable {
         }
     }
 
-    func seasons(seriesId: String, libraryId: Int? = nil) async throws -> SeasonsResponse {
-        let key = SeasonsKey(scope: await requestScope(libraryId: libraryId), seriesID: seriesId)
+    func seasons(seriesId: String, libraryId: Int? = nil, posters: Bool = false) async throws -> SeasonsResponse {
+        let key = SeasonsKey(scope: await requestScope(libraryId: libraryId), seriesID: seriesId, posters: posters)
         return try await seasonsFlights.value(for: key) {
-            try await self.api.seasons(seriesId: seriesId, libraryId: libraryId)
+            try await self.api.seasons(seriesId: seriesId, libraryId: libraryId, posters: posters)
         }
     }
 

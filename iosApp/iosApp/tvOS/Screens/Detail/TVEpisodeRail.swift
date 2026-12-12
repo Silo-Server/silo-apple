@@ -50,12 +50,27 @@ struct TVEpisodeRail: View {
     var isSelectingSeason = false
     var onRequestPrevious: (() -> Void)? = nil
     var onRequestNext: (() -> Void)? = nil
+    /// Upcoming and missing episodes merged into `episodes`, by id.
+    var gapEntries: [String: EpisodeGapEntry] = [:]
+    var gaps: EpisodeGapsStore? = nil
+    /// Markers for missing seasons the rail skips, merged into `episodes`,
+    /// by id, and what selecting one does.
+    var seasonMarkers: [String: SeasonGapMarker] = [:]
+    var onSelectSeasonMarker: ((SeasonGapMarker) -> Void)? = nil
 
     private struct SeasonScrollUpdate: Equatable {
         let request: Int
         let episodeIds: [String]
     }
     @State private var appliedScrollRequest = 0
+    /// Moves focus back to a folded run's stack (see `pendingFoldTarget`).
+    /// Ends once the stack holds focus, the viewer moves focus elsewhere,
+    /// or the rail goes away.
+    @State private var foldFocusTask: Task<Void, Never>?
+    @State private var foldFocusTarget: String?
+    /// The checks in a row of the fold focus retry that found focus on its
+    /// target since the last write there (see `EpisodeGapFoldFocus`).
+    @State private var foldFocusChecks = 0
     @State private var scrollViewport = ScrollViewport()
     @State private var focusTrace = TVEpisodeRailFocusTrace()
 
@@ -253,7 +268,46 @@ struct TVEpisodeRail: View {
         }
     }
 
-    private func episodeCard(_ episode: EpisodeListItem) -> TVEpisodeCard {
+    @ViewBuilder
+    private func episodeCard(_ episode: EpisodeListItem) -> some View {
+        if let marker = seasonMarkers[episode.contentId] {
+            TVSeasonGapMarkerCard(
+                marker: marker,
+                onSelect: { onSelectSeasonMarker?(marker) },
+                baseCardWidth: baseCardWidth,
+                posterSize: uiCustomization.cardPresentation.posterSize,
+                cardHeightRatio: cardHeightRatio
+            )
+        } else if let gaps, let entry = gapEntries[episode.contentId] {
+            switch entry {
+            case .gap(let gap):
+                TVEpisodeGapCard(
+                    gap: gap,
+                    store: gaps,
+                    episodeLabels: episodeLabels,
+                    baseCardWidth: baseCardWidth,
+                    posterSize: uiCustomization.cardPresentation.posterSize,
+                    cardHeightRatio: cardHeightRatio
+                )
+            // One branch for both, so the stack and the Fold card that
+            // replaces it are the same view and keep focus.
+            case .stack(let stack), .fold(let stack):
+                TVEpisodeGapRunCard(
+                    stack: stack,
+                    cardId: episode.contentId,
+                    isUnfolded: entry.isFold,
+                    store: gaps,
+                    baseCardWidth: baseCardWidth,
+                    posterSize: uiCustomization.cardPresentation.posterSize,
+                    cardHeightRatio: cardHeightRatio
+                )
+            }
+        } else {
+            regularEpisodeCard(episode)
+        }
+    }
+
+    private func regularEpisodeCard(_ episode: EpisodeListItem) -> TVEpisodeCard {
         TVEpisodeCard(
             episode: episode,
             isCurrent: currentContentId == episode.contentId,
@@ -334,7 +388,47 @@ struct TVEpisodeRail: View {
                         )
                     }
                 }
+                .onChange(of: gaps?.pendingFoldTarget) { _, target in
+                    // A run folded from its end card loses that card; focus
+                    // moves back to the run's stack.
+                    guard let target, let gaps else { return }
+                    gaps.clearPendingFoldTarget()
+                    guard let index = episodes.firstIndex(where: { $0.contentId == target }) else { return }
+                    anchoredContentId = target
+                    moveAnchoredScroll(to: index, viewportWidth: geometry.size.width, timing: nil)
+                    // The focus engine drops a write to a card lazy layout
+                    // has not mounted yet, sometimes after reporting it, so
+                    // re-assert for a moment, until focus holds on the stack
+                    // from one check to the next.
+                    foldFocusTask?.cancel()
+                    foldFocusTarget = target
+                    foldFocusChecks = 0
+                    foldFocusTask = Task { @MainActor in
+                        for _ in 0..<10 {
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            if focusedCardId == target {
+                                foldFocusChecks += 1
+                                if EpisodeGapFoldFocus.isHeld(checksOnTarget: foldFocusChecks) { break }
+                            } else {
+                                foldFocusChecks = 0
+                                focusedCardId = target
+                            }
+                            try? await Task.sleep(for: .milliseconds(60))
+                        }
+                        guard !Task.isCancelled else { return }
+                        foldFocusTarget = nil
+                    }
+                }
                 .onChange(of: focusedCardId) { oldId, contentId in
+                    if let foldFocusTarget,
+                       EpisodeGapFoldFocus.ends(
+                           from: oldId, to: contentId, target: foldFocusTarget, checksOnTarget: foldFocusChecks,
+                           isInRail: { id in episodes.contains(where: { $0.contentId == id }) }
+                       ) {
+                        foldFocusTask?.cancel()
+                        self.foldFocusTarget = nil
+                    }
                     focusTrace.railFocusChanged(contentId != nil)
                     if let contentId,
                        let index = episodes.firstIndex(where: { $0.contentId == contentId }) {
@@ -355,6 +449,7 @@ struct TVEpisodeRail: View {
             }
         }
         .onDisappear {
+            foldFocusTask?.cancel()
             scrollViewport.stopScroll()
             scrollViewport.scrollView = nil
             focusTrace.stop()

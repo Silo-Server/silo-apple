@@ -405,6 +405,8 @@ targets:
           # tvOS opens from its route seed and focus-time warm-up).
           - "DetailPrewarmerTests.swift"
           - "DetailSeedTests.swift"
+          # DetailScrollAnchor (PhoneDetailPageLayout, #if !os(tvOS)).
+          - "DetailScrollAnchorTests.swift"
           # PlayerOrientationCoordinator, AppRouter, DetailDismissalPolicy (iOS player/detail).
           - "DetailDismissalNavigationTests.swift"
           # Unguarded `import UIKit`, UIApplication.shared, phone home-feed rails.

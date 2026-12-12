@@ -97,7 +97,7 @@ struct TVItemDetailView: View {
         .descriptionTranslation(viewModel)
         .themeMusic(
             viewModel.detail?.themes,
-            seasonContentId: isSeriesPage ? viewModel.selectedSeason?.contentId : nil,
+            seasonContentId: isSeriesPage ? viewModel.themeSeasonContentId : nil,
             // A series page waits for its seasons, so a season that owns a
             // theme never opens on a burst of the series' one.
             isLoading: viewModel.detail == nil
@@ -174,7 +174,7 @@ struct TVItemDetailView: View {
                 if isReturning, let playback = takePlaybackReturn() {
                     await applySeriesPlaybackReturn(playback)
                 }
-                viewModel.initialResumeSeasonNumber = viewModel.selectedSeason?.seasonNumber
+                viewModel.initialResumeSeasonNumber = viewModel.reloadSeasonNumber
                     ?? viewModel.initialResumeSeasonNumber
             }
             hasStartedDetailLoad = true
@@ -272,6 +272,7 @@ struct TVItemDetailView: View {
         } else if detail.type == "series" {
             TVSeriesDetailView(
                 detail: detail,
+                libraryId: libraryId,
                 isFavorite: viewModel.isFavorite,
                 inWatchlist: viewModel.inWatchlist,
                 isSeriesWatched: viewModel.isWatched,
@@ -279,6 +280,7 @@ struct TVItemDetailView: View {
                 itemCollections: viewModel.itemCollections,
                 seasons: viewModel.seasons,
                 selectedSeason: viewModel.selectedSeason,
+                openingSeasonNumber: viewModel.openingSeasonNumber,
                 episodes: viewModel.episodes,
                 episodeWindow: viewModel.seriesEpisodeWindow,
                 carouselLoadFailed: carouselLoadFailed,
@@ -321,6 +323,7 @@ struct TVItemDetailView: View {
                     }
                     activeSeriesEpisodeContentId = id
                 },
+                onSelectLoadedSeason: { viewModel.selectLoadedSeason($0) },
                 onPlayEpisode: { id, fileId, startFromBeginning in
                     let episode = viewModel.seriesEpisodeWindow.episodes.first(where: { $0.contentId == id })
                     // Version and track picks are read at the press, not
@@ -423,8 +426,11 @@ struct TVItemDetailView: View {
             .task(id: seriesNextUpEpisodeContentId(for: detail)) {
                 await loadSeriesNextUpPlaybackDetail(for: detail)
             }
+            // Library membership is in the ID: a selected season that gains
+            // its first file (or loses its last) keeps its number, and its
+            // neighbours must load (or their stale error clear) all the same.
             .task(
-                id: "\(detail.contentId):\(viewModel.selectedSeason?.seasonNumber ?? -1):\(carouselRetryGeneration):\(viewModel.episodePagesRevision)",
+                id: "\(detail.contentId):\(viewModel.selectedSeason?.seasonNumber ?? -1):\(selectsUnavailableSeason):\(carouselRetryGeneration):\(viewModel.episodePagesRevision)",
                 priority: .background
             ) {
                 await prefetchAdjacentSeriesSeasons(for: detail)
@@ -688,6 +694,11 @@ struct TVItemDetailView: View {
         viewModel.selection.seedSubtitleIfNeeded(in: viewModel.detail, quality: detailQuality)
     }
 
+    /// Whether the selected season is one the library has no files for.
+    private var selectsUnavailableSeason: Bool {
+        EpisodeGapRules.selectsUnavailableSeason(library: viewModel.seasons, selected: viewModel.selectedSeason)
+    }
+
     /// Which episodes each loaded row folds in, anchor first.
     private var seriesEpisodeFoldKey: [[String]] {
         viewModel.seriesEpisodeWindow.episodes.map { row in
@@ -872,9 +883,10 @@ struct TVItemDetailView: View {
     /// in two potentially enormous seasons. The rail loads visible art lazily.
     private func prefetchAdjacentSeriesSeasons(for detail: ItemDetail) async {
         guard detail.type == "series", let selected = viewModel.selectedSeason?.seasonNumber else { return }
+        // Another season's failure is not this rail's, library or fileless.
+        carouselLoadFailed = false
         let order = SeriesEpisodeWindow.orderedSeasons(viewModel.seasons)
         guard let selectedIndex = order.firstIndex(where: { $0.seasonNumber == selected }) else { return }
-        carouselLoadFailed = false
         viewModel.episodesBySeason = SeriesEpisodeWindow.retainedPages(
             seasons: viewModel.seasons, selected: selected, pages: viewModel.episodesBySeason
         )

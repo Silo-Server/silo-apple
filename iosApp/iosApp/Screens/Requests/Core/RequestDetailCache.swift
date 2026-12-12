@@ -110,6 +110,13 @@ final class RequestDetailCache {
         seeds[key]?.request = update.request
     }
 
+    /// The title's request state as the app last read it: from its cached
+    /// detail, else a card's seed.
+    func requestState(mediaType: RequestMediaType, tmdbId: Int) -> RequestState? {
+        let key = Key(mediaType: mediaType, tmdbId: tmdbId)
+        return details[key]?.request ?? seeds[key]?.request
+    }
+
     func seed(_ result: RequestMediaResult) {
         seeds[Key(mediaType: result.mediaType, tmdbId: result.tmdbId)] = result
     }

@@ -867,6 +867,49 @@ struct APIv2Client: Sendable {
         return try response.completeItems()
     }
 
+    /// What `GET /api/v2/capabilities/unavailable-episodes` reports: whether
+    /// the server lists a season's fileless episodes (`available`), and a
+    /// series' fileless seasons (`unavailable_seasons`). A missing route
+    /// (older servers) throws, which callers read as unavailable.
+    func unavailableEpisodesSupport() async throws -> UnavailableEpisodesSupport {
+        let data = try await settingsRead("/api/v2/capabilities/unavailable-episodes", profileRequired: true)
+        let capability = try HTTPClient.makeJSONDecoder().decode(APIv2UnavailableEpisodesCapability.self, from: data)
+        let episodes = capability.state == "available" && capability.allowed != false
+        return UnavailableEpisodesSupport(episodes: episodes, seasons: episodes && capability.unavailableSeasons == true)
+    }
+
+    /// The series' seasons that no library has a file for, missing or
+    /// upcoming as of `today` (`YYYY-MM-DD`, the viewer's local date).
+    func catalogUnavailableSeasons(seriesId: String, libraryId: String? = nil, today: String,
+                                   artwork: [String: String] = [:]) async throws -> [UnavailableSeason] {
+        var query = catalogReadScope(libraryId: libraryId, artwork: artwork)
+        query["today"] = today
+        let response: APIv2CatalogReadCollection<UnavailableSeason> = try await catalogRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seriesId))/unavailable-seasons",
+            query: query)
+        return try response.completeItems()
+    }
+
+    /// Every listed, dated episode of the season that has no file, aired or
+    /// not, in the season episode list's shape.
+    func catalogUnavailableEpisodes(seasonId: String, libraryId: String? = nil,
+                                    artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
+        let response: APIv2CatalogReadCollection<APIv2CatalogRead.Episode> = try await catalogRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/unavailable-episodes",
+            query: catalogReadScope(libraryId: libraryId, artwork: artwork))
+        return try response.completeItems()
+    }
+
+    /// What a missing card offers for the season (`requestable` with the
+    /// createRequest body, `requested`, or `none`), and the owner it was
+    /// read for: a Request the card shows goes out for that owner only.
+    func catalogRequestState(seasonId: String, libraryId: String? = nil) async throws -> EpisodeGapSeasonRead {
+        let read: (value: EpisodeGapSeasonRequest, owner: CapturedOrdinaryRequestAuth) = try await catalogOwnedRead(
+            "/api/v2/catalog/items/\(try catalogPathSegment(seasonId))/request-state",
+            query: catalogReadScope(libraryId: libraryId, artwork: [:]))
+        return EpisodeGapSeasonRead(answer: read.value, owner: read.owner)
+    }
+
     func catalogEpisodes(seriesId: String, seasonNumber: Int, libraryId: String? = nil,
                          artwork: [String: String] = [:]) async throws -> [APIv2CatalogRead.Episode] {
         guard seasonNumber >= 0 else { throw APIv2Error.invalidCatalogQuery }
@@ -960,6 +1003,13 @@ struct APIv2Client: Sendable {
     }
 
     private func catalogRead<Value: Decodable>(_ path: String, query: [String: String] = [:]) async throws -> Value {
+        try await catalogOwnedRead(path, query: query).value
+    }
+
+    /// A catalog read and the owner it was captured for.
+    private func catalogOwnedRead<Value: Decodable>(
+        _ path: String, query: [String: String] = [:]
+    ) async throws -> (value: Value, owner: CapturedOrdinaryRequestAuth) {
         try await gate()
         guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
             throw HTTPError.requestIdentityChanged
@@ -972,7 +1022,8 @@ struct APIv2Client: Sendable {
             }
         }
         guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
-        return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(Value.self, from: response.data)
+        let value = try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(Value.self, from: response.data)
+        return (value, auth)
     }
 
     // MARK: Active account/device authentication
@@ -1488,4 +1539,12 @@ struct APIv2Client: Sendable {
             throw APIv2Error.httpStatus(statusCode)
         }
     }
+}
+
+/// `GET /api/v2/capabilities/unavailable-episodes`.
+private struct APIv2UnavailableEpisodesCapability: Decodable {
+    let state: String
+    let allowed: Bool?
+    /// Servers that predate the unavailable-seasons list leave it out.
+    let unavailableSeasons: Bool?
 }
