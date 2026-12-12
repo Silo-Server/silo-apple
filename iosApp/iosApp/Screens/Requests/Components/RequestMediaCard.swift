@@ -33,6 +33,10 @@ struct RequestMediaCard: View {
     /// One-tap Request, offered while the title is requestable.
     private var requestAction: (() -> Void)?
     private var isRequesting = false
+    /// Set by `requestAction(_:isRequesting:)`, even with no action, so the
+    /// Apple TV card keeps one view identity (and its focus) as its action
+    /// comes and goes. Cards that never offer Request get no menu at all.
+    private var offersRequestMenu = false
     @State private var uiCustomization = UICustomizationPreferences.shared
     @Environment(\.locale) private var locale
 
@@ -91,6 +95,7 @@ struct RequestMediaCard: View {
         var copy = self
         copy.requestAction = action
         copy.isRequesting = isRequesting
+        copy.offersRequestMenu = true
         return copy
     }
 
@@ -122,14 +127,9 @@ struct RequestMediaCard: View {
             // lifts only the poster) — without an explicit label VoiceOver
             // would announce an image-only "Button".
             .accessibilityLabel(accessibilityTitle)
-            .contextMenu {
-                if let requestAction {
-                    Button(action: requestAction) {
-                        Label(.requestsActionRequest, systemImage: "plus")
-                    }
-                    .disabled(isRequesting)
-                }
-            }
+            .modifier(RequestContextMenu(
+                isAttached: offersRequestMenu, action: requestAction, isRequesting: isRequesting
+            ))
 
             caption
         }
@@ -282,6 +282,29 @@ private struct RequestCardActionButton: View {
 #endif
 
 #if os(tvOS)
+/// The long-press Request on Apple TV, attached only to cards that offer it.
+private struct RequestContextMenu: ViewModifier {
+    let isAttached: Bool
+    let action: (() -> Void)?
+    let isRequesting: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isAttached {
+            content.contextMenu {
+                if let action {
+                    Button(action: action) {
+                        Label(.requestsActionRequest, systemImage: "plus")
+                    }
+                    .disabled(isRequesting)
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 private struct OptionalCardFocus: ViewModifier {
     let binding: FocusState<String?>.Binding?
     let id: String?
