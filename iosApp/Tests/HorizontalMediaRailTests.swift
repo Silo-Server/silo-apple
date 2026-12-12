@@ -138,20 +138,54 @@ final class HorizontalMediaRailTests: XCTestCase {
     @Observable
     fileprivate final class RowModel {
         var section: ResolvedSection
+        var widths: HomeFeedCardWidths?
         init(_ section: ResolvedSection) { self.section = section }
     }
 
     fileprivate struct ObservedHomeRow: View {
         let model: RowModel
-        var body: some View { HomeFeedRow(section: model.section) }
+        var body: some View {
+            HomeFeedRow(section: model.section)
+                .environment(\.homeFeedCardWidths, model.widths)
+        }
     }
 
-    func testRemovingTheParkedCardKeepsTheRowInPlace() async throws {
-        let cards = try (0..<8).map { index in
+    private func movieCards(count: Int) throws -> [SectionItem] {
+        try (0..<count).map { index in
             try JSONDecoder().decode(SectionItem.self, from: Data(
                 "{\"contentId\":\"fixture-resume-\(index)\",\"type\":\"movie\",\"title\":\"Sample \(index)\",\"positionSeconds\":600,\"durationSeconds\":6000}".utf8
             ))
         }
+    }
+
+    func testUnscrolledRowsStayAtTheStartAsCardsResizeAndNewTitlesArrive() async throws {
+        let cards = try movieCards(count: 14)
+        for kind in ["continue_watching", "recently_added_movies"] {
+            let model = RowModel(ResolvedSection(
+                id: kind, sectionType: kind, title: "Synthetic \(kind)",
+                featured: nil, itemLimit: nil, totalCount: nil, isCustom: nil, customized: nil,
+                items: Array(cards.dropFirst())
+            ))
+            let window = makeWindow(ObservedHomeRow(model: model)
+                .environment(AppRouter()).environmentObject(OverlayPrefsStore()))
+            defer { window.isHidden = true; window.rootViewController = nil }
+            try await settle(window)
+            let rail = try XCTUnwrap(scrollViews(in: window).first)
+            XCTAssertEqual(rail.contentOffset.x, -rail.adjustedContentInset.left, accuracy: 1, kind)
+
+            window.frame.size.width = 1000
+            model.widths = .openDuo(rowWidth: 1000, isLandscape: true)
+            try await settle(window)
+            XCTAssertEqual(rail.contentOffset.x, -rail.adjustedContentInset.left, accuracy: 1, "\(kind) resized")
+
+            model.section = model.section.replacingItems(cards)
+            try await settle(window)
+            XCTAssertEqual(rail.contentOffset.x, -rail.adjustedContentInset.left, accuracy: 1, "\(kind) refreshed")
+        }
+    }
+
+    func testRemovingTheParkedCardKeepsTheRowInPlace() async throws {
+        let cards = try movieCards(count: 8)
         let model = RowModel(ResolvedSection(
             id: "continue_watching", sectionType: "continue_watching", title: "Synthetic resume",
             featured: nil, itemLimit: nil, totalCount: nil, isCustom: nil, customized: nil, items: cards
@@ -188,6 +222,7 @@ final class HorizontalMediaRailTests: XCTestCase {
         XCTAssertEqual(HomeFeedRow.scrollAnchorId(keeping: "b", from: ids, to: ["a", "c", "d"]), "c")
         XCTAssertEqual(HomeFeedRow.scrollAnchorId(keeping: "d", from: ids, to: ["a", "b", "c"]), "c")
         XCTAssertEqual(HomeFeedRow.scrollAnchorId(keeping: "c", from: ids, to: ["a", "b", "c", "e"]), "c")
+        XCTAssertEqual(HomeFeedRow.scrollAnchorId(keeping: "c", from: ids, to: ["new"] + ids), "c")
         // A refill that also drops the following card still lands nearby.
         XCTAssertEqual(HomeFeedRow.scrollAnchorId(keeping: "b", from: ids, to: ["a", "d", "e"]), "d")
         XCTAssertEqual(HomeFeedRow.scrollAnchorId(keeping: nil, from: ids, to: ["a", "c"]), "a")

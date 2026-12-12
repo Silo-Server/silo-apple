@@ -128,7 +128,9 @@ struct HomeFeedRow: View {
     /// that slid into its place, or the one before it when it was last, rather
     /// than sending the row back to its start.
     static func scrollAnchorId(keeping currentId: String?, from oldIds: [String], to newIds: [String]) -> String? {
-        guard let currentId else { return newIds.first }
+        // A refresh can prepend titles. A row still at its start should
+        // show them instead of following the old first card offscreen.
+        guard let currentId, currentId != oldIds.first else { return newIds.first }
         if newIds.contains(currentId) { return currentId }
         guard let oldIndex = oldIds.firstIndex(of: currentId) else { return newIds.first }
         let remaining = Set(newIds)
@@ -182,7 +184,7 @@ struct HomeFeedRow: View {
                 }
             }
             .scrollTargetLayout()
-            .phoneMediaRailBounds()
+            .phoneMediaRailBounds(includePad: true)
             .mouseDragScrolling()
         }
         .contentMargins(.horizontal, HomeFeedMetrics.gutter, for: .scrollContent)

@@ -482,7 +482,7 @@ struct MediaRow: View {
             .scrollTargetLayout()
             #endif
             .padding(.vertical, verticalCardPadding)
-            .phoneMediaRailBounds()
+            .phoneMediaRailBounds(includePad: true)
             .mouseDragScrolling()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
