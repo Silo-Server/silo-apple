@@ -90,6 +90,7 @@ final class PersonMissingTitlesModel {
     /// Loads the first page for `mediaType` unless that list is already showing.
     func load(personId: String, mediaType: RequestMediaType, force: Bool = false) async {
         let isSameList = loaded?.personId == personId && loaded?.mediaType == mediaType
+        if !isSameList || force { clearRequestError() }
         guard force || !isSameList || failed else { return }
         generation += 1
         let current = generation
@@ -148,6 +149,13 @@ final class PersonMissingTitlesModel {
             moreFailed = true
         }
         isLoadingMore = false
+    }
+
+    /// A failed Request's note belongs to the list it was tried on: a new
+    /// filter, view or reload clears it. An unconfirmed request stays
+    /// explained while its card is held.
+    func clearRequestError() {
+        actionError = unconfirmed.isEmpty ? nil : RequestErrorCopy.unconfirmedSubmitMessage
     }
 
     func isRequesting(_ title: PersonMissingTitle) -> Bool {

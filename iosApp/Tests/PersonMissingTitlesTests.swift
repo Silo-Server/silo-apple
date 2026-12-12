@@ -325,4 +325,19 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(ids(model), [2, 3])
         XCTAssertEqual(stub.requests.filter { $0.path == Self.path }.map { $0.query["media_type"] }, ["movie", "series"])
     }
+
+    /// A failed Request's note belongs to the list it was tried on.
+    @MainActor
+    func testARequestErrorClearsWhenTheListChanges() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2]))])
+        await model.load(personId: "7", mediaType: .movie)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.sequence(path: Self.createPath, [.json(404, fixture("not_found"))])
+        await model.request(title)
+        XCTAssertNotNil(model.actionError)
+
+        await model.load(personId: "7", mediaType: .series)
+        XCTAssertNil(model.actionError)
+    }
 }

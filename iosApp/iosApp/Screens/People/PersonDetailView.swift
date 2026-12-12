@@ -119,6 +119,7 @@ final class PersonDetailViewModel {
     func selectView(_ view: PersonFilmographyView) async {
         guard view != filmographyView else { return }
         filmographyView = view
+        missingTitles.clearRequestError()
         if activeView == .library, !availableFilters.contains(selectedFilter) {
             await applyFilter(.all)
         }
