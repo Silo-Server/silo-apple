@@ -512,21 +512,22 @@ final class ExitSentinel {
     func captureLeftoverIfNeeded() async {
         let marker = currentLeftoverMarker()
         guard let marker else { return }
-        let captured = await DiagnosticsCoordinator.shared.captureAbnormalExit(marker: marker)
+        let captured = await DiagnosticsCoordinator.shared.captureAbnormalExit(marker: marker, sentinel: self)
         if captured {
-            clearLeftoverMarker()
+            clearLeftoverMarker(marker)
         }
     }
 
-    private func currentLeftoverMarker() -> ExitSentinelMarker? {
+    func currentLeftoverMarker() -> ExitSentinelMarker? {
         lock.lock()
         defer { lock.unlock() }
         return leftoverMarker
     }
 
-    private func clearLeftoverMarker() {
+    private func clearLeftoverMarker(_ marker: ExitSentinelMarker) {
         lock.lock()
         defer { lock.unlock() }
+        guard leftoverMarker == marker else { return }
         leftoverMarker = nil
         store.clearLeftover()
     }

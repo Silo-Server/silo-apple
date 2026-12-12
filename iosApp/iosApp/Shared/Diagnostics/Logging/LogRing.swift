@@ -12,6 +12,7 @@ final class LogRing {
 
     private let capacity: Int
     private var lines: [String?]
+    private var generation: UInt64 = 0
     private var nextIndex = 0
     private var count = 0
     private var droppedCount = 0
@@ -23,8 +24,16 @@ final class LogRing {
         self.lines = Array(repeating: nil, count: capacity)
     }
 
-    func append(_ line: String) {
+    var currentGeneration: UInt64 {
         lock.lock()
+        defer { lock.unlock() }
+        return generation
+    }
+
+    func append(_ line: String, generation expected: UInt64? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard expected == nil || generation == expected else { return }
         lines[nextIndex] = line
         nextIndex = (nextIndex + 1) % capacity
         if count == capacity {
@@ -32,7 +41,6 @@ final class LogRing {
         } else {
             count += 1
         }
-        lock.unlock()
     }
 
     func snapshot() -> LogRingSnapshot {
@@ -51,6 +59,7 @@ final class LogRing {
     /// or crash snapshot cannot include the previous binding's log lines.
     func clear() {
         lock.lock()
+        generation &+= 1
         for index in lines.indices {
             lines[index] = nil
         }

@@ -2852,6 +2852,9 @@ final class HostedDiagnosticsAPITests: XCTestCase {
             session: selfHostedStub.handler.makeSession(),
             tokenStore: tokenStore
         )
+        let account = AccountSelection(serverId: serverRegistryID, localAccountId: UUID().uuidString)
+        defaults.set(serverRegistryID, forKey: SharedStorage.activeServerIdKey)
+        defaults.set(try JSONEncoder().encode(account), forKey: SharedStorage.activeAccountKey)
         let destinationStore = DiagnosticsDestinationStore(defaults: defaults)
         destinationStore.select(.selfHosted)
         let siloAPI = SiloAPI(http: http, tokenStore: tokenStore)
