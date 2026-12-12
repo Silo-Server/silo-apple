@@ -126,7 +126,7 @@ final class PersonMissingTitlesModel {
         actionError = nil
         defer { requesting.remove(title.id) }
         do {
-            let record = try await SiloAPI.shared.createRequest(CreateRequestInput(
+            let record = try await api.createRequest(CreateRequestInput(
                 mediaType: result.mediaType,
                 tmdbId: result.tmdbId,
                 tvdbId: nil,
@@ -298,8 +298,8 @@ struct PersonMissingTitlesSection: View {
 }
 
 #if os(tvOS)
-/// Rows of request cards, each row a full-width focus section, as
-/// `TVCatalogGrid` lays out library cards and asks for its next page.
+/// Request cards in `TVCatalogGrid`'s rows, asking for the next page as
+/// `TVCatalogGrid` does.
 private struct TVPersonMissingGrid: View {
     let items: [PersonMissingTitle]
     let hasMore: Bool
@@ -324,33 +324,15 @@ private struct TVPersonMissingGrid: View {
     }
 
     var body: some View {
-        let starts = Array(stride(from: 0, to: items.count, by: columnCount))
-        VStack(alignment: .leading, spacing: rowSpacing) {
-            if let first = starts.first { row(from: first) }
-            if starts.count > 1 {
-                LazyVStack(alignment: .leading, spacing: rowSpacing) {
-                    ForEach(starts.dropFirst(), id: \.self) { start in row(from: start) }
-                }
-            }
+        TVCatalogGridRows(
+            items: items,
+            columnCount: columnCount,
+            columnSpacing: columnSpacing,
+            rowSpacing: rowSpacing
+        ) { index, title in
+            card(title, cardWidth)
+                .onAppear { onCardAppear(index: index) }
         }
-        .focusSection()
-    }
-
-    private func row(from start: Int) -> some View {
-        let rowItems = items[start..<min(start + columnCount, items.count)]
-        return HStack(alignment: .top, spacing: columnSpacing) {
-            ForEach(Array(rowItems.enumerated()), id: \.element.id) { column, title in
-                card(title, cardWidth)
-                    .frame(maxWidth: .infinity)
-                    .onAppear { onCardAppear(index: start + column) }
-            }
-            ForEach(0..<(columnCount - rowItems.count), id: \.self) { _ in
-                Color.clear
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 1)
-            }
-        }
-        .frame(maxWidth: .infinity)
         .focusSection()
     }
 
