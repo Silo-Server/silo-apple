@@ -49,6 +49,11 @@ final class PersonMissingTitlesModel {
     private let api: SiloAPI
     private var loaded: (personId: String, mediaType: RequestMediaType)?
     private var generation = 0
+    /// The list started over after the server refused a cursor, and no
+    /// later page has loaded since. A second refusal then fails the page
+    /// instead of starting over again, so a server that keeps refusing
+    /// cannot loop the grid through its first page.
+    private var restartedForRefusedCursor = false
 
     init(api: SiloAPI = .shared) {
         self.api = api
@@ -70,6 +75,7 @@ final class PersonMissingTitlesModel {
         } else {
             list = nil
         }
+        if !isSameList { restartedForRefusedCursor = false }
         loaded = (personId, mediaType)
         failed = false
         moreFailed = false
@@ -102,9 +108,11 @@ final class PersonMissingTitlesModel {
             shown.items += page.items.filter { !ids.contains($0.id) }
             shown.page = page.page
             self.list = shown
-        } catch where APIv2Error.isCatalogRestart(error) {
+            restartedForRefusedCursor = false
+        } catch where APIv2Error.isCatalogRestart(error) && !restartedForRefusedCursor {
             // The server refused the cursor (invalid_cursor): start over.
             guard current == generation else { return }
+            restartedForRefusedCursor = true
             isLoadingMore = false
             await load(personId: loaded.personId, mediaType: loaded.mediaType, force: true)
             return

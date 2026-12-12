@@ -170,6 +170,40 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(model.moreFailed)
     }
 
+    /// The server refuses a cursor when the viewer's access or the person's
+    /// TMDB link changed. The list starts over once; a second refusal in a
+    /// row is a failed page with the usual retry, not another restart.
+    @MainActor
+    func testARefusedCursorRestartsOnceInARow() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        let refused = fixture("list_person_missing_titles_not_found", setting: [
+            "type": "https://siloserver.org/docs/api/v2/problems/invalid_cursor", "title": "Invalid cursor",
+            "status": 400, "detail": "cursor does not match this request",
+        ])
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1], next: "c1")),
+            .json(400, refused),
+            .json(200, try page([1], next: "c2")),
+            .json(400, refused),
+            .json(200, try page([2])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", nil])
+        XCTAssertFalse(model.moreFailed)
+
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.map { $0.query["cursor"] }, [nil, "c1", nil, "c2"])
+        XCTAssertTrue(model.moreFailed)
+        XCTAssertEqual(ids(model), [1])
+
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.last?.query["cursor"], "c2")
+        XCTAssertEqual(ids(model), [1, 2])
+        XCTAssertFalse(model.moreFailed)
+    }
+
     // MARK: Capability and toggle
 
     func testToggleNeedsTheCapabilityAndATMDBLinkedPerson() async throws {
