@@ -40,13 +40,16 @@ struct PersonMissingRequestsAccess {
     /// untrue.
     let showsOffNote: Bool
 
+    /// `refreshFailed`: the titles on screen could not be read again, so
+    /// their request states may be stale. Cards stay inert and no note
+    /// repeats what they said.
     @MainActor
-    init(features: RequestsFeatureStore, list: PersonMissingTitles?) {
+    init(features: RequestsFeatureStore, list: PersonMissingTitles?, refreshFailed: Bool = false) {
         let listSaysOff = list?.items.contains {
             $0.result.request.reason == RequestState.requestsDisabledReason
         } ?? false
-        isUsable = features.isEnabled && !listSaysOff
-        showsOffNote = (features.isResolved && features.isSwitchedOff) || listSaysOff
+        isUsable = features.isEnabled && !listSaysOff && !refreshFailed
+        showsOffNote = !refreshFailed && ((features.isResolved && features.isSwitchedOff) || listSaysOff)
     }
 
     var opensRequestPage: Bool { isUsable }
@@ -69,6 +72,11 @@ final class PersonMissingTitlesModel {
     private(set) var isLoadingMore = false
     /// A later page failed: the titles stay and the grid offers to try it again.
     private(set) var moreFailed = false
+    /// A refresh of the list on screen failed. Its titles stay, but their
+    /// request states may be stale (a requests-off reason read before
+    /// requests turned on), so the cards stay inert and the view offers to
+    /// try again instead of repeating the old note.
+    private(set) var refreshFailed = false
     /// Titles with a request on its way to the server.
     private(set) var requesting: Set<String> = []
     /// Titles whose create may have reached the server. The contract marks
@@ -174,6 +182,7 @@ final class PersonMissingTitlesModel {
         list = nil
         loaded = nil
         failed = false
+        refreshFailed = false
         moreFailed = false
         isLoading = false
         isLoadingMore = false
@@ -213,7 +222,7 @@ final class PersonMissingTitlesModel {
     }
 
     var requestsAccess: PersonMissingRequestsAccess {
-        PersonMissingRequestsAccess(features: features, list: list)
+        PersonMissingRequestsAccess(features: features, list: list, refreshFailed: refreshFailed)
     }
 
     /// Loads the first page for `mediaType` unless that list is already
@@ -242,7 +251,10 @@ final class PersonMissingTitlesModel {
         // A forced reload of the same list keeps the cards on screen until
         // the first page replaces them, as the library credits do: each
         // title can cost the server TMDB lookups, so it reads one page.
-        if !isSameList || failed { list = nil }
+        if !isSameList || failed {
+            list = nil
+            refreshFailed = false
+        }
         if !restarting { restartedForRefusedCursor = false }
         if !isSameList { restartPending = false }
         loaded = key
@@ -270,9 +282,10 @@ final class PersonMissingTitlesModel {
         }
         isLoading = false
         guard var page = read else {
-            if list == nil { failed = true }
+            if list == nil { failed = true } else if !restarting { refreshFailed = true }
             return false
         }
+        refreshFailed = false
         page.items = settled(page.items, readStartedAt: startedAt)
         list = page
         restartPending = false
@@ -573,7 +586,9 @@ struct PersonMissingTitlesSection: View {
                 // Read once per render: it scans the whole list.
                 let access = model.requestsAccess
                 VStack(alignment: .leading, spacing: noteSpacing) {
-                    if access.showsOffNote {
+                    if model.refreshFailed {
+                        refreshFailedNotice
+                    } else if access.showsOffNote {
                         note(AppLanguage.string(.personMissingRequestsOff, locale: locale), isError: false)
                     }
                     if let held = model.heldNote {
@@ -620,6 +635,19 @@ struct PersonMissingTitlesSection: View {
 
     private func loadMore() {
         Task { await model.loadMore() }
+    }
+
+    /// The list on screen could not be read again; Retry reads it again.
+    private var refreshFailedNotice: some View {
+        HStack(spacing: 12) {
+            note(AppLanguage.string(.personMissingError, locale: locale), isError: true)
+            Button(action: onRetry) {
+                Label(.commonRetry, systemImage: "arrow.clockwise")
+            }
+            #if !os(tvOS)
+            .buttonStyle(.bordered)
+            #endif
+        }
     }
 
     private func request(_ title: PersonMissingTitle) {

@@ -1069,4 +1069,29 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(model.isHeld(title))
         XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
     }
+
+    /// A refresh that fails over titles read while requests were off does
+    /// not keep saying requests are off, keeps Request unavailable, and
+    /// offers to try again.
+    @MainActor
+    func testAFailedRefreshDropsTheStaleOffNote() async throws {
+        var enabled = false
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: enabled, state: "available", allowed: enabled)
+        })
+        let model = PersonMissingTitlesModel(api: try await api(), features: features)
+        stub.sequence(path: Self.path, [
+            .json(200, Self.requestsOffPage),
+            .json(500, fixture("not_found", setting: ["status": 500, "title": "Internal Server Error"])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+        XCTAssertTrue(model.requestsAccess.showsOffNote)
+        enabled = true
+
+        await model.load(personId: "7", mediaType: .all, force: true)
+
+        XCTAssertFalse(model.requestsAccess.showsOffNote)
+        XCTAssertFalse(model.requestsAccess.isUsable)
+        XCTAssertTrue(model.refreshFailed)
+    }
 }
