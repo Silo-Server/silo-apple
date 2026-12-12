@@ -835,4 +835,24 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertNil(shown.cardProgress)
         XCTAssertFalse(model.offersRequest(shown, access: model.requestsAccess))
     }
+
+    /// Pull-to-refresh reads the first page again at the normal size, not
+    /// every title scrolled through.
+    @MainActor
+    func testARefreshReadsTheFirstPageAgain() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page(Array(1...60), next: "c1")),
+            .json(200, try page(Array(61...120), next: "c2")),
+            .json(200, try page(Array(1...60), next: "c1")),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+        await model.loadMore()
+
+        await model.load(personId: "7", mediaType: .all, force: true)
+
+        let limits = stub.requests.filter { $0.path == Self.path }.map { $0.query["limit"] }
+        XCTAssertEqual(limits, ["60", "60", "60"])
+        XCTAssertEqual(ids(model), Array(1...60))
+    }
 }

@@ -89,9 +89,6 @@ final class PersonMissingTitlesModel {
 
     /// The credits grid's page size, so both views fill whole rows.
     static let pageSize = 60
-    /// The most titles the server returns in one page.
-    private static let maxPageSize = 200
-
     private let api: SiloAPI
     private let features: RequestsFeatureStore
     /// One person's list for one type filter.
@@ -185,14 +182,10 @@ final class PersonMissingTitlesModel {
         guard force || !isSameList || failed else { return false }
         generation += 1
         let current = generation
-        // A forced reload of the same list keeps the cards on screen and
-        // reads as many titles as they hold, so the grid does not shrink.
-        var limit = Self.pageSize
-        if isSameList, !failed, let shown = list?.items.count {
-            limit = min(max(shown, Self.pageSize), Self.maxPageSize)
-        } else {
-            list = nil
-        }
+        // A forced reload of the same list keeps the cards on screen until
+        // the first page replaces them, as the library credits do: each
+        // title can cost the server TMDB lookups, so it reads one page.
+        if !isSameList || failed { list = nil }
         if !restarting { restartedForRefusedCursor = false }
         if !isSameList { restartPending = false }
         loaded = key
@@ -205,7 +198,7 @@ final class PersonMissingTitlesModel {
         // inert until a read succeeds.
         async let statusRead: Void = features.refresh()
         let startedAt = mutationRevision
-        let read = try? await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit)
+        let read = try? await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: Self.pageSize)
         await statusRead
         guard current == generation else { return false }
         isLoading = false
