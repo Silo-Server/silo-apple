@@ -81,7 +81,7 @@ final class PersonDetailViewModel {
     private let api: SiloAPI
     private let features: RequestsFeatureStore
     private var capabilityProbesStarted = 0
-    private var newestCapabilityAnswer = 0
+    private(set) var newestCapabilityAnswer = 0
 
     init(personId: String, api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
         self.personId = personId
@@ -102,10 +102,6 @@ final class PersonDetailViewModel {
         features.isResolved ? RequestsStatus(isEnabled: features.isEnabled, isSwitchedOff: features.isSwitchedOff) : nil
     }
 
-    /// Requests opened, closed or turned to a refusal for this profile: the
-    /// capability's `allowed` follows the profile's access, so read it again.
-    /// A denied profile loses the list and the toggle, and gets them back
-    /// once requests are open to it again.
     /// The app came back to the foreground. With requests switched off the
     /// status reads the same for every profile, so only the capability can
     /// tell that this profile was blocked or unblocked meanwhile.
@@ -113,6 +109,10 @@ final class PersonDetailViewModel {
         await recheckMissingTitles()
     }
 
+    /// Requests opened, closed or turned to a refusal for this profile: the
+    /// capability's `allowed` follows the profile's access, so read it again.
+    /// A denied profile loses the list and the toggle, and gets them back
+    /// once requests are open to it again.
     func requestsStatusChanged() async {
         await recheckMissingTitles()
         if activeView == .missing { await missingTitles.reloadIfRequestsTurnedOn() }

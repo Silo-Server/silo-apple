@@ -1032,19 +1032,39 @@ final class PersonMissingTitlesTests: XCTestCase {
     /// reload waited on the credits is not applied.
     @MainActor
     func testAReloadDoesNotApplyAnOvertakenCapabilityAnswer() async throws {
+        actor Counter {
+            private var count = 0
+            func next() -> Int { count += 1; return count }
+        }
         let viewModel = try await personPage(view: .library)
-        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok"))
-        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
-        stub.hold(path: Self.creditsPath)
+        let credits = StubURLProtocol.Gate()
+        let firstCapability = StubURLProtocol.Gate()
+        let capabilityReads = Counter()
+        let allowed = fixture("get_person_missing_titles_capability_ok")
+        let denied = fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false])
+        let (creditsPage, creditsPath, capabilityPath) = (Self.creditsPage, Self.creditsPath, Self.capabilityPath)
+        stub.handler.reset()
+        stub.handler.route(StubURLProtocol.any) { request in
+            switch request.path {
+            case creditsPath:
+                await credits.wait()
+                return .json(creditsPage)
+            case capabilityPath:
+                guard await capabilityReads.next() == 1 else { return .json(denied) }
+                await firstCapability.wait()
+                return .json(allowed)
+            default:
+                return .json("{}")
+            }
+        }
         let reload = Task { await viewModel.reload() }
-        await stub.waitUntilHeld()
-        while !stub.requests.contains(where: { $0.path == Self.capabilityPath }) { await Task.yield() }
-        for _ in 0..<50 { await Task.yield() }
-        stub.reply(path: Self.capabilityPath, 200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false]))
+        while await firstCapability.waiterCount == 0 { await Task.yield() }
+        await firstCapability.open()
+        while viewModel.newestCapabilityAnswer < 1 { await Task.yield() }
         await viewModel.requestsStatusChanged()
         XCTAssertFalse(viewModel.showsViewToggle)
 
-        stub.release()
+        await credits.open()
         await reload.value
 
         XCTAssertFalse(viewModel.showsViewToggle)
