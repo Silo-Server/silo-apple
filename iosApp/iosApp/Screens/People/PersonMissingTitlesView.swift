@@ -124,7 +124,22 @@ final class PersonMissingTitlesModel {
     /// that started before one keeps it when it lands rather than bringing
     /// back the state from before it.
     private var mutationRevision = 0
-    private var mutatedStates: [String: (revision: Int, state: RequestState)] = [:]
+    private var mutatedStates: [String: (revision: Int, patch: TitlePatch)] = [:]
+
+    /// What a request, a confirmation or a detail read changes on a card.
+    /// Only a detail read knows the title's place in the library.
+    private struct TitlePatch {
+        let request: RequestState
+        var library: (availability: RequestAvailability, contentId: String?)?
+
+        func apply(to result: inout RequestMediaResult) {
+            result.request = request
+            if let library {
+                result.availability = library.availability
+                result.libraryContentId = library.contentId
+            }
+        }
+    }
     private var heldSince: [String: Int] = [:]
 
     init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
@@ -213,7 +228,7 @@ final class PersonMissingTitlesModel {
         items.map { item in
             var item = item
             if let mutated = mutatedStates[item.id], mutated.revision > revision {
-                item.result.request = mutated.state
+                mutated.patch.apply(to: &item.result)
             }
             if let held = heldSince[item.id], held <= revision {
                 unconfirmed.remove(item.id)
@@ -382,13 +397,22 @@ final class PersonMissingTitlesModel {
     /// the create is refused every time.
     private func settleConflict(_ title: PersonMissingTitle) async {
         let result = title.result
-        var state = RequestState(status: nil, state: .available, requestable: false,
-                                 reason: "already_available", requestId: nil)
-        if let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId),
-           !detail.request.requestable {
-            state = detail.request
+        if let detail = await showDetail(of: result), !detail.request.requestable { return }
+        patchRequest(RequestState(status: nil, state: .available, requestable: false,
+                                  reason: "already_available", requestId: nil),
+                     mediaType: result.mediaType, tmdbId: result.tmdbId)
+    }
+
+    /// Reads the title's detail and shows it on the card wherever it
+    /// shows: its request state, and whether and as what the library holds
+    /// it. Nil when the read failed.
+    private func showDetail(of result: RequestMediaResult) async -> RequestMediaDetail? {
+        guard let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId) else {
+            return nil
         }
-        patchRequest(state, mediaType: result.mediaType, tmdbId: result.tmdbId)
+        patch(TitlePatch(request: detail.request, library: (detail.availability, detail.libraryContentId)),
+              mediaType: result.mediaType, tmdbId: result.tmdbId)
+        return detail
     }
 
     /// Reads the one title's request state after an uncertain create. It
@@ -396,10 +420,8 @@ final class PersonMissingTitlesModel {
     /// filter picked while the create was out keeps its titles. A failed
     /// read keeps the title held.
     private func confirm(_ title: PersonMissingTitle) async {
-        let result = title.result
-        guard let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId) else { return }
+        guard await showDetail(of: title.result) != nil else { return }
         unconfirmed.remove(title.id)
-        patchRequest(detail.request, mediaType: result.mediaType, tmdbId: result.tmdbId)
     }
 
     /// Bus consumer: a request made here or elsewhere flips its card, and
@@ -421,12 +443,16 @@ final class PersonMissingTitlesModel {
     }
 
     private func patchRequest(_ state: RequestState, mediaType: RequestMediaType, tmdbId: Int) {
+        patch(TitlePatch(request: state), mediaType: mediaType, tmdbId: tmdbId)
+    }
+
+    private func patch(_ patch: TitlePatch, mediaType: RequestMediaType, tmdbId: Int) {
         mutationRevision += 1
-        mutatedStates[Self.titleId(mediaType: mediaType, tmdbId: tmdbId)] = (mutationRevision, state)
+        mutatedStates[Self.titleId(mediaType: mediaType, tmdbId: tmdbId)] = (mutationRevision, patch)
         guard var list else { return }
         for index in list.items.indices
         where list.items[index].result.mediaType == mediaType && list.items[index].result.tmdbId == tmdbId {
-            list.items[index].result.request = state
+            patch.apply(to: &list.items[index].result)
         }
         self.list = list
     }

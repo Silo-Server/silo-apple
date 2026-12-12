@@ -155,8 +155,10 @@ struct RequestMediaResult: Codable, Identifiable, Hashable {
     let backdropPath: String?
     let releaseDate: String?
     let voteAverage: Double?
-    let availability: RequestAvailability
-    let libraryContentId: String?
+    /// Mutable, with `libraryContentId`, so a detail read can show a title
+    /// the library turned out to hold.
+    var availability: RequestAvailability
+    var libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.
     var request: RequestState
 

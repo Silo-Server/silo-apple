@@ -777,4 +777,40 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(shown.result.request.requestable)
         XCTAssertEqual(shown.cardProgress?.display, .inLibrary)
     }
+
+    private static let availableDetail = #"{"media_type":"movie","tmdb_id":1,"title":"Title 1","genres":[],"production_companies":[],"networks":[],"cast":[],"creators":[],"recommendations":[],"availability":"available","library_content_id":"movie:title-1","request":{"requestable":false,"reason":"already_available"}}"#
+
+    private static let detailPath = "/api/v2/requests/detail/movie/1"
+
+    private func conflict(_ detail: String) -> String {
+        fixture("not_found", setting: [
+            "type": "https://siloserver.org/docs/api/v2/problems/conflict",
+            "status": 409, "title": "Conflict", "detail": detail,
+        ])
+    }
+
+    /// A detail read after a conflict or an unconfirmed create shows the
+    /// title as the detail does: in the library, with its library item.
+    @MainActor
+    func testADetailReadShowsTheTitleInTheLibrary() async throws {
+        for createReply: APIv2TestStub.Reply in [
+            .json(409, conflict("The media is already available in the library.")),
+            .failure(URLError(.timedOut)),
+        ] {
+            stub.reset()
+            let model = PersonMissingTitlesModel(api: try await api())
+            stub.sequence(path: Self.path, [.json(200, try page([1]))])
+            await model.load(personId: "7", mediaType: .all)
+            let title = try XCTUnwrap(model.list?.items.first)
+            stub.sequence(path: Self.createPath, [createReply])
+            stub.reply(path: Self.detailPath, 200, Self.availableDetail)
+
+            await model.request(title)
+
+            let shown = try XCTUnwrap(model.list?.items.first)
+            XCTAssertEqual(shown.result.availability, .available, "\(createReply)")
+            XCTAssertEqual(shown.result.libraryContentId, "movie:title-1", "\(createReply)")
+            XCTAssertEqual(shown.cardProgress?.display, .inLibrary, "\(createReply)")
+        }
+    }
 }
