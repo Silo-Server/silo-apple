@@ -458,6 +458,74 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(ids(model), ["b"], "a re-mark right behind the clear must find the title gone")
     }
 
+    func testRefreshAfterRejectedCursorKeepsRetryAtTheSameRow() async {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "expired"))
+        server.pages["expired"] = .failure(APIv2Error.problem(.init(
+            type: "invalid_cursor", title: "Invalid cursor", status: 400, detail: "Restart", instance: nil, errors: nil
+        )))
+        let model = model(server)
+        await model.loadIfNeeded()
+        await model.loadMore()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "fresh"))
+        await model.refresh()
+        XCTAssertTrue(model.loadMoreFailed)
+        XCTAssertEqual(model.nextCursor, "fresh")
+    }
+
+    func testReturningToPaneDuringCancelledLoadUsesNewTask() async throws {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: nil))
+        let model = NotInterestedListModel(dependencies: .init(page: { cursor in
+            let result = try await server.read(cursor)
+            try Task.checkCancellation()
+            return result
+        }, clear: { _, _ in .skipped }))
+        server.park(nil)
+        let first = Task { await model.loadIfNeeded() }
+        try await server.waitUntilParked(nil)
+        first.cancel()
+        await model.loadIfNeeded()
+        server.release(nil)
+        await first.value
+        XCTAssertEqual(model.phase, .loaded)
+        XCTAssertEqual(ids(model), ["a"])
+    }
+
+    func testConfirmedMarkSurvivesStaleReadAndFailedFollowUp() async throws {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        server.pages[""] = .success(.init(items: [], nextCursor: nil))
+        server.park(nil)
+        let first = Task { await model.refresh() }
+        try await server.waitUntilParked(nil)
+        server.pages[""] = .failure(Failure())
+        await model.markChanged(contentId: "a", marked: true)
+        server.release(nil)
+        await first.value
+        XCTAssertEqual(ids(model), ["a"])
+    }
+
+    func testQueuedPagingRunsBeforeAnotherRefresh() async throws {
+        let server = Server()
+        server.pages[""] = .success(.init(items: [item("a")], nextCursor: "more"))
+        server.pages["more"] = .success(.init(items: [item("b")], nextCursor: nil))
+        let model = model(server)
+        await model.loadIfNeeded()
+        server.park(nil)
+        let first = Task { await model.refresh() }
+        try await server.waitUntilParked(nil)
+        await model.loadMore()
+        await model.refresh()
+        server.release(nil)
+        await first.value
+        try await server.waitUntil("the next refresh") { server.reads.count >= 4 }
+        XCTAssertEqual(Array(server.reads.prefix(3)), [nil, nil, "more"])
+        XCTAssertEqual(ids(model), ["a", "b"])
+    }
+
     func testOverlappingRefreshesPublishAndMakeOneFollowUpRead() async throws {
         let server = Server()
         server.pages[""] = .success(.init(items: [item("a")], nextCursor: nil))
@@ -473,6 +541,7 @@ final class NotInterestedListModelTests: XCTestCase {
         XCTAssertEqual(server.reads.count, 2)
         server.release(nil)
         await first.value
+        try await server.waitUntil("the coalesced refresh") { server.reads.count >= 3 }
         XCTAssertEqual(ids(model), ["b"], "A failed follow-up must keep the completed snapshot")
         XCTAssertEqual(server.reads.count, 3)
     }

@@ -79,11 +79,9 @@ final class NotInterestedListModel {
 
     /// The first read when the screen appears; later appearances refresh.
     func loadIfNeeded() async {
-        if phase == .loaded {
-            await refresh()
-        } else {
-            await reload(keeping: 0)
-        }
+        // A returning pane must not queue its load on the cancelled task
+        // from its previous appearance.
+        await reload(keeping: items.count)
     }
 
     /// The initial load failed: try it again.
@@ -95,6 +93,12 @@ final class NotInterestedListModel {
     /// were showing, so a change elsewhere doesn't drop the pages already
     /// loaded. A failed refresh keeps the rows on screen.
     func refresh() async {
+        // Let an in-flight snapshot publish even during a burst of events.
+        // Remember one follow-up and give queued paging the first turn.
+        guard !isReloading else {
+            refreshPending = true
+            return
+        }
         await reload(keeping: items.count)
     }
 
@@ -192,7 +196,8 @@ final class NotInterestedListModel {
         if marked {
             clearedBeforeRead[contentId] = nil
             guard needsRead(forMarkOf: contentId) else { return }
-            await refresh()
+            // A confirmed local mark supersedes a read that may omit it.
+            await reload(keeping: items.count)
         } else {
             cleared(contentId: contentId)
             await continueIfEmptied()
@@ -246,27 +251,8 @@ final class NotInterestedListModel {
     }
 
     private func reload(keeping shown: Int) async {
-        // Publish each completed read even while events keep arriving.
-        // All invalidations during that read share one following snapshot.
-        guard !isReloading else {
-            refreshPending = true
-            return
-        }
+        refreshPending = false
         isReloading = true
-        var target = shown
-        repeat {
-            refreshPending = false
-            await replaceRows(keeping: target)
-            target = items.count
-        } while refreshPending
-        isReloading = false
-        if loadMorePending {
-            loadMorePending = false
-            await loadMore()
-        }
-    }
-
-    private func replaceRows(keeping shown: Int) async {
         generation &+= 1
         let gen = generation
         // A page read in flight is discarded with the list it extends; read
@@ -304,8 +290,7 @@ final class NotInterestedListModel {
             } while cursor != nil && loaded.count < shown && pages < Self.refreshPageBudget
             // The same last row may still hold focus, so it won't trigger
             // prefetch again. A new last row and cursor can page normally.
-            let keepRetry = !needsRestart && loadMoreFailed
-                && (cursor == nextCursor || loaded.last?.contentId == items.last?.contentId)
+            let keepRetry = loadMoreFailed && (cursor == nextCursor || loaded.last?.contentId == items.last?.contentId)
             needsRestart = false
             let exhaustedEmptyBatch = loaded.isEmpty && pages == Self.refreshPageBudget
             items = loaded
@@ -323,6 +308,12 @@ final class NotInterestedListModel {
             // A refresh that fails keeps what the last read showed.
             if phase != .loaded, !Self.isCancellation(error) { phase = .failed }
         }
+        isReloading = false
+        if loadMorePending {
+            loadMorePending = false
+            await loadMore()
+        }
+        if gen == generation, refreshPending { scheduleRefresh() }
     }
 
     /// Pages can repeat a title when a mark moves between reads; keep its
