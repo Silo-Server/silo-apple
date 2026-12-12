@@ -535,10 +535,17 @@ struct PersonDetailView: View {
             .onDisappear {
                 viewModel.stopMetadataRefresh()
             }
+            #if os(macOS)
+            // A Mac app switched away from rarely reaches `.background`.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                Task { await viewModel.returnedToForeground() }
+            }
+            #else
             .onChange(of: scenePhase) { old, phase in
                 guard old == .background, phase != .background else { return }
                 Task { await viewModel.returnedToForeground() }
             }
+            #endif
             .onChange(of: viewModel.requestsStatus) { old, _ in
                 // The first answer comes with the page's own capability read.
                 guard old != nil else { return }
