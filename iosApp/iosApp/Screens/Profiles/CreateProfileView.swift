@@ -1,11 +1,5 @@
 import SwiftUI
 
-/// New-profile flow. Matches the web app's "Profile Editor" UX: pick a
-/// DiceBear avatar style, then pick a seed from a grid of 18 previews
-/// (re-shuffleable), then set name / PIN / child flag. The chosen preset
-/// is serialised as `preset:dicebear:<style>:<seed>` on the wire so the
-/// same avatar renders identically on web, Android, and iOS.
-///
 /// On tvOS this is a full-screen two-column takeover (live preview on the
 /// left, form on the right). On iOS it renders as a sheet-friendly
 /// single-column scroll view.
@@ -14,9 +8,9 @@ struct CreateProfileView: View {
     let onCreated: () -> Void
 
     @State private var name: String = ""
-    @State private var selectedStyleId: String = ProfileAvatarPresets.defaultStyleId
-    @State private var selectedSeed: String?
-    @State private var presetBatch: Int = 0
+    @State private var farmAvatarsSupported = false
+    @State private var category = ProfileAvatarPresets.categories[0]
+    @State private var activePreset: ProfileAvatarPresets.Preset?
     @State private var pin: String = ""
     @State private var isChild: Bool = false
     @State private var maxContentRating: String = "PG"
@@ -60,35 +54,6 @@ struct CreateProfileView: View {
         case failed(String)
     }
 
-    private var presets: [ProfileAvatarPresets.Preset] {
-        ProfileAvatarPresets.batch(styleId: selectedStyleId, batch: presetBatch)
-    }
-
-    /// Initials draw their display text from the `seed`, so a random word-pair
-    /// seed like "cosmic-otter" produces avatars reading "CO" — useless. For
-    /// this style we skip the preset grid and derive the seed from the name
-    /// the user is typing, so the preview updates live as they type.
-    private var isInitialsStyle: Bool { selectedStyleId == "initials" }
-
-    private var initialsSeed: String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "You" : trimmed
-    }
-
-    /// The preset that drives both the live preview tile and the submit
-    /// payload. Falls back to the first preset in the current batch when
-    /// the user hasn't explicitly picked one yet, so the preview never
-    /// shows an empty avatar.
-    private var activePreset: ProfileAvatarPresets.Preset? {
-        if isInitialsStyle {
-            return ProfileAvatarPresets.Preset(styleId: "initials", seed: initialsSeed)
-        }
-        if let seed = selectedSeed {
-            return ProfileAvatarPresets.Preset(styleId: selectedStyleId, seed: seed)
-        }
-        return presets.first
-    }
-
     var body: some View {
         Group {
             #if os(tvOS)
@@ -118,7 +83,7 @@ struct CreateProfileView: View {
             await loadLibraries()
         }
         .task {
-            await loadRequestsSupport()
+            await loadProfileSupport()
         }
         .onChange(of: isChild) { _, child in
             // Matches the web Kids preset: request discovery browses titles
@@ -220,17 +185,10 @@ struct CreateProfileView: View {
 
     private var pickerColumn: some View {
         VStack(alignment: .leading, spacing: 32) {
-            section(title: .profilesFormStyle) {
-                styleChips(spacing: 14)
-            }
-
-            if isInitialsStyle {
+            if farmAvatarsSupported {
                 section(title: .profilesFormAvatar) {
-                    initialsHint
-                }
-            } else {
-                section(title: .profilesFormAvatar, trailing: { shuffleButton }) {
-                    presetGrid(spacing: 14)
+                    categoryPicker
+                    presetGrid
                 }
             }
 
@@ -313,20 +271,13 @@ struct CreateProfileView: View {
                             .allowsHitTesting(false)
                             .disabled(true)
 
-                        stylePickerRow
-
-                        if isInitialsStyle {
-                            initialsHint
-                        } else {
+                        if farmAvatarsSupported {
                             VStack(alignment: .leading, spacing: 10) {
-                                HStack {
-                                    Text(.profilesFormAvatar)
-                                        .font(.siloCaption)
-                                        .foregroundColor(.siloSecondaryText)
-                                    Spacer()
-                                    shuffleButton
-                                }
-                                presetGrid(spacing: 10)
+                                Text(.profilesFormAvatar)
+                                    .font(.siloCaption)
+                                    .foregroundColor(.siloSecondaryText)
+                                categoryPicker
+                                presetGrid
                             }
                         }
 
@@ -410,15 +361,42 @@ struct CreateProfileView: View {
         }
     }
 
-    private var stylePickerRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(.profilesFormStyle)
-                .font(.siloCaption)
-                .foregroundColor(.siloSecondaryText)
-            styleChips(spacing: 8)
+    #endif
+
+    private var categoryPicker: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(ProfileAvatarPresets.categories) { item in
+                    CategoryChip(
+                        category: item,
+                        isSelected: item.id == category.id,
+                        onSelect: { category = item }
+                    )
+                }
+            }
+            .padding(.vertical, 4)
+            #if !os(tvOS)
+            .mouseDragScrolling()
+            #endif
+        }
+        .scrollClipDisabled()
+    }
+
+    private var presetGrid: some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6),
+            spacing: 10
+        ) {
+            ForEach(category.presets) { preset in
+                let selected = preset.id == activePreset?.id
+                PresetCell(
+                    preset: preset,
+                    isSelected: selected,
+                    onSelect: { activePreset = selected ? nil : preset }
+                )
+            }
         }
     }
-    #endif
 
     // MARK: - Shared bits
 
@@ -445,44 +423,6 @@ struct CreateProfileView: View {
                 let filtered = ProfilePIN.sanitized(newValue)
                 if filtered != newValue { pin = filtered }
             }
-    }
-
-    private func styleChips(spacing: CGFloat) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: spacing) {
-                ForEach(ProfileAvatarPresets.styles) { style in
-                    StyleChip(
-                        style: style,
-                        isSelected: style.id == selectedStyleId,
-                        onSelect: { pickStyle(style.id) }
-                    )
-                }
-            }
-            // Buffer so the chip's rounded corners don't sit flush
-            // against the ScrollView's clip boundary.
-            .padding(.vertical, 4)
-            #if !os(tvOS)
-            .mouseDragScrolling()
-            #endif
-        }
-        .scrollClipDisabled()
-    }
-
-    private func presetGrid(spacing: CGFloat) -> some View {
-        let batch = presets
-        let activeSeed = selectedSeed ?? batch.first?.seed
-        return LazyVGrid(
-            columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: 6),
-            spacing: spacing
-        ) {
-            ForEach(batch) { preset in
-                PresetCell(
-                    preset: preset,
-                    isSelected: preset.seed == activeSeed,
-                    onSelect: { selectedSeed = preset.seed }
-                )
-            }
-        }
     }
 
     /// `value` is sent to the server; only `label` is shown.
@@ -580,76 +520,14 @@ struct CreateProfileView: View {
         )
     }
 
-    /// Drive the preview tile from a synthetic `UserProfile`. The avatar
-    /// carries the DiceBear preset ref (same wire format the server stores),
-    /// so `ProfileTile` renders it via the shared `ProfileAvatarResolver`
-    /// without any bespoke preview logic.
     private var previewProfile: UserProfile {
         UserProfile(
-            id: "preview-\(selectedStyleId)",
+            id: "preview",
             name: name.isEmpty ? AppLanguage.string(.newProfilePreviewName) : name,
             avatarEmoji: activePreset?.ref,
             hasPin: !pin.isEmpty,
             isChild: isChild
         )
-    }
-
-    /// Shown in place of the preset grid when the user picks the "Initials"
-    /// style. The preview tile already shows the derived initials live as
-    /// they type, so this only needs to explain the connection to the name
-    /// field.
-    private var initialsHint: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "textformat")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.white.opacity(0.5))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(.profilesFormInitialsTitle)
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.85))
-                Text(.profilesFormInitialsDetail)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.04))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
-    }
-
-    private var shuffleButton: some View {
-        Button {
-            presetBatch += 1
-            selectedSeed = nil
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.triangle.2.circlepath")
-                Text(.profilesFormShuffle)
-            }
-            #if os(tvOS)
-            .font(.system(size: 18, weight: .medium))
-            #else
-            .font(.siloCaption)
-            #endif
-        }
-        .buttonStyle(GhostChipButtonStyle())
-        .accessibilityLabel(.profilesFormShuffleAvatars)
-    }
-
-    /// Selecting a new style resets the seed so the preview jumps to the
-    /// first option of the new style — otherwise the user keeps seeing a
-    /// seed that doesn't belong to the freshly-picked style.
-    private func pickStyle(_ styleId: String) {
-        guard selectedStyleId != styleId else { return }
-        selectedStyleId = styleId
-        selectedSeed = nil
     }
 
     // MARK: - Libraries
@@ -673,9 +551,10 @@ struct CreateProfileView: View {
 
     /// A failed read leaves the switch hidden and the support unknown, so
     /// submit reads it again before creating the profile.
-    private func loadRequestsSupport() async {
+    private func loadProfileSupport() async {
         if let list = try? await SiloAPI.shared.householdProfileList() {
             requestsAllowedSupported = list.requestsAllowedSupported
+            farmAvatarsSupported = list.farmAvatarsSupported
         }
     }
 
@@ -691,7 +570,7 @@ struct CreateProfileView: View {
         // during this read, so the checks below run after it, on the values
         // that are sent.
         if requestsAllowedSupported == nil {
-            await loadRequestsSupport()
+            await loadProfileSupport()
         }
         guard let requestsAllowedSupported else {
             formError = CreateProfileFailure(
@@ -803,14 +682,8 @@ struct CreateProfileFailure: Equatable {
     }
 }
 
-// MARK: - Style chip
-
-/// Horizontal chip that represents a DiceBear style. The chip itself shows
-/// the style's label and a small icon — we don't render a preview avatar
-/// inside the chip because the style's "look" is already communicated by
-/// the grid of 18 avatars below it.
-private struct StyleChip: View {
-    let style: ProfileAvatarPresets.Style
+private struct CategoryChip: View {
+    let category: ProfileAvatarPresets.Category
     let isSelected: Bool
     let onSelect: () -> Void
 
@@ -831,7 +704,7 @@ private struct StyleChip: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        Text(style.label)
+        Text(category.label)
             .font(.system(size: fontSize, weight: .medium))
             .foregroundStyle(foreground)
             .padding(.horizontal, horizontalPadding)
@@ -853,8 +726,7 @@ private struct StyleChip: View {
             #endif
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isSelected)
-            .accessibilityLabel(style.label)
-            .accessibilityHint(style.summary)
+            .accessibilityLabel(category.label)
             .accessibilityAddTraits(.isButton)
     }
 
@@ -871,9 +743,6 @@ private struct StyleChip: View {
 
 // MARK: - Preset cell
 
-/// A square DiceBear preview tile. Loads the avatar PNG from DiceBear —
-/// cheap to cache (same URL for the same seed) and reasonably fast over
-/// Wi-Fi. Selection draws a white ring; focus adds a subtle scale + halo.
 private struct PresetCell: View {
     let preset: ProfileAvatarPresets.Preset
     let isSelected: Bool
@@ -883,32 +752,31 @@ private struct PresetCell: View {
 
     #if os(tvOS)
     private let cellSize: CGFloat = 96
-    private let radius: CGFloat = 18
     #else
     private let cellSize: CGFloat = 48
-    private let radius: CGFloat = 12
     #endif
 
     var body: some View {
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
+        Circle()
             .fill(Color.white.opacity(0.04))
-            .frame(height: cellSize)
+            .frame(maxWidth: cellSize, maxHeight: cellSize)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let url = ProfileAvatarResolver.serverResolvedImageURL(preset.path) {
+                    AsyncImageView(url: url, contentMode: .fill)
+                        .clipShape(Circle())
+                }
+            }
             .overlay(
-                DiceBearAvatarImage(url: preset.previewURL)
-                    .padding(4)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .stroke(
-                        isSelected ? Color.white : Color.white.opacity(isFocused ? 0.5 : 0.12),
-                        lineWidth: isSelected ? 2 : 1
-                    )
+                Circle().stroke(
+                    isSelected ? Color.white : Color.white.opacity(isFocused ? 0.5 : 0.12),
+                    lineWidth: isSelected ? 3 : 1
+                )
             )
             .scaleEffect(isFocused ? 1.08 : 1.0)
             .shadow(color: Color.white.opacity(isFocused ? 0.18 : 0),
                     radius: isFocused ? 16 : 0)
-            .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .contentShape(Circle())
             .focusable(true)
             .focused($isFocused)
             .onTapGesture(perform: onSelect)
@@ -917,7 +785,8 @@ private struct PresetCell: View {
             #endif
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
             .animation(.easeOut(duration: SiloTheme.fastDuration), value: isSelected)
-            .accessibilityLabel(.profilesAvatarPreset(preset.seed))
+            .accessibilityLabel(preset.label)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityAddTraits(.isButton)
     }
 }

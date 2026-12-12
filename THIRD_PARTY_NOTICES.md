@@ -224,9 +224,6 @@ another service.
   TMDB APIs but is not endorsed, certified, or otherwise approved by TMDB."
   in an About or Credits section. The logo's provenance is in
   `iosApp/iosApp/ThirdPartyLogos.xcassets/README.md`.
-- DiceBear: profile avatar presets load from the DiceBear HTTP API. The
-  default Fun Emoji style is a remix of Davis Uche's Fun Emoji Set under
-  CC BY 4.0, which requires credit.
 
 ## Release checklist
 
