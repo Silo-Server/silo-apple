@@ -977,8 +977,11 @@ private extension Person {
 @MainActor
 private func personFilmographyCountLabel(_ viewModel: PersonDetailViewModel) -> LocalizedStringResource? {
     if viewModel.activeView == .missing {
-        guard let count = viewModel.missingTitles.list?.items.count, count > 0 else { return nil }
-        return .libraryTitleCount(count: count, LocaleFormat.groupedCount(count))
+        return personFilmographyCountLabel(
+            total: nil,
+            loaded: viewModel.missingTitles.list?.items.count ?? 0,
+            hasMore: viewModel.missingTitles.hasMore
+        )
     }
     return personFilmographyCountLabel(
         total: viewModel.totalItems,

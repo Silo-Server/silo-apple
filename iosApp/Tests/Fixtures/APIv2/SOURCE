@@ -30,9 +30,11 @@ Newer files: the three person missing-titles bodies
 (get_person_missing_titles_capability_ok, list_person_missing_titles_ok,
 list_person_missing_titles_not_found) and their index.json entries are read
 with git show from server branch feat/person-missing-titles at
-2a8eba5b67beb88f4c578a79a4bbe0fc39e552e6 (2a8eba5b6), after the commit above.
-The next run of the script vendors every file from one commit and drops this
-note.
+2a8eba5b67beb88f4c578a79a4bbe0fc39e552e6 (2a8eba5b6), after the commit above,
+except list_person_missing_titles_ok.json, read from the same branch at
+fcf1cbfbb76fec652546bb6e1ca2a9d8edd62273 (fcf1cbfbb, cursor pagination with
+`limit`, `cursor` and the `page` envelope). The next run of the script vendors
+every file from one commit and drops this note.
 
 Vendored from the server, 72 files: the SELECTED bodies in the script,
 index.json filtered to those entries, and fixtures.schema.json.

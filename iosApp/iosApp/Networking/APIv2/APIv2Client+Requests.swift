@@ -113,16 +113,20 @@ extension APIv2Client {
 
     // MARK: listPersonMissingTitles
 
-    /// The person's movies and series the library does not have, with each
-    /// title's request state for the acting profile.
-    func personMissingTitles(personId: String, mediaType: RequestMediaType) async throws -> PersonMissingTitles {
+    /// One page of the person's movies and series the library does not have,
+    /// with each title's request state for the acting profile. `cursor` is
+    /// the previous page's `nextCursor`, read with the same `mediaType`.
+    func personMissingTitles(personId: String, mediaType: RequestMediaType, limit: Int,
+                             cursor: String? = nil) async throws -> PersonMissingTitles {
         let type: String
         switch mediaType {
         case .movie, .series, .all: type = mediaType.rawValue
         case .unknown: throw APIv2RequestsError.unsupportedMediaType
         }
         let path = "/api/v2/catalog/people/\(try catalogPathSegment(personId))/missing-titles"
-        return try await requestsCall("GET", path: path, query: ["media_type": type], status: 200)
+        var query = ["media_type": type, "limit": String(limit)]
+        if let cursor { query["cursor"] = cursor }
+        return try await requestsCall("GET", path: path, query: query, status: 200)
     }
 
     /// Follows `page.next_cursor` under one owner captured at the start. A

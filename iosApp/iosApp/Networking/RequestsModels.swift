@@ -219,11 +219,20 @@ struct PersonMissingTitlesCapability: Decodable {
 }
 
 /// `GET /api/v2/catalog/people/{id}/missing-titles`: the person's movies and
-/// series the library does not have, newest first and undated titles last.
+/// series the library does not have, newest first and undated titles last,
+/// read page by page.
 struct PersonMissingTitles: Decodable {
     /// False when the person has no TMDB ID; `items` is then empty.
     let tmdbLinked: Bool
     var items: [PersonMissingTitle]
+    /// The latest page's envelope. Absent before cursor paging, a single page.
+    var page: APIv2Page? = nil
+
+    /// Where the next page starts; nil on the last page.
+    var nextCursor: String? {
+        guard let page, page.hasMore, let next = page.nextCursor, !next.isEmpty else { return nil }
+        return next
+    }
 
     /// Requests are off on the server. The list still shows, nothing can be
     /// requested, and the page says so once instead of on every card.

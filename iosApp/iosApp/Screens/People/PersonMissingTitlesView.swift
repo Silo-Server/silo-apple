@@ -23,41 +23,96 @@ enum PersonFilmographyView: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Not in library view's list and its one-tap requests.
+/// The Not in library view's list, read page by page as the viewer
+/// scrolls, and its one-tap requests.
 @Observable
 @MainActor
 final class PersonMissingTitlesModel {
+    /// The titles read so far, and the latest page's envelope.
     private(set) var list: PersonMissingTitles?
     private(set) var isLoading = false
+    /// The first page failed: the view offers to try it again.
     private(set) var failed = false
+    private(set) var isLoadingMore = false
+    /// A later page failed: the titles stay and the grid offers to try it again.
+    private(set) var moreFailed = false
     /// Titles with a request on its way to the server.
     private(set) var requesting: Set<String> = []
     /// Why the last Request failed, shown above the grid.
     private(set) var actionError: String?
 
-    private var loadedKey: String?
+    /// The credits grid's page size, so both views fill whole rows.
+    static let pageSize = 60
+    /// The most titles the server returns in one page.
+    private static let maxPageSize = 200
+
+    private let api: SiloAPI
+    private var loaded: (personId: String, mediaType: RequestMediaType)?
     private var generation = 0
 
-    /// Loads the list for `mediaType` unless it is already showing.
+    init(api: SiloAPI = .shared) {
+        self.api = api
+    }
+
+    var hasMore: Bool { list?.nextCursor != nil }
+
+    /// Loads the first page for `mediaType` unless that list is already showing.
     func load(personId: String, mediaType: RequestMediaType, force: Bool = false) async {
-        let key = "\(personId)|\(mediaType.rawValue)"
-        guard force || key != loadedKey || failed else { return }
+        let isSameList = loaded?.personId == personId && loaded?.mediaType == mediaType
+        guard force || !isSameList || failed else { return }
         generation += 1
         let current = generation
-        // A forced reload of the same list keeps the cards on screen.
-        if key != loadedKey || failed { list = nil }
-        loadedKey = key
+        // A forced reload of the same list keeps the cards on screen and
+        // reads as many titles as they hold, so the grid does not shrink.
+        var limit = Self.pageSize
+        if isSameList, !failed, let shown = list?.items.count {
+            limit = min(max(shown, Self.pageSize), Self.maxPageSize)
+        } else {
+            list = nil
+        }
+        loaded = (personId, mediaType)
         failed = false
+        moreFailed = false
+        isLoadingMore = false
         isLoading = true
         do {
-            let loaded = try await SiloAPI.shared.personMissingTitles(personId: personId, mediaType: mediaType)
+            let page = try await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit)
             guard current == generation else { return }
-            list = loaded
+            list = page
         } catch {
             guard current == generation else { return }
             if list == nil { failed = true }
         }
         isLoading = false
+    }
+
+    /// Reads the next page, when the grid nears its end or the viewer
+    /// retries a failed one.
+    func loadMore() async {
+        guard let loaded, let list, let cursor = list.nextCursor, !isLoading, !isLoadingMore else { return }
+        let current = generation
+        isLoadingMore = true
+        moreFailed = false
+        do {
+            let page = try await api.personMissingTitles(
+                personId: loaded.personId, mediaType: loaded.mediaType, limit: Self.pageSize, cursor: cursor
+            )
+            guard current == generation, var shown = self.list else { return }
+            let ids = Set(shown.items.map(\.id))
+            shown.items += page.items.filter { !ids.contains($0.id) }
+            shown.page = page.page
+            self.list = shown
+        } catch where APIv2Error.isCatalogRestart(error) {
+            // The server refused the cursor (invalid_cursor): start over.
+            guard current == generation else { return }
+            isLoadingMore = false
+            await load(personId: loaded.personId, mediaType: loaded.mediaType, force: true)
+            return
+        } catch {
+            guard current == generation else { return }
+            moreFailed = true
+        }
+        isLoadingMore = false
     }
 
     func isRequesting(_ title: PersonMissingTitle) -> Bool {
@@ -153,6 +208,7 @@ struct PersonMissingTitlesSection: View {
                         note(error, isError: true)
                     }
                     grid(list.items)
+                    nextPageStatus
                 }
             }
         } else if model.failed {
@@ -171,6 +227,24 @@ struct PersonMissingTitlesSection: View {
         } else {
             loading
         }
+    }
+
+    /// Below the grid while a later page loads, or to try a failed one
+    /// again, as a Discover row's See all page does.
+    @ViewBuilder
+    private var nextPageStatus: some View {
+        if model.isLoadingMore {
+            ProgressView()
+                .tint(.siloOnSurface)
+                .frame(maxWidth: .infinity)
+        } else if model.moreFailed {
+            Button(.requestsDiscoverRowLoadMoreFailed, action: loadMore)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func loadMore() {
+        Task { await model.loadMore() }
     }
 
     private func note(_ text: String, isError: Bool) -> some View {
@@ -205,7 +279,9 @@ struct PersonMissingTitlesSection: View {
     }
 
     private func grid(_ items: [PersonMissingTitle]) -> some View {
-        TVPersonMissingGrid(items: items) { title, width in card(title, width: width) }
+        TVPersonMissingGrid(items: items, hasMore: model.hasMore, onNearEnd: loadMore) { title, width in
+            card(title, width: width)
+        }
     }
     #else
     private var minimumStateHeight: CGFloat { 260 }
@@ -216,22 +292,27 @@ struct PersonMissingTitlesSection: View {
     }
 
     private func grid(_ items: [PersonMissingTitle]) -> some View {
-        RequestPosterGrid(results: items) { title, width in card(title, width: width) }
+        RequestPosterGrid(results: items, onReachEnd: loadMore) { title, width in card(title, width: width) }
     }
     #endif
 }
 
 #if os(tvOS)
 /// Rows of request cards, each row a full-width focus section, as
-/// `TVCatalogGrid` lays out library cards.
+/// `TVCatalogGrid` lays out library cards and asks for its next page.
 private struct TVPersonMissingGrid: View {
     let items: [PersonMissingTitle]
+    let hasMore: Bool
+    let onNearEnd: () -> Void
     let card: (PersonMissingTitle, CGFloat) -> RequestMediaCard
 
     @State private var uiCustomization = UICustomizationPreferences.shared
 
     private let columnSpacing: CGFloat = 40
     private let rowSpacing: CGFloat = 48
+    /// `TVCatalogGrid`'s lead: ask for the next page when a card this many
+    /// rows from the end appears.
+    private let prefetchRowsRemaining = 8
 
     /// The library grid's columns and poster size, so both views line up.
     private var columnCount: Int {
@@ -258,9 +339,10 @@ private struct TVPersonMissingGrid: View {
     private func row(from start: Int) -> some View {
         let rowItems = items[start..<min(start + columnCount, items.count)]
         return HStack(alignment: .top, spacing: columnSpacing) {
-            ForEach(rowItems) { title in
+            ForEach(Array(rowItems.enumerated()), id: \.element.id) { column, title in
                 card(title, cardWidth)
                     .frame(maxWidth: .infinity)
+                    .onAppear { onCardAppear(index: start + column) }
             }
             ForEach(0..<(columnCount - rowItems.count), id: \.self) { _ in
                 Color.clear
@@ -270,6 +352,11 @@ private struct TVPersonMissingGrid: View {
         }
         .frame(maxWidth: .infinity)
         .focusSection()
+    }
+
+    private func onCardAppear(index: Int) {
+        guard hasMore, index >= items.count - prefetchRowsRemaining * columnCount else { return }
+        onNearEnd()
     }
 }
 #endif

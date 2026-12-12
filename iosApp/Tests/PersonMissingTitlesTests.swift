@@ -45,16 +45,18 @@ final class PersonMissingTitlesTests: XCTestCase {
 
     // MARK: List
 
-    func testListReadsTheFilteredTitlesWithRolesForTheActingProfile() async throws {
+    func testListReadsOnePageOfTheFilteredTitlesWithRolesForTheActingProfile() async throws {
         let api = try await api()
         stub.reply(200, fixture("list_person_missing_titles_ok"))
 
-        let list = try await api.personMissingTitles(personId: "7", mediaType: .series)
+        let list = try await api.personMissingTitles(personId: "7", mediaType: .series, limit: 60)
 
         let sent = try XCTUnwrap(stub.requests.last)
         XCTAssertEqual(sent.method, "GET")
         XCTAssertEqual(sent.path, "/api/v2/catalog/people/7/missing-titles")
         XCTAssertEqual(sent.query["media_type"], "series")
+        XCTAssertEqual(sent.query["limit"], "60")
+        XCTAssertNil(sent.query["cursor"])
         XCTAssertEqual(sent.header("X-Profile-Id"), "profile-one")
         XCTAssertTrue(list.tmdbLinked)
         let heat = try XCTUnwrap(list.items.first)
@@ -62,11 +64,110 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertEqual(heat.result.tmdbId, 949)
         XCTAssertEqual(heat.result.mediaType, .movie)
         XCTAssertTrue(heat.result.request.requestable)
-        XCTAssertEqual(heat.rolesLine, "Vincent Hanna, Producer")
+        XCTAssertEqual(heat.rolesLine, "Lead Detective, Producer")
         XCTAssertFalse(list.requestsOff)
+        XCTAssertNil(list.nextCursor)
 
-        _ = try await api.personMissingTitles(personId: "7", mediaType: .all)
+        _ = try await api.personMissingTitles(personId: "7", mediaType: .all, limit: 60, cursor: "c1")
         XCTAssertEqual(stub.requests.last?.query["media_type"], "all")
+        XCTAssertEqual(stub.requests.last?.query["cursor"], "c1")
+    }
+
+    // MARK: Paging
+
+    private static let path = "/api/v2/catalog/people/7/missing-titles"
+
+    /// One page of the list: titles with the given TMDB IDs, and the cursor
+    /// of the next page when there is one.
+    private func page(_ ids: [Int], next: String? = nil) throws -> String {
+        let items: [[String: Any]] = ids.map { id in [
+            "media_type": "movie", "tmdb_id": id, "title": "Title \(id)", "availability": "missing",
+            "in_watchlist": false, "roles": ["Self"], "request": ["requestable": true],
+        ] }
+        var info: [String: Any] = ["has_more": next != nil]
+        if let next { info["next_cursor"] = next }
+        let body: [String: Any] = ["tmdb_linked": true, "items": items, "page": info]
+        return String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+    }
+
+    @MainActor
+    private func ids(_ model: PersonMissingTitlesModel) -> [Int] {
+        model.list?.items.map(\.result.tmdbId) ?? []
+    }
+
+    @MainActor
+    func testScrollingFollowsNextCursorUntilTheLastPage() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1, 2], next: "c1")),
+            .json(200, try page([3, 4], next: "c2")),
+            .json(200, try page([5])),
+        ])
+
+        await model.load(personId: "7", mediaType: .movie)
+        XCTAssertEqual(ids(model), [1, 2])
+        XCTAssertTrue(model.hasMore)
+        XCTAssertNil(stub.requests.last?.query["cursor"])
+
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.last?.query["cursor"], "c1")
+        XCTAssertEqual(stub.requests.last?.query["media_type"], "movie")
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.last?.query["cursor"], "c2")
+        XCTAssertEqual(ids(model), [1, 2, 3, 4, 5])
+        XCTAssertFalse(model.hasMore)
+
+        let sent = stub.requests.count
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.count, sent, "the last page ends the list")
+    }
+
+    @MainActor
+    func testAFailedLaterPageKeepsTheTitlesAndRetriesTheSameCursor() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1, 2], next: "c1")),
+            .failure(URLError(.networkConnectionLost)),
+            .json(200, try page([3])),
+        ])
+        await model.load(personId: "7", mediaType: .all)
+
+        await model.loadMore()
+        XCTAssertEqual(ids(model), [1, 2])
+        XCTAssertTrue(model.moreFailed)
+        XCTAssertFalse(model.failed)
+
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.last?.query["cursor"], "c1")
+        XCTAssertEqual(ids(model), [1, 2, 3])
+        XCTAssertFalse(model.moreFailed)
+        XCTAssertFalse(model.hasMore)
+    }
+
+    /// A cursor belongs to one filter: a new filter starts from its first
+    /// page, and a cursor the server rejects starts the list over.
+    @MainActor
+    func testANewFilterOrARejectedCursorStartsFromTheFirstPage() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [
+            .json(200, try page([1], next: "c1")),
+            .json(200, try page([2], next: "s1")),
+            .json(400, fixture("list_person_missing_titles_not_found", setting: [
+                "type": "https://siloserver.org/docs/api/v2/problems/invalid_cursor", "title": "Invalid cursor",
+                "status": 400, "detail": "cursor does not match this request",
+            ])),
+            .json(200, try page([2, 3])),
+        ])
+        await model.load(personId: "7", mediaType: .movie)
+        await model.load(personId: "7", mediaType: .series)
+        XCTAssertNil(stub.requests.last?.query["cursor"])
+        XCTAssertEqual(stub.requests.last?.query["media_type"], "series")
+        XCTAssertEqual(ids(model), [2])
+
+        await model.loadMore()
+        XCTAssertEqual(stub.requests.suffix(2).map { $0.query["cursor"] }, ["s1", nil])
+        XCTAssertEqual(ids(model), [2, 3])
+        XCTAssertFalse(model.moreFailed)
     }
 
     // MARK: Capability and toggle

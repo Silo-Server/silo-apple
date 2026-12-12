@@ -81,8 +81,9 @@ extension SiloAPI {
 
     /// Not wrapped in the requests re-probe: the list stays readable with
     /// requests off.
-    func personMissingTitles(personId: String, mediaType: RequestMediaType) async throws -> PersonMissingTitles {
-        try await apiV2Client.personMissingTitles(personId: personId, mediaType: mediaType)
+    func personMissingTitles(personId: String, mediaType: RequestMediaType, limit: Int,
+                             cursor: String? = nil) async throws -> PersonMissingTitles {
+        try await apiV2Client.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit, cursor: cursor)
     }
 
     /// A requests call refused because the capability is off or the account
