@@ -14,6 +14,13 @@ struct NotInterestedSettingsView: View {
     var body: some View {
         let _ = locale
         List {
+            #if os(macOS)
+            // Mac section headers truncate the explanation to one line.
+            Text(.settingsNotInterestedDescription)
+                .settingsFooterStyle()
+                .listRowSeparator(.hidden)
+            content
+            #else
             Section {
                 content
             } header: {
@@ -22,6 +29,7 @@ struct NotInterestedSettingsView: View {
                     .foregroundStyle(Color.siloSecondaryText)
             }
             .listRowBackground(Color.siloGroupedCell)
+            #endif
         }
         .settingsListChrome()
         .settingsPage(title: .settingsNotInterestedTitle)
