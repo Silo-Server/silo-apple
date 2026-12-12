@@ -1201,4 +1201,20 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertTrue(model.offersRequest(title, access: model.requestsAccess))
     }
+
+    /// A request change published while the list is out of view still
+    /// reaches its cards.
+    @MainActor
+    func testARequestPublishedElsewhereReachesTheList() async throws {
+        let bus = RequestsEventBus()
+        let model = PersonMissingTitlesModel(api: try await api(), bus: bus)
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let record = try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(Self.ownRecord(tmdbId: 1, status: "pending").utf8))
+
+        bus.publish(record)
+        for _ in 0..<1000 where model.list?.items.first?.result.request.requestable == true { await Task.yield() }
+
+        XCTAssertEqual(model.list?.items.first?.result.request.requestable, false)
+    }
 }

@@ -172,9 +172,34 @@ final class PersonMissingTitlesModel {
     /// the list was dropped: the page hides the view and asks again.
     var onAccessLost: (@MainActor () async -> Void)?
 
-    init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared) {
+    /// Request changes published anywhere in the app. The model observes
+    /// them for its whole life, the person page's, so a change made while
+    /// In library shows still reaches the list kept for Not in library.
+    private let bus: RequestsEventBus
+    /// The bus values already seen. A model starts from the values on the
+    /// bus: a change published before its list was read is in that read.
+    private var seenUpdate: MediaRequest?
+    private var seenTitleState: RequestTitleStateUpdate?
+
+    init(api: SiloAPI = .shared, features: RequestsFeatureStore = .shared, bus: RequestsEventBus = .shared) {
         self.api = api
         self.features = features
+        self.bus = bus
+        seenUpdate = bus.lastUpdate
+        seenTitleState = bus.lastTitleState
+        observeRequestChanges()
+    }
+
+    private func observeRequestChanges() {
+        let (update, titleState) = withObservationTracking {
+            (bus.lastUpdate, bus.lastTitleState)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeRequestChanges() }
+        }
+        if let update, update != seenUpdate { applyRequestUpdate(update) }
+        if let titleState, titleState != seenTitleState { applyTitleState(titleState) }
+        seenUpdate = update
+        seenTitleState = titleState
     }
 
     /// Reads the list again when its titles were read while requests were
@@ -541,7 +566,8 @@ final class PersonMissingTitlesModel {
                 posterPath: result.posterPath,
                 backdropPath: result.backdropPath
             ), auth: owner)
-            RequestsEventBus.shared.publish(record)
+            bus.publish(record)
+            seenUpdate = record
             applyRequestUpdate(record)
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold Request until a fresh read shows whether the
@@ -659,12 +685,6 @@ struct PersonMissingTitlesSection: View {
             // note can sit above a grid scrolled far down.
             .sensoryFeedback(trigger: model.actionError) { _, message in message == nil ? nil : .error }
             .sensoryFeedback(trigger: model.unconfirmed) { old, new in new.count > old.count ? .warning : nil }
-            .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in
-                if let update { model.applyRequestUpdate(update) }
-            }
-            .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
-                if let update { model.applyTitleState(update) }
-            }
     }
 
     @ViewBuilder
