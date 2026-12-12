@@ -171,7 +171,7 @@ struct SiloControlRemoteView: View {
             }
             // The full-window remote accepts a downward pull or sideways swipe.
             // Sheets support swiping sideways away from the scrubber and volume controls.
-            .detailSwipeBack(allowsFullScreenCover: true) {
+            .detailSwipeBack(.remote) {
                 controller.hideRemoteControl()
             }
             .navigationTitle("")

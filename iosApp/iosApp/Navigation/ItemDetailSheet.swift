@@ -28,7 +28,13 @@ struct ItemDetailPresentationModifier: ViewModifier {
                 item: itemDetailBinding(coversWindow: true),
                 onDismiss: { router.itemDetailPresentationDidDismiss() }
             ) { presentation in
-                itemDetail(presentation, zooms: true)
+                if DetailTransitionPolicy.usesZoomTransition || presentation.section != nil {
+                    itemDetail(presentation, zooms: true)
+                } else {
+                    // Keep the originating page visible as the snapshot moves.
+                    itemDetail(presentation, zooms: false)
+                        .presentationBackground(.clear)
+                }
             }
     }
 
@@ -99,8 +105,7 @@ private struct ItemDetailSheet: View {
                     .frame(width: size.width, height: size.height)
                     .environment(\.detailPageWidthHint, size.width)
                     .detailSwipeBack(
-                        allowsFullScreenCover: zoomNamespace == nil,
-                        allowsVerticalPull: false,
+                        .detail(presentation, usesSystemZoom: zoomNamespace != nil),
                         controller: swipeBackController,
                         onDismiss: router.dismissItemDetail
                     )
@@ -173,7 +178,7 @@ private struct ItemDetailSheetRoot: View, Equatable {
     }
 
     var body: some View {
-        // Close slides the card out the same way the swipe-back does.
+        // Close uses the same transition as a completed swipe.
         let close = { swipeBackController.dismiss() }
         if let request = presentation.request {
             RequestDetailView(
@@ -247,9 +252,34 @@ private struct DetailZoomSource: ViewModifier {
     func body(content: Content) -> some View {
         if let namespace {
             content.matchedTransitionSource(id: id, in: namespace)
+        } else if !DetailTransitionPolicy.usesZoomTransition {
+            content.background(DetailArtworkAnchor(id: id).id(id))
         } else {
             content
         }
+    }
+}
+
+/// Resolve the artwork only when releasing a drag. Reading its frame then
+/// accounts for folding and resizing without tracking every scrolling card.
+struct DetailArtworkAnchor: UIViewRepresentable {
+    let id: UUID
+    private static let views = NSMapTable<NSUUID, UIView>.strongToWeakObjects()
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        Self.views.setObject(view, forKey: id as NSUUID)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    static func frame(for id: UUID, in window: UIWindow) -> CGRect? {
+        guard let view = views.object(forKey: id as NSUUID), view.window === window else { return nil }
+        let frame = view.convert(view.bounds, to: window)
+        guard !frame.isEmpty, window.bounds.intersects(frame) else { return nil }
+        return frame
     }
 }
 #endif
