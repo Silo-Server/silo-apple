@@ -107,6 +107,18 @@ final class PlayerShuffleStateTests: XCTestCase {
         XCTAssertEqual(pick.stillUrl, "https://art.example/ep-2-poster.jpg")
     }
 
+    func testPartlyWatchedShufflePickKeepsItsImageAndOverview() throws {
+        let item = try HTTPClient.makeJSONDecoder().decode(ShuffleItem.self, from: Data(#"""
+        {"content_id":"ep","type":"episode","title":"Pilot","position_seconds":42.5,"duration_seconds":900,
+         "poster_url":"https://art.example/still","poster_is_episode_still":true,
+         "user_state":{"played":false,"is_favorite":false,"in_watchlist":false}}
+        """#.utf8))
+        let next = PlayerNextUpEpisode(shufflePick: item)
+        let spoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+        XCTAssertFalse(next.hidesArtwork(using: spoilers))
+        XCTAssertFalse(spoilers.hidesOverview(for: next.watchState))
+    }
+
     func testNextUpOnlyHidesUnwatchedStills() throws {
         let decoder = HTTPClient.makeJSONDecoder()
         let spoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)

@@ -182,7 +182,10 @@ struct PlayerNextUpEpisode: Identifiable, Hashable {
         stillIsEpisodeStill = usePoster ? item.posterIsEpisodeStill : item.backdropIsEpisodeStill
         airDate = item.isEpisode ? (item.airDate ?? item.releaseDate) : item.releaseDate
         episodeLabels = item.episodeLabels
-        watchState = EpisodeWatchState(played: item.userState?.played ?? false)
+        watchState = EpisodeWatchState(
+            played: item.userState?.played ?? false,
+            positionSeconds: item.positionSeconds
+        )
     }
 }
 

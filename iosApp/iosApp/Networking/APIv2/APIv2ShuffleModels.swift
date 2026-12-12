@@ -82,6 +82,7 @@ struct ShuffleItem: Decodable, Equatable, Sendable {
     let backdropThumbhash: String?
     let backdropIsEpisodeStill: Bool?
     let userState: MediaItemUserState?
+    let positionSeconds: Double?
 
     var isEpisode: Bool { SiloMediaType.isEpisode(type) }
 }
