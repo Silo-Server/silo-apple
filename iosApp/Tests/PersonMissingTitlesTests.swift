@@ -736,4 +736,23 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertFalse(model.opensRequestPage(title, access: model.requestsAccess))
         XCTAssertFalse(model.offersRequest(title, access: model.requestsAccess))
     }
+
+    /// While the first create is out, the poster does not open the request
+    /// page either: it would offer Request again for the same title.
+    @MainActor
+    func testARequestingTitleDoesNotOpenTheRequestPage() async throws {
+        let model = PersonMissingTitlesModel(api: try await api(), features: enabledFeatures())
+        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.sequence(path: Self.createPath, [.failure(URLError(.timedOut))])
+        stub.hold(path: Self.createPath)
+
+        let sending = Task { await model.request(title) }
+        await stub.waitUntilHeld()
+        XCTAssertFalse(model.opensRequestPage(title, access: model.requestsAccess))
+        stub.release()
+        await sending.value
+    }
 }

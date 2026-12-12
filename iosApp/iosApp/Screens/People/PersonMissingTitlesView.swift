@@ -308,10 +308,11 @@ final class PersonMissingTitlesModel {
         unconfirmed.contains(title.id)
     }
 
-    /// Whether the poster opens the request page. Not while the title is
-    /// held: the page would offer Request again from the stale card.
+    /// Whether the poster opens the request page. Not while the title's
+    /// create is out or held: the page would offer Request again from the
+    /// stale card.
     func opensRequestPage(_ title: PersonMissingTitle, access: PersonMissingRequestsAccess) -> Bool {
-        access.opensRequestPage && !isHeld(title)
+        access.opensRequestPage && !isHeld(title) && !isRequesting(title)
     }
 
     /// Whether the card offers its one-tap Request.
