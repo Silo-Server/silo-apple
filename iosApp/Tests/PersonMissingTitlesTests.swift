@@ -281,4 +281,27 @@ final class PersonMissingTitlesTests: XCTestCase {
         XCTAssertTrue(open.opensRequestPage(.on))
         XCTAssertTrue(open.offersRequest(.on))
     }
+
+    // MARK: One-tap Request
+
+    private static let createPath = "/api/v2/requests"
+
+    /// A create whose outcome is unknown may have reached the server, and the
+    /// contract marks it non-retryable: Request stays held, with no second
+    /// POST, until a read of the title confirms its state.
+    @MainActor
+    func testAnUncertainRequestIsNeverSentTwice() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.sequence(path: Self.path, [.json(200, try page([1]))])
+        await model.load(personId: "7", mediaType: .all)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.sequence(path: Self.createPath, [.failure(URLError(.timedOut))])
+        stub.fail(.timedOut)
+
+        await model.request(title, personId: "7", mediaType: .all)
+        await model.request(title, personId: "7", mediaType: .all)
+
+        XCTAssertEqual(stub.requests.filter { $0.method == "POST" }.count, 1)
+        XCTAssertEqual(model.actionError, RequestErrorCopy.unconfirmedSubmitMessage)
+    }
 }

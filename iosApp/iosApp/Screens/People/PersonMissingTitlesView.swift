@@ -60,6 +60,10 @@ final class PersonMissingTitlesModel {
     private(set) var moreFailed = false
     /// Titles with a request on its way to the server.
     private(set) var requesting: Set<String> = []
+    /// Titles whose create may have reached the server. The contract marks
+    /// a create non-retryable, so Request stays held until a read shows the
+    /// title's state (docs/requests-api-v2.md, "Create and cancel").
+    private(set) var unconfirmed: Set<String> = []
     /// Why the last Request failed, shown above the grid.
     private(set) var actionError: String?
 
@@ -107,6 +111,7 @@ final class PersonMissingTitlesModel {
             let page = try await api.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit)
             guard current == generation else { return }
             list = page
+            unconfirmed.subtract(page.items.map(\.id))
         } catch {
             guard current == generation else { return }
             if list == nil { failed = true }
@@ -149,10 +154,16 @@ final class PersonMissingTitlesModel {
         requesting.contains(title.id)
     }
 
+    /// Whether the card may offer Request: not while a create for the title
+    /// is unconfirmed.
+    func isHeld(_ title: PersonMissingTitle) -> Bool {
+        unconfirmed.contains(title.id)
+    }
+
     /// Sends the request in one tap, as the request page's button does.
     func request(_ title: PersonMissingTitle, personId: String, mediaType: RequestMediaType) async {
         let result = title.result
-        guard result.request.requestable, requesting.insert(title.id).inserted else { return }
+        guard result.request.requestable, !isHeld(title), requesting.insert(title.id).inserted else { return }
         actionError = nil
         defer { requesting.remove(title.id) }
         do {
@@ -170,7 +181,9 @@ final class PersonMissingTitlesModel {
             RequestsEventBus.shared.publish(record)
             applyRequestUpdate(record)
         } catch where RequestMutationFailure.isUncertain(error) {
-            // Never resend: a fresh read shows whether the server created it.
+            // Never resend: hold Request until a fresh read shows whether the
+            // server created it.
+            unconfirmed.insert(title.id)
             actionError = RequestErrorCopy.unconfirmedSubmitMessage
             if !RequestMutationFailure.isOwnerChanged(error) {
                 await load(personId: personId, mediaType: mediaType, force: true)
@@ -180,9 +193,13 @@ final class PersonMissingTitlesModel {
         }
     }
 
-    /// Bus consumer: a request made here or elsewhere flips its card.
+    /// Bus consumer: a request made here or elsewhere flips its card, and
+    /// its record confirms the title's state.
     func applyRequestUpdate(_ record: MediaRequest) {
         patchRequest(RequestState(from: record), mediaType: record.mediaType, tmdbId: record.tmdbId)
+        for title in list?.items ?? [] where title.result.mediaType == record.mediaType && title.result.tmdbId == record.tmdbId {
+            unconfirmed.remove(title.id)
+        }
     }
 
     func applyTitleState(_ update: RequestTitleStateUpdate) {
@@ -307,7 +324,7 @@ struct PersonMissingTitlesSection: View {
         .cardWidth(width)
         .detail(title.rolesLine)
         .requestAction(
-            title.offersRequest(access) ? { onRequest(title) } : nil,
+            title.offersRequest(access) && !model.isHeld(title) ? { onRequest(title) } : nil,
             isRequesting: model.isRequesting(title)
         )
     }
