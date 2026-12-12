@@ -1,8 +1,8 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Request cards in `TVCatalogGrid`'s rows, asking for the next page as
-/// `TVCatalogGrid` does.
+/// Request cards in `TVCatalogGrid`'s rows, asking for the next page a few
+/// rows before the end (`PersonMissingTitlesModel.asksForNextPage`).
 struct TVPersonMissingGrid: View {
     let items: [PersonMissingTitle]
     let hasMore: Bool
@@ -13,9 +13,6 @@ struct TVPersonMissingGrid: View {
 
     private let columnSpacing: CGFloat = 40
     private let rowSpacing: CGFloat = 48
-    /// `TVCatalogGrid`'s lead: ask for the next page when a card this many
-    /// rows from the end appears.
-    private let prefetchRowsRemaining = 8
 
     /// The library grid's columns and poster size, so both views line up.
     private var columnCount: Int {
@@ -40,7 +37,9 @@ struct TVPersonMissingGrid: View {
     }
 
     private func onCardAppear(index: Int) {
-        guard hasMore, index >= items.count - prefetchRowsRemaining * columnCount else { return }
+        guard PersonMissingTitlesModel.asksForNextPage(
+            atIndex: index, itemCount: items.count, columnCount: columnCount, hasMore: hasMore
+        ) else { return }
         onNearEnd()
     }
 }
