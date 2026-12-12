@@ -74,15 +74,18 @@ final class PersonMissingTitlesModel {
     /// a create non-retryable, so Request stays held until a read shows the
     /// title's state (docs/requests-api-v2.md, "Create and cancel").
     private(set) var unconfirmed: Set<String> = [] {
-        didSet {
-            heldSince = heldSince.filter { unconfirmed.contains($0.key) }
-            if unconfirmed.isEmpty, actionError == RequestErrorCopy.unconfirmedSubmitMessage {
-                actionError = nil
-            }
-        }
+        didSet { heldSince = heldSince.filter { unconfirmed.contains($0.key) } }
     }
     /// Why the last Request failed, shown above the grid.
     private(set) var actionError: String?
+
+    /// Explains held cards, while the list in view shows one.
+    var heldNote: String? {
+        guard !unconfirmed.isEmpty, list?.items.contains(where: { unconfirmed.contains($0.id) }) == true else {
+            return nil
+        }
+        return RequestErrorCopy.unconfirmedSubmitMessage
+    }
 
     /// The credits grid's page size, so both views fill whole rows.
     static let pageSize = 60
@@ -300,10 +303,10 @@ final class PersonMissingTitlesModel {
     }
 
     /// A failed Request's note belongs to the list it was tried on: a new
-    /// filter, view or reload clears it. An unconfirmed request stays
-    /// explained while its card is held.
+    /// filter, view, reload or request clears it. Held cards keep their own
+    /// note (`heldNote`).
     func clearRequestError() {
-        actionError = unconfirmed.isEmpty ? nil : RequestErrorCopy.unconfirmedSubmitMessage
+        actionError = nil
     }
 
     func isRequesting(_ title: PersonMissingTitle) -> Bool {
@@ -345,7 +348,7 @@ final class PersonMissingTitlesModel {
     func request(_ title: PersonMissingTitle) async -> RequestOutcome {
         let result = title.result
         guard result.request.requestable, !isHeld(title), requesting.insert(title.id).inserted else { return .handled }
-        actionError = nil
+        clearRequestError()
         let sentFrom = loaded
         defer { requesting.remove(title.id) }
         guard let mine = try? await api.myRequests() else { return .opensRequestPage }
@@ -377,7 +380,6 @@ final class PersonMissingTitlesModel {
             mutationRevision += 1
             unconfirmed.insert(title.id)
             heldSince[title.id] = mutationRevision
-            actionError = RequestErrorCopy.unconfirmedSubmitMessage
             if !RequestMutationFailure.isOwnerChanged(error) {
                 await confirm(title)
             }
@@ -405,18 +407,23 @@ final class PersonMissingTitlesModel {
     /// its record confirms the title's state.
     func applyRequestUpdate(_ record: MediaRequest) {
         patchRequest(RequestState(from: record), mediaType: record.mediaType, tmdbId: record.tmdbId)
-        for title in list?.items ?? [] where title.result.mediaType == record.mediaType && title.result.tmdbId == record.tmdbId {
-            unconfirmed.remove(title.id)
-        }
+        // Released even when another filter is in view: the hold is the
+        // title's, not the list's.
+        unconfirmed.remove(Self.titleId(mediaType: record.mediaType, tmdbId: record.tmdbId))
     }
 
     func applyTitleState(_ update: RequestTitleStateUpdate) {
         patchRequest(update.request, mediaType: update.mediaType, tmdbId: update.tmdbId)
     }
 
+    /// A title's `PersonMissingTitle.id`.
+    private static func titleId(mediaType: RequestMediaType, tmdbId: Int) -> String {
+        "\(mediaType.rawValue):\(tmdbId)"
+    }
+
     private func patchRequest(_ state: RequestState, mediaType: RequestMediaType, tmdbId: Int) {
         mutationRevision += 1
-        mutatedStates["\(mediaType.rawValue):\(tmdbId)"] = (mutationRevision, state)
+        mutatedStates[Self.titleId(mediaType: mediaType, tmdbId: tmdbId)] = (mutationRevision, state)
         guard var list else { return }
         for index in list.items.indices
         where list.items[index].result.mediaType == mediaType && list.items[index].result.tmdbId == tmdbId {
@@ -462,6 +469,9 @@ struct PersonMissingTitlesSection: View {
                 VStack(alignment: .leading, spacing: noteSpacing) {
                     if access.showsOffNote {
                         note(AppLanguage.string(.personMissingRequestsOff, locale: locale), isError: false)
+                    }
+                    if let held = model.heldNote {
+                        note(held, isError: true)
                     }
                     if let error = model.actionError {
                         note(error, isError: true)

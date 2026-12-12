@@ -312,7 +312,7 @@ final class PersonMissingTitlesTests: XCTestCase {
         await model.request(title)
 
         XCTAssertEqual(stub.requests.filter { $0.method == "POST" }.count, 1)
-        XCTAssertEqual(model.actionError, RequestErrorCopy.unconfirmedSubmitMessage)
+        XCTAssertEqual(model.heldNote, RequestErrorCopy.unconfirmedSubmitMessage)
     }
 
     /// Recovery from an uncertain create must not replace the list of a
@@ -651,12 +651,35 @@ final class PersonMissingTitlesTests: XCTestCase {
         let title = try XCTUnwrap(model.list?.items.first)
         stub.sequence(path: Self.createPath, [.failure(URLError(.timedOut))])
         await model.request(title)
-        XCTAssertEqual(model.actionError, RequestErrorCopy.unconfirmedSubmitMessage)
+        XCTAssertEqual(model.heldNote, RequestErrorCopy.unconfirmedSubmitMessage)
 
         await model.load(personId: "7", mediaType: .all, force: true)
 
         XCTAssertFalse(model.isHeld(title))
+        XCTAssertNil(model.heldNote)
+    }
+
+    /// The "not confirmed" note shows while the held title is in view, and
+    /// a record for the title releases its hold from any filter.
+    @MainActor
+    func testTheHeldNoteFollowsTheTitleInView() async throws {
+        let model = PersonMissingTitlesModel(api: try await api())
+        stub.reply(path: Self.minePath, 200, Self.noOwnRequests)
+        stub.sequence(path: Self.path, [.json(200, try page([1])), .json(200, try page([2]))])
+        await model.load(personId: "7", mediaType: .movie)
+        let title = try XCTUnwrap(model.list?.items.first)
+        stub.sequence(path: Self.createPath, [.failure(URLError(.timedOut))])
+        await model.request(title)
+        XCTAssertEqual(model.heldNote, RequestErrorCopy.unconfirmedSubmitMessage)
         XCTAssertNil(model.actionError)
+
+        await model.load(personId: "7", mediaType: .series)
+        XCTAssertNil(model.heldNote)
+        XCTAssertTrue(model.isHeld(title))
+
+        let record = try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(Self.ownRecord(tmdbId: 1, status: "pending").utf8))
+        model.applyRequestUpdate(record)
+        XCTAssertFalse(model.isHeld(title))
     }
 
     /// A refusal for a request sent from another filter does not show
