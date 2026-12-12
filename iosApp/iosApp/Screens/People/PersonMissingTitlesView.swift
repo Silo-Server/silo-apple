@@ -161,7 +161,7 @@ final class PersonMissingTitlesModel {
     }
 
     /// Sends the request in one tap, as the request page's button does.
-    func request(_ title: PersonMissingTitle, personId: String, mediaType: RequestMediaType) async {
+    func request(_ title: PersonMissingTitle) async {
         let result = title.result
         guard result.request.requestable, !isHeld(title), requesting.insert(title.id).inserted else { return }
         actionError = nil
@@ -186,10 +186,24 @@ final class PersonMissingTitlesModel {
             unconfirmed.insert(title.id)
             actionError = RequestErrorCopy.unconfirmedSubmitMessage
             if !RequestMutationFailure.isOwnerChanged(error) {
-                await load(personId: personId, mediaType: mediaType, force: true)
+                await confirm(title)
             }
         } catch {
             actionError = RequestErrorCopy.message(for: error)
+        }
+    }
+
+    /// Reads the one title's request state after an uncertain create. It
+    /// patches the title wherever it shows and leaves the list alone, so a
+    /// filter picked while the create was out keeps its titles. A failed
+    /// read keeps the title held.
+    private func confirm(_ title: PersonMissingTitle) async {
+        let result = title.result
+        guard let detail = try? await api.requestsDetail(mediaType: result.mediaType, tmdbId: result.tmdbId) else { return }
+        unconfirmed.remove(title.id)
+        patchRequest(detail.request, mediaType: result.mediaType, tmdbId: result.tmdbId)
+        if unconfirmed.isEmpty, actionError == RequestErrorCopy.unconfirmedSubmitMessage {
+            actionError = nil
         }
     }
 

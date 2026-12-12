@@ -130,7 +130,7 @@ final class PersonDetailViewModel {
     }
 
     func requestMissingTitle(_ title: PersonMissingTitle) async {
-        await missingTitles.request(title, personId: personId, mediaType: selectedFilter.requestMediaType)
+        await missingTitles.request(title)
     }
 
     private func loadMissingTitlesIfShown(force: Bool = false) async {
