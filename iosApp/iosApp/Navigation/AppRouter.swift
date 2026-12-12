@@ -309,6 +309,15 @@ final class AppRouter {
         tabPushedRoutes[destinationID] = []
     }
 
+    /// A compact window borrows the Libraries tab for a direct library.
+    /// Swap again on widening to return the shortcut’s own Back history.
+    func swapLibraryStack(with libraryId: Int) {
+        let shortcut = MainTabDestinationID.app(.libraries)
+        let direct = MainTabDestinationID.library(libraryId)
+        (tabPaths[shortcut], tabPaths[direct]) = (tabPaths[direct], tabPaths[shortcut])
+        (tabPushedRoutes[shortcut], tabPushedRoutes[direct]) = (tabPushedRoutes[direct], tabPushedRoutes[shortcut])
+    }
+
     /// Moves all visible routes from `source`'s stack onto `destination`'s
     /// stack, optionally inserting `bottomRoute` underneath them. When
     /// `preservingDestination` is true, keeps `destination`'s existing visible

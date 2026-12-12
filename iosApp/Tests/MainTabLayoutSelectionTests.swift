@@ -64,6 +64,29 @@ final class MainTabLayoutSelectionTests: XCTestCase {
     }
 
     @MainActor
+    func testCompactLibraryPreservesTheShortcutAndDirectLibraryHistories() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        router.activeDestinationID = .app(.libraries)
+        router.navigate(to: .settings)
+        router.activeDestinationID = .library(7)
+        router.navigate(to: .personDetail(personId: "42"))
+
+        router.swapLibraryStack(with: 7)
+        router.activeDestinationID = .app(.libraries)
+        XCTAssertEqual(router.visiblePushedRoutes, [.personDetail(personId: "42")])
+        router.navigate(to: .personDetail(personId: "43"))
+
+        router.swapLibraryStack(with: 7)
+        XCTAssertEqual(router.visiblePushedRoutes, [.settings])
+        XCTAssertEqual(router.path.count, 1)
+        router.activeDestinationID = .library(7)
+        XCTAssertEqual(router.visiblePushedRoutes, [.personDetail(personId: "42"), .personDetail(personId: "43")])
+        router.goBack()
+        XCTAssertEqual(router.visiblePushedRoutes, [.personDetail(personId: "42")])
+    }
+
+    @MainActor
     func testWideningKeepsLibraryHistoryWithAndWithoutCompactRoutes() {
         let cases: [[Route]] = [[], [.personDetail(personId: "42")]]
         for compactRoutes in cases {

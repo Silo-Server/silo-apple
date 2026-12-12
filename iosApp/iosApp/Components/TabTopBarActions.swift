@@ -176,6 +176,57 @@ struct CappedIdealWidthLayout: Layout {
     }
 }
 
+/// Keep the system menu in compact toolbars, including the overflow menu.
+/// A regular iPad has room for larger, Dynamic Type-aware picker rows.
+struct SectionToolbarMenu<Content: View>: View {
+    let title: LocalizedStringResource
+    let systemImage: String
+    let usesAccessibilitySize: Bool
+    @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
+
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @ScaledMetric(relativeTo: .title3) private var rowHeight = 54.0
+    @ScaledMetric(relativeTo: .body) private var width = 320.0
+    @State private var listHeight: CGFloat?
+    @State private var isPresented = false
+
+    var body: some View {
+        let label = Label(title, systemImage: systemImage)
+        if UIDevice.current.userInterfaceIdiom == .pad, sizeClass == .regular {
+            let button = Button { isPresented = true } label: { label }
+            if usesAccessibilitySize {
+                button.sheet(isPresented: $isPresented) {
+                    choices.presentationSizing(.form).presentationDragIndicator(.visible)
+                }
+            } else {
+                button.popover(isPresented: $isPresented) {
+                    choices
+                        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                            geometry.contentSize.height
+                        } action: { _, height in
+                            if height > 0 { listHeight = ceil(height) }
+                        }
+                        .frame(width: min(max(320, width), 380))
+                        .frame(idealHeight: listHeight, maxHeight: listHeight)
+                }
+            }
+        } else {
+            Menu { content {} } label: { label }
+                .menuOrder(.fixed)
+        }
+    }
+
+    private var choices: some View {
+        List {
+            content { isPresented = false }
+        }
+        .listStyle(.plain)
+        .labelStyle(.titleAndIcon)
+        .font(.title3)
+        .environment(\.defaultMinListRowHeight, max(48, rowHeight))
+    }
+}
+
 private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
     let showsSearch: Bool
     let isEnabled: Bool
@@ -186,6 +237,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
     @Environment(AppRouter.self) private var router
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(TabBarExpansionHost.self) private var tabBarHost: TabBarExpansionHost?
+    @Environment(\.tabBarPlacement) private var tabBarPlacement
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     @State private var isShowingControlPicker = false
@@ -256,7 +308,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
     }
 
     private func open(_ tab: AppTab, route: Route) {
-        if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular {
+        if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular && tabBarPlacement != .topBar {
             router.popToRoot(for: .app(tab))
             router.activeDestinationID = .app(tab)
         } else {

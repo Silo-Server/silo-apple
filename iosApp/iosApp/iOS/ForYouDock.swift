@@ -99,13 +99,10 @@ struct ForYouDockedView: View {
 
     @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.locale) private var locale
 
     private var selectedPage: ForYouPage { dock.selectedTab }
-
-    private var pageSelection: Binding<ForYouPage> {
-        Binding(get: { selectedPage }, set: { dock.select($0) })
-    }
 
     var body: some View {
         pages
@@ -131,9 +128,19 @@ struct ForYouDockedView: View {
     }
 
     private var forYouSectionsToolbarMenu: some View {
-        Menu {
+        SectionToolbarMenu(
+            title: selectedPage.menuTitle,
+            systemImage: selectedPage.toolbarIcon,
+            usesAccessibilitySize: typeSize.isAccessibilitySize
+        ) { close in
             Section {
-                Picker(selection: pageSelection) {
+                Picker(selection: Binding(
+                    get: { selectedPage },
+                    set: { page in
+                        dock.select(page)
+                        close()
+                    }
+                )) {
                     ForEach(ForYouPage.allCases) { page in
                         Label(page.menuTitle, systemImage: page.toolbarIcon)
                             .tag(page)
@@ -148,15 +155,14 @@ struct ForYouDockedView: View {
             Section {
                 Picker(selection: Binding(
                     get: { dock.activeFilter },
-                    set: { dock.mediaFilter = $0 }
+                    set: { filter in
+                        dock.mediaFilter = filter
+                        close()
+                    }
                 )) {
                     ForEach(dock.availableFilters) { filter in
-                        Label {
-                            Text(filter.label)
-                        } icon: {
-                            Image(systemName: filter.systemImage)
-                        }
-                        .tag(filter)
+                        Label(filter.label, systemImage: filter.systemImage)
+                            .tag(filter)
                     }
                 } label: {
                     Text(.personalMediaType)
@@ -166,10 +172,7 @@ struct ForYouDockedView: View {
             } header: {
                 Text(.personalMediaType)
             }
-        } label: {
-            Label(selectedPage.menuTitle, systemImage: selectedPage.toolbarIcon)
         }
-        .menuOrder(.fixed)
     }
 
     // MARK: Pages

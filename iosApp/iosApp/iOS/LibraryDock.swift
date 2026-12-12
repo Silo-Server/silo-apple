@@ -14,47 +14,6 @@ final class TabBarExpansionHost {
     var tabBarMinimizesOnScroll: Bool { expandedHolds == 0 }
 }
 
-/// The iOS Libraries tab's section state: which library page
-/// (Recommended, Browse, Collections) is active and the libraries offered in
-/// the native toolbar menu.
-@Observable
-@MainActor
-final class LibraryDockModel {
-    /// The page on screen. The Libraries tab keeps the truth and mirrors it
-    /// here; the toolbar menu asks for changes through `select(_:)`.
-    var selectedTab: LibraryPageTab = .recommended
-    /// The library has collections (as it last loaded), so the menu offers
-    /// that page. Set when a library opens, never while it's on screen.
-    var hasCollections = true
-    var library: Library?
-    /// Every library the switcher menu offers, in the tab's order.
-    var libraries: [Library] = []
-
-    @ObservationIgnored var onSelect: (LibraryPageTab) -> Void = { _ in }
-    @ObservationIgnored var onScrollToTop: (LibraryPageTab) -> Void = { _ in }
-    @ObservationIgnored var onPickLibrary: (Int) -> Void = { _ in }
-
-    /// Recommended, Browse, Collections: the order the menu shows them.
-    var visibleTabs: [LibraryPageTab] {
-        Self.visibleTabs(hasCollections: hasCollections)
-    }
-
-    /// The sections for a library that has (or lacks) collections.
-    nonisolated static func visibleTabs(hasCollections: Bool) -> [LibraryPageTab] {
-        [.recommended, .library, .collections].filter { $0 != .collections || hasCollections }
-    }
-
-    /// A section was chosen: show its page, or scroll the active page back to top.
-    func select(_ tab: LibraryPageTab) {
-        if tab == selectedTab {
-            onScrollToTop(tab)
-        } else {
-            selectedTab = tab
-            onSelect(tab)
-        }
-    }
-}
-
 extension LibraryPageTab {
     /// Keep the Browse label on iPhone and Duo.
     @MainActor var dockTitle: LocalizedStringResource {
@@ -63,17 +22,15 @@ extension LibraryPageTab {
 }
 
 /// The libraries as menu items: one inline picker per group, so the system
-/// draws its own checkmark on the library on screen. Group headings show
-/// only when more than one group has libraries.
+/// draws its own checkmark on the library on screen.
 struct LibraryDockLibraryMenu: View {
-    let model: LibraryDockModel
+    let libraries: [Library]
+    let selectedID: Int
+    let select: (Int) -> Void
 
     var body: some View {
-        let groups = LibraryDockLibraryGroup.grouped(model.libraries)
-        let selection = Binding<Int>(
-            get: { model.library?.id ?? -1 },
-            set: { model.onPickLibrary($0) }
-        )
+        let groups = LibraryDockLibraryGroup.grouped(libraries)
+        let selection = Binding(get: { selectedID }, set: select)
         ForEach(groups, id: \.group) { entry in
             Section {
                 Picker(selection: selection) {
@@ -93,6 +50,8 @@ struct LibraryDockLibraryMenu: View {
             } header: {
                 if groups.count > 1 {
                     Text(entry.group.title)
+                } else if UIDevice.current.userInterfaceIdiom == .pad {
+                    Text(.shellSidebarSectionLibraries)
                 }
             }
         }
