@@ -206,25 +206,25 @@ final class PersonMissingTitlesTests: XCTestCase {
         let api = try await api()
         stub.reply(200, fixture("get_person_missing_titles_capability_ok"))
         let available = await api.personMissingTitlesAvailable()
-        XCTAssertTrue(available)
+        XCTAssertEqual(available, true)
         XCTAssertEqual(stub.requests.last?.path, "/api/v2/capabilities/person-missing-titles")
         XCTAssertEqual(stub.requests.last?.header("X-Profile-Id"), "profile-one")
 
         stub.reply(200, fixture("get_person_missing_titles_capability_ok", setting: ["state": "unconfigured"]))
         let unconfigured = await api.personMissingTitlesAvailable()
-        XCTAssertFalse(unconfigured)
+        XCTAssertEqual(unconfigured, false)
         // A profile blocked from requests: the list would answer 403.
         stub.reply(200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false]))
         let blocked = await api.personMissingTitlesAvailable()
-        XCTAssertFalse(blocked)
+        XCTAssertEqual(blocked, false)
         // The contract requires `allowed`; a capability without it fails closed.
         stub.reply(200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": NSNull()]))
         let unstated = await api.personMissingTitlesAvailable()
-        XCTAssertFalse(unstated)
+        XCTAssertEqual(unstated, false)
         // An older server has no such capability.
         stub.reply(404, fixture("not_found"))
         let older = await api.personMissingTitlesAvailable()
-        XCTAssertFalse(older)
+        XCTAssertEqual(older, false)
 
         XCTAssertTrue(PersonFilmographyView.showsToggle(capabilityAvailable: true, tmdbId: "1223786"))
         XCTAssertFalse(PersonFilmographyView.showsToggle(capabilityAvailable: true, tmdbId: nil))
@@ -465,5 +465,24 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertEqual(viewModel.items.map(\.contentId), ["movie:heat"])
         XCTAssertFalse(viewModel.isLoadingItems)
+    }
+
+    /// A refresh whose capability probe fails keeps the toggle as it was;
+    /// only an answer (or an older server's 404) changes it.
+    @MainActor
+    func testAFailedCapabilityProbeKeepsTheToggle() async throws {
+        let viewModel = try await personPage(view: .missing)
+        let capabilityPath = "/api/v2/capabilities/person-missing-titles"
+        stub.reply(path: Self.creditsPath, 200, Self.creditsPage)
+        stub.reply(path: Self.path, 200, try page([1]))
+        stub.reply(path: capabilityPath, 500, fixture("not_found", setting: ["status": 500, "title": "Internal Server Error"]))
+
+        await viewModel.reload()
+        XCTAssertTrue(viewModel.missingTitlesAvailable)
+        XCTAssertEqual(viewModel.activeView, .missing)
+
+        stub.reply(path: capabilityPath, 404, fixture("not_found"))
+        await viewModel.reload()
+        XCTAssertFalse(viewModel.missingTitlesAvailable)
     }
 }

@@ -73,10 +73,20 @@ extension SiloAPI {
         }
     }
 
-    /// Whether the person page may offer its Not in library view. Any
-    /// failure, including an older server without the capability, hides it.
-    func personMissingTitlesAvailable() async -> Bool {
-        (try? await apiV2Client.personMissingTitlesCapability())?.isAvailable ?? false
+    /// Whether the person page may offer its Not in library view, or nil
+    /// when the probe failed and the caller keeps what it knew. An older
+    /// server without the capability answers 404 (or is v1-only), a
+    /// definite no.
+    func personMissingTitlesAvailable() async -> Bool? {
+        do {
+            return try await apiV2Client.personMissingTitlesCapability().isAvailable
+        } catch APIv2Error.problem(let problem) where problem.status == 404 {
+            return false
+        } catch APIv2Error.httpStatus(404), APIv2Error.serverUpdateRequired {
+            return false
+        } catch {
+            return nil
+        }
     }
 
     /// Not wrapped in the requests re-probe: the list stays readable with

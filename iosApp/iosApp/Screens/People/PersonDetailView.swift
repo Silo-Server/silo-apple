@@ -175,7 +175,11 @@ final class PersonDetailViewModel {
         }
         await firstPage
         await availability
-        missingTitlesAvailable = await missingCapability
+        // A failed probe keeps the toggle as it was rather than moving the
+        // viewer off Not in library.
+        if let available = await missingCapability {
+            missingTitlesAvailable = available
+        }
         await loadMissingTitlesIfShown(force: true)
     }
 
