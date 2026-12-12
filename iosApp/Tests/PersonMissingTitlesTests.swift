@@ -975,4 +975,23 @@ final class PersonMissingTitlesTests: XCTestCase {
 
         XCTAssertTrue(viewModel.showsViewToggle)
     }
+
+    /// A profile blocked or unblocked while the server's switch is off
+    /// still changes the status the page watches.
+    @MainActor
+    func testTheWatchedRequestsStatusIncludesTheProfilesAccess() async throws {
+        var allowed = true
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: false, state: "available", allowed: allowed)
+        })
+        let viewModel = PersonDetailViewModel(personId: "7", api: try await api(), features: features)
+        await features.refresh()
+        let before = viewModel.requestsStatus
+        allowed = false
+
+        await features.refresh()
+
+        XCTAssertNotNil(before)
+        XCTAssertNotEqual(viewModel.requestsStatus, before)
+    }
 }

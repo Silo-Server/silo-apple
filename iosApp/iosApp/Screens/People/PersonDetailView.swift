@@ -96,10 +96,15 @@ final class PersonDetailViewModel {
     struct RequestsStatus: Equatable {
         let isEnabled: Bool
         let isSwitchedOff: Bool
+        /// The capability's `allowed` follows the profile's access even while
+        /// the server's switch is off.
+        let isAllowed: Bool
     }
 
     var requestsStatus: RequestsStatus? {
-        features.isResolved ? RequestsStatus(isEnabled: features.isEnabled, isSwitchedOff: features.isSwitchedOff) : nil
+        guard features.isResolved else { return nil }
+        return RequestsStatus(isEnabled: features.isEnabled, isSwitchedOff: features.isSwitchedOff,
+                              isAllowed: features.isAllowed)
     }
 
     /// Requests opened, closed or turned to a refusal for this profile: the

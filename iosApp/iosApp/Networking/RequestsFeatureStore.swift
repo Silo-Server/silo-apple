@@ -41,6 +41,11 @@ final class RequestsFeatureStore {
     /// reason (not configured, or this profile may not request).
     private(set) var isSwitchedOff = false
 
+    /// The last answer let this profile request (`allowed`), whatever the
+    /// server's switch says: a profile blocked or unblocked while requests
+    /// are off changes only this.
+    private(set) var isAllowed = false
+
     /// The server answered that requests are unavailable. Open Requests
     /// screens close on this, never on the unknown state before the first
     /// answer or after a reset, and never on a failed probe.
@@ -84,6 +89,7 @@ final class RequestsFeatureStore {
         removeFailedSupported = status.isAvailable && status.removeFailedSupported == true
         isEnabled = status.isAvailable
         isSwitchedOff = !status.requestsEnabled
+        isAllowed = status.allowed == true
         isResolved = true
     }
 
@@ -93,6 +99,7 @@ final class RequestsFeatureStore {
         followSupported = false
         removeFailedSupported = false
         isSwitchedOff = false
+        isAllowed = false
         isResolved = false
     }
 
