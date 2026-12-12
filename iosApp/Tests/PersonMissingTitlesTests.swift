@@ -248,7 +248,9 @@ final class PersonMissingTitlesTests: XCTestCase {
     private static let requestsOffPage = #"{"tmdb_linked":true,"items":[{"media_type":"movie","tmdb_id":1,"title":"Title 1","availability":"missing","in_watchlist":false,"roles":[],"request":{"requestable":false,"reason":"requests_disabled"}}],"page":{"has_more":false}}"#
 
     /// The requests status decides what a card does, read again on every
-    /// first-page load. A list that says requests are off overrides a
+    /// first-page load. The note shows only while the server's requests
+    /// switch is off; a status that is unavailable for another reason keeps
+    /// cards inert without it. A list that says requests are off overrides a
     /// cached "on": its titles neither open the request page nor offer
     /// Request until the status agrees.
     @MainActor
@@ -283,6 +285,11 @@ final class PersonMissingTitlesTests: XCTestCase {
         await model.load(personId: "7", mediaType: .all, force: true)
         XCTAssertFalse(model.requestsAccess.opensRequestPage)
         XCTAssertTrue(model.requestsAccess.showsOffNote)
+
+        status = RequestsFeatureStatus(requestsEnabled: true, state: "unconfigured", allowed: true)
+        await model.load(personId: "7", mediaType: .all, force: true)
+        XCTAssertFalse(model.requestsAccess.opensRequestPage)
+        XCTAssertFalse(model.requestsAccess.showsOffNote, "the switch is on: no note")
 
         status = RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true)
         stub.reply(path: Self.path, 200, Self.requestsOffPage)

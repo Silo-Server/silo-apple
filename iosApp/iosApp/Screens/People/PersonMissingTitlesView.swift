@@ -33,7 +33,10 @@ struct PersonMissingRequestsAccess {
     /// Cards open the request page and may offer Request. False until the
     /// status is known.
     let isUsable: Bool
-    /// One note above the titles says requests are off.
+    /// One note above the titles says requests are turned off. Only the
+    /// server's switch shows it; a status unavailable for another reason
+    /// (not configured) keeps cards inert without a note that would be
+    /// untrue.
     let showsOffNote: Bool
 
     @MainActor
@@ -42,7 +45,7 @@ struct PersonMissingRequestsAccess {
             $0.result.request.reason == RequestState.requestsDisabledReason
         } ?? false
         isUsable = features.isEnabled && !listSaysOff
-        showsOffNote = features.isKnownUnavailable || listSaysOff
+        showsOffNote = (features.isResolved && features.isSwitchedOff) || listSaysOff
     }
 
     var opensRequestPage: Bool { isUsable }
