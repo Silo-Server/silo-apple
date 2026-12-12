@@ -4,12 +4,13 @@ import UIKit
 
 // MARK: - Primary pill
 
-/// VidHub-style primary play button. Solid white, large, dominant —
+/// VidHub-style primary play button. White, large, dominant —
 /// this is the one element the eye should land on first in the hero.
 struct TVPrimaryPillButton: View {
     let icon: String
     let title: String
     var subtitle: String? = nil
+    var progress: Double? = nil
     var stabilizesFocusMotion = false
     var fixedWidth: CGFloat? = nil
     let action: () -> Void
@@ -35,7 +36,8 @@ struct TVPrimaryPillButton: View {
                 kind: .primary,
                 focusTreatment: .compact,
                 stabilizesFocusMotion: stabilizesFocusMotion,
-                fixedWidth: fixedWidth
+                fixedWidth: fixedWidth,
+                progress: progress
             )
         )
         .applyOptionalFocus(focused)
@@ -489,6 +491,7 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
 
     let playTitle: String?
     let playSubtitle: String?
+    var playProgress: Double? = nil
     let onPlay: () -> Void
     let onStartOver: (() -> Void)?
     let inWatchlist: Bool
@@ -548,6 +551,7 @@ struct TVDetailActionRow<PlaybackSelectors: View, MoreMenu: View>: View {
                         locale: locale
                     ),
                     subtitle: playSubtitle,
+                    progress: playProgress,
                     stabilizesFocusMotion: stabilizesFocusMotion,
                     fixedWidth: primaryButtonWidth,
                     action: onPlay
@@ -829,19 +833,22 @@ struct TVPillButtonStyle: ButtonStyle {
     /// Drawn focused without holding focus: the player's press capture owns
     /// the remote and sends Select here.
     let isSelectTarget: Bool
+    let progress: Double?
 
     init(
         kind: Kind,
         focusTreatment: FocusTreatment = .hero,
         stabilizesFocusMotion: Bool = false,
         fixedWidth: CGFloat? = nil,
-        isSelectTarget: Bool = false
+        isSelectTarget: Bool = false,
+        progress: Double? = nil
     ) {
         self.kind = kind
         self.focusTreatment = focusTreatment
         self.stabilizesFocusMotion = stabilizesFocusMotion
         self.fixedWidth = fixedWidth
         self.isSelectTarget = isSelectTarget
+        self.progress = progress
     }
 
     func makeBody(configuration: Configuration) -> some View {
@@ -851,7 +858,8 @@ struct TVPillButtonStyle: ButtonStyle {
             focusTreatment: focusTreatment,
             stabilizesFocusMotion: stabilizesFocusMotion,
             fixedWidth: fixedWidth,
-            isSelectTarget: isSelectTarget
+            isSelectTarget: isSelectTarget,
+            progress: progress
         )
     }
 }
@@ -863,6 +871,7 @@ private struct TVPillButtonBody: View {
     let stabilizesFocusMotion: Bool
     let fixedWidth: CGFloat?
     let isSelectTarget: Bool
+    let progress: Double?
 
     @Environment(\.isFocused) private var hasFocus
 
@@ -873,9 +882,13 @@ private struct TVPillButtonBody: View {
             .foregroundColor(foreground)
             .padding(.horizontal, horizontalPadding)
             .frame(width: fixedWidth, height: 76)
-            .background(
-                Capsule().fill(background)
-            )
+            .background {
+                PlaybackButtonBackground(
+                    progress: progress, base: background,
+                    shade: isFocused ? .black.opacity(0.23) : .white.opacity(0.20)
+                )
+                .clipShape(Capsule())
+            }
             .scaleEffect(scale)
             .shadow(
                 color: .black.opacity(shadowOpacity),
