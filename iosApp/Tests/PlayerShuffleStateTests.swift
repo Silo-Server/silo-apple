@@ -107,6 +107,47 @@ final class PlayerShuffleStateTests: XCTestCase {
         XCTAssertEqual(pick.stillUrl, "https://art.example/ep-2-poster.jpg")
     }
 
+    func testPartlyWatchedShufflePickKeepsItsImageAndOverview() throws {
+        let item = try HTTPClient.makeJSONDecoder().decode(ShuffleItem.self, from: Data(#"""
+        {"content_id":"ep","type":"episode","title":"Pilot","position_seconds":42.5,"duration_seconds":900,
+         "poster_url":"https://art.example/still","poster_is_episode_still":true,
+         "user_state":{"played":false,"is_favorite":false,"in_watchlist":false}}
+        """#.utf8))
+        let next = PlayerNextUpEpisode(shufflePick: item)
+        let spoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+        XCTAssertFalse(next.hidesArtwork(using: spoilers))
+        XCTAssertFalse(spoilers.hidesOverview(for: next.watchState))
+    }
+
+    func testNextUpOnlyHidesUnwatchedStills() throws {
+        let decoder = HTTPClient.makeJSONDecoder()
+        let spoilers = EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
+        let episode = try decoder.decode(EpisodeListItem.self, from: Data(#"""
+        {"content_id":"ep","season_number":1,"episode_number":2,
+         "still_url":"https://art.example/series","still_is_episode_still":false}
+        """#.utf8))
+        let next = PlayerNextUpEpisode(episode: episode, seriesId: "series", seriesTitle: nil)
+        XCTAssertFalse(next.hidesArtwork(using: spoilers))
+
+        let fallback = try decoder.decode(ShuffleItem.self, from: Data(#"""
+        {"content_id":"ep","type":"episode","title":"Pilot","poster_thumbhash":"still",
+         "backdrop_url":"https://art.example/series","backdrop_thumbhash":"series",
+         "poster_is_episode_still":true,"backdrop_is_episode_still":false}
+        """#.utf8))
+        let pick = PlayerNextUpEpisode(shufflePick: fallback)
+        XCTAssertEqual(pick.stillThumbhash, "series")
+        XCTAssertFalse(pick.hidesArtwork(using: spoilers))
+
+        let played = try decoder.decode(ShuffleItem.self, from: Data(#"""
+        {"content_id":"ep","type":"episode","title":"Pilot","poster_url":"https://art.example/still",
+         "poster_is_episode_still":true,"user_state":{"played":true,"is_favorite":false,"in_watchlist":false}}
+        """#.utf8))
+        XCTAssertFalse(PlayerNextUpEpisode(shufflePick: played).hidesArtwork(using: spoilers))
+        let unknown = PlayerNextUpEpisode(shufflePick: try item("ep", type: "episode"))
+        XCTAssertTrue(unknown.hidesArtwork(using: spoilers))
+        XCTAssertFalse(unknown.hidesArtwork(using: .off))
+    }
+
     // MARK: Multi-part items
 
     private func part(_ fileId: Int, _ index: Int?, group: String? = "Delta Split", resolution: String = "1080p") -> FileVersion {

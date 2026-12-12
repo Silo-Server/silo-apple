@@ -172,25 +172,4 @@ struct TVSimilarRail: View {
     }
 }
 
-// MARK: - Card model
-
-/// View-side projection of a recommendation card containing only what
-/// the poster card needs. Decoupled so the card never re-renders when
-/// unrelated card fields change.
-struct SimilarPosterItem: Identifiable, Hashable {
-    let contentId: String
-    let title: String
-    let posterUrl: String?
-    let posterThumbhash: String?
-    let year: Int?
-    var id: String { contentId }
-
-    init(card: BrowseItem) {
-        self.contentId = card.contentId
-        self.title = card.title
-        self.posterUrl = card.posterUrl
-        self.posterThumbhash = card.posterThumbhash
-        self.year = card.year
-    }
-}
 #endif

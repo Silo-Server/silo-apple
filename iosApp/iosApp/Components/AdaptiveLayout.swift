@@ -50,7 +50,7 @@ enum AdaptiveColumns {
     ) -> Int {
         switch posterSize {
         case .compact:
-            return min(6, standardCount + 1)
+            return max(standardCount, min(6, standardCount + 1))
         case .standard:
             return standardCount
         case .large:
@@ -70,13 +70,6 @@ enum AdaptiveColumns {
         let columnCount: Int
         let cardWidth: CGFloat
 
-        /// Flexible, top-aligned columns at the fitted count.
-        var columns: [GridItem] {
-            Array(
-                repeating: GridItem(.flexible(), spacing: AdaptiveColumns.tabletPosterSpacing, alignment: .top),
-                count: columnCount
-            )
-        }
     }
 
     /// A poster grid that fills `containerWidth`: as many columns as fit at

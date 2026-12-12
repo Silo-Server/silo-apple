@@ -7,44 +7,20 @@ enum BookDetailKind {
     case audiobook
 
     /// Width ÷ height of the format's cover art.
-    var coverAspectRatio: CGFloat {
-        switch self {
-        case .audiobook: 1
-        }
-    }
+    var coverAspectRatio: CGFloat { 1 }
 
-    var placeholderSymbol: String {
-        switch self {
-        case .audiobook: ArtworkPlaceholderSymbol.audiobook
-        }
-    }
+    var placeholderSymbol: String { ArtworkPlaceholderSymbol.audiobook }
 
     /// Short label above the title in the wide (iPad/Mac) hero.
-    var eyebrow: LocalizedStringResource {
-        switch self {
-        case .audiobook: .detailTypeAudiobook
-        }
-    }
+    var eyebrow: LocalizedStringResource { .detailTypeAudiobook }
 
     /// The watchlist action, in the format's own verb.
-    var queueLabel: LocalizedStringResource {
-        switch self {
-        case .audiobook: .detailAudiobookWantToListen
-        }
-    }
+    var queueLabel: LocalizedStringResource { .detailAudiobookWantToListen }
 
     /// Spoken labels for adding to and removing from the format's queue.
-    var queueAddLabel: LocalizedStringResource {
-        switch self {
-        case .audiobook: .detailAudiobookWantToListenAdd
-        }
-    }
+    var queueAddLabel: LocalizedStringResource { .detailAudiobookWantToListenAdd }
 
-    var queueRemoveLabel: LocalizedStringResource {
-        switch self {
-        case .audiobook: .detailAudiobookWantToListenRemove
-        }
-    }
+    var queueRemoveLabel: LocalizedStringResource { .detailAudiobookWantToListenRemove }
 
     /// The watched action. Books are finished, not watched.
     var finishedLabel: LocalizedStringResource { .detailAudiobookFinished }
@@ -130,25 +106,34 @@ struct BookDetailPresentation {
 
     // MARK: - Timeline
 
-    /// Total book length, preferring the server's authoritative value and
-    /// falling back to the stitched part durations.
-    var totalDurationSeconds: Double {
-        Self.totalDurationSeconds(of: detail)
+    let totalDurationSeconds: Double
+
+    init(detail: ItemDetail, isMarkedFinished: Bool, timelineDuration: Double? = nil) {
+        self.detail = detail
+        self.isMarkedFinished = isMarkedFinished
+        // TV already stitched the parts to display the chapter timeline.
+        totalDurationSeconds = timelineDuration.flatMap { $0 > 0 ? $0 : nil }
+            ?? Self.totalDurationSeconds(of: detail)
     }
 
-    /// Uses the larger of the server total and the stitched part lengths,
-    /// as `AudiobookPlaybackContext` does, so a stale short total can't make
-    /// a position in the last parts look finished.
+    /// Matches `AudiobookPlaybackContext`'s playable timeline when audio parts
+    /// exist (the larger of `audiobook.totalDurationSeconds` and the stitched
+    /// part total, never extending beyond playable parts with a stale
+    /// `userData.durationSeconds`), falling back to `userData.durationSeconds`
+    /// only when no playable parts are present.
     static func totalDurationSeconds(of detail: ItemDetail) -> Double {
         let partTotal = AudiobookPlaybackContext.audioParts(of: detail)
             .reduce(0) { $0 + AudiobookPlaybackContext.partDuration($1) }
         if let total = detail.audiobook?.totalDurationSeconds, total > 0 {
             return max(Double(total), partTotal)
         }
-        if let duration = detail.userData?.durationSeconds, duration > 0 {
-            return max(duration, partTotal)
+        if partTotal > 0 {
+            return partTotal
         }
-        return partTotal
+        if let duration = detail.userData?.durationSeconds, duration > 0 {
+            return duration
+        }
+        return 0
     }
 
     var positionSeconds: Double {

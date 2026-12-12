@@ -154,15 +154,22 @@ struct ProfileSelectionView: View {
             Text(rememberOfferTitle),
             isPresented: Binding(
                 get: { viewModel.rememberOffer != nil },
-                // Only the buttons answer: Menu runs the cancel button's action.
-                set: { _ in }
+                set: { presented in
+                    guard !presented, let id = viewModel.rememberOffer?.id else { return }
+                    // Menu can dismiss the alert without running its cancel action.
+                    // Let an explicit button answer first, then default to Ask.
+                    Task { @MainActor in
+                        guard viewModel.rememberOffer?.id == id else { return }
+                        answerRememberOffer(remember: false)
+                    }
+                }
             )
         ) {
             Button(.launchOfferRemember) {
-                viewModel.answerRememberOffer(remember: true, router: router)
+                answerRememberOffer(remember: true)
             }
             Button(.launchOfferAsk, role: .cancel) {
-                viewModel.answerRememberOffer(remember: false, router: router)
+                answerRememberOffer(remember: false)
             }
         } message: {
             Text(.profilesRememberOfferBodyAppleTv)
@@ -171,6 +178,17 @@ struct ProfileSelectionView: View {
     }
 
     #if os(tvOS)
+    private func answerRememberOffer(remember: Bool) {
+        guard viewModel.rememberOffer != nil, router.authState == .needsProfile else { return }
+        viewModel.rememberOffer = nil
+        if launchPreferences.answerRememberOffer(remember: remember) {
+            router.resetToHome()
+        } else {
+            // The saved offer is still pending. Show a usable picker for a retry.
+            hasSettled = true
+        }
+    }
+
     private var rememberOfferTitle: LocalizedStringResource {
         guard let name = viewModel.rememberOffer?.name else { return .profilesRememberOfferTitleUnnamed }
         return .launchOfferTitle(name)
@@ -190,6 +208,7 @@ struct ProfileSelectionView: View {
             && router.pendingRemoval == nil
             && !viewModel.isClearingTemporaryManagementContext
             && !router.isCancellingProfileSwitch
+            && viewModel.rememberOffer == nil
             && !showsLoading
     }
 
@@ -301,19 +320,20 @@ struct ProfileSelectionView: View {
         } else if showsLoading {
             LoadingView(message: AppLanguage.string(.profilesLoading))
         } else if let error = viewModel.error, viewModel.profiles.isEmpty {
-            #if os(tvOS)
-            // Apple TV shows refusals it can't fix here, such as a temporary
-            // password, so changing account and signing out stay offered.
+            // A saved server can stay offline across launches. Keep the
+            // account switcher reachable even when no profile tiles loaded.
             VStack(spacing: 0) {
                 errorView(error)
                 footerActions
                     .frame(maxWidth: .infinity)
+                    #if os(tvOS)
                     .focusSection()
                     .padding(.bottom, 60)
+                    #else
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, Self.bottomGap)
+                    #endif
             }
-            #else
-            errorView(error)
-            #endif
         } else {
             content
         }

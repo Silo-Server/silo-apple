@@ -133,8 +133,7 @@ final class ArtworkURLTests: XCTestCase {
             loaded.assertForOverFulfill = false
             let view = AsyncImageView(url: value, onImageLoaded: { loaded.fulfill() })
                 .frame(width: 120, height: 180)
-            let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 240, height: 240))
-            window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+            let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 240, height: 240))
             window.rootViewController = UIHostingController(rootView: view)
             window.isHidden = false
             window.layoutIfNeeded()
@@ -186,7 +185,7 @@ final class ArtworkURLTests: XCTestCase {
             defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.setServerUrl("https://a.example")
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
-        let probe = ImageSizeCapability(api: api, platformPrefersLargeImages: false)
+        let probe = ImageSizeCapability(api: api, platformPrefersLargeImages: false, memory: nil)
         stub.reply(200, #"{"state":"available","revision":"r1","param":"image_size","sizes":["large"],"widths":{},"original_max_width_px":1920,"storage_backend":"local","delivery":"server"}"#)
         await probe.refresh()
         XCTAssertEqual(stub.requests.last?.path, "/api/v2/images/capabilities")

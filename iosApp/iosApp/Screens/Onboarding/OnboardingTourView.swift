@@ -59,14 +59,21 @@ struct OnboardingTourView: View {
             Task { await viewModel.finish(route: route) }
         }
         #else
-        AuroraScreen(variant: .signIn, scrim: .soft) {
-            if viewModel.isLoading || viewModel.steps.isEmpty {
-                ProgressView()
-                    .tint(Color.auroraInk)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                tourBody
+        ZStack {
+            MarqueeBackdrop()
+            MarqueeScrim(style: .ambient)
+            Group {
+                if viewModel.isLoading || viewModel.steps.isEmpty {
+                    ProgressView()
+                        .tint(Color.siloOnSurface)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    tourBody
+                }
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .marqueeDisplayCentered(maxContentWidth: 440, horizontalPadding: 0)
         }
         #endif
     }
@@ -85,8 +92,8 @@ struct OnboardingTourView: View {
                     ForEach(viewModel.steps.indices, id: \.self) { index in
                         Capsule()
                             .fill(index == viewModel.currentIndex
-                                ? Color.auroraInk
-                                : Color.auroraInk.opacity(0.25))
+                                ? Color.siloOnSurface
+                                : Color.siloOnSurface.opacity(0.25))
                             .frame(width: index == viewModel.currentIndex ? 18 : 6, height: 6)
                     }
                 }
@@ -103,11 +110,11 @@ struct OnboardingTourView: View {
 
             if let error = viewModel.error {
                 VStack(alignment: .leading, spacing: 8) {
-                    AuroraErrorLabel(error)
+                    MarqueeErrorText(error)
                     Button(.firstRunTourContinueWithoutSaving) {
                         Task { await viewModel.continueWithoutSaving() }
                     }
-                    .buttonStyle(AuroraGhostButtonStyle())
+                    .buttonStyle(.marquee(.glass, fullWidth: false))
                     .disabled(viewModel.isSaving)
                 }
                 .padding(.bottom, 12)
@@ -116,7 +123,7 @@ struct OnboardingTourView: View {
             HStack(spacing: 10) {
                 if viewModel.currentIndex > 0 {
                     Button(.commonBack) { viewModel.back() }
-                        .buttonStyle(AuroraGhostButtonStyle())
+                        .buttonStyle(.marquee(.glass, fullWidth: false))
                         .disabled(viewModel.isSaving)
                 }
                 Button {
@@ -134,7 +141,7 @@ struct OnboardingTourView: View {
                         : viewModel.currentIndex == 0 ? .firstRunTourShowMe : .firstRunTourNext)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(AuroraPrimaryButtonStyle(isLoading: viewModel.isSaving))
+                .buttonStyle(.marquee(.primary, isLoading: viewModel.isSaving))
                 .disabled(viewModel.isSaving)
             }
         }
@@ -146,22 +153,22 @@ struct OnboardingTourView: View {
 
             Image(systemName: Self.illustrationSymbol(step.illustration))
                 .font(.system(size: 30, weight: .medium))
-                .foregroundStyle(Color.auroraInk)
+                .foregroundStyle(Color.siloOnSurface)
                 .frame(width: 56, height: 56)
-                .background(Color.auroraInk.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+                .background(Color.siloOnSurface.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                 .padding(.bottom, 20)
                 .accessibilityHidden(true)
 
             if let title = step.title {
                 Text(title)
                     .font(.siloTitle)
-                    .foregroundStyle(Color.auroraInk)
+                    .foregroundStyle(Color.siloOnSurface)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let body = step.body {
                 Text(body)
                     .font(.siloBody)
-                    .foregroundStyle(Color.auroraInkSecondary)
+                    .foregroundStyle(Color.siloSecondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 12)
             }
@@ -178,7 +185,7 @@ struct OnboardingTourView: View {
                 Button(label) {
                     Task { await viewModel.finish(route: route) }
                 }
-                .buttonStyle(AuroraGhostButtonStyle())
+                .buttonStyle(.marquee(.glass, fullWidth: false))
                 .disabled(viewModel.isSaving)
                 .padding(.top, 18)
             }
@@ -206,12 +213,12 @@ struct OnboardingTourView: View {
                 )
             )
             .font(.siloBody)
-            .foregroundStyle(Color.auroraInk)
+            .foregroundStyle(Color.siloOnSurface)
             // The accent is near-white, which would hide an on switch's knob.
             .tint(.siloSwitchOn)
             .disabled(viewModel.isSaving)
             .padding(14)
-            .auroraGlass(cornerRadius: 20)
+            .siloGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Color.siloSurfaceVariant.opacity(0.65))
         } else {
             optionSettingChoice(step: step, spec: spec)
         }
@@ -228,20 +235,20 @@ struct OnboardingTourView: View {
                     HStack(spacing: 12) {
                         Circle()
                             .strokeBorder(
-                                isSelected ? Color.auroraInk : Color.auroraInk.opacity(0.4),
+                                isSelected ? Color.siloOnSurface : Color.siloOnSurface.opacity(0.4),
                                 lineWidth: 1.5
                             )
-                            .background(Circle().fill(isSelected ? Color.auroraInk : .clear).padding(3))
+                            .background(Circle().fill(isSelected ? Color.siloOnSurface : .clear).padding(3))
                             .frame(width: 16, height: 16)
                         Text(option.label)
                             .font(.siloBody.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(Color.auroraInk)
+                            .foregroundStyle(Color.siloOnSurface)
                         Spacer()
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .background(
-                        isSelected ? Color.auroraInk.opacity(0.12) : .clear,
+                        isSelected ? Color.siloOnSurface.opacity(0.12) : .clear,
                         in: RoundedRectangle(cornerRadius: 12)
                     )
                 }
@@ -250,7 +257,7 @@ struct OnboardingTourView: View {
             }
         }
         .padding(10)
-        .auroraGlass(cornerRadius: 20)
+        .siloGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), tint: Color.siloSurfaceVariant.opacity(0.65))
     }
     #endif
 

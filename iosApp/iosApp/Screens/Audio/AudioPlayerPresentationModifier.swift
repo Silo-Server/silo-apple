@@ -94,9 +94,30 @@ struct AudioPlayerPresentationModifier: ViewModifier {
         )
     }
 
-    func body(content: Content) -> some View {
+    private func presentationBinding(coversWindow: Bool) -> Binding<Bool> {
         let covers = effectiveCoversWindow
         let activeToken = presentationToken
+        return Binding(
+            get: { isPresented && covers == coversWindow },
+            set: { presented in
+                guard !presented, AudioPlayerPresentation.shouldDismiss(
+                    forCoversWindow: coversWindow,
+                    currentCoversWindow: effectiveCoversWindow,
+                    capturedToken: activeToken,
+                    currentToken: presentationToken,
+                    isTopmostHost: isTopmostHost
+                ) else { return }
+                audioStore.dismissFullPlayer()
+            }
+        )
+    }
+
+    private func refitAfterDismissal() {
+        // A newer full player may already own the window.
+        if !audioStore.isShowingFullPlayer { router.refitItemDetail() }
+    }
+
+    func body(content: Content) -> some View {
         content
             .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
                 StatusColumnLayout(safeArea: proxy.safeAreaInsets)
@@ -116,26 +137,7 @@ struct AudioPlayerPresentationModifier: ViewModifier {
                     presentationToken = UUID()
                 }
             }
-            .sheet(isPresented: Binding(
-                get: { isPresented && !covers },
-                set: { newValue in
-                    if !newValue,
-                       AudioPlayerPresentation.shouldDismiss(
-                           forCoversWindow: false,
-                           currentCoversWindow: effectiveCoversWindow,
-                           capturedToken: activeToken,
-                           currentToken: presentationToken,
-                           isTopmostHost: isTopmostHost
-                       ) {
-                        audioStore.dismissFullPlayer()
-                    }
-                }
-            ), onDismiss: {
-                // Defer detail refit until no full player presentation owns the window.
-                if !audioStore.isShowingFullPlayer {
-                    router.refitItemDetail()
-                }
-            }) {
+            .sheet(isPresented: presentationBinding(coversWindow: false), onDismiss: refitAfterDismissal) {
                 AudioFullPlayerView()
                     // The iPad app on a Mac doesn't pass the store into this
                     // sheet, even from a detail that has it, and the player
@@ -144,25 +146,7 @@ struct AudioPlayerPresentationModifier: ViewModifier {
                     .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
-            .fullScreenCover(isPresented: Binding(
-                get: { isPresented && covers },
-                set: { newValue in
-                    if !newValue,
-                       AudioPlayerPresentation.shouldDismiss(
-                           forCoversWindow: true,
-                           currentCoversWindow: effectiveCoversWindow,
-                           capturedToken: activeToken,
-                           currentToken: presentationToken,
-                           isTopmostHost: isTopmostHost
-                       ) {
-                        audioStore.dismissFullPlayer()
-                    }
-                }
-            ), onDismiss: {
-                if !audioStore.isShowingFullPlayer {
-                    router.refitItemDetail()
-                }
-            }) {
+            .fullScreenCover(isPresented: presentationBinding(coversWindow: true), onDismiss: refitAfterDismissal) {
                 AudioFullPlayerView()
                     .environment(audioStore)
                     .presentationBackground(.clear)

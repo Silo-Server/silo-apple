@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Browse/catalog screen with grid display and filters — Plezy style.
+#if !os(tvOS)
+/// Browse catalog and filters for iPhone, iPad, and Mac.
 struct BrowseView: View {
     let libraryId: Int?
     var title: LocalizedStringResource? = .libraryBrowse
@@ -28,8 +29,8 @@ struct BrowseView: View {
     @State private var jumpedLetter = JumpedLetter()
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
-    @Environment(\.libraryPageFilteredCount) private var reportFilteredCount
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
+    @Environment(\.libraryPageFilteredCount) private var filteredCount
 
     @ViewBuilder
     var body: some View {
@@ -99,7 +100,7 @@ struct BrowseView: View {
         }
         .refreshable {
             await viewModel.refresh()
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
         // The iPhone Libraries tab keeps this page alive under its others
         // and asks for a reload when it comes back after a title changed.
@@ -107,7 +108,7 @@ struct BrowseView: View {
             Task { await viewModel.refresh() }
         }
         .onChange(of: viewModel.filteredTotal, initial: true) {
-            reportFilteredCount?(viewModel.filteredTotal)
+            filteredCount?.wrappedValue = viewModel.filteredTotal
         }
     }
 
@@ -189,11 +190,10 @@ struct BrowseView: View {
             },
             onRefresh: {
                 await viewModel.refresh()
-                pageDidRefresh?()
+                pageRefreshCount?.wrappedValue += 1
             },
             onUserScroll: { [jumpedLetter] in jumpedLetter.letter = nil }
         )
-        .reportsLibraryPageScrollView()
         .environment(\.browseLibraryId, libraryId)
         .onChange(of: scrollToTopRequest) {
             // A letter jump still waiting for its titles would move the page
@@ -467,6 +467,8 @@ struct BrowseView: View {
     }
 }
 
+#endif
+
 /// The sort orders a library offers, as menu items; the chosen one shows
 /// its direction.
 struct BrowseSortMenuItems: View {
@@ -546,9 +548,7 @@ enum LibraryPageTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// Plezy-style chip tab selector for the Recommended/Library/Collections
-/// pages. Extracted so screens like `LibrariesTabView` can hoist it into a
-/// shared top-chrome `safeAreaInset` overlay.
+#if !os(iOS)
 struct LibraryPageTabSelector: View {
     @Binding var selectedTab: LibraryPageTab
     /// Off when the caller has already made sure every chip fits.
@@ -590,6 +590,7 @@ struct LibraryPageTabSelector: View {
         .padding(.vertical, SiloTheme.smallPadding)
     }
 }
+#endif
 
 @Observable
 @MainActor
@@ -689,7 +690,7 @@ struct LibraryRecommendedView: View {
     #endif
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -769,7 +770,7 @@ struct LibraryRecommendedView: View {
         }
         .refreshable {
             await viewModel.loadSections(libraryId: libraryId, mediaScope: mediaScope)
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
         // The Libraries tab keeps this page alive under its others, so a
         // title marked watched elsewhere would otherwise keep its old card

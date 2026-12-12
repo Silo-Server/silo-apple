@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The poster's top-right corner: a check on a watched title, or the number
+/// The card's top-right corner: a check on a watched title, or the number
 /// of episodes a started series or season has left. Nothing on anything else,
 /// so a library of untouched shows is not covered in numbers.
 ///
@@ -8,14 +8,12 @@ import SwiftUI
 /// whether or not badges are on. It is sized from the card width and text size
 /// the same way the badges are (`OverlayScale`). Mirrors
 /// `web/src/components/overlays/CardWatchStatus.tsx`.
-/// Wide cards do not draw it.
 struct CardWatchStatus: View {
-    /// The indicator's diameter at the reference card width. The top badge
-    /// row stops short of it so a badge never runs under the indicator.
+    /// Reserve enough room for the episode count, even with a smaller check.
     static let size: CGFloat = 22
 
-    /// Tailwind's `emerald-500`, the web check's fill.
-    private static let watchedFill = Color(.sRGB, red: 0, green: 0.737, blue: 0.49)
+    /// Canonical emerald watched fill shared across Apple, Web, and Android.
+    private static let watchedFill = Color.siloWatchedBadge
 
     /// Whether the card shows the title as watched.
     let played: Bool
@@ -23,15 +21,30 @@ struct CardWatchStatus: View {
     let episodesLeft: Int?
     /// The width of the artwork this sits on, in points.
     let cardWidth: CGFloat
+    var variant: CardOverlays.Variant = .poster
 
     @Environment(\.locale) private var locale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var checkDiameter: CGFloat {
+        #if os(tvOS)
+        // At the standard TV widths the two checks are about 23 and 24 points.
+        variant == .wide ? 24 : 16
+        #else
+        18
+        #endif
+    }
+
     var body: some View {
-        let scale = OverlayScale.poster(cardWidth: cardWidth, dynamicTypeSize: dynamicTypeSize)
-        let size = Self.size * scale
+        let scale = variant == .wide
+            ? OverlayScale.wide(
+                posterSize: UICustomizationPreferences.shared.cardPresentation.posterSize,
+                dynamicTypeSize: dynamicTypeSize
+            )
+            : OverlayScale.poster(cardWidth: cardWidth, dynamicTypeSize: dynamicTypeSize)
         Group {
             if played {
+                let size = checkDiameter * scale
                 WatchedCheckMark()
                     .stroke(
                         .white,
@@ -42,6 +55,7 @@ struct CardWatchStatus: View {
                     .background(Circle().fill(Self.watchedFill))
                     .overlay(Circle().strokeBorder(.white.opacity(0.35), lineWidth: 1))
             } else if let episodesLeft {
+                let size = Self.size * scale
                 let fontSize = 11 * scale
                 Text(verbatim: LocaleFormat.integer(episodesLeft, locale: locale))
                     .font(.system(size: fontSize, weight: .bold))

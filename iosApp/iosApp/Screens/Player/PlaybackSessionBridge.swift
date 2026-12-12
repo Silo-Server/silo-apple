@@ -707,18 +707,7 @@ actor PlaybackSessionBridge {
     /// Commits the server decision only after Aether's load epoch commits.
     /// Returns false when a newer transition or teardown already won.
     func commitPendingProtocolV3Transition(_ prepared: PreparedPlayback) -> Bool {
-        guard let pending = pendingProtocolV3Transition,
-              pending.candidateSessionId == prepared.session.sessionId,
-              pending.candidatePlanId == prepared.protocolV3?.plan.planId,
-              sessionId == pending.candidateSessionId,
-              activeProtocolV3?.plan.planId == pending.candidatePlanId else {
-            return false
-        }
-        pendingProtocolV3Transition = nil
-        if let priorSessionId = pending.priorSessionId,
-           priorSessionId != pending.candidateSessionId {
-            stopStaleSession(priorSessionId)
-        }
+        guard let pending = adoptPendingTransition(for: prepared) else { return false }
         if let event = pending.commitEvent, let activeProtocolV3 {
             // Route telemetry is best-effort and must not make this actor
             // reentrant between committing the candidate and returning the
@@ -775,19 +764,25 @@ actor PlaybackSessionBridge {
     func promotePendingProtocolV3TransitionForRecovery(
         _ prepared: PreparedPlayback
     ) -> Bool {
+        adoptPendingTransition(for: prepared) != nil
+    }
+
+    /// Both commit and recovery retire the prior session. Only a successful
+    /// playback commit may publish the candidate's route telemetry.
+    private func adoptPendingTransition(for prepared: PreparedPlayback) -> PendingProtocolV3Transition? {
         guard let pending = pendingProtocolV3Transition,
               pending.candidateSessionId == prepared.session.sessionId,
               pending.candidatePlanId == prepared.protocolV3?.plan.planId,
               sessionId == pending.candidateSessionId,
               activeProtocolV3?.plan.planId == pending.candidatePlanId else {
-            return false
+            return nil
         }
         pendingProtocolV3Transition = nil
         if let priorSessionId = pending.priorSessionId,
            priorSessionId != pending.candidateSessionId {
             stopStaleSession(priorSessionId)
         }
-        return true
+        return pending
     }
 
     /// Restores the last committed bridge state after an invalid URL,

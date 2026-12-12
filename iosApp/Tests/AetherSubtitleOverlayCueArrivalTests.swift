@@ -35,8 +35,7 @@ final class AetherSubtitleOverlayCueArrivalTests: XCTestCase {
         controller.addExternalSubtitleTrack(ExternalSubtitleTrack(url: url), appTrackID: appID)
 
         // Paused at 2 s: nothing the overlay is given changes from here on.
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
-        window.windowScene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 360))
         window.rootViewController = UIHostingController(rootView: ZStack {
             Color.black
             AetherSubtitleOverlay(

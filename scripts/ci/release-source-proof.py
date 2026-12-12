@@ -25,6 +25,8 @@ REPOSITORY = "Silo-Server/silo-apple"
 CALLERS = (".github/workflows/release.yml", ".github/workflows/sideload-ipa.yml")
 RESOLVED = "iosApp/Silo.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 PINS = "scripts/ci/swift-libass-sources.json"
+EXPECTED_PACKAGES = {"aetherengine", "ffmpegbuild", "libdovi", "nuke", "smbclient", "swift-libass"}
+EXPECTED_LIBRARIES = {"fontconfig", "freetype", "fribidi", "harfbuzz", "libass", "libpng"}
 INPUTS = (RESOLVED, PINS, "scripts/ci/package-release-source.py",
           "scripts/ci/REBUILD-SOURCE.md", "scripts/ci/release-source-proof.py",
           ".github/workflows/release-source.yml")
@@ -83,17 +85,19 @@ def identity(env):
     locked, native = parse_json(contents[RESOLVED]), parse_json(contents[PINS])
     graph = [{"kind": "package", "name": pin["identity"], "repository": pin["location"],
               "revision": pin["state"]["revision"]} for pin in locked["pins"]]
-    require(len(graph) == 10 and len({item["name"] for item in graph}) == 10,
+    require(len(graph) == len(EXPECTED_PACKAGES) and {item["name"] for item in graph} == EXPECTED_PACKAGES,
             "Incomplete locked package graph")
     require(any(item["name"] == "swift-libass"
                 and item["revision"] == native["swift_libass_revision"] for item in graph),
             "Subtitle package and native pins differ")
     graph.append({"kind": "builder", "name": "ffmpeg-kit", "repository": native["builder"]["repository"],
                   "revision": native["builder"]["revision"]})
-    graph.extend({"kind": "native", "name": item["name"], "repository": item["repository"],
-                  "revision": item["revision"], "tag": item["tag"]} for item in native["libraries"])
-    require(len(graph) == 17 and len({item["name"] for item in graph[11:]}) == 6,
+    libraries = native["libraries"]
+    require(len(libraries) == len(EXPECTED_LIBRARIES)
+            and {item["name"] for item in libraries} == EXPECTED_LIBRARIES,
             "Incomplete native source graph")
+    graph.extend({"kind": "native", "name": item["name"], "repository": item["repository"],
+                  "revision": item["revision"], "tag": item["tag"]} for item in libraries)
     for item in graph:
         require(isinstance(item["name"], str) and re.fullmatch(r"[A-Za-z0-9_.-]+", item["name"])
                 and item["name"] not in (".", "..")

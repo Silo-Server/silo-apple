@@ -125,10 +125,41 @@ private struct SplitPaneLeadEndProbe: View {
     }
 }
 final class PhoneDetailDuoLandscapeCanvasTests: XCTestCase {
-    /// Only the flat open iPhone Duo in landscape, beside its vertical bar,
-    /// trades the split sidebar for the canvas. Book posture, portrait, the
-    /// folded Duo and iPad keep their layouts.
-    func testOnlyTheFlatOpenDuoInLandscapeUsesTheCanvas() throws {
+    func testOnlyMoviesAndSeriesAdoptThePadVideoLayout() {
+        func applies(_ type: String?, idiom: UIUserInterfaceIdiom = .pad, onMac: Bool = false) -> Bool {
+            PhoneDetailHeroLayout.isPadVideo(itemType: type, idiom: idiom, isiOSAppOnMac: onMac)
+        }
+
+        XCTAssertTrue(applies("movie"))
+        XCTAssertTrue(applies("series"))
+        XCTAssertFalse(applies("audiobook"))
+        XCTAssertFalse(applies("boxset"))
+        XCTAssertFalse(applies(nil))
+        XCTAssertFalse(applies("movie", idiom: .phone))
+        XCTAssertFalse(applies("series", onMac: true))
+    }
+
+    func testPadVideoCanvasFollowsWindowSizeWithoutAVerticalToolbar() {
+        func usesCanvas(_ width: CGFloat, _ height: CGFloat, vertical: UserInterfaceSizeClass = .regular) -> Bool {
+            PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
+                isPhoneIdiom: false,
+                isPadVideo: true,
+                pageSize: CGSize(width: width, height: height),
+                verticalSizeClass: vertical,
+                hasVerticalEdgeBar: false,
+                activeFold: nil
+            )
+        }
+
+        XCTAssertTrue(usesCanvas(1194, 834))
+        XCTAssertFalse(usesCanvas(834, 1194))
+        XCTAssertFalse(usesCanvas(820, 800))
+        XCTAssertFalse(usesCanvas(759, 580))
+        XCTAssertTrue(usesCanvas(760, 580))
+        XCTAssertFalse(usesCanvas(1024, 430, vertical: .compact))
+    }
+
+    func testPhoneRequiresTheFlatOpenDuoInLandscape() throws {
         let duoLandscape = CGSize(width: 875, height: 669)
         func usesCanvas(
             phone: Bool = true,

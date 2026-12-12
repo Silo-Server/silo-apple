@@ -73,7 +73,11 @@ struct TVChangeAccountView: View {
         .padding(.bottom, 44)
         .ignoresSafeArea()
         .background {
-            MarqueeBackdrop()
+            // Before a profile opens, the app root already drifts the
+            // first-run backdrop behind this screen; only Settings needs one.
+            if !router.authState.showsMarqueeBackdrop {
+                MarqueeBackdrop()
+            }
             MarqueeScrim(style: .leading)
         }
         .onAppear(perform: seedFocus)

@@ -29,6 +29,10 @@ enum AudioPlaybackTimeline {
     /// Nil before the first chapter. `chapters` must be sorted by
     /// `startSeconds`, as `AudiobookPlaybackContext` builds them.
     static func chapter(at globalTime: Double, in chapters: [AudioPlaybackChapter]) -> AudioPlaybackChapter? {
+        chapterIndex(at: globalTime, in: chapters).map { chapters[$0] }
+    }
+
+    static func chapterIndex(at globalTime: Double, in chapters: [AudioPlaybackChapter]) -> Int? {
         // Binary search for the first chapter that starts after the playhead.
         var low = 0
         var high = chapters.count
@@ -45,14 +49,7 @@ enum AudioPlaybackTimeline {
         while index > 0, chapters[index - 1].startSeconds == chapters[index].startSeconds {
             index -= 1
         }
-        return chapters[index]
-    }
-
-    /// Zero-based index of the chapter containing `globalTime`, or nil before
-    /// the first chapter.
-    static func chapterIndex(at globalTime: Double, in chapters: [AudioPlaybackChapter]) -> Int? {
-        guard let active = chapter(at: globalTime, in: chapters) else { return nil }
-        return chapters.firstIndex(where: { $0.id == active.id })
+        return index
     }
 
     /// Global end time of the chapter at `index`, honoring an explicit

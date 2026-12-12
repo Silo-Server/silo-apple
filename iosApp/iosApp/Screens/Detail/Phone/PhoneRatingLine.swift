@@ -277,7 +277,7 @@ private enum RatingPalette {
     static let nudgeFill = Color(hex: "#1A1D25")
     static let clearFill = Color(hex: "#1C1F26")
     static let clearText = Color(hex: "#C9CCD3")
-    static let doneGlyph = Color(hex: "#0B0D12")
+    static let doneGlyph = Color.siloDarkInk
 }
 
 private let ratingStarMatchID = "rating-star"

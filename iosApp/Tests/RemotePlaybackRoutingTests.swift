@@ -274,7 +274,7 @@ final class RemotePlaybackRoutingTests: XCTestCase {
         )
     }
 
-    func testRemoteFullScreenCoverInstallsInteractiveSwipeAndPullDismissal() async {
+    func testRemoteFullScreenCoverInstallsInteractiveSwipeAndPullDismissal() {
         let controller = SiloControlClient()
         let activeScene = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }

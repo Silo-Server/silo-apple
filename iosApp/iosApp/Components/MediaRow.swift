@@ -482,7 +482,7 @@ struct MediaRow: View {
             .scrollTargetLayout()
             #endif
             .padding(.vertical, verticalCardPadding)
-            .phoneMediaRailBounds()
+            .phoneMediaRailBounds(includePad: true)
             .mouseDragScrolling()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -570,7 +570,7 @@ struct MediaRow: View {
                 year: item.year,
                 subtitle: EpisodeCardCaption.line(for: item, locale: locale)
                     ?? CardYears.caption(for: item, locale: locale),
-                progress: progressValue(for: item),
+                progress: showProgress ? item.cardProgress : nil,
                 userState: item.userState,
                 overlayData: OverlayData.from(item),
                 action: { onItemTap(item.contentId) },
@@ -625,17 +625,6 @@ struct MediaRow: View {
         #else
         return nil
         #endif
-    }
-
-    private func progressValue(for item: SectionItem) -> Double? {
-        // Watched items store position 0 server-side (the watched latch and
-        // the resume point are independent), so a nonzero position is always
-        // a live resume point — including a rewatch of a played item.
-        guard showProgress,
-              let pos = item.positionSeconds,
-              let dur = item.durationSeconds,
-              dur > 0, pos > 0 else { return nil }
-        return pos / dur
     }
 
     private func playAction(for item: SectionItem) -> (() -> Void)? {

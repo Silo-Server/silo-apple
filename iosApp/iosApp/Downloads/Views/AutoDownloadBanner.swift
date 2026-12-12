@@ -3,22 +3,9 @@ import SwiftUI
 
 /// The series page's one-line answer to "am I getting the next episode?",
 /// shown while the series is auto-downloaded. Tapping it opens the options.
-struct AutoDownloadBanner: View {
+struct AutoDownloadBanner<Sheet: View>: View {
     let seriesId: String
-    let seriesTitle: String
-    let seasons: [Season]
-    var selectedSeason: Season? = nil
-    var episode: EpisodeListItem? = nil
-    var episodeFileId: Int? = nil
-    var versions: [FileVersion] = []
-    var selectedVersionFileId: Int? = nil
-    var selectedEditionId: String? = nil
-    var lastVersionFileId: Int? = nil
-    var lastFileInProgress = false
-    var lastEditionKey: String? = nil
-    var variants: [PlaybackVariant]? = nil
-    var posterThumbhash: String? = nil
-    var episodeLabels: String? = nil
+    @ViewBuilder let sheet: () -> Sheet
 
     @State private var showOptions = false
     private var manager: DownloadManager { DownloadManager.shared }
@@ -29,6 +16,8 @@ struct AutoDownloadBanner: View {
         // offers monitoring, like the Monitored list, so it can be stopped.
         if let subscription = manager.subscription(forSeriesId: seriesId) {
             let status = schedule.status(for: subscription)
+            let headline = AutoDownloadRules.headline(status)
+            let summary = AutoDownloadRules.ruleSummary(for: subscription)
             Button {
                 showOptions = true
             } label: {
@@ -38,11 +27,11 @@ struct AutoDownloadBanner: View {
                         .foregroundColor(.siloOnSurface)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(AutoDownloadRules.headline(status))
+                        Text(headline)
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(.siloOnSurface)
                             .lineLimit(1)
-                        Text(AutoDownloadRules.ruleSummary(for: subscription))
+                        Text(summary)
                             .font(.footnote)
                             .foregroundColor(.siloSecondaryText)
                             .lineLimit(1)
@@ -61,32 +50,10 @@ struct AutoDownloadBanner: View {
                 .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(.downloadsMonitorListBannerAccessibility(
-                AutoDownloadRules.headline(status),
-                AutoDownloadRules.ruleSummary(for: subscription)
-            )))
+            .accessibilityLabel(Text(.downloadsMonitorListBannerAccessibility(headline, summary)))
             .accessibilityHint(Text(.downloadsMonitorListBannerHint))
             .task(id: seriesId) { await schedule.refresh() }
-            .sheet(isPresented: $showOptions) {
-                SeriesDownloadSheet(
-                    seriesId: seriesId,
-                    seriesTitle: seriesTitle,
-                    seasons: seasons,
-                    selectedSeason: selectedSeason,
-                    episode: episode,
-                    episodeFileId: episodeFileId,
-                    versions: versions,
-                    selectedVersionFileId: selectedVersionFileId,
-                    selectedEditionId: selectedEditionId,
-                    lastVersionFileId: lastVersionFileId,
-                    lastFileInProgress: lastFileInProgress,
-                    lastEditionKey: lastEditionKey,
-                    variants: variants,
-                    posterThumbhash: posterThumbhash,
-                    episodeLabels: episodeLabels,
-                    startsOnMonitor: true
-                )
-            }
+            .sheet(isPresented: $showOptions, content: sheet)
         }
     }
 }

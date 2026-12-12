@@ -19,22 +19,6 @@ enum SiloRootToolbarLayout {
     static func remoteVisibilityPriority(isRemoteEngaged: Bool) -> SiloToolbarVisibilityPriority {
         isRemoteEngaged ? .standard : .low
     }
-
-    /// Regular iPhones keep the bottom `PageDock` for switching Libraries and
-    /// For You pages (leaving Search, Remote, and Profile in the top bar),
-    /// while iPhone Duo places those section menus in the native dynamic
-    /// toolbar across every pose (vertical edge rail when folded or open
-    /// landscape, and top toolbar pill when open portrait).
-    static func usesDuoToolbarMenus(
-        isPhoneIdiom: Bool,
-        verticalToolbarEdge: HorizontalEdge?,
-        horizontalSizeClass: UserInterfaceSizeClass?,
-        verticalSizeClass: UserInterfaceSizeClass?
-    ) -> Bool {
-        guard isPhoneIdiom else { return false }
-        return verticalToolbarEdge != nil
-            || (horizontalSizeClass == .regular && verticalSizeClass == .regular)
-    }
 }
 
 extension View {
@@ -51,10 +35,9 @@ extension View {
             showsSearch: showsSearch,
             isEnabled: isEnabled,
             minimizesNavigationBar: minimizesNavigationBar,
-            hasLeadingAction: false
-        ) {
-            EmptyView()
-        })
+            hasLeadingAction: false,
+            leadingAction: EmptyView()
+        ))
     }
 
     /// Attaches Silo's global toolbar actions with an optional page-specific
@@ -72,7 +55,7 @@ extension View {
             isEnabled: isEnabled,
             minimizesNavigationBar: minimizesNavigationBar,
             hasLeadingAction: showsLeadingAction,
-            leadingAction: leadingAction
+            leadingAction: leadingAction()
         ))
     }
 
@@ -85,74 +68,22 @@ extension View {
         _ title: String,
         subtitle: LocalizedStringResource? = nil
     ) -> some View {
-        siloRootLeadingTitle(text: Text(title), subtitle: subtitle)
+        siloRootLeadingTitle(Text(title), subtitle: subtitle)
     }
 
     func siloRootLeadingTitle(
         _ title: LocalizedStringResource,
         subtitle: LocalizedStringResource? = nil
     ) -> some View {
-        siloRootLeadingTitle(text: Text(title), subtitle: subtitle)
+        siloRootLeadingTitle(Text(title), subtitle: subtitle)
     }
 
-    private func siloRootLeadingTitle(
-        text: Text,
-        subtitle: LocalizedStringResource?
-    ) -> some View {
-        self
-            .navigationTitle(text)
+    private func siloRootLeadingTitle(_ title: Text, subtitle: LocalizedStringResource?) -> some View {
+        navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    SiloRootLeadingTitleLabel(
-                        title: text,
-                        subtitle: subtitle,
-                        showsChevron: false
-                    )
-                }
-                .siloHorizontalOnlyAxis()
-                .siloHiddenToolbarBackground()
-                ToolbarItem(placement: .principal) {
-                    Color.clear.frame(width: 1, height: 1)
-                        .accessibilityHidden(true)
-                }
-                .siloHorizontalOnlyAxis()
-            }
-    }
-
-    /// Single-row leading root title wrapped in a native switcher `Menu` when
-    /// `isMenuEnabled` is true (used on Libraries to switch libraries from the
-    /// header without adding a second large-title navigation bar row).
-    func siloRootLeadingTitleMenu<MenuContent: View>(
-        _ title: String,
-        subtitle: LocalizedStringResource? = nil,
-        isMenuEnabled: Bool,
-        @ViewBuilder menuContent: () -> MenuContent
-    ) -> some View {
-        self
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if isMenuEnabled {
-                        Menu {
-                            menuContent()
-                        } label: {
-                            SiloRootLeadingTitleLabel(
-                                title: Text(title),
-                                subtitle: subtitle,
-                                showsChevron: true
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .menuOrder(.fixed)
-                    } else {
-                        SiloRootLeadingTitleLabel(
-                            title: Text(title),
-                            subtitle: subtitle,
-                            showsChevron: false
-                        )
-                    }
+                    SiloRootLeadingTitleLabel(title: title, subtitle: subtitle)
                 }
                 .siloHorizontalOnlyAxis()
                 .siloHiddenToolbarBackground()
@@ -168,7 +99,6 @@ extension View {
 private struct SiloRootLeadingTitleLabel: View {
     let title: Text
     let subtitle: LocalizedStringResource?
-    let showsChevron: Bool
 
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -183,20 +113,12 @@ private struct SiloRootLeadingTitleLabel: View {
     var body: some View {
         CappedIdealWidthLayout(maxWidth: maxTitleWidth) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 5) {
-                    title
-                        .font(.title2)
-                        .fontWeight(.bold)
-                        .foregroundStyle(Color.siloOnSurface)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    if showsChevron {
-                        Image(systemName: "chevron.down")
-                            .font(.caption)
-                            .fontWeight(.bold)
-                            .foregroundStyle(Color.siloSecondaryText)
-                    }
-                }
+                title
+                    .font(.title2)
+                    .fontWeight(.bold)
+                    .foregroundStyle(Color.siloOnSurface)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 if let subtitle {
                     Text(subtitle)
                         .font(.siloCaption)
@@ -254,6 +176,57 @@ struct CappedIdealWidthLayout: Layout {
     }
 }
 
+/// Keep the system menu in compact toolbars, including the overflow menu.
+/// A regular iPad has room for larger, Dynamic Type-aware picker rows.
+struct SectionToolbarMenu<Content: View>: View {
+    let title: LocalizedStringResource
+    let systemImage: String
+    let usesAccessibilitySize: Bool
+    @ViewBuilder let content: (_ close: @escaping () -> Void) -> Content
+
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @ScaledMetric(relativeTo: .title3) private var rowHeight = 54.0
+    @ScaledMetric(relativeTo: .body) private var width = 320.0
+    @State private var listHeight: CGFloat?
+    @State private var isPresented = false
+
+    var body: some View {
+        let label = Label(title, systemImage: systemImage)
+        if UIDevice.current.userInterfaceIdiom == .pad, sizeClass == .regular {
+            let button = Button { isPresented = true } label: { label }
+            if usesAccessibilitySize {
+                button.sheet(isPresented: $isPresented) {
+                    choices.presentationSizing(.form).presentationDragIndicator(.visible)
+                }
+            } else {
+                button.popover(isPresented: $isPresented) {
+                    choices
+                        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                            ceil(geometry.contentSize.height)
+                        } action: { _, height in
+                            if height > 0 { listHeight = height }
+                        }
+                        .frame(width: min(max(320, width), 380))
+                        .frame(idealHeight: listHeight, maxHeight: listHeight)
+                }
+            }
+        } else {
+            Menu { content {} } label: { label }
+                .menuOrder(.fixed)
+        }
+    }
+
+    private var choices: some View {
+        List {
+            content { isPresented = false }
+        }
+        .listStyle(.plain)
+        .labelStyle(.titleAndIcon)
+        .font(.title3)
+        .environment(\.defaultMinListRowHeight, max(48, rowHeight))
+    }
+}
+
 private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
     let showsSearch: Bool
     let isEnabled: Bool
@@ -263,25 +236,12 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
 
     @Environment(AppRouter.self) private var router
     @Environment(SiloControlClient.self) private var siloControl
-    @Environment(PageDockHost.self) private var dockHost: PageDockHost?
-    @Environment(\.mainTabDestinationID) private var tabDestinationID
+    @Environment(TabBarExpansionHost.self) private var tabBarHost: TabBarExpansionHost?
+    @Environment(\.tabBarPlacement) private var tabBarPlacement
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     @State private var isShowingControlPicker = false
     private let profileStore = CurrentProfileStore.shared
-
-    init(
-        showsSearch: Bool,
-        isEnabled: Bool,
-        minimizesNavigationBar: Bool,
-        hasLeadingAction: Bool,
-        @ViewBuilder leadingAction: () -> LeadingAction
-    ) {
-        self.showsSearch = showsSearch
-        self.isEnabled = isEnabled
-        self.minimizesNavigationBar = minimizesNavigationBar
-        self.hasLeadingAction = hasLeadingAction
-        self.leadingAction = leadingAction()
-    }
 
     func body(content: Content) -> some View {
         let separatesProfile = SiloRootToolbarLayout.separatesProfileWithSpacer(
@@ -303,7 +263,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                     if showsSearch {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
-                                router.navigate(to: .search)
+                                open(.search, route: .search)
                             } label: {
                                 Label(.topBarSearch, systemImage: "magnifyingglass")
                             }
@@ -325,7 +285,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
                             profile: profileStore.profile,
                             usesToolbarLabel: true,
                             onOpenSettings: { router.navigate(to: .settings) },
-                            onOpenRequests: { router.navigate(to: .requestsHub) },
+                            onOpenRequests: { open(.requests, route: .requestsHub) },
                             onSwitchProfile: { router.switchProfile() },
                             onSignOut: { router.signOutAndReset() }
                         )
@@ -337,7 +297,7 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             .siloNavigationBarMinimizeOnScroll(
                 isEnabled: isEnabled
                     && minimizesNavigationBar
-                    && (dockHost?.tabBarMinimizesOnScroll(for: tabDestinationID) ?? true)
+                    && (tabBarHost?.tabBarMinimizesOnScroll ?? true)
             )
             .sheet(isPresented: $isShowingControlPicker) {
                 SiloControlTargetPickerView(request: nil, controller: siloControl)
@@ -345,6 +305,15 @@ private struct SiloRootToolbarModifier<LeadingAction: View>: ViewModifier {
             // No-op once cached; covers a page shown before the session-level
             // load finished.
             .task { await profileStore.refresh() }
+    }
+
+    private func open(_ tab: AppTab, route: Route) {
+        if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular && tabBarPlacement != .topBar {
+            router.popToRoot(for: .app(tab))
+            router.activeDestinationID = .app(tab)
+        } else {
+            router.navigate(to: route)
+        }
     }
 
     @ViewBuilder

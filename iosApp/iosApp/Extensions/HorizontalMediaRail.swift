@@ -23,7 +23,16 @@ enum HorizontalMediaRailLayout {
         isPhone ? .top : .center
         #endif
     }
-    static var scrollAnchor: UnitPoint { isPhone ? .leading : .center }
+    // Track the first visible card on iOS, even when the sidebar changes
+    // how many cards fit. Mac rows keep their centered selection.
+    static var scrollAnchor: UnitPoint {
+        #if os(iOS)
+        .leading
+        #else
+        .center
+        #endif
+    }
+
     /// A swipe keeps its momentum and can travel several cards, then the
     /// rail settles the nearest card into place. `.always` capped every
     /// swipe at one card, which made the rails feel touchy.
@@ -71,9 +80,9 @@ extension View {
     /// Attach to the stack INSIDE a horizontal media ScrollView, so the
     /// nearest native scroll view is the rail, not its vertically scrolling page.
     @ViewBuilder
-    func phoneMediaRailBounds() -> some View {
+    func phoneMediaRailBounds(includePad: Bool = false) -> some View {
         #if os(iOS)
-        if HorizontalMediaRailLayout.isPhone {
+        if includePad || HorizontalMediaRailLayout.isPhone {
             background(PhoneMediaRailBounds().allowsHitTesting(false))
         } else {
             self

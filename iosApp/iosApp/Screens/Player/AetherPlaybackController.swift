@@ -456,22 +456,9 @@ final class AetherPlaybackController {
                 options: options,
                 audioSourceStreamIndex: spec.audioSourceStreamIndex
             )
-        } catch is CancellationError {
-            guard epoch == activeLoadEpoch else { throw CancellationError() }
-            activeLoadEpoch = nil
-            activeSpec = nil
-            replacementExternalPlaybackPolicy = nil
-            aetherSubtitleIDByAppID = [:]
-            resetHLSSubtitleRenditions()
-            appSubtitleIDByAetherID = [:]
-            externalSubtitleSources = [:]
-            configureExternalPlaybackPolicy()
-            refreshExternalPlaybackState()
-            publishSystemMediaChanged()
-            throw CancellationError()
         } catch {
             guard epoch == activeLoadEpoch else { throw CancellationError() }
-            let typedFailure = engine.errorInfo
+            let typedFailure = error is CancellationError ? nil : engine.errorInfo
             activeLoadEpoch = nil
             activeSpec = nil
             replacementExternalPlaybackPolicy = nil

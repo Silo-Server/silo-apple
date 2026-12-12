@@ -25,10 +25,7 @@ Swift packages. The subtitle library sources listed below are already included.
    builder and your source edits. Do not run the upstream checkout/clean paths
    or request source re-downloads over your modifications.
 3. In `app/iosApp/project.yml`, replace SwiftLibass's `url` and `exactVersion`
-   entries with `path: ../../packages/swift-libass`. Also make SwiftAssRenderer
-   local with `path: ../../packages/swift-ass-renderer`, and change its
-   SwiftLibass dependency in the applicable `Package*.swift` manifest to
-   `.package(path: "../swift-libass")`. This ensures both use your rebuilt library.
+   entries with `path: ../../packages/swift-libass`.
 4. From `app/iosApp/`, run:
 
    ```sh

@@ -92,14 +92,9 @@ including each component's rebuild script and patches at the pinned revision.
 They are this build's corresponding-source pointer; keep them matched to the
 revisions each release actually resolves.
 
-SwiftAssRenderer, SwiftLibass, and local ASS rendering
-  SwiftAssRenderer 1.3.1 (MIT)
-  Source: https://github.com/mihai8804858/swift-ass-renderer/tree/28919f6b5ddd896d327b0283f8d97624902236e6
+SwiftLibass and local ASS rendering
   SwiftLibass 1.4.0 (MIT)
   Source and rebuild script: https://github.com/mihai8804858/swift-libass/tree/6513c488e377a26c06db327fb2acfc2653a041d5
-  Transitive Swift packages: Combine Schedulers 1.2.2, Concurrency Extras
-  1.4.1, and IssueReporting from xctest-dynamic-overlay 1.13.1, all MIT;
-  their notices are included.
   libass 0.17.3: ISC
   Fontconfig 2.15.0: permissive notices in Fontconfig.txt
   FreeType 2.13.2: FreeType License; this product uses the FreeType project

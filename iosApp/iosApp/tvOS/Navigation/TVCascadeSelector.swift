@@ -156,7 +156,7 @@ struct TVCascadeSelector: View {
     private var twoLevelPanel: some View {
         // The flyout's first section aligns with the highlighted library row.
         // Aligning the flyout panel's top to the library row leaves the flyout
-        // header/padding between the two active rows, which reads as a visual
+        // padding between the two active rows, which reads as a visual
         // jump when Right enters the section column.
         //
         // Layout padding, not `.offset(y:)`: offset is render-only, so the
@@ -216,8 +216,6 @@ struct TVCascadeSelector: View {
 
     private var librariesPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            panelHeader(AppLanguage.string(type.librariesHeader))
-
             libraryRows
         }
         .padding(SiloTheme.Skyline.dropdownPadding)
@@ -289,12 +287,8 @@ struct TVCascadeSelector: View {
 
     private func singleLevelPanel(for library: Library) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            panelHeader(library.name.uppercased())
-
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(pills, id: \.self) { pill in
-                    sectionRow(pill, in: library)
-                }
+            ForEach(pills, id: \.self) { pill in
+                sectionRow(pill, in: library)
             }
         }
         .padding(SiloTheme.Skyline.dropdownPadding)
@@ -314,17 +308,13 @@ struct TVCascadeSelector: View {
         if let anchorId = flyoutAnchorId,
            let library = libraries.first(where: { $0.id == anchorId }) {
             VStack(alignment: .leading, spacing: 0) {
-                flyoutHeader(library.name)
-
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(pills, id: \.self) { pill in
-                        sectionRow(pill, in: library)
-                            .background {
-                                if pill == pills.first {
-                                    firstFlyoutSectionCenterReporter()
-                                }
+                ForEach(pills, id: \.self) { pill in
+                    sectionRow(pill, in: library)
+                        .background {
+                            if pill == pills.first {
+                                firstFlyoutSectionCenterReporter()
                             }
-                    }
+                        }
                 }
             }
             .padding(SiloTheme.Skyline.flyoutPadding)
@@ -364,24 +354,6 @@ struct TVCascadeSelector: View {
 
         label
             .accessibilityLabel(.menuCascadeSectionSpoken(pill.title))
-    }
-
-    // MARK: - Shared chrome
-
-    private func panelHeader(_ text: String) -> some View {
-        TVSkylinePanelHeader(text: text)
-            .accessibilityHidden(true)
-    }
-
-    private func flyoutHeader(_ text: String) -> some View {
-        TVSkylinePanelHeader(
-            text: text.uppercased(),
-            size: SiloTheme.Skyline.flyoutHeaderSize,
-            horizontalPadding: 14,
-            topPadding: 6,
-            bottomPadding: 8
-        )
-        .accessibilityHidden(true)
     }
 
     // MARK: - Focus plumbing
@@ -643,7 +615,7 @@ private struct TVCascadeSectionRowLabel: View {
 /// the alignment padding itself cannot feed back into that padding.
 enum TVCascadeFlyoutAlignment {
     /// Changes smaller than this are rounding, not layout. Real layout
-    /// changes (font, padding, header) move rows by whole points.
+    /// changes (font, padding) move rows by whole points.
     static let jitterTolerance: CGFloat = 1
 
     static func settledCenter(_ settled: CGFloat?, measured: CGFloat?) -> CGFloat? {
@@ -665,7 +637,7 @@ private struct TVCascadeLibraryRowCenterKey: PreferenceKey {
 }
 
 /// First flyout section row center, measured in the flyout's own coordinate
-/// space. This captures the flyout header/padding without hardcoding them into
+/// space. This captures the flyout padding without hardcoding it into
 /// the focus math.
 private struct TVCascadeFlyoutFirstSectionCenterKey: PreferenceKey {
     static let defaultValue: CGFloat? = nil

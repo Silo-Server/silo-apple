@@ -562,7 +562,7 @@ private class RedirectRefusingDelegate: NSObject, URLSessionTaskDelegate, @unche
 
 /// Trusts exactly the pinned key and follows no redirect: a candidate that
 /// sends the probe elsewhere is not the server.
-private final class PinnedProbeDelegate: RedirectRefusingDelegate {
+private final class PinnedProbeDelegate: RedirectRefusingDelegate, @unchecked Sendable {
     let pin: String
 
     init(pin: String) {

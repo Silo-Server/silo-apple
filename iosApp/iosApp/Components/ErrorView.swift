@@ -14,17 +14,23 @@ struct ErrorView: View {
     var onGoBack: (() -> Void)? = nil
     var onSignOut: (() -> Void)? = nil
     var onManageServers: (() -> Void)? = nil
+    #if os(tvOS)
+    /// Incremented by a parent shell when handing focus down into this error
+    /// state so the primary recovery button claims focus cleanly.
+    var primaryFocusRequest: Int = 0
+    /// Called only when the user presses Up from the primary (top) button,
+    /// leaving native vertical navigation intact between secondary buttons.
+    var onMoveUpFromPrimary: (() -> Void)? = nil
+    @FocusState private var isPrimaryFocused: Bool
+    #endif
 
     @Environment(AppRouter.self) private var router
 
     var body: some View {
+        #if os(tvOS)
         VStack(spacing: SiloTheme.padding) {
             Image(systemName: "exclamationmark.triangle.fill")
-                #if os(tvOS)
                 .font(.system(size: 72))
-                #else
-                .font(.system(size: 48))
-                #endif
                 .foregroundStyle(Color.siloError)
 
             Text(Self.headlineResource(for: state))
@@ -38,31 +44,60 @@ struct ErrorView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, SiloTheme.largePadding)
 
-            VStack(spacing: SiloTheme.smallPadding) {
-                if let primary = primaryAction {
-                    Button(primary.title, action: primary.run)
-                        .siloPrimaryButton()
-                        #if os(tvOS)
-                        .fixedSize()
-                        #else
-                        .frame(minWidth: 200)
-                        #endif
-                }
-                ForEach(Array(secondaryActions.enumerated()), id: \.offset) { _, action in
-                    Button(action.title, action: action.run)
-                        #if os(tvOS)
-                        .buttonStyle(.siloFlat)
-                        #else
-                        .buttonStyle(.plain)
-                        #endif
-                        .foregroundStyle(Color.siloSecondaryText)
-                        .font(.siloBody)
-                        .padding(.top, 4)
-                }
-            }
-            .padding(.top, SiloTheme.smallPadding)
+            actionCluster
+                .padding(.top, SiloTheme.smallPadding)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #else
+        ContentUnavailableView {
+            Label {
+                Text(Self.headlineResource(for: state))
+                    .foregroundStyle(Color.siloOnSurface)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(Color.siloError)
+            }
+        } description: {
+            Text(state.message)
+                .foregroundStyle(Color.siloSecondaryText)
+        } actions: {
+            actionCluster
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #endif
+    }
+
+    private var actionCluster: some View {
+        VStack(spacing: SiloTheme.smallPadding) {
+            if let primary = primaryAction {
+                Button(primary.title, action: primary.run)
+                    .siloPrimaryButton()
+                    #if os(tvOS)
+                    .fixedSize()
+                    .focused($isPrimaryFocused)
+                    .onMoveCommand { direction in
+                        if direction == .up { onMoveUpFromPrimary?() }
+                    }
+                    .onChange(of: primaryFocusRequest, initial: true) { _, request in
+                        guard request > 0 else { return }
+                        isPrimaryFocused = true
+                    }
+                    #else
+                    .frame(minWidth: 200)
+                    #endif
+            }
+            ForEach(Array(secondaryActions.enumerated()), id: \.offset) { _, action in
+                Button(action.title, action: action.run)
+                    #if os(tvOS)
+                    .buttonStyle(.siloFlat)
+                    #else
+                    .buttonStyle(.plain)
+                    #endif
+                    .foregroundStyle(Color.siloSecondaryText)
+                    .font(.siloBody)
+                    .padding(.top, 4)
+            }
+        }
     }
 
     nonisolated static func headline(for state: ErrorState) -> String {

@@ -90,7 +90,7 @@ struct TVGeneralSettingsPane: View {
                     }
                 }
                 .focused(detailFocus, equals: .generalAdvisoryAge)
-                .disabled(advisoryAgePreference.isSaving)
+                .disabled(!advisoryAgePreference.canEdit)
 
                 TVSettingsFooter(.settingsGeneralShowAdvisoryAgeFooter)
                 if let writeError = advisoryAgePreference.writeError {

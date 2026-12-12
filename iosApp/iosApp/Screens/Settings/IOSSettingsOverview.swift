@@ -76,7 +76,7 @@ struct IOSSettingsOverview: View {
         .scrollDismissesKeyboard(.interactively)
         .frame(maxWidth: .infinity)
         .background(Color.siloBackground.ignoresSafeArea())
-        .settingsPage(title: .settingsTitle, isOverview: true)
+        .settingsPage(title: .settingsTitle)
         .siloNavigationTitleDisplayMode(.large)
         .siloToolbarColorSchemeDark()
         .onAppear(perform: navPrefs.refresh)

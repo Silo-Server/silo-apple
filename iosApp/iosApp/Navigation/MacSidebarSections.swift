@@ -39,15 +39,7 @@ func macSidebarSections(
 ) -> [MacSidebarSection] {
     let libraryItems = libraries
         .filter { showAudiobooks || !$0.isAudiobookLibrary }
-        .map { library in
-            let icon = macSidebarIcon(for: library)
-            return MainTabDestination.library(
-                id: library.id,
-                label: library.name,
-                icon: icon.icon,
-                selectedIcon: icon.selectedIcon
-            )
-        }
+        .map(MainTabDestination.library(_:))
     // With no libraries known (none cached and the fetch failed, or a
     // profile with none), keep one Libraries row: its page loads the list
     // itself and reports back, which is the only way the sidebar recovers
@@ -69,18 +61,6 @@ func macSidebarSections(
         MacSidebarSection(id: .discover, items: discoverItems),
         MacSidebarSection(id: .yourStuff, items: yourStuffItems),
     ].filter { !$0.items.isEmpty }
-}
-
-/// Media-type icon for a library row. Mixed libraries match both the movie
-/// and series categories, so they are checked first.
-func macSidebarIcon(for library: Library) -> (icon: String, selectedIcon: String) {
-    if library.isMixedLibrary {
-        return (library.navigationIcon, library.selectedNavigationIcon)
-    }
-    if let category = LibraryMediaCategory.allCases.first(where: { $0.matches(library) }) {
-        return (category.navigationIcon, category.navigationIcon)
-    }
-    return (library.navigationIcon, library.selectedNavigationIcon)
 }
 
 /// The sidebar row to highlight for the page in view.

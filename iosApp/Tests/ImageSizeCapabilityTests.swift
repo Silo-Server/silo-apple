@@ -257,9 +257,11 @@ final class ImageSizeCapabilityTests: XCTestCase {
 
     /// `reset()` drops the probe so a later profile/server never inherits
     /// the previous one's capability.
-    func testResetClearsCapability() {
-        let capability = ImageSizeCapability()
-        XCTAssertNil(capability.capability)
+    func testResetClearsCapability() async throws {
+        let response = try decodedCapability()
+        let capability = ImageSizeCapability(platformPrefersLargeImages: true) { response }
+        await capability.refresh()
+        XCTAssertEqual(capability.capability, response)
         capability.reset()
         XCTAssertNil(capability.capability)
         XCTAssertTrue(capability.requestQuery(for: .episodes).isEmpty)
