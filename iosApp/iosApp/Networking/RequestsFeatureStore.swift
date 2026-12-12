@@ -31,6 +31,11 @@ final class RequestsFeatureStore {
     /// that delivered nothing. False whenever `isEnabled` is.
     private(set) var removeFailedSupported = false
 
+    /// The server can request a season a series in the library is missing,
+    /// which the Series page offers on missing episode cards. False whenever
+    /// `isEnabled` is.
+    private(set) var missingSeasonsRequestable = false
+
     /// True once a probe for the current session has answered. `isEnabled`
     /// reads false before that answer as well as after it, so only this pair
     /// can tell "requests are off" from "not known yet".
@@ -77,6 +82,7 @@ final class RequestsFeatureStore {
         // stale value of it.
         followSupported = status.isAvailable && status.followSupported == true
         removeFailedSupported = status.isAvailable && status.removeFailedSupported == true
+        missingSeasonsRequestable = status.isAvailable && status.missingSeasonsRequestable == true
         isEnabled = status.isAvailable
         isResolved = true
     }
@@ -86,6 +92,7 @@ final class RequestsFeatureStore {
         isEnabled = false
         followSupported = false
         removeFailedSupported = false
+        missingSeasonsRequestable = false
         isResolved = false
     }
 

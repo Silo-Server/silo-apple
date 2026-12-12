@@ -1186,7 +1186,10 @@ final class TVFocusMarqueeModel {
         ) {
             seasonsResponse = cached
         } else {
-            guard let fetched = try? await MetadataRequestPool.shared.seasons(seriesId: seriesId, libraryId: libraryId),
+            // Warms the series detail's cache, so it reads the posters too.
+            guard let fetched = try? await MetadataRequestPool.shared.seasons(
+                seriesId: seriesId, libraryId: libraryId, posters: true
+            ),
                   !Task.isCancelled else { return }
             ResponseCache.shared.set(fetched, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
             seasonsResponse = fetched

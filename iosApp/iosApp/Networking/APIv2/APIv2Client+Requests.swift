@@ -64,6 +64,14 @@ extension APIv2Client {
         return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.sortedSnakeCaseEncoder.encode(input), status: 201)
     }
 
+    /// Sends the request only for `owner`, the owner of the read that
+    /// offered it; nothing is sent once another owner acts.
+    func createRequest(_ input: CreateRequestInput, owner: CapturedOrdinaryRequestAuth) async throws -> MediaRequest {
+        _ = try Self.requestableMediaType(input.mediaType)
+        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.sortedSnakeCaseEncoder.encode(input), status: 201,
+                                      owner: owner)
+    }
+
     // MARK: listMyRequests
 
     /// The acting profile's own requests, up to 100 pages (see `requestList`).
@@ -92,17 +100,24 @@ extension APIv2Client {
 
     /// `PUT /api/v2/requests/follows/{media_type}/{tmdb_id}`: hear when a
     /// title someone else requested becomes available. Answers the title's
-    /// request state for the viewer.
-    func followRequestMedia(mediaType: RequestMediaType, tmdbId: Int) async throws -> RequestState {
+    /// request state for the viewer. With `owner`, it is sent only for the
+    /// owner of the read that offered it.
+    func followRequestMedia(
+        mediaType: RequestMediaType, tmdbId: Int, owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws -> RequestState {
         let type = try Self.requestableMediaType(mediaType)
-        return try await requestsCall("PUT", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 200)
+        return try await requestsCall("PUT", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 200,
+                                      owner: owner)
     }
 
     /// `DELETE /api/v2/requests/follows/{media_type}/{tmdb_id}`. Answers 204
-    /// with no body.
-    func unfollowRequestMedia(mediaType: RequestMediaType, tmdbId: Int) async throws {
+    /// with no body. With `owner`, as for `followRequestMedia`.
+    func unfollowRequestMedia(
+        mediaType: RequestMediaType, tmdbId: Int, owner: CapturedOrdinaryRequestAuth? = nil
+    ) async throws {
         let type = try Self.requestableMediaType(mediaType)
-        _ = try await requestsSend("DELETE", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 204)
+        _ = try await requestsSend("DELETE", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 204,
+                                   owner: owner)
     }
 
     /// Follows `page.next_cursor` under one owner captured at the start. A
@@ -141,18 +156,26 @@ extension APIv2Client {
     // MARK: Transport
 
     private func requestsCall<T: Decodable>(_ method: String, path: String, query: [String: String] = [:],
-                                            body: Data? = nil, status: Int) async throws -> T {
-        let response = try await requestsSend(method, path: path, query: query, body: body, status: status)
+                                            body: Data? = nil, status: Int,
+                                            owner: CapturedOrdinaryRequestAuth? = nil) async throws -> T {
+        let response = try await requestsSend(method, path: path, query: query, body: body, status: status,
+                                              owner: owner)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(T.self, from: response.data)
     }
 
     /// Sends one profile-scoped call and requires `status`; the caller reads
-    /// the body, if there is one.
+    /// the body, if there is one. With `owner`, it is sent only while that
+    /// owner still acts.
     private func requestsSend(_ method: String, path: String, query: [String: String] = [:],
-                              body: Data? = nil, status: Int) async throws -> HTTPRawResponse {
+                              body: Data? = nil, status: Int,
+                              owner: CapturedOrdinaryRequestAuth? = nil) async throws -> HTTPRawResponse {
         try await gate()
-        guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
+        guard var auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
             throw HTTPError.requestIdentityChanged
+        }
+        if let owner {
+            guard owner.sameCredentialIdentity(as: auth) else { throw APIv2OwnerChangedBeforeDispatch() }
+            auth = owner
         }
         let identity = Self.requestIdentity(auth, profile: profile)
         let response: HTTPRawResponse

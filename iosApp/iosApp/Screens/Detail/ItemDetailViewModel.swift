@@ -1005,7 +1005,7 @@ class ItemDetailViewModel {
         }
         if episodes.isEmpty, !isLoadingEpisodes { isLoadingEpisodes = true }
         let fetchSeasons = fetchSeasons ?? { [libraryId] in
-            try await MetadataRequestPool.shared.seasons(seriesId: $0, libraryId: libraryId)
+            try await MetadataRequestPool.shared.seasons(seriesId: $0, libraryId: libraryId, posters: true)
         }
         let fetchEpisodes = fetchEpisodes ?? { [libraryId] in
             try await MetadataRequestPool.shared.episodes(seriesId: $0, seasonNumber: $1, libraryId: libraryId)
@@ -1100,9 +1100,11 @@ class ItemDetailViewModel {
             if let fetchSeasons {
                 response = try await fetchSeasons(seriesId)
             } else if coalescesMetadataRequest {
-                response = try await MetadataRequestPool.shared.seasons(seriesId: seriesId, libraryId: libraryId)
+                response = try await MetadataRequestPool.shared.seasons(
+                    seriesId: seriesId, libraryId: libraryId, posters: true
+                )
             } else {
-                response = try await SiloAPI.shared.seasons(seriesId: seriesId, libraryId: libraryId)
+                response = try await SiloAPI.shared.seasons(seriesId: seriesId, libraryId: libraryId, posters: true)
             }
             guard !Task.isCancelled, generation == seasonsLoadGeneration else { return }
             ResponseCache.shared.set(response, for: CacheKey.itemSeasons(seriesId, libraryId: libraryId))
@@ -1418,10 +1420,17 @@ class ItemDetailViewModel {
     /// Crossing a loaded season boundary is synchronous. Invalidate older
     /// requests without starting another fetch or discarding the focused card.
     func activateLoadedSeriesEpisode(_ contentId: String) {
-        guard let episode = seriesEpisodeWindow.episodes.first(where: { $0.contentId == contentId }),
-              selectedSeason?.seasonNumber != episode.seasonNumber,
-              let season = seasons.first(where: { $0.seasonNumber == episode.seasonNumber }),
-              let page = episodesBySeason[episode.seasonNumber] else { return }
+        guard let episode = seriesEpisodeWindow.episodes.first(where: { $0.contentId == contentId }) else { return }
+        selectLoadedSeason(episode.seasonNumber)
+    }
+
+    /// Selects an already loaded season without activating any episode: a
+    /// card of that season took focus (a gap card, or the active episode
+    /// again after one), and season-level actions must act on its season.
+    func selectLoadedSeason(_ seasonNumber: Int) {
+        guard selectedSeason?.seasonNumber != seasonNumber,
+              let season = seasons.first(where: { $0.seasonNumber == seasonNumber }),
+              let page = episodesBySeason[seasonNumber] else { return }
         episodeLoadGeneration += 1
         seasonChoiceGeneration += 1
         cancelDeferredEpisodePersonalListStateRefresh()
