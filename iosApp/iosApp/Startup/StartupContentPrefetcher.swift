@@ -26,6 +26,7 @@ enum StartupContentPrefetcher {
     private static let profiles = SharedFetch<[UserProfile]>()
     private static let homeSections = SharedFetch<APIv2HomeSectionsRead>()
     private static let recommendations = SharedFetch<SectionsResponse>()
+    private static var recommendationsOwner: CredentialOwnerSnapshot?
     /// Most screens read the library list as they appear; reuse a result this
     /// fresh instead of repeating the request at launch.
     private static let userLibraries = SharedFetch<LibrariesResponse>(reuseWindow: .seconds(15))
@@ -340,17 +341,30 @@ enum StartupContentPrefetcher {
 
     static func fetchRecommendations(
         using read: @escaping @MainActor () async throws -> SectionsResponse,
+        currentOwner: () -> CredentialOwnerSnapshot = { SiloAPI.shared.ownerSnapshot },
         publish: (SectionsResponse) -> Void = { _ in }
     ) async throws {
         let generation = profileScopedGeneration
+        let owner = currentOwner()
+        func validateOwner() throws {
+            try validateProfileScopedGeneration(generation)
+            guard currentOwner() == owner else { throw CancellationError() }
+        }
         let cache = ResponseCache.shared
         let key = CacheKey.recommendations
         for _ in 0..<2 {
             try Task.checkCancellation()
+            try validateOwner()
+            // Credentials can change before the profile reset reaches the
+            // main actor. Never join the previous account's in-flight read.
+            if recommendationsOwner != owner {
+                recommendations.reset()
+                recommendationsOwner = owner
+            }
             let prefetch = Prefetch("recommendations", sharing: recommendations, start: read)
             do {
                 let response = try await prefetch.task.value
-                try validateProfileScopedGeneration(generation)
+                try validateOwner()
                 guard !prefetch.task.isCancelled, !cache.wasInvalidated(key, after: prefetch.writeToken) else {
                     throw CancellationError()
                 }
@@ -365,7 +379,7 @@ enum StartupContentPrefetcher {
                 return
             } catch {
                 prefetch.finish(error: error)
-                try validateProfileScopedGeneration(generation)
+                try validateOwner()
                 // A personal-state change can cancel the fetch or race a completed
                 // response. Use the newer rows if available, otherwise rejoin once.
                 guard cache.wasInvalidated(key, after: prefetch.writeToken) else { throw error }
