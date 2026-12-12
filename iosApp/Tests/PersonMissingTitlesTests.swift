@@ -183,6 +183,10 @@ final class PersonMissingTitlesTests: XCTestCase {
         stub.reply(200, fixture("get_person_missing_titles_capability_ok", setting: ["state": "unconfigured"]))
         let unconfigured = await api.personMissingTitlesAvailable()
         XCTAssertFalse(unconfigured)
+        // A profile blocked from requests: the list would answer 403.
+        stub.reply(200, fixture("get_person_missing_titles_capability_ok", setting: ["allowed": false]))
+        let blocked = await api.personMissingTitlesAvailable()
+        XCTAssertFalse(blocked)
         // An older server has no such capability.
         stub.reply(404, fixture("not_found"))
         let older = await api.personMissingTitlesAvailable()
