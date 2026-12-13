@@ -1510,11 +1510,13 @@ final class EpisodeGapGroupingTests: XCTestCase {
         )
         server.readsFail = true
         await store.applyTitleState(delayed)
-        XCTAssertEqual(store.requestState(for: card), .notifyMe)
+        XCTAssertEqual(store.requestState(for: card), .none)
+        await store.toggleFollow(card)
+        XCTAssertTrue(server.follows.isEmpty)
 
         server.readsFail = false
         server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
-        await store.applyTitleState(delayed)
+        await store.retryRequestState(for: "season-1")
         XCTAssertEqual(store.requestState(for: card), .notifying)
     }
 

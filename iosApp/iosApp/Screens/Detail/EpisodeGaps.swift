@@ -948,9 +948,7 @@ final class EpisodeGapsStore {
             ) else {
                 // No read settled the toggle. Retry when a covered season
                 // returns instead of offering a possibly reversed action.
-                for (id, prior) in seasonRequests where prior.answer.followableTmdbId == tmdbId {
-                    uncertainFollowSeasons.insert(id)
-                }
+                markFollowUncertain(forTitle: tmdbId)
                 requestError = message
                 unconfirmedFollow = (gap.seasonId, tmdbId, read.owner, follow)
                 return
@@ -1001,7 +999,9 @@ final class EpisodeGapsStore {
         guard !isSending, !isUnconfirmedForGood else { return }
         // A delayed confirmation belongs to one request. Season answers
         // have no request ID, so only a fresh read can apply it here.
-        if !update.followingOnly, let following = update.following {
+        if update.followingOnly {
+            markFollowUncertain(forTitle: update.tmdbId)
+        } else if let following = update.following {
             setFollowing(following, forTitle: update.tmdbId)
         }
         readGeneration += 1
@@ -1022,6 +1022,12 @@ final class EpisodeGapsStore {
             .filter { $0 != seasonId && isFresh($0) }
             .compactMap { self.seasonRequests[$0] }
             .first { $0.owner.sameCredentialIdentity(as: owner) && $0.answer.followableTmdbId == tmdbId }
+    }
+
+    private func markFollowUncertain(forTitle tmdbId: Int) {
+        for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
+            uncertainFollowSeasons.insert(id)
+        }
     }
 
     private func setFollowing(_ following: Bool, forTitle tmdbId: Int, confirmedFor owner: CapturedOrdinaryRequestAuth? = nil) {
