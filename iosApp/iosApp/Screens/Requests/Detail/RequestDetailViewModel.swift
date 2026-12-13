@@ -67,6 +67,7 @@ final class RequestDetailViewModel {
     private(set) var isSubmissionUnconfirmed = false
 
     private let api: SiloAPI
+    private let owner: CredentialOwnerSnapshot
     private let cache: RequestDetailCache
     private let features: RequestsFeatureStore
     /// In-flight bus-triggered reload; cancelled and replaced on the next
@@ -87,6 +88,7 @@ final class RequestDetailViewModel {
         self.mediaType = mediaType
         self.tmdbId = tmdbId
         self.api = api
+        owner = api.ownerSnapshot
         let cache = cache ?? .shared
         self.cache = cache
         self.features = features ?? .shared
@@ -208,7 +210,7 @@ final class RequestDetailViewModel {
     /// outcome may have landed: the button stays held until a re-read shows
     /// the server's state.
     func toggleFollow() async {
-        guard canFollow, let detail, !isTogglingFollow else { return }
+        guard api.ownerSnapshot == owner, canFollow, let detail, !isTogglingFollow else { return }
         let follow = !isFollowing
         isTogglingFollow = true
         defer { isTogglingFollow = false }
@@ -227,10 +229,12 @@ final class RequestDetailViewModel {
                 unfollowed.following = false
                 state = unfollowed
             }
+            guard api.ownerSnapshot == owner else { return }
             titleStateRevision &+= 1
             applyTitleState(state)
             confirmFollowToggle(follow, state: state)
         } catch {
+            guard api.ownerSnapshot == owner else { return }
             titleStateRevision &+= 1
             if RequestMutationFailure.isUncertain(error) {
                 // It may have landed. A read under a replaced owner says
@@ -239,7 +243,7 @@ final class RequestDetailViewModel {
                     await load()
                     // It landed: confirm it like any other toggle rather
                     // than showing an error under the new label.
-                    if let landed = self.detail?.request, landed.following == follow {
+                    if api.ownerSnapshot == owner, let landed = self.detail?.request, landed.following == follow {
                         confirmFollowToggle(follow, state: landed)
                         return
                     }
@@ -279,12 +283,13 @@ final class RequestDetailViewModel {
 
     /// Bus consumer: the title was followed or unfollowed on another page.
     func applyTitleStateUpdate(_ update: RequestTitleStateUpdate) {
-        guard update.mediaType == mediaType, update.tmdbId == tmdbId,
-              !isTogglingFollow, let current = detail?.request else { return }
-        let updated = update.applying(to: current)
-        guard updated != current else { return }
+        guard api.ownerSnapshot == owner, update.mediaType == mediaType, update.tmdbId == tmdbId else { return }
+        // Even when the page is still loading or shows another request,
+        // a read already in flight can carry the old follow state.
         titleStateRevision &+= 1
-        detail?.request = updated
+        guard !isTogglingFollow, let current = detail?.request else { return }
+        let updated = update.applying(to: current)
+        if updated != current { detail?.request = updated }
     }
 
     /// Recommendations, minus rows the card can't route (unknown types).
@@ -293,10 +298,13 @@ final class RequestDetailViewModel {
     }
 
     func load() async {
+        guard api.ownerSnapshot == owner else { return }
         isLoading = detail == nil
+        defer { isLoading = false }
         error = nil
         do {
             let fresh = try await readDetail()
+            guard api.ownerSnapshot == owner else { return }
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
@@ -313,13 +321,13 @@ final class RequestDetailViewModel {
                 self.error = ErrorState(error)
             }
         }
-        isLoading = false
     }
 
     /// The title's detail, read again when a follow toggle settled while the
     /// read ran: that answer may predate the toggle.
     private func readDetail() async throws -> RequestMediaDetail {
         while true {
+            guard api.ownerSnapshot == owner else { throw CancellationError() }
             let revision = titleStateRevision
             let fresh = try await api.requestsDetail(mediaType: mediaType, tmdbId: tmdbId)
             if revision == titleStateRevision { return fresh }
@@ -331,7 +339,8 @@ final class RequestDetailViewModel {
     /// `RequestDetailCache.currentRecord`). A failed read keeps what the
     /// page has.
     private func loadOwnRecord() async -> MediaRequest? {
-        guard let mine = try? await api.myRequests() else { return record }
+        guard api.ownerSnapshot == owner, let mine = try? await api.myRequests(),
+              api.ownerSnapshot == owner else { return record }
         cache.storeOwnRecords(mine)
         // The list now shows what the held cancel did.
         if isCancelUnconfirmed {

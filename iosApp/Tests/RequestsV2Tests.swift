@@ -1187,6 +1187,60 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testTitleUpdateInvalidatesAnOlderDetailReadEvenWithoutAPatch() async throws {
+        for followingOnly in [false, true] {
+            let tokens = try await tokens()
+            let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+            let cache = RequestDetailCache()
+            let path = "/api/v2/requests/detail/movie/949"
+            let decoder = HTTPClient.makeJSONDecoder()
+            if followingOnly {
+                let older = Self.requestedByOther().replacingOccurrences(of: "request-two", with: "request-one")
+                cache.store(try decoder.decode(RequestMediaDetail.self, from: Data(older.utf8)))
+            }
+            let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+            stub.reply(path: path, 200, Self.requestedByOther(following: followingOnly))
+            stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
+            stub.hold(path: path)
+            let load = Task { await model.load() }
+            await stub.waitUntilHeld()
+            var state = try decoder.decode(RequestState.self, from: Data(Self.followedState.utf8))
+            state.following = !followingOnly
+            model.applyTitleStateUpdate(RequestTitleStateUpdate(
+                mediaType: .movie, tmdbId: 949, request: state, followingOnly: followingOnly))
+            if followingOnly {
+                XCTAssertEqual(model.detail?.request.requestId, "request-one")
+            }
+            stub.reply(path: path, 200, Self.requestedByOther(following: !followingOnly))
+            stub.release()
+            await load.value
+            XCTAssertEqual(model.detail?.request.following, !followingOnly)
+            XCTAssertEqual(cache.requestState(mediaType: .movie, tmdbId: 949)?.following, !followingOnly)
+            stub.reset()
+        }
+    }
+
+    @MainActor
+    func testRequestDetailIgnoresAnotherProfilesFollowAndReload() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let cache = RequestDetailCache()
+        let decoder = HTTPClient.makeJSONDecoder()
+        cache.store(try decoder.decode(RequestMediaDetail.self, from: Data(Self.requestedByOther().utf8)))
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+
+        await tokens.setProfileId("profile-two")
+        cache.clear()
+        let followed = try decoder.decode(RequestState.self, from: Data(Self.followedState.utf8))
+        model.applyTitleStateUpdate(RequestTitleStateUpdate(mediaType: .movie, tmdbId: 949, request: followed))
+        XCTAssertFalse(model.isFollowing)
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
+        await model.load()
+        XCTAssertNil(cache.requestState(mediaType: .movie, tmdbId: 949))
+        XCTAssertTrue(stub.requests.isEmpty, "a stale page cannot read under the new profile")
+    }
+
+    @MainActor
     func testADetailReadThatOverlapsAFollowCannotUndoIt() async throws {
         let (model, _) = try await followModel()
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther())
