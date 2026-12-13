@@ -36,6 +36,11 @@ final class RequestsFeatureStore {
     /// can tell "requests are off" from "not known yet".
     private(set) var isResolved = false
 
+    /// The last answer said the server's requests switch is off
+    /// (`requests_enabled: false`), as opposed to unavailable for another
+    /// reason (not configured, or this profile may not request).
+    private(set) var isSwitchedOff = false
+
     /// The server answered that requests are unavailable. Open Requests
     /// screens close on this, never on the unknown state before the first
     /// answer or after a reset, and never on a failed probe.
@@ -78,6 +83,7 @@ final class RequestsFeatureStore {
         followSupported = status.isAvailable && status.followSupported == true
         removeFailedSupported = status.isAvailable && status.removeFailedSupported == true
         isEnabled = status.isAvailable
+        isSwitchedOff = !status.requestsEnabled
         isResolved = true
     }
 
@@ -86,6 +92,7 @@ final class RequestsFeatureStore {
         isEnabled = false
         followSupported = false
         removeFailedSupported = false
+        isSwitchedOff = false
         isResolved = false
     }
 

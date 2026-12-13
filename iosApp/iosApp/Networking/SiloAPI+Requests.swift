@@ -37,15 +37,20 @@ extension SiloAPI {
         }
     }
 
-    func requestsDetail(mediaType: RequestMediaType, tmdbId: Int) async throws -> RequestMediaDetail {
+    /// `auth`: the owner of the read that displayed the title, when the
+    /// caller holds one.
+    func requestsDetail(mediaType: RequestMediaType, tmdbId: Int,
+                        auth: CapturedOrdinaryRequestAuth? = nil) async throws -> RequestMediaDetail {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.requestMediaDetail(mediaType: mediaType, tmdbId: tmdbId)
+            try await apiV2Client.requestMediaDetail(mediaType: mediaType, tmdbId: tmdbId, auth: auth)
         }
     }
 
-    func createRequest(_ input: CreateRequestInput) async throws -> MediaRequest {
+    /// `auth`: the owner of the read that displayed the title, when the
+    /// caller holds one; the create then goes out under it or not at all.
+    func createRequest(_ input: CreateRequestInput, auth: CapturedOrdinaryRequestAuth? = nil) async throws -> MediaRequest {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.createRequest(input)
+            try await apiV2Client.createRequest(input, auth: auth)
         }
     }
 
@@ -71,6 +76,31 @@ extension SiloAPI {
         try await reprobingWhenRequestsAreOff {
             try await apiV2Client.removeFailedRequest(id: id)
         }
+    }
+
+    /// Whether the person page may offer its Not in library view, or nil
+    /// when the probe failed and the caller keeps what it knew. An older
+    /// server without the capability answers 404 (or is v1-only), a
+    /// definite no.
+    func personMissingTitlesAvailable() async -> Bool? {
+        do {
+            return try await apiV2Client.personMissingTitlesCapability().isAvailable
+        } catch APIv2Error.problem(let problem) where problem.status == 404 {
+            return false
+        } catch APIv2Error.httpStatus(404), APIv2Error.serverUpdateRequired {
+            return false
+        } catch {
+            return nil
+        }
+    }
+
+    /// Not wrapped in the requests re-probe: the list stays readable with
+    /// requests off.
+    func personMissingTitles(personId: String, mediaType: RequestMediaType, limit: Int,
+                             cursor: String? = nil,
+                             auth: CapturedOrdinaryRequestAuth? = nil) async throws -> PersonMissingTitles {
+        try await apiV2Client.personMissingTitles(personId: personId, mediaType: mediaType, limit: limit,
+                                                  cursor: cursor, auth: auth)
     }
 
     /// A requests call refused because the capability is off or the account

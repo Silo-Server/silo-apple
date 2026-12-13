@@ -52,16 +52,21 @@ extension APIv2Client {
 
     // MARK: getRequestMediaDetail
 
-    func requestMediaDetail(mediaType: RequestMediaType, tmdbId: Int) async throws -> RequestMediaDetail {
+    /// `auth`: the owner of the read that displayed the title, when the
+    /// caller holds one; otherwise the current owner is captured.
+    func requestMediaDetail(mediaType: RequestMediaType, tmdbId: Int,
+                            auth: CapturedOrdinaryRequestAuth? = nil) async throws -> RequestMediaDetail {
         let type = try Self.requestableMediaType(mediaType)
-        return try await requestsCall("GET", path: "/api/v2/requests/detail/\(type)/\(tmdbId)", status: 200)
+        return try await requestsCall("GET", path: "/api/v2/requests/detail/\(type)/\(tmdbId)", status: 200,
+                                      auth: auth)
     }
 
     // MARK: createRequest (non_retryable)
 
-    func createRequest(_ input: CreateRequestInput) async throws -> MediaRequest {
+    func createRequest(_ input: CreateRequestInput, auth: CapturedOrdinaryRequestAuth? = nil) async throws -> MediaRequest {
         _ = try Self.requestableMediaType(input.mediaType)
-        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.sortedSnakeCaseEncoder.encode(input), status: 201)
+        return try await requestsCall("POST", path: "/api/v2/requests", body: try Self.sortedSnakeCaseEncoder.encode(input),
+                                      status: 201, auth: auth)
     }
 
     // MARK: listMyRequests
@@ -105,6 +110,31 @@ extension APIv2Client {
         _ = try await requestsSend("DELETE", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 204)
     }
 
+    // MARK: getPersonMissingTitlesCapability
+
+    func personMissingTitlesCapability() async throws -> PersonMissingTitlesCapability {
+        try await requestsCall("GET", path: "/api/v2/capabilities/person-missing-titles", status: 200)
+    }
+
+    // MARK: listPersonMissingTitles
+
+    /// One page of the person's movies and series the library does not have,
+    /// with each title's request state for the acting profile. `cursor` is
+    /// the previous page's `nextCursor`, read with the same `mediaType`.
+    func personMissingTitles(personId: String, mediaType: RequestMediaType, limit: Int,
+                             cursor: String? = nil,
+                             auth: CapturedOrdinaryRequestAuth? = nil) async throws -> PersonMissingTitles {
+        let type: String
+        switch mediaType {
+        case .movie, .series, .all: type = mediaType.rawValue
+        case .unknown: throw APIv2RequestsError.unsupportedMediaType
+        }
+        let path = "/api/v2/catalog/people/\(try catalogPathSegment(personId))/missing-titles"
+        var query = ["media_type": type, "limit": String(limit)]
+        if let cursor { query["cursor"] = cursor }
+        return try await requestsCall("GET", path: path, query: query, status: 200, auth: auth)
+    }
+
     /// Follows `page.next_cursor` under one owner captured at the start. A
     /// failed page, a missing or repeated cursor, or the page bound fails the
     /// whole load instead of returning a partial list.
@@ -141,17 +171,26 @@ extension APIv2Client {
     // MARK: Transport
 
     private func requestsCall<T: Decodable>(_ method: String, path: String, query: [String: String] = [:],
-                                            body: Data? = nil, status: Int) async throws -> T {
-        let response = try await requestsSend(method, path: path, query: query, body: body, status: status)
+                                            body: Data? = nil, status: Int,
+                                            auth: CapturedOrdinaryRequestAuth? = nil) async throws -> T {
+        let response = try await requestsSend(method, path: path, query: query, body: body, status: status, auth: auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(T.self, from: response.data)
     }
 
     /// Sends one profile-scoped call and requires `status`; the caller reads
-    /// the body, if there is one.
+    /// the body, if there is one. `suppliedAuth` is the owner of a displayed
+    /// read; the call then goes out under it or not at all.
     private func requestsSend(_ method: String, path: String, query: [String: String] = [:],
-                              body: Data? = nil, status: Int) async throws -> HTTPRawResponse {
+                              body: Data? = nil, status: Int,
+                              auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil) async throws -> HTTPRawResponse {
         try await gate()
-        guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
+        let captured: CapturedOrdinaryRequestAuth?
+        if let suppliedAuth {
+            captured = suppliedAuth
+        } else {
+            captured = await tokenStore.captureOrdinaryRequestAuth()
+        }
+        guard let auth = captured, let profile = auth.profileId else {
             throw HTTPError.requestIdentityChanged
         }
         let identity = Self.requestIdentity(auth, profile: profile)

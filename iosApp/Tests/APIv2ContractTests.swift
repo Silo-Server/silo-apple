@@ -27,7 +27,7 @@ final class APIv2ContractTests: XCTestCase {
     /// client reads that operation with.
     func testEveryVendoredFixtureRoutesByStatusAndMediaType() throws {
         let entries = try Support.index(bundleClass: Self.self)
-        XCTAssertEqual(entries.count, 67, "vendored index must list exactly the selected fixtures")
+        XCTAssertEqual(entries.count, 70, "vendored index must list exactly the selected fixtures")
         for entry in entries {
             let data = try fixture(entry.name)
             XCTAssertEqual(entry.responseHeaders["Content-Type"], entry.responseMediaType, entry.name)
@@ -53,6 +53,8 @@ final class APIv2ContractTests: XCTestCase {
             XCTAssertTrue(try decoder.decode(APIv2DownloadEntry.self, from: data).isUsable, entry.name)
         case "listDownloads":
             _ = try decoder.decode(APIv2DownloadEntryPage.self, from: data)
+        case "listPersonMissingTitles":
+            _ = try decoder.decode(PersonMissingTitles.self, from: data)
         case "listUserLibraries":
             _ = try decoder.decode(APIv2CatalogReadCollection<APIv2UserLibrary>.self, from: data).completeItems()
         default:

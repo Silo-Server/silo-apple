@@ -24,6 +24,12 @@ enum RequestMutationFailure {
         isOwnerChanged(error) || APIv2MutationOutcome(error, dispatched: false).mayHaveApplied
     }
 
+    /// The server refused a create because the title is already requested
+    /// or already in the library.
+    static func isCreateConflict(_ error: Error) -> Bool {
+        hasProblem(error, "conflict")
+    }
+
     /// The server refused a remove because the request is no longer a
     /// failure that delivered nothing: an admin retried it, the library
     /// completed it, or it delivered a copy before failing.

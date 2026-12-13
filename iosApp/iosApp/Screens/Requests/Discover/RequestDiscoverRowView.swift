@@ -71,9 +71,9 @@ private struct PhoneRequestDiscoverRowView: View {
             )
             .padding(.top, 80)
         } else {
-            RequestPosterGrid(results: viewModel.results) {
+            RequestPosterGrid(results: viewModel.results, onReachEnd: {
                 Task { await viewModel.loadMore() }
-            }
+            })
             if viewModel.isLoadingMore {
                 ProgressView()
                     .frame(maxWidth: .infinity)

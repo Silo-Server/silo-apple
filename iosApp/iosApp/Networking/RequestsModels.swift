@@ -155,8 +155,10 @@ struct RequestMediaResult: Codable, Identifiable, Hashable {
     let backdropPath: String?
     let releaseDate: String?
     let voteAverage: Double?
-    let availability: RequestAvailability
-    let libraryContentId: String?
+    /// Mutable, with `libraryContentId`, so a detail read can show a title
+    /// the library turned out to hold.
+    var availability: RequestAvailability
+    var libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.
     var request: RequestState
 
@@ -205,6 +207,79 @@ struct RequestDiscoverLayout {
     let sections: [RequestDiscoverySection]
     /// Empty from a server without layouts.
     let rowOrder: [RequestDiscoverRowRef]
+}
+
+// MARK: - A person's titles missing from the library
+
+/// `GET /api/v2/capabilities/person-missing-titles`. Older servers have no
+/// such capability; the person page then shows only its library titles.
+struct PersonMissingTitlesCapability: Decodable {
+    let state: String
+    let allowed: Bool?
+
+    /// The contract requires `allowed`; like `RequestsFeatureStatus`, a
+    /// response without it fails closed.
+    var isAvailable: Bool { state == "available" && allowed == true }
+}
+
+/// `GET /api/v2/catalog/people/{id}/missing-titles`: the person's movies and
+/// series the library does not have, newest first and undated titles last,
+/// read page by page.
+struct PersonMissingTitles: Decodable {
+    /// False when the person has no TMDB ID; `items` is then empty.
+    let tmdbLinked: Bool
+    var items: [PersonMissingTitle]
+    /// The latest page's envelope. Absent before cursor paging, a single page.
+    var page: APIv2Page? = nil
+
+    /// Where the next page starts; nil on the last page.
+    var nextCursor: String? {
+        guard let page, page.hasMore, let next = page.nextCursor, !next.isEmpty else { return nil }
+        return next
+    }
+}
+
+/// One title of `PersonMissingTitles`: a discovery result plus the roles the
+/// person had on it (characters and crew jobs).
+struct PersonMissingTitle: Decodable, Identifiable, Hashable {
+    /// Mutable so a request sent from the card can patch its state in place.
+    var result: RequestMediaResult
+    let roles: [String]
+
+    var id: String { result.id }
+
+    private enum CodingKeys: String, CodingKey {
+        case roles
+    }
+
+    init(from decoder: Decoder) throws {
+        result = try RequestMediaResult(from: decoder)
+        roles = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent([String].self, forKey: .roles) ?? []
+    }
+
+    /// The roles on one line, such as "Rachel, Executive Producer".
+    var rolesLine: String? {
+        let named = roles.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return named.isEmpty ? nil : named.joined(separator: ", ")
+    }
+
+    /// The card's request badge. "Requests are off" is said once above the
+    /// list, so a title that is only unrequestable for that reason shows none.
+    var cardProgress: RequestProgress? {
+        let request = result.request
+        // Requests turned off, or a refused request whose cause is unknown:
+        // no badge rather than a status the title may not have.
+        if !request.requestable, request.reason == nil || request.reason == RequestState.requestsDisabledReason,
+           request.status == nil, request.state == nil {
+            return nil
+        }
+        return RequestProgress(availability: result.availability, request: request)
+    }
+}
+
+extension RequestState {
+    /// `reason` when requests are turned off on the server.
+    static let requestsDisabledReason = "requests_disabled"
 }
 
 // MARK: - Detail

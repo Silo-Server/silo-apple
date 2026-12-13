@@ -123,6 +123,11 @@ SELECTED=(
   theme_songs_playback_converted
   theme_songs_playback_not_acceptable
   theme_songs_playback_unauthorized
+  # A person's titles missing from the library: the capability that gates
+  # the person page's Not in library view, the list, and a missing person.
+  get_person_missing_titles_capability_ok
+  list_person_missing_titles_ok
+  list_person_missing_titles_not_found
 )
 
 # Fixtures written by hand from the server OpenAPI document, for cases the
