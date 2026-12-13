@@ -1235,6 +1235,27 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testExternalConfirmationDuringRecoverySuppressesTheFollowError() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let (model, _) = try await followModel()
+        stub.fail(.networkConnectionLost)
+        let path = "/api/v2/requests/detail/movie/949"
+        stub.reply(path: path, 200, Self.requestedByOther(following: true))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        stub.hold(path: path)
+        let follow = Task { await model.toggleFollow() }
+        await stub.waitUntilHeld()
+        var state = try XCTUnwrap(model.detail?.request)
+        state.following = true
+        model.applyTitleStateUpdate(.init(mediaType: .movie, tmdbId: 949, request: state, followingOnly: true))
+        stub.release()
+        await follow.value
+
+        XCTAssertTrue(model.isFollowing)
+        XCTAssertNil(model.actionErrorMessage)
+    }
+
+    @MainActor
     func testExternalConfirmationReleasesAnUncertainFollowForReversal() async throws {
         defer { RequestsEventBus.shared.reset() }
         let (model, _) = try await followModel()

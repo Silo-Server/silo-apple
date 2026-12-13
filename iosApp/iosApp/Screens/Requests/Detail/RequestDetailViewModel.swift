@@ -311,7 +311,9 @@ final class RequestDetailViewModel {
         guard let current = detail?.request else { return }
         // A delayed confirmation only settles the request it belongs to.
         if update.followingOnly, update.request?.requestId != current.requestId { return }
-        if unconfirmedFollow != nil, update.following != nil, current.requestedByViewer != true {
+        if let wanted = unconfirmedFollow, let following = update.following, current.requestedByViewer != true {
+            // The original recovery read may still be awaiting its response.
+            if following == wanted { followToggledCount += 1 }
             unconfirmedFollow = nil
             actionErrorMessage = nil
         }
