@@ -1385,6 +1385,73 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    func testANewerToggleSurvivesADelayedFollowOrUnfollowResponse() async throws {
+        let bus = RequestsEventBus.shared
+        let cache = RequestDetailCache.shared
+        for initiallyFollowing in [false, true] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: [
+                "season-1": Self.requestedBy(viewer: false, following: initiallyFollowing, 1),
+            ])
+            var original = server.followAnswer
+            original.following = initiallyFollowing
+            cache.seed(RequestMediaResult(
+                mediaType: .series, tmdbId: 42, title: "Series", year: nil, overview: nil,
+                posterPath: nil, backdropPath: nil, releaseDate: nil, voteAverage: nil,
+                availability: .missing, libraryContentId: nil, request: original
+            ))
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            let gap = try gap("s1e2", in: store)
+            let response = Gate()
+            server.followAction = { _ in await response.wait() }
+            let sending = Task { await store.toggleFollow(gap) }
+            await server.waitFor("follow request", releasing: response) { !server.follows.isEmpty }
+            // Another screen reverses the action before the response arrives.
+            // The rail only observes the unrelated publication that follows.
+            bus.publishTitleState(initiallyFollowing
+                ? .init(mediaType: .series, tmdbId: 42, request: original)
+                : .unfollowed(mediaType: .series, tmdbId: 42))
+            let unrelated = RequestTitleStateUpdate(mediaType: .movie, tmdbId: 42, request: server.followAnswer)
+            bus.publishTitleState(unrelated)
+            server.readsFail = true
+            response.open()
+            await sending.value
+            XCTAssertEqual(bus.lastTitleState, unrelated)
+            XCTAssertEqual(cache.requestState(mediaType: .series, tmdbId: 42)?.following, initiallyFollowing)
+            XCTAssertEqual(store.requestState(for: gap), .none)
+        }
+    }
+
+    func testAnUnfollowSupersedesAnOlderSeasonReadConfirmingALostFollow() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        server.followAction = { _ in
+            server.readsFail = true
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.toggleFollow(gap)
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        let response = Gate()
+        server.heldReads["season-1"] = response
+        let retry = Task { await store.retryRequestState(for: "season-1") }
+        await server.waitFor("confirmation read", releasing: response) { server.inFlight == 1 }
+        bus.publishTitleState(.unfollowed(mediaType: .series, tmdbId: 42))
+        let unrelated = RequestTitleStateUpdate(mediaType: .movie, tmdbId: 42, request: server.followAnswer)
+        bus.publishTitleState(unrelated)
+        response.open()
+        await retry.value
+        XCTAssertEqual(bus.lastTitleState, unrelated)
+        XCTAssertEqual(store.requestState(for: gap), .none)
+    }
+
     func testANewerFollowDuringAnUnfollowOwnerCheckIsNotOverwritten() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()

@@ -42,8 +42,12 @@ final class RequestsEventBus {
     }
 
     /// False if a newer toggle or a profile change superseded the lookup.
-    func finishTitleLookup(_ token: UUID) -> Bool {
-        titleLookups.removeValue(forKey: token) != nil
+    func isTitleLookupCurrent(_ token: UUID) -> Bool {
+        titleLookups[token] != nil
+    }
+
+    func finishTitleLookup(_ token: UUID) {
+        titleLookups[token] = nil
     }
 
     func publishTitleState(_ update: RequestTitleStateUpdate) {

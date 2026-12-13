@@ -915,6 +915,11 @@ final class EpisodeGapsStore {
     ) async {
         unconfirmedFollow = nil
         clearRequestError()
+        // A reversal can arrive before the mutation's response, even if
+        // another title replaces it before SwiftUI delivers the event.
+        let bus = RequestsEventBus.shared
+        let lookup = bus.beginTitleLookup(.init(mediaType: .series, tmdbId: tmdbId))
+        defer { bus.finishTitleLookup(lookup) }
         let answered: RequestState?
         do {
             answered = try await service.setFollowing(tmdbId, follow, read.owner)
@@ -949,6 +954,7 @@ final class EpisodeGapsStore {
                 // No read settled the toggle. Retry when a covered season
                 // returns instead of offering a possibly reversed action.
                 markFollowUncertain(forTitle: tmdbId)
+                guard bus.isTitleLookupCurrent(lookup) else { return }
                 requestError = message
                 unconfirmedFollow = (gap.seasonId, tmdbId, read.owner, follow)
                 return
@@ -970,7 +976,7 @@ final class EpisodeGapsStore {
             // Not sent again for the title's full state: by now its open
             // request may be another one the viewer never chose to follow.
             // Request screens that never cached the title catch up on load.
-            await publishFollow(follow, tmdbId: tmdbId, answered: nil, owner: read.owner)
+            await publishFollow(follow, tmdbId: tmdbId, answered: nil, owner: read.owner, lookup: lookup)
             return
         }
         // Every season the same request covers changed with it, whether or
@@ -978,7 +984,7 @@ final class EpisodeGapsStore {
         // answer from the state before, so they are not applied.
         setFollowing(follow, forTitle: tmdbId)
         readGeneration += 1
-        await publishFollow(follow, tmdbId: tmdbId, answered: answered, owner: read.owner, accepted: true)
+        await publishFollow(follow, tmdbId: tmdbId, answered: answered, owner: read.owner, lookup: lookup, accepted: true)
         guard await service.isCurrentOwner(read.owner) else { return }
         await readRequestStates()
     }
@@ -1046,17 +1052,15 @@ final class EpisodeGapsStore {
     /// only confirms a follow bit for the request the app already knows.
     private func publishFollow(
         _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth,
-        accepted: Bool = false
+        lookup: UUID, accepted: Bool = false
     ) async {
         let generation = readGeneration
         let bus = RequestsEventBus.shared
-        let lookup = bus.beginTitleLookup(.init(mediaType: .series, tmdbId: tmdbId))
         var known = answered
         if !accepted { known = await service.titleState(tmdbId, owner) }
         let current = await service.isCurrentOwner(owner)
-        let latest = bus.finishTitleLookup(lookup)
         guard current, generation == readGeneration, !isReloadHeldForFollow else { return }
-        guard latest else {
+        guard bus.isTitleLookupCurrent(lookup) else {
             // SwiftUI can coalesce a newer toggle with an unrelated event.
             // Withhold the old action until a fresh season read settles it.
             outdateSeasonAnswers()
@@ -1206,15 +1210,21 @@ final class EpisodeGapsStore {
         let generation = readGeneration
         let libraryId = seasons[seasonId]?.libraryId
         let task = Task { [service] in
+            // After a timeout, this read can itself publish a confirmation.
+            let bus = RequestsEventBus.shared
+            let lookup = self.unconfirmedFollow.map {
+                bus.beginTitleLookup(.init(mediaType: .series, tmdbId: $0.tmdbId))
+            }
+            defer { if let lookup { bus.finishTitleLookup(lookup) } }
             let answer = self.requestIdentity() == self.pageOwner
                 ? try? await service.requestState(seasonId, libraryId) : nil
-            await self.apply(answer, for: seasonId, generation: generation)
+            await self.apply(answer, for: seasonId, generation: generation, lookup: lookup)
         }
         seasonReads[seasonId] = (generation, task)
         return task
     }
 
-    private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int) async {
+    private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int, lookup: UUID?) async {
         if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
         guard generation == readGeneration, requestIdentity() == pageOwner, let answer else { return }
         seasonRequests[seasonId] = answer
@@ -1227,7 +1237,7 @@ final class EpisodeGapsStore {
         if !isSending, !isUnconfirmedForGood {
             isUnconfirmed = false
         }
-        guard let pending = unconfirmedFollow,
+        guard let pending = unconfirmedFollow, let lookup,
               answer.owner.sameCredentialIdentity(as: pending.owner) else { return }
         guard answer.answer.followableTmdbId == pending.tmdbId else {
             if seasonId == pending.seasonId {
@@ -1240,7 +1250,7 @@ final class EpisodeGapsStore {
         guard answer.answer.following == pending.following else { return }
         clearRequestError()
         setFollowing(pending.following, forTitle: pending.tmdbId, confirmedFor: pending.owner)
-        await publishFollow(pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner)
+        await publishFollow(pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner, lookup: lookup)
     }
 }
 
