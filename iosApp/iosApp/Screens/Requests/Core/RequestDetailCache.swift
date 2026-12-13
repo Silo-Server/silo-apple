@@ -35,6 +35,10 @@ final class RequestDetailCache {
     private var awaitingRefresh: Set<Key> = []
     /// A title read can omit a completed download that is still being imported.
     private var awaitingOwnRecords: Set<Key> = []
+    // A list started before a refresh cannot settle that title, even after
+    // a newer list has already confirmed its record or its absence.
+    private var invalidatedAt: [Key: ContinuousClock.Instant] = [:]
+    private var latestMineStartedAt: ContinuousClock.Instant?
     private static let unknownRequest = RequestState(
         status: nil, state: nil, requestable: false, reason: nil, requestId: nil
     )
@@ -85,12 +89,23 @@ final class RequestDetailCache {
         }
     }
 
+    func hasCurrentOwnRecords(for key: Key) -> Bool {
+        invalidatedAt[key] == nil
+    }
+
     /// A complete `/requests/mine` read. Replaces what was known, so a
     /// cancelled request no longer seeds a page.
-    func storeOwnRecords(_ records: [MediaRequest]) {
+    func storeOwnRecords(_ records: [MediaRequest], startedAt: ContinuousClock.Instant) {
+        // Each read covers the entire list. An earlier one cannot improve
+        // on a later successful snapshot, even for an absent record.
+        if let latestMineStartedAt, startedAt < latestMineStartedAt { return }
+        latestMineStartedAt = startedAt
         let byTitle = Dictionary(grouping: records) { Key(mediaType: $0.mediaType, tmdbId: $0.tmdbId) }
-        ownRecords = byTitle.compactMapValues(Self.currentRecord)
-        awaitingOwnRecords.removeAll()
+        var snapshot = byTitle.compactMapValues(Self.currentRecord)
+        invalidatedAt = invalidatedAt.filter { $0.value > startedAt }
+        for key in invalidatedAt.keys { snapshot[key] = ownRecords[key] }
+        ownRecords = snapshot
+        awaitingOwnRecords.formIntersection(invalidatedAt.keys)
     }
 
     /// The one of a title's requests that speaks for it: the newest active
@@ -122,6 +137,7 @@ final class RequestDetailCache {
     /// A title read can confirm the follow but not the viewer's record.
     /// Keep its title and artwork without restoring Cancel before /mine.
     func invalidateRequestState(_ key: Key) {
+        invalidatedAt[key] = .now
         awaitingRefresh.insert(key)
         if ownRecords[key]?.outcome == .active { awaitingOwnRecords.insert(key) }
         if let record = ownRecords.removeValue(forKey: key), details[key] == nil, seeds[key] == nil {
@@ -162,6 +178,8 @@ final class RequestDetailCache {
     }
 
     func clear() {
+        latestMineStartedAt = .now
+        invalidatedAt.removeAll()
         generation &+= 1
         prefetchTask?.cancel()
         prefetchTask = nil

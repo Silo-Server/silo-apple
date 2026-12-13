@@ -1648,7 +1648,7 @@ final class RequestsV2Tests: XCTestCase {
 
         cache.store(original)
         XCTAssertFalse(RequestDetailViewModel(mediaType: .series, tmdbId: 949, cache: cache).canCancel)
-        cache.storeOwnRecords([record])
+        cache.storeOwnRecords([record], startedAt: .now)
         let refreshed = RequestDetailViewModel(mediaType: .series, tmdbId: 949, cache: cache)
         XCTAssertEqual(refreshed.primaryAction, .status(.pending))
         XCTAssertTrue(refreshed.canCancel)
@@ -1788,6 +1788,34 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testAnOlderMineReadCannotSettleAnInvalidatedTitle() throws {
+        let decoder = HTTPClient.makeJSONDecoder()
+        let record = try decoder.decode(MediaRequest.self, from: Data(Self.record.utf8))
+        let otherJSON = Self.record.replacingOccurrences(of: "949", with: "950")
+        let other = try decoder.decode(MediaRequest.self, from: Data(otherJSON.utf8))
+        let detail = try decoder.decode(RequestMediaDetail.self, from: Data(Self.detail.utf8))
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        for stale in [[record, other], []] {
+            let cache = RequestDetailCache()
+            cache.storeOwnRecord(record)
+            let startedAt = ContinuousClock.now
+            cache.invalidateRequestState(key)
+            cache.store(detail)
+            cache.storeOwnRecords(stale, startedAt: startedAt)
+            let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache)
+            XCTAssertFalse(reopened.canCancel)
+            XCTAssertEqual(reopened.primaryAction, .retry)
+            XCTAssertEqual(cache.ownRecord(.init(mediaType: .movie, tmdbId: 950))?.id, stale.last?.id)
+
+            let retryStartedAt = ContinuousClock.now
+            cache.storeOwnRecords([record], startedAt: .now)
+            cache.storeOwnRecords([], startedAt: startedAt)
+            cache.storeOwnRecords([], startedAt: retryStartedAt)
+            XCTAssertTrue(RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache).canCancel)
+        }
+    }
+
+    @MainActor
     func testTitleRefreshWaitsForMineBeforeOfferingAnotherRequest() async throws {
         let downloaded = Self.record
             .replacingOccurrences(of: #""status":"pending""#, with: #""status":"completed","state":"processing""#)
@@ -1803,6 +1831,7 @@ final class RequestsV2Tests: XCTestCase {
         await model.refreshTitle(key)?.value
         XCTAssertEqual(model.primaryAction, .retry)
         XCTAssertFalse(model.canCancel)
+        XCTAssertNotNil(model.actionErrorMessage)
         let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache)
         XCTAssertEqual(reopened.primaryAction, .retry)
         await model.submitRequest()
@@ -1810,6 +1839,7 @@ final class RequestsV2Tests: XCTestCase {
 
         stub.reply(path: "/api/v2/requests/mine", 200, mine)
         await model.load()
+        XCTAssertNil(model.actionErrorMessage)
         XCTAssertEqual(model.primaryAction, .status(.onTheWay))
         cache.invalidateRequestState(key)
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)

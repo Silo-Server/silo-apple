@@ -411,9 +411,17 @@ final class RequestDetailViewModel {
             }
             // The user's records follow the title; a failed read keeps the
             // previous value, so a slow list never blocks the page.
-            let mine = try? await api.myRequests()
-            guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
-            if let mine { applyOwnRecords(mine) }
+            let mineStartedAt = ContinuousClock.now
+            do {
+                let mine = try await api.myRequests()
+                guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
+                applyOwnRecords(mine, startedAt: mineStartedAt)
+            } catch {
+                guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
+                if needsOwnRecordRefresh, primaryAction == .retry {
+                    titleRefreshError = RequestErrorCopy.message(for: error)
+                }
+            }
             // The server's answer now decides the CTA; release the hold.
             if isSubmissionUnconfirmed {
                 isSubmissionUnconfirmed = false
@@ -448,8 +456,10 @@ final class RequestDetailViewModel {
         }
     }
 
-    private func applyOwnRecords(_ mine: [MediaRequest]) {
-        cache.storeOwnRecords(mine)
+    private func applyOwnRecords(_ mine: [MediaRequest], startedAt: ContinuousClock.Instant) {
+        cache.storeOwnRecords(mine, startedAt: startedAt)
+        let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
+        guard cache.hasCurrentOwnRecords(for: key) else { return }
         needsOwnRecordRefresh = false
         // The list now shows what the held cancel did.
         if isCancelUnconfirmed {
@@ -457,7 +467,7 @@ final class RequestDetailViewModel {
             if let shown = unconfirmedCancelText, mutationError == shown { mutationError = nil }
             unconfirmedCancelText = nil
         }
-        record = cache.ownRecord(.init(mediaType: mediaType, tmdbId: tmdbId))
+        record = cache.ownRecord(key)
     }
 
     func cancel() async {
