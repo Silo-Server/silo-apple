@@ -414,8 +414,7 @@ struct TVEpisodeRail: View {
                            from: oldId, to: contentId, target: foldFocusTarget, checksOnTarget: foldFocusChecks,
                            isInRail: { id in episodes.contains(where: { $0.contentId == id }) }
                        ) {
-                        foldFocusTask?.cancel()
-                        self.foldFocusTarget = nil
+                        stopFoldFocus()
                     }
                     focusTrace.railFocusChanged(contentId != nil)
                     if let contentId,
@@ -431,18 +430,35 @@ struct TVEpisodeRail: View {
                 }
         }
         .frame(height: anchoredRailHeight)
+        .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { notification in
+            guard foldFocusTarget != nil, let rail = scrollViewport.scrollView,
+                  let context = notification.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey]
+                    as? UIFocusUpdateContext else { return }
+            if EpisodeGapFoldFocus.viewerMoved(
+                hasHeading: !context.focusHeading.isEmpty,
+                fromRail: context.previouslyFocusedView?.isDescendant(of: rail) == true,
+                toRail: context.nextFocusedView?.isDescendant(of: rail) == true
+            ) {
+                stopFoldFocus()
+            }
+        }
         .onChange(of: isSelectingSeason) { _, ownsFocus in
             if !ownsFocus {
                 scrollViewport.finishScroll()
             }
         }
         .onDisappear {
-            foldFocusTask?.cancel()
+            stopFoldFocus()
             scrollViewport.stopScroll()
             scrollViewport.scrollView = nil
             focusTrace.stop()
             onFocusedEpisodeChange?(nil)
         }
+    }
+
+    private func stopFoldFocus() {
+        foldFocusTask?.cancel()
+        foldFocusTarget = nil
     }
 
     /// The pinned card sits at the leading slot, so its predecessor is off

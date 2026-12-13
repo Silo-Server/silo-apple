@@ -234,6 +234,11 @@ extension PhoneEpisodeRail {
     }
 }
 
+extension EnvironmentValues {
+    /// Only the page owns the vertical scroll view containing an episode grid or list.
+    @Entry var scrollToEpisodeStack: (String) -> Void = { _ in }
+}
+
 /// A grid under a centred detail column, or a list on the folded Duo.
 /// Uses the same cards, actions and menus as the horizontal rail, upcoming
 /// and missing episodes included.
@@ -259,6 +264,7 @@ struct PhoneEpisodeStack: View {
     var gapEntries: [String: EpisodeGapEntry] = [:]
     var gaps: EpisodeGapsStore? = nil
 
+    @Environment(\.scrollToEpisodeStack) private var scrollToEpisodeStack
     @Environment(\.detailPageWidthHint) private var pageWidthHint
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.detailIsPadVideo) private var isPadVideo
@@ -273,24 +279,22 @@ struct PhoneEpisodeStack: View {
             width: width > 0 ? width : pageWidthHint,
             isPadVideo: isPadVideo
         )
-        ScrollViewReader { scroller in
-            Group {
-                switch style {
-                case .grid:
-                    LazyVGrid(
-                        columns: Array(
-                            repeating: GridItem(.fixed(layout.cardWidth), spacing: layout.spacing, alignment: .top),
-                            count: layout.columns
-                        ),
-                        alignment: .leading,
-                        spacing: 20
-                    ) {
-                        cards(layout: layout, scroller: scroller)
-                    }
-                case .list:
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        cards(layout: layout, scroller: scroller)
-                    }
+        Group {
+            switch style {
+            case .grid:
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.fixed(layout.cardWidth), spacing: layout.spacing, alignment: .top),
+                        count: layout.columns
+                    ),
+                    alignment: .leading,
+                    spacing: 20
+                ) {
+                    cards(layout: layout)
+                }
+            case .list:
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    cards(layout: layout)
                 }
             }
         }
@@ -304,10 +308,10 @@ struct PhoneEpisodeStack: View {
         }
     }
 
-    private func cards(layout: PhoneEpisodeStackLayout, scroller: ScrollViewProxy) -> some View {
+    private func cards(layout: PhoneEpisodeStackLayout) -> some View {
         ForEach(episodes) { episode in
             if let gaps, let entry = gapEntries[episode.contentId] {
-                gapCard(entry, id: episode.contentId, layout: layout, store: gaps, scroller: scroller)
+                gapCard(entry, id: episode.contentId, layout: layout, store: gaps)
                     .id(episode.contentId)
             } else {
                 episodeCard(episode, layout: layout)
@@ -341,8 +345,7 @@ struct PhoneEpisodeStack: View {
 
     @ViewBuilder
     private func gapCard(
-        _ entry: EpisodeGapEntry, id: String, layout: PhoneEpisodeStackLayout, store: EpisodeGapsStore,
-        scroller: ScrollViewProxy
+        _ entry: EpisodeGapEntry, id: String, layout: PhoneEpisodeStackLayout, store: EpisodeGapsStore
     ) -> some View {
         let stillHeight = layout.cardWidth * 9 / 16
         switch entry {
@@ -371,7 +374,7 @@ struct PhoneEpisodeStack: View {
                 cardWidth: layout.cardWidth,
                 stillHeight: stillHeight,
                 stillCornerRadius: 8,
-                onFold: { fold(stack, from: id, store: store, scroller: scroller) }
+                onFold: { fold(stack, from: id, store: store) }
             )
         }
     }
@@ -381,7 +384,7 @@ struct PhoneEpisodeStack: View {
     /// Fold card (which becomes the stack), then folds, so the viewer stays
     /// on the run rather than past it.
     private func fold(
-        _ stack: EpisodeGapStack, from cardId: String, store: EpisodeGapsStore, scroller: ScrollViewProxy
+        _ stack: EpisodeGapStack, from cardId: String, store: EpisodeGapsStore
     ) {
         let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.25)
         guard cardId != stack.id else {
@@ -391,7 +394,7 @@ struct PhoneEpisodeStack: View {
         // A second tap while the page moves back to the run is ignored.
         guard !isFoldingToStack else { return }
         isFoldingToStack = true
-        withAnimation(animation) { scroller.scrollTo(stack.id, anchor: .center) }
+        withAnimation(animation) { scrollToEpisodeStack(stack.id) }
         Task { @MainActor in
             if animation != nil {
                 try? await Task.sleep(for: .milliseconds(300))

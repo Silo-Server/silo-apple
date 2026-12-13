@@ -949,7 +949,7 @@ struct TVSeriesDetailView: View {
             .onChange(of: seasons.map(\.contentId)) { _, _ in
                 episodeGaps.resetUnfoldedRuns()
             }
-            .onChange(of: carouselEpisodes.map(\.contentId), initial: true) { _, _ in
+            .onChange(of: carouselEpisodes, initial: true) { _, carouselEpisodes in
                 episodeGaps.listEpisodes(carouselEpisodes)
             }
             .onChange(of: selectedSeason?.contentId) { _, _ in

@@ -1149,6 +1149,12 @@ final class EpisodeGapsStore {
 /// run was folded from its end card. The retry itself ends once focus has
 /// held on the stack: found there by two checks in a row.
 enum EpisodeGapFoldFocus {
+    /// A native directional move wins even before the first focus check.
+    /// Automatic corrections after a dropped focus write have no heading.
+    static func viewerMoved(hasHeading: Bool, fromRail: Bool, toRail: Bool) -> Bool {
+        hasHeading && (fromRail || toRail)
+    }
+
     /// Whether focus has held on the stack after `checksOnTarget` checks in
     /// a row found it there. One is not enough: the engine drops some
     /// writes after reporting them.

@@ -135,20 +135,23 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     @State private var episodeGaps = EpisodeGapsStore()
 
     var body: some View {
-        PhoneDetailPage(
-            backdropURL: detail.backdropUrl,
-            backdropThumbhash: detail.backdropThumbhash,
-            enablesArtworkGlass: true,
-            fallbackBackdropURL: seedArtwork?.backdrop,
-            scrollState: scrollState
-        ) { pane in
-            hero(pane: pane)
-        } sidebarExtras: {
-            playbackSelectors
-        } belowOverview: {
-            belowOverview()
-        } belowFold: {
-            belowFold
+        ScrollViewReader { page in
+            PhoneDetailPage(
+                backdropURL: detail.backdropUrl,
+                backdropThumbhash: detail.backdropThumbhash,
+                enablesArtworkGlass: true,
+                fallbackBackdropURL: seedArtwork?.backdrop,
+                scrollState: scrollState
+            ) { pane in
+                hero(pane: pane)
+            } sidebarExtras: {
+                playbackSelectors
+            } belowOverview: {
+                belowOverview()
+            } belowFold: {
+                belowFold
+            }
+            .environment(\.scrollToEpisodeStack) { id in page.scrollTo(id, anchor: .center) }
         }
         #if os(iOS)
         .environment(\.watchPartyEpisodePreview) { [detail, seasons] episode in
@@ -970,7 +973,7 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             // The rail shows one season: a new one starts folded.
                             episodeGaps.resetUnfoldedRuns()
                         }
-                        .onChange(of: episodes.map(\.contentId), initial: true) { _, _ in
+                        .onChange(of: episodes, initial: true) { _, episodes in
                             episodeGaps.listEpisodes(episodes)
                         }
                     }

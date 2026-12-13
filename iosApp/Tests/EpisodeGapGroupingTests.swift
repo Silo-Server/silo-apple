@@ -609,6 +609,13 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertLessThanOrEqual(server.mostInFlight, 4)
     }
 
+    func testDirectionalFocusEndsFoldRestorationBeforeTheStackSettles() {
+        XCTAssertTrue(EpisodeGapFoldFocus.viewerMoved(hasHeading: true, fromRail: true, toRail: true))
+        XCTAssertTrue(EpisodeGapFoldFocus.viewerMoved(hasHeading: true, fromRail: true, toRail: false))
+        XCTAssertFalse(EpisodeGapFoldFocus.viewerMoved(hasHeading: false, fromRail: true, toRail: true))
+        XCTAssertFalse(EpisodeGapFoldFocus.viewerMoved(hasHeading: true, fromRail: false, toRail: false))
+    }
+
     /// After a fold from a run's end card, Apple TV moves focus back to the
     /// run's stack for a moment. A focus write the engine drops (back to
     /// nothing or a neighbour, before focus held on the stack from one check
