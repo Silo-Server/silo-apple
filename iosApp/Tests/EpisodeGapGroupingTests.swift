@@ -1962,21 +1962,35 @@ final class EpisodeGapGroupingTests: XCTestCase {
     /// nothing. With nothing left to follow, no error is shown either.
     func testALostUnfollowIsNotConfirmedByARequestClosedMeanwhile() async throws {
         let bus = RequestsEventBus.shared
-        bus.reset()
-        defer { bus.reset() }
-        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
-        server.followAction = { _ in
-            server.answers["season-1"] = #"{"state":"none","season_number":1,"following":false}"#
-            throw HTTPError.network(underlying: URLError(.timedOut))
+        for siblingFails in [false, true] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: [
+                "season-1": Self.requestedBy(viewer: false, following: true, 1),
+                "season-2": Self.requestedBy(viewer: false, following: true, 2),
+            ])
+            server.followAction = { _ in
+                server.answers["season-1"] = Self.withdrawn(1)
+                server.answers["season-2"] = siblingFails ? Self.withdrawn(2) : Self.requestedBy(viewer: false, 2)
+                if siblingFails { server.failingSeasons = ["season-2"] }
+                throw HTTPError.network(underlying: URLError(.timedOut))
+            }
+            let store = requestsStore(server)
+            await load(store, "season-1", "season-2")
+            let tapped = try gap("s1e2", in: store)
+            let sibling = try gap("s2e2", in: store)
+            await store.toggleFollow(tapped)
+            XCTAssertEqual(server.reads.sorted(), ["season-1", "season-1", "season-2", "season-2"])
+            XCTAssertNil(store.requestError)
+            XCTAssertNil(bus.lastTitleState)
+            XCTAssertEqual(store.requestState(for: tapped), .none)
+            XCTAssertEqual(store.requestState(for: sibling), siblingFails ? .none : .notifyMe)
+
+            server.failingSeasons = []
+            await store.retryRequestState(for: "season-2")
+            XCTAssertEqual(server.reads.count, siblingFails ? 5 : 4)
+            XCTAssertEqual(store.requestState(for: sibling), siblingFails ? .none : .notifyMe)
         }
-        let store = requestsStore(server)
-        await load(store, "season-1")
-        let gap = try gap("s1e2", in: store)
-        await store.toggleFollow(gap)
-        XCTAssertEqual(server.reads, ["season-1", "season-1"])
-        XCTAssertNil(store.requestError)
-        XCTAssertNil(bus.lastTitleState)
-        XCTAssertEqual(store.requestState(for: gap), .none)
     }
 
     func testAnUncertainUnfollowClearsWhenTheTappedSeasonNoLongerOffersIt() async throws {

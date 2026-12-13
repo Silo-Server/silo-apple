@@ -960,9 +960,11 @@ final class EpisodeGapsStore {
                 return
             }
             guard fresh.answer.followableTmdbId == tmdbId else {
-                // The request closed meanwhile: nothing is left to follow,
-                // so whatever happened to the toggle no longer matters.
-                // Its `none` says nothing of it, so nothing is published.
+                // Losing coverage does not confirm the toggle. Siblings
+                // whose reads failed may have lost the same request.
+                for (id, prior) in seasonRequests where prior.answer.followableTmdbId == tmdbId {
+                    if answeredGenerations[id] != generation { staleSeasons.insert(id) }
+                }
                 return
             }
             guard fresh.answer.following == follow else {
