@@ -1151,12 +1151,24 @@ final class EpisodeGapsStore {
                 for index in stride(from: lane, to: rest.count, by: Self.maxConcurrentReads) {
                     let id = rest[index]
                     // A foreground retry may have answered while this season waited.
-                    if retries != nil && !self.needsRequestRetry(id) { continue }
+                    if retries != nil {
+                        guard self.requestIdentity() == self.pageOwner else { return }
+                        guard self.needsRequestRetry(id) else { continue }
+                        // A cancelled page can retry work that never started.
+                        if Task.isCancelled || !self.missingSeasonsRequestable {
+                            self.deferredRequestSeasons.insert(id)
+                            continue
+                        }
+                    }
                     await self.readRequestState(id).value
                 }
             }
         }
-        for lane in lanes { await lane.value }
+        await withTaskCancellationHandler {
+            for lane in lanes { await lane.value }
+        } onCancel: {
+            for lane in lanes { lane.cancel() }
+        }
     }
 
     private static let maxConcurrentReads = 4

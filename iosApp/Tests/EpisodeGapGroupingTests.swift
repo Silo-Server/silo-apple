@@ -436,8 +436,11 @@ final class EpisodeGapGroupingTests: XCTestCase {
         let recovery = Task { await store.retryDeferredRequests() }
         await server.waitFor("four simultaneous season reads", releasing: hold) { server.inFlight >= 4 }
         await store.retryDeferredRequests()
+        recovery.cancel()
         hold.open()
         await recovery.value
+        XCTAssertEqual(server.reads.sorted(), Array(ids.prefix(4)))
+        await store.retryDeferredRequests()
         XCTAssertEqual(server.mostInFlight, 4)
         XCTAssertEqual(server.reads.sorted(), ids)
     }
