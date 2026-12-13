@@ -1364,6 +1364,29 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testTitleRefreshReplacesAnOlderDetailReadWithoutPatching() async throws {
+        let cache = RequestDetailCache()
+        let (model, _) = try await followModel(cache: cache)
+        await model.refreshTitle(.init(mediaType: .series, tmdbId: 949))
+        await model.refreshTitle(.init(mediaType: .movie, tmdbId: 950))
+        XCTAssertTrue(stub.requests.isEmpty)
+
+        let path = "/api/v2/requests/detail/movie/949"
+        stub.reply(path: path, 200, Self.requestedByOther())
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
+        stub.hold(path: path)
+        let older = Task { await model.load() }
+        await stub.waitUntilHeld()
+        stub.reply(path: path, 200, Self.requestedByOther(following: true))
+        await model.refreshTitle(.init(mediaType: .movie, tmdbId: 949))
+        XCTAssertTrue(model.isFollowing)
+        stub.release()
+        await older.value
+        XCTAssertTrue(model.isFollowing)
+        XCTAssertEqual(cache.requestState(mediaType: .movie, tmdbId: 949)?.following, true)
+    }
+
+    @MainActor
     func testTitleUpdateInvalidatesAnOlderDetailReadEvenWithoutAPatch() async throws {
         for followingOnly in [false, true] {
             let tokens = try await tokens()

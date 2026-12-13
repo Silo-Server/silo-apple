@@ -294,6 +294,14 @@ final class RequestDetailViewModel {
         return problem.identifier.hasPrefix("capability_")
     }
 
+    /// The season could not identify its request. A new load supersedes
+    /// any detail read started before the confirmation.
+    func refreshTitle(_ key: RequestDetailCache.Key) async {
+        guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return }
+        followNotice = nil
+        await load()
+    }
+
     /// Bus consumer: the title was followed or unfollowed on another page.
     func applyTitleStateUpdate(_ update: RequestTitleStateUpdate) {
         guard api.ownerSnapshot == owner, update.mediaType == mediaType, update.tmdbId == tmdbId else { return }

@@ -997,7 +997,6 @@ final class EpisodeGapsStore {
             readGeneration += 1
             // Not sent again for the title's full state: by now its open
             // request may be another one the viewer never chose to follow.
-            // Request screens that never cached the title catch up on load.
             await publishFollow(
                 follow, tmdbId: tmdbId, answered: nil, owner: read.owner, lookup: lookup, confirmedRequestId: requestId
             )
@@ -1091,8 +1090,13 @@ final class EpisodeGapsStore {
         if accepted && !follow {
             update = .unfollowed(mediaType: .series, tmdbId: tmdbId)
         } else {
-            guard var state = accepted ? answered : service.titleState(tmdbId) else { return }
-            guard accepted || (confirmedRequestId != nil && state.requestId == confirmedRequestId) else { return }
+            guard var state = accepted ? answered : service.titleState(tmdbId),
+                  accepted || (confirmedRequestId != nil && state.requestId == confirmedRequestId) else {
+                // A season read can't identify the request on an open detail page.
+                // Ask that page to verify it instead of patching a replacement.
+                bus.requestTitleRefresh(.init(mediaType: .series, tmdbId: tmdbId))
+                return
+            }
             state.following = follow
             update = RequestTitleStateUpdate(
                 mediaType: .series, tmdbId: tmdbId, request: state, followingOnly: !accepted

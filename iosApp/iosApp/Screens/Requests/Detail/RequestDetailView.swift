@@ -64,6 +64,9 @@ struct RequestDetailView: View {
                 viewModel.applyRequestUpdate(update)
             }
         }
+        .onReceive(RequestsEventBus.shared.titleRefresh) { key in
+            Task { await viewModel.refreshTitle(key) }
+        }
         .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
             if let update {
                 viewModel.applyTitleStateUpdate(update)

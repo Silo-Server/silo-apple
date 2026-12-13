@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Broadcast of the most recent request mutation (create/cancel result, or
@@ -15,6 +16,9 @@ final class RequestsEventBus {
     /// The most recent follow toggle. Kept apart from `lastUpdate`: no
     /// record of the user's own changed, only their state on the title.
     private(set) var lastTitleState: RequestTitleStateUpdate?
+    /// A season confirmed a toggle without identifying its request. Deliver
+    /// each refresh to mounted pages without coalescing different titles.
+    let titleRefresh = PassthroughSubject<RequestDetailCache.Key, Never>()
     // Track only lookups in flight. SwiftUI can coalesce two publications
     // for different titles before a waiting page sees the first one.
     @ObservationIgnored private var titleLookups: [UUID: RequestDetailCache.Key] = [:]
@@ -48,6 +52,11 @@ final class RequestsEventBus {
 
     func finishTitleLookup(_ token: UUID) {
         titleLookups[token] = nil
+    }
+
+    func requestTitleRefresh(_ key: RequestDetailCache.Key) {
+        titleLookups = titleLookups.filter { $0.value != key }
+        titleRefresh.send(key)
     }
 
     func publishTitleState(_ update: RequestTitleStateUpdate) {

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 @testable import Silo
@@ -1429,13 +1430,18 @@ final class EpisodeGapGroupingTests: XCTestCase {
             status: .pending, state: nil, requestable: false, reason: "already_requested", requestId: "new",
             following: false, requestedByViewer: false
         )
-        for beforeTap in [false, true] {
+        enum CacheChange: CaseIterable { case beforeTap, duringRecovery, initiallyEmpty }
+        for change in CacheChange.allCases {
+            var refreshes: [RequestDetailCache.Key] = []
+            let listener = bus.titleRefresh.sink { refreshes.append($0) }
+            defer { listener.cancel() }
             bus.reset()
             defer { bus.reset() }
             let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+            if change == .initiallyEmpty { server.titleState = nil }
             let store = requestsStore(server)
             await load(store, "season-1")
-            if beforeTap { server.titleState = successor }
+            if change == .beforeTap { server.titleState = successor }
             server.followAction = { _ in
                 server.readsFail = true
                 throw HTTPError.network(underlying: URLError(.timedOut))
@@ -1457,6 +1463,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
             response.open()
             await retry.value
             XCTAssertNil(bus.lastTitleState)
+            XCTAssertEqual(refreshes, [.init(mediaType: .series, tmdbId: 42)])
             XCTAssertEqual(RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: 42), successor)
         }
     }
