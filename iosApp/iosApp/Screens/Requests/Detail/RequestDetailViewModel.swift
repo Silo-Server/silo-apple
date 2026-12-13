@@ -394,6 +394,11 @@ final class RequestDetailViewModel {
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
+            // A fresh /mine result can arrive before reopening, while the
+            // title refresh still hides it from the first frame.
+            if needsTitleRefresh, !needsOwnRecordRefresh, record == nil {
+                record = cache.ownRecord(.init(mediaType: mediaType, tmdbId: tmdbId))
+            }
             needsTitleRefresh = false
             titleRefreshError = nil
             if let followErrorIntent, fresh.request.following == followErrorIntent {
