@@ -1256,6 +1256,28 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testEarlierFollowThatFinishesLaterRefreshesDetail() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let (model, _) = try await followModel()
+        let startedAt = ContinuousClock.now
+        stub.fail(.networkConnectionLost)
+        let path = "/api/v2/requests/detail/movie/949"
+        stub.reply(path: path, 200, Self.requestedByOther())
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.toggleFollow()
+        XCTAssertFalse(model.isFollowing)
+
+        // The other page started first, but the server accepted its PUT last.
+        var state = try XCTUnwrap(model.detail?.request)
+        state.following = true
+        stub.reply(path: path, 200, Self.requestedByOther(following: true))
+        model.applyTitleStateUpdate(.init(mediaType: .movie, tmdbId: 949, request: state, startedAt: startedAt))
+        await expectEventually("fresh follow state") { await model.isFollowing }
+        XCTAssertNil(model.actionErrorMessage)
+        XCTAssertEqual(stub.requestedPaths.filter { $0 == path }.count, 2)
+    }
+
+    @MainActor
     func testQueuedUnfollowCannotReleaseAnUncertainFollow() async throws {
         let bus = RequestsEventBus.shared
         defer { bus.reset() }

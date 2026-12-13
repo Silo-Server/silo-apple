@@ -75,6 +75,7 @@ struct RequestTitleStateUpdate: Equatable {
     var followingOnly = false
     /// A slow reply can arrive after a newer action on another screen.
     var startedAt = ContinuousClock.now
+    let receivedAt = ContinuousClock.now
 
     static func unfollowed(
         mediaType: RequestMediaType, tmdbId: Int, startedAt: ContinuousClock.Instant = .now

@@ -59,6 +59,8 @@ final class RequestDetailViewModel {
     /// The intended state after a lost response. Until a fresh read settles
     /// it, another press retries the read without sending another mutation.
     private var unconfirmedFollow: Bool?
+    // A later read can confirm the choice even after the initial retry failed.
+    private var failedFollowIntent: Bool?
     private var followStartedAt: ContinuousClock.Instant?
     /// Confirms the last follow toggle under the button; cleared by the next
     /// action.
@@ -228,6 +230,7 @@ final class RequestDetailViewModel {
         let bus = RequestsEventBus.shared
         let lookup = bus.beginTitleLookup(.init(mediaType: mediaType, tmdbId: tmdbId))
         followStartedAt = lookup.startedAt
+        failedFollowIntent = nil
         defer { bus.finishTitleLookup(lookup) }
         let revision = titleStateRevision
         actionErrorMessage = nil
@@ -270,6 +273,7 @@ final class RequestDetailViewModel {
                     // Another page can reverse a confirmed toggle while /mine loads.
                     if followToggledCount != confirmations { return }
                 }
+                failedFollowIntent = follow
                 actionErrorMessage = RequestErrorCopy.message(for: error)
                 return
             }
@@ -310,7 +314,15 @@ final class RequestDetailViewModel {
         guard api.ownerSnapshot == owner, update.mediaType == mediaType, update.tmdbId == tmdbId else { return }
         // SwiftUI can deliver an older publication after a toggle times out.
         // It cannot settle that toggle or supersede its recovery read.
-        if let followStartedAt, update.startedAt < followStartedAt { return }
+        if let followStartedAt, update.startedAt < followStartedAt {
+            // Overlapping writes can commit in either order. Only a fresh
+            // read can settle them. An older read or queued reply cannot.
+            if !update.followingOnly, update.receivedAt >= followStartedAt {
+                titleStateRevision &+= 1
+                Task { await load() }
+            }
+            return
+        }
         // Even when the page is still loading or shows another request,
         // a read already in flight can carry the old follow state.
         titleStateRevision &+= 1
@@ -346,6 +358,10 @@ final class RequestDetailViewModel {
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
+            if let failedFollowIntent, fresh.request.following == failedFollowIntent {
+                self.failedFollowIntent = nil
+                actionErrorMessage = nil
+            }
             if let wanted = unconfirmedFollow {
                 unconfirmedFollow = nil
                 if fresh.request.following == wanted {
@@ -401,6 +417,7 @@ final class RequestDetailViewModel {
     func cancel() async {
         guard let record, canCancel else { return }
         isCancelling = true
+        failedFollowIntent = nil
         actionErrorMessage = nil
         do {
             let updated = try await api.cancelRequest(id: record.id)
@@ -423,6 +440,7 @@ final class RequestDetailViewModel {
     func submitRequest() async {
         guard let detail, !isSubmitting, primaryAction == .request else { return }
         isSubmitting = true
+        failedFollowIntent = nil
         actionErrorMessage = nil
         do {
             let record = try await api.createRequest(CreateRequestInput(detail: detail))
