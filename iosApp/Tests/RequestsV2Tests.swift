@@ -1236,6 +1236,14 @@ final class RequestsV2Tests: XCTestCase {
     @MainActor
     func testRetryAfterUncertainFollowReadsUntilTheServerAnswers() async throws {
         addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
+        let processing = Self.requestedByOther()
+            .replacingOccurrences(of: #""state":"pending""#, with: #""state":"processing""#)
+        let (matching, _) = try await followModel(detail: processing)
+        let (replacement, _) = try await followModel(
+            detail: processing.replacingOccurrences(of: "request-two", with: "request-three"))
+        var expected = try XCTUnwrap(matching.detail?.request)
+        expected.following = true
+        let newer = try XCTUnwrap(replacement.detail?.request)
         let (model, _) = try await followModel()
         stub.fail(.networkConnectionLost)
         await model.toggleFollow()
@@ -1249,7 +1257,11 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
         XCTAssertTrue(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
-        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.following, true)
+        let confirmation = try XCTUnwrap(RequestsEventBus.shared.lastTitleState)
+        matching.applyTitleStateUpdate(confirmation)
+        replacement.applyTitleStateUpdate(confirmation)
+        XCTAssertEqual(matching.detail?.request, expected)
+        XCTAssertEqual(replacement.detail?.request, newer)
 
         stub.reply(path: "/api/v2/requests/follows/movie/949", 204, "")
         await model.toggleFollow()

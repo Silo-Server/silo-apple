@@ -1692,10 +1692,15 @@ final class EpisodeGapGroupingTests: XCTestCase {
             XCTAssertNotNil(store.requestError)
             if dismiss { store.clearRequestError() }
             server.readsFail = false
+            server.answers["season-2"] = Self.withdrawn(2)
             await store.retryRequestState(for: "season-1")
             XCTAssertEqual(store.requestState(for: gap), .notifying)
             XCTAssertNil(store.requestError)
-            XCTAssertEqual(store.requestState(for: try self.gap("s2e2", in: store)), .notifying)
+            let sibling = try self.gap("s2e2", in: store)
+            XCTAssertEqual(store.requestState(for: sibling), .none)
+            await store.retryRequestState(for: "season-2")
+            XCTAssertEqual(server.reads.last, "season-2")
+            XCTAssertEqual(store.requestState(for: sibling), .none)
             XCTAssertEqual(bus.lastTitleState?.following, true)
             XCTAssertEqual(server.follows.count, 1)
         }

@@ -1040,10 +1040,7 @@ final class EpisodeGapsStore {
 
     private func setFollowing(_ following: Bool, forTitle tmdbId: Int, confirmedFor owner: CapturedOrdinaryRequestAuth? = nil) {
         for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
-            if let owner {
-                guard read.owner.sameCredentialIdentity(as: owner) else { continue }
-                uncertainFollowSeasons.remove(id)
-            }
+            if let owner, !read.owner.sameCredentialIdentity(as: owner) { continue }
             var answer = read.answer
             answer.following = following
             seasonRequests[id] = EpisodeGapSeasonRead(answer: answer, owner: read.owner)

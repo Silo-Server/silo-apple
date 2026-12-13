@@ -322,8 +322,10 @@ final class RequestDetailViewModel {
                 unconfirmedFollow = nil
                 if fresh.request.following == wanted {
                     actionErrorMessage = nil
+                    // Other screens may already show a different request
+                    // or a later status for the one this read confirmed.
                     confirmFollowToggle(wanted, update: RequestTitleStateUpdate(
-                        mediaType: mediaType, tmdbId: tmdbId, request: fresh.request))
+                        mediaType: mediaType, tmdbId: tmdbId, request: fresh.request, followingOnly: true))
                 }
             }
             // The user's records follow the title; a failed read keeps the
