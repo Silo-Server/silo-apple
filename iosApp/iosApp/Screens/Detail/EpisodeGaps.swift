@@ -988,7 +988,7 @@ final class EpisodeGapsStore {
             readGeneration += 1
             let generation = readGeneration
             await readRequestStates()
-            guard await service.isCurrentOwner(read.owner) else { return }
+            guard await service.isCurrentOwner(read.owner), readGeneration == generation else { return }
             let answer = reconciliationAnswer(
                 for: gap.seasonId, tmdbId: tmdbId, owner: read.owner, generation: generation
             )
