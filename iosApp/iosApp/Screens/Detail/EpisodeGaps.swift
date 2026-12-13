@@ -1007,7 +1007,10 @@ final class EpisodeGapsStore {
         // answer from the state before, so they are not applied.
         setFollowing(follow, forTitle: tmdbId)
         readGeneration += 1
-        await publishFollow(follow, tmdbId: tmdbId, answered: answered, owner: read.owner, lookup: lookup, accepted: true)
+        await publishFollow(
+            follow, tmdbId: tmdbId, answered: answered, owner: read.owner, lookup: lookup,
+            accepted: true, confirmedRequestId: cachedId
+        )
         guard !isReloadHeldForFollow, deferredTitleState == nil, await service.isCurrentOwner(read.owner) else { return }
         await readRequestStates()
     }
@@ -1025,6 +1028,7 @@ final class EpisodeGapsStore {
             return
         }
         guard !isSending, !isUnconfirmedForGood else { return }
+        unconfirmedFollow = nil
         // A delayed confirmation belongs to one request. Season answers
         // have no request ID, so only a fresh read can apply it here.
         if update.followingOnly {
@@ -1078,19 +1082,27 @@ final class EpisodeGapsStore {
         let current = await service.isCurrentOwner(owner)
         // A record change may invalidate coverage, but a successful DELETE
         // still clears the follow for the entire title.
-        guard current, generation == readGeneration, deferredTitleState == nil,
-              !isReloadHeldForFollow || (accepted && !follow) else { return }
+        guard current, generation == readGeneration, deferredTitleState == nil else { return }
         guard bus.isTitleLookupCurrent(lookup) else {
             // SwiftUI can coalesce a newer toggle with an unrelated event.
             // Withhold the old action until a fresh season read settles it.
             outdateSeasonAnswers()
             return
         }
+        // A record change can replace the request during a follow. Even
+        // a title-wide DELETE may predate a follow on a new request.
+        let cached = service.titleState(tmdbId)
+        let replacementFollowed = cached?.following == true && cached?.requestId != confirmedRequestId
+        let needsRefresh = accepted && !follow ? replacementFollowed : isReloadHeldForFollow
+        if needsRefresh {
+            bus.requestTitleRefresh(.init(mediaType: .series, tmdbId: tmdbId))
+            return
+        }
         let update: RequestTitleStateUpdate
         if accepted && !follow {
             update = .unfollowed(mediaType: .series, tmdbId: tmdbId, startedAt: lookup.startedAt)
         } else {
-            guard var state = accepted ? answered : service.titleState(tmdbId),
+            guard var state = accepted ? answered : cached,
                   accepted || (confirmedRequestId != nil && state.requestId == confirmedRequestId) else {
                 // A season read can't identify the request on an open detail page.
                 // Ask that page to verify it instead of patching a replacement.
@@ -1160,7 +1172,7 @@ final class EpisodeGapsStore {
     /// A request is starting or has ended: every answer so far may be out
     /// of date, and reads still under way are not applied.
     private func outdateSeasonAnswers() {
-        unconfirmedFollow = nil
+        // A change in season coverage does not settle a lost follow.
         readGeneration += 1
         staleSeasons.formUnion(seasonRequests.keys)
     }

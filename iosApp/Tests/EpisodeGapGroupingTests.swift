@@ -2018,6 +2018,69 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: gap), .none)
     }
 
+    func testARecordChangeRechecksDetailsWhenAFollowSucceeds() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        var refreshes: [RequestDetailCache.Key] = []
+        let listener = bus.titleRefresh.sink { refreshes.append($0) }
+        defer { listener.cancel() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        server.followAction = { _ in
+            await store.reloadRequestStates()
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        }
+        await load(store, "season-1")
+        let card = try gap("s1e2", in: store)
+        await store.toggleFollow(card)
+        XCTAssertEqual(store.requestState(for: card), .notifying)
+        XCTAssertEqual(refreshes, [.init(mediaType: .series, tmdbId: 42)])
+        XCTAssertNil(bus.lastTitleState, "the request may have changed during the write")
+    }
+
+    func testARecordReloadCanConfirmAnUncertainFollow() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        server.followAction = { _ in
+            server.readsFail = true
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let card = try gap("s1e2", in: store)
+        await store.toggleFollow(card)
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        await store.reloadRequestStates()
+        XCTAssertEqual(store.requestState(for: card), .notifying)
+        XCTAssertEqual(bus.lastTitleState?.following, true)
+        XCTAssertEqual(bus.lastTitleState?.followingOnly, true)
+    }
+
+    func testAnUnfollowRechecksAReplacementThatWasIndependentlyFollowed() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        var refreshes: [RequestDetailCache.Key] = []
+        let listener = bus.titleRefresh.sink { refreshes.append($0) }
+        defer { listener.cancel() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+        let store = requestsStore(server)
+        server.followAction = { _ in
+            server.titleState = RequestState(
+                status: .pending, state: nil, requestable: false, reason: "already_requested",
+                requestId: "replacement", following: true, requestedByViewer: false
+            )
+        }
+        await load(store, "season-1")
+        await store.toggleFollow(try gap("s1e2", in: store))
+        XCTAssertNil(bus.lastTitleState)
+        XCTAssertEqual(refreshes, [.init(mediaType: .series, tmdbId: 42)])
+    }
+
     func testAQueuedRecordReloadDoesNotSuppressAnAcceptedUnfollow() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
