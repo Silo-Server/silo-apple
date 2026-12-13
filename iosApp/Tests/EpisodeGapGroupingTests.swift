@@ -2375,6 +2375,34 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: card), .notifying)
     }
 
+    func testOwnFollowReceiptCannotCarryCoverageToAReplacementRequest() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        server.followAnswer = RequestState(
+            status: .pending, state: nil, requestable: false, reason: "already_requested",
+            requestId: "replacement", following: true, requestedByViewer: false
+        )
+        server.readsFail = true
+        await store.toggleFollow(first)
+        XCTAssertEqual(store.requestState(for: first), .none)
+        XCTAssertEqual(store.requestState(for: second), .none)
+        XCTAssertEqual(bus.lastTitleState?.request?.requestId, "replacement")
+
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestable(1)
+        await store.retryDeferredRequests(including: "season-1")
+        XCTAssertEqual(store.requestState(for: first), .requestable)
+        XCTAssertEqual(store.requestState(for: second), .none)
+    }
+
     func testReplacementTitleCannotRenewCoverageWhenTheSeasonReadFails() async throws {
         let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
         let store = requestsStore(server)

@@ -1074,6 +1074,7 @@ final class EpisodeGapsStore {
         // Every season the same request covers changed with it, whether or
         // not the reads below answer. Reads begun before the change may
         // answer from the state before, so they are not applied.
+        if let requestId = answered?.requestId { checkSeasonCoverage(for: requestId) }
         setFollowing(follow, forTitle: tmdbId)
         readGeneration += 1
         await publishFollow(
@@ -1133,13 +1134,7 @@ final class EpisodeGapsStore {
             // A confirmed title-wide removal settles the notification bit.
             // Independent coverage holds still require a season read.
             if let requestId = update.request?.requestId {
-                for (id, read) in seasonRequests {
-                    if read.cachedRequestId != requestId {
-                        staleSeasons.insert(id)
-                    } else if !staleSeasons.contains(id) {
-                        uncertainFollowSeasons.remove(id)
-                    }
-                }
+                checkSeasonCoverage(for: requestId)
             } else if !following {
                 uncertainFollowSeasons.removeAll()
             }
@@ -1163,6 +1158,18 @@ final class EpisodeGapsStore {
             .filter { $0 != seasonId && isFresh($0) }
             .compactMap { self.seasonRequests[$0] }
             .first { $0.owner.sameCredentialIdentity(as: owner) && $0.answer.followableTmdbId == tmdbId }
+    }
+
+    /// A follow receipt confirms notifications, but only a season read
+    /// can establish whether a replacement request covers that season.
+    private func checkSeasonCoverage(for requestId: String) {
+        for (id, read) in seasonRequests {
+            if read.cachedRequestId != requestId {
+                staleSeasons.insert(id)
+            } else if !staleSeasons.contains(id) {
+                uncertainFollowSeasons.remove(id)
+            }
+        }
     }
 
     private func markFollowUncertain(forTitle tmdbId: Int) {
