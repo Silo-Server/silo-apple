@@ -550,6 +550,7 @@ final class EpisodeGapsStore {
     /// until the follow settles.
     private var heldRecordChange: RecordChange?
     private var isReloadHeldForFollow: Bool { heldRecordChange != nil }
+    private var isReconcilingFollow = false
     private var skippedEarlierUpdate = false
     private var followStartedAt: ContinuousClock.Instant?
     private var deferredTitleState: RequestTitleStateUpdate?
@@ -878,7 +879,7 @@ final class EpisodeGapsStore {
         clearRequestError()
         // This request supersedes a follow's recovery reads. If our own
         // reads fail too, keep the old notification offer unavailable.
-        if isFollowSending, let seriesTmdbId {
+        if isReconcilingFollow, let seriesTmdbId {
             markFollowUncertain(forTitle: seriesTmdbId)
         }
         outdateSeasonAnswers()
@@ -990,6 +991,8 @@ final class EpisodeGapsStore {
             }
             // A toggle that may have landed shows no failure until the
             // read says it did not.
+            isReconcilingFollow = true
+            defer { isReconcilingFollow = false }
             readGeneration += 1
             let generation = readGeneration
             await readRequestStates()
