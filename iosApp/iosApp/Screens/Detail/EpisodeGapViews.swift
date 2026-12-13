@@ -380,7 +380,7 @@ extension View {
         }
         .onChange(of: bus.lastRemoval) { _, record in
             guard store.concernsRemoval(record) else { return }
-            Task { await store.reloadRequestStates() }
+            Task { await store.reloadRequestStates(after: .removal) }
         }
         .onChange(of: bus.lastTitleState) { _, update in
             guard let update else { return }

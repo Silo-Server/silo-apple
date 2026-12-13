@@ -2090,6 +2090,42 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertNil(bus.lastTitleState, "the request may have changed during the write")
     }
 
+    func testAmbiguousTitleUpdatesCannotDiscardAnUnconfirmedFollow() async throws {
+        let bus = RequestsEventBus.shared
+        for followingOnly in [false, true] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+            server.followAction = { _ in
+                server.readsFail = true
+                throw HTTPError.network(underlying: URLError(.timedOut))
+            }
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            let card = try gap("s1e2", in: store)
+            let started = ContinuousClock.now
+            await store.toggleFollow(card)
+            var other = server.followAnswer
+            other.following = false
+            let update = followingOnly
+                ? RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: other, followingOnly: true)
+                : .unfollowed(mediaType: .series, tmdbId: 42, startedAt: started)
+            bus.publishTitleState(update)
+            await store.applyTitleState(update)
+            XCTAssertEqual(store.requestState(for: card), .none)
+            await store.toggleFollow(card)
+            XCTAssertEqual(server.follows.map(\.on), [true])
+
+            server.readsFail = false
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+            await store.retryRequestState(for: "season-1")
+            XCTAssertEqual(store.requestState(for: card), .notifying)
+            XCTAssertNil(store.requestError)
+            XCTAssertEqual(bus.lastTitleState?.following, true)
+            XCTAssertEqual(bus.lastTitleState?.followingOnly, true)
+        }
+    }
+
     func testARecordReloadCanConfirmAnUncertainFollow() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
@@ -2132,23 +2168,38 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(refreshes, [.init(mediaType: .series, tmdbId: 42)])
     }
 
-    func testAQueuedRecordReloadDoesNotSuppressAnAcceptedUnfollow() async throws {
+    func testAnAcceptedUnfollowRechecksAReplacementUnlessOnlyAnOldRecordWasRemoved() async throws {
         let bus = RequestsEventBus.shared
-        bus.reset()
-        defer { bus.reset() }
-        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
-        let store = requestsStore(server)
-        server.followAction = { _ in
-            await store.reloadRequestStates()
-            server.readsFail = true
+        let changes: [[EpisodeGapsStore.RecordChange]] = [
+            [.removal], [.update], [.update, .removal], [.removal, .update],
+        ]
+        for queued in changes {
+            bus.reset()
+            defer { bus.reset() }
+            var refreshes: [RequestDetailCache.Key] = []
+            let listener = bus.titleRefresh.sink { refreshes.append($0) }
+            defer { listener.cancel() }
+            let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+            let store = requestsStore(server)
+            server.followAction = { _ in
+                // A record update does not replace the cached title annotation.
+                for change in queued { await store.reloadRequestStates(after: change) }
+                server.readsFail = true
+            }
+            await load(store, "season-1")
+            let gap = try gap("s1e2", in: store)
+            await store.toggleFollow(gap)
+            XCTAssertEqual(server.follows.map(\.on), [false])
+            if queued.contains(.update) {
+                XCTAssertNil(bus.lastTitleState)
+                XCTAssertEqual(refreshes, [.init(mediaType: .series, tmdbId: 42)])
+            } else {
+                XCTAssertEqual(bus.lastTitleState?.following, false)
+                XCTAssertNil(bus.lastTitleState?.request)
+                XCTAssertTrue(refreshes.isEmpty)
+            }
+            XCTAssertEqual(store.requestState(for: gap), .none)
         }
-        await load(store, "season-1")
-        let gap = try gap("s1e2", in: store)
-        await store.toggleFollow(gap)
-        XCTAssertEqual(server.follows.map(\.on), [false])
-        XCTAssertEqual(bus.lastTitleState?.following, false)
-        XCTAssertNil(bus.lastTitleState?.request)
-        XCTAssertEqual(store.requestState(for: gap), .none)
     }
 
     func testAQueuedFollowDoesNotRestoreCoverageInvalidatedByARecordChange() async throws {

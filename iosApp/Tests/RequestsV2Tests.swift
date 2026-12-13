@@ -1524,10 +1524,38 @@ final class RequestsV2Tests: XCTestCase {
         bus.requestTitleRefresh(key)
         let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache, features: features)
         XCTAssertEqual(reopened.detail?.title, title)
-        XCTAssertEqual(cache.ownRecord(key)?.id, "request-one")
+        XCTAssertNil(reopened.progress)
+        XCTAssertFalse(reopened.canCancel)
         XCTAssertFalse(reopened.canFollow)
         XCTAssertFalse(reopened.isFollowing)
         XCTAssertNil(cache.requestState(mediaType: .movie, tmdbId: 949)?.requestId)
+    }
+
+    @MainActor
+    func testTitleRefreshWithholdsAnOldRecordOnReopen() throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let cache = RequestDetailCache.shared
+        let key = RequestDetailCache.Key(mediaType: .series, tmdbId: 949)
+        let json = Self.record.replacingOccurrences(of: "movie", with: "series")
+        let record = try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(json.utf8))
+        cache.storeOwnRecord(record)
+        let original = try XCTUnwrap(cache.firstFrameDetail(key))
+        XCTAssertEqual(original.request.requestId, record.id)
+
+        bus.requestTitleRefresh(key)
+        let reopened = RequestDetailViewModel(mediaType: .series, tmdbId: 949, cache: cache)
+        XCTAssertEqual(reopened.detail?.title, record.title)
+        XCTAssertNil(reopened.detail?.request.requestId)
+        XCTAssertNotEqual(reopened.primaryAction, .status(.pending))
+        XCTAssertNil(reopened.progress)
+        XCTAssertFalse(reopened.canCancel)
+
+        cache.store(original)
+        let refreshed = RequestDetailViewModel(mediaType: .series, tmdbId: 949, cache: cache)
+        XCTAssertEqual(refreshed.primaryAction, .status(.pending))
+        XCTAssertTrue(refreshed.canCancel)
     }
 
     @MainActor

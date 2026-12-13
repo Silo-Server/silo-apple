@@ -548,7 +548,8 @@ final class EpisodeGapsStore {
     private var isPublishingFollowConfirmation = false
     /// A request change was heard while a follow sent: its reload waits
     /// until the follow settles.
-    private var isReloadHeldForFollow = false
+    private var heldRecordChange: RecordChange?
+    private var isReloadHeldForFollow: Bool { heldRecordChange != nil }
     private var followStartedAt: ContinuousClock.Instant?
     private var deferredTitleState: RequestTitleStateUpdate?
     /// The follow this page last told the request screens about. Heard
@@ -917,7 +918,7 @@ final class EpisodeGapsStore {
         let current = await service.isCurrentOwner(read.owner)
         isFollowSending = false
         let recordChanged = isReloadHeldForFollow
-        isReloadHeldForFollow = false
+        heldRecordChange = nil
         let deferred = deferredTitleState
         deferredTitleState = nil
         guard current else { return }
@@ -1033,14 +1034,16 @@ final class EpisodeGapsStore {
             return
         }
         guard !isSending, !isUnconfirmedForGood else { return }
-        unconfirmedFollow = nil
         // Season answers lack request IDs. A delayed confirmation or
         // overlapping writes that may have committed in either order
         // need a fresh answer before the card can offer another action.
         let overlapsToggle = followStartedAt.map { update.startedAt < $0 } ?? false
         if update.followingOnly || overlapsToggle {
+            // Neither can settle a lost response. Keep recovery pending
+            // until a season read succeeds or a newer toggle arrives.
             markFollowUncertain(forTitle: update.tmdbId)
         } else if let following = update.following {
+            unconfirmedFollow = nil
             setFollowing(following, forTitle: update.tmdbId)
         }
         readGeneration += 1
@@ -1087,8 +1090,6 @@ final class EpisodeGapsStore {
         let generation = readGeneration
         let bus = RequestsEventBus.shared
         let current = await service.isCurrentOwner(owner)
-        // A record change may invalidate coverage, but a successful DELETE
-        // still clears the follow for the entire title.
         guard current, generation == readGeneration, deferredTitleState == nil else { return }
         guard bus.isTitleLookupCurrent(lookup) else {
             // SwiftUI can coalesce a newer toggle with an unrelated event.
@@ -1100,7 +1101,11 @@ final class EpisodeGapsStore {
         // a title-wide DELETE may predate a follow on a new request.
         let cached = service.titleState(tmdbId)
         let replacementFollowed = cached?.following == true && cached?.requestId != confirmedRequestId
-        let needsRefresh = accepted && !follow ? replacementFollowed : isReloadHeldForFollow
+        // Removing an old record alone doesn't replace the active request.
+        // An update can, even if the cached title still names the old one.
+        let needsRefresh = accepted && !follow
+            ? heldRecordChange == .update || replacementFollowed
+            : isReloadHeldForFollow
         if needsRefresh {
             bus.requestTitleRefresh(.init(mediaType: .series, tmdbId: tmdbId))
             return
@@ -1126,14 +1131,16 @@ final class EpisodeGapsStore {
         bus.publishTitleState(update)
     }
 
+    enum RecordChange { case update, removal }
+
     /// Reads every loaded season's request state again, for a request
     /// changed elsewhere. Skipped while this page's own request sends (its
     /// reads follow) and after a profile change cut one off; held while a
     /// follow sends (its reads settle a follow whose answer was lost) until
     /// the follow settles.
-    func reloadRequestStates() async {
-        if isFollowSending {
-            isReloadHeldForFollow = true
+    func reloadRequestStates(after change: RecordChange = .update) async {
+        if isFollowSending, heldRecordChange != .update {
+            heldRecordChange = change
         }
         guard !isSending, !isFollowSending, !isUnconfirmedForGood else { return }
         outdateSeasonAnswers()

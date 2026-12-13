@@ -50,7 +50,10 @@ final class RequestDetailCache {
 
     // MARK: - Reads
 
-    func ownRecord(_ key: Key) -> MediaRequest? { ownRecords[key] }
+    /// The page also derives progress and Cancel directly from this record.
+    func ownRecord(_ key: Key) -> MediaRequest? {
+        awaitingRefresh.contains(key) ? nil : ownRecords[key]
+    }
 
     /// A page to show before the detail read answers: the cached detail, or
     /// one built from what a card or record already carried.
@@ -58,7 +61,7 @@ final class RequestDetailCache {
         if let detail = details[key] { return detail }
         if let seed = seeds[key] { return Self.provisionalDetail(from: seed) }
         if let record = ownRecords[key] {
-            return Self.provisionalDetail(from: record)
+            return Self.provisionalDetail(from: record, awaitingRefresh: awaitingRefresh.contains(key))
         }
         return nil
     }
@@ -224,7 +227,7 @@ final class RequestDetailCache {
         )
     }
 
-    static func provisionalDetail(from record: MediaRequest) -> RequestMediaDetail {
+    private static func provisionalDetail(from record: MediaRequest, awaitingRefresh: Bool) -> RequestMediaDetail {
         RequestMediaDetail(
             mediaType: record.mediaType, tmdbId: record.tmdbId, imdbId: nil, tvdbId: nil,
             title: record.title, tagline: nil, overview: record.overview,
@@ -233,9 +236,9 @@ final class RequestDetailCache {
             voteAverage: nil, voteCount: nil, contentRating: nil,
             numberOfSeasons: nil, numberOfEpisodes: nil, networks: nil, director: nil,
             creators: nil, recommendations: nil,
-            availability: record.state == .available ? .available : .missing,
-            libraryContentId: record.libraryContentId,
-            request: RequestState(
+            availability: !awaitingRefresh && record.state == .available ? .available : .missing,
+            libraryContentId: awaitingRefresh ? nil : record.libraryContentId,
+            request: awaitingRefresh ? unknownRequest : RequestState(
                 status: record.status,
                 state: record.state,
                 requestable: false,
