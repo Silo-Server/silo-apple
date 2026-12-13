@@ -1788,6 +1788,60 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testAnOlderMineReadCannotUndoACancelOrANewRequest() throws {
+        let cache = RequestDetailCache()
+        let decoder = HTTPClient.makeJSONDecoder()
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        let pending = try decoder.decode(MediaRequest.self, from: Data(Self.record.utf8))
+        let cancelledJSON = Self.record.replacingOccurrences(of: "active", with: "cancelled")
+        let cancelled = try decoder.decode(MediaRequest.self, from: Data(cancelledJSON.utf8))
+        let otherJSON = Self.record.replacingOccurrences(of: "949", with: "950")
+        let other = try decoder.decode(MediaRequest.self, from: Data(otherJSON.utf8))
+        let now = ContinuousClock.now
+        cache.storeOwnRecords([pending], startedAt: now.advanced(by: .seconds(-3)))
+        let beforeCancel = now.advanced(by: .seconds(-2))
+        cache.storeOwnRecord(cancelled)
+        cache.storeOwnRecords([pending, other], startedAt: beforeCancel)
+        XCTAssertFalse(RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache).canCancel)
+        XCTAssertEqual(cache.ownRecord(.init(mediaType: .movie, tmdbId: 950))?.id, other.id)
+
+        let beforeCreate = now.advanced(by: .seconds(-1))
+        cache.storeOwnRecord(pending)
+        cache.storeOwnRecords([], startedAt: beforeCreate)
+        XCTAssertEqual(cache.ownRecord(key)?.id, pending.id)
+        XCTAssertTrue(cache.hasCurrentOwnRecords(for: key))
+        cache.storeOwnRecords([], startedAt: .now)
+        XCTAssertNil(cache.ownRecord(key))
+    }
+
+    @MainActor
+    func testAnOlderMineReadCannotUndoRemovalOrDisplaceTheActiveRequest() throws {
+        let decoder = HTTPClient.makeJSONDecoder()
+        let failedJSON = Self.record("failed", outcome: "failed", createdAt: "2025-01-02T03:04:05.000Z")
+        let failed = try decoder.decode(MediaRequest.self, from: Data(failedJSON.utf8))
+        let active = try decoder.decode(MediaRequest.self, from: Data(Self.record.utf8))
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        let now = ContinuousClock.now
+        let cases: [([MediaRequest], [MediaRequest], String?)] = [
+            ([failed], [failed], nil),
+            ([], [failed], nil),
+            ([failed, active], [failed], active.id),
+            ([], [failed, active], active.id),
+        ]
+        for (records, delayed, expected) in cases {
+            let cache = RequestDetailCache()
+            cache.storeOwnRecords(records, startedAt: now.advanced(by: .seconds(-2)))
+            let beforeRemoval = now.advanced(by: .seconds(-1))
+            cache.forgetOwnRecord(failed)
+            cache.storeOwnRecords(delayed, startedAt: beforeRemoval)
+            XCTAssertEqual(cache.ownRecord(key)?.id, expected)
+            XCTAssertTrue(cache.hasCurrentOwnRecords(for: key))
+            cache.storeOwnRecords([active], startedAt: .now)
+            XCTAssertEqual(cache.ownRecord(key)?.id, active.id)
+        }
+    }
+
+    @MainActor
     func testAnOlderMineReadCannotSettleAnInvalidatedTitle() throws {
         let decoder = HTTPClient.makeJSONDecoder()
         let record = try decoder.decode(MediaRequest.self, from: Data(Self.record.utf8))

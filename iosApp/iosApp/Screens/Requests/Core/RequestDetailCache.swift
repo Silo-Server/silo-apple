@@ -35,9 +35,12 @@ final class RequestDetailCache {
     private var awaitingRefresh: Set<Key> = []
     /// A title read can omit a completed download that is still being imported.
     private var awaitingOwnRecords: Set<Key> = []
-    // A list started before a refresh cannot settle that title, even after
-    // a newer list has already confirmed its record or its absence.
-    private var invalidatedAt: [Key: ContinuousClock.Instant] = [:]
+    // Both a confirmed write and a refresh supersede older list reads.
+    // Only a refresh leaves the record unknown.
+    private var changedAt: [Key: ContinuousClock.Instant] = [:]
+    private var invalidated: Set<Key> = []
+    // A deleted failure may share its title with a different, live request.
+    private var removedAt: [String: ContinuousClock.Instant] = [:]
     private var latestMineStartedAt: ContinuousClock.Instant?
     private static let unknownRequest = RequestState(
         status: nil, state: nil, requestable: false, reason: nil, requestId: nil
@@ -90,7 +93,7 @@ final class RequestDetailCache {
     }
 
     func hasCurrentOwnRecords(for key: Key) -> Bool {
-        invalidatedAt[key] == nil
+        !invalidated.contains(key)
     }
 
     /// A complete `/requests/mine` read. Replaces what was known, so a
@@ -100,12 +103,15 @@ final class RequestDetailCache {
         // on a later successful snapshot, even for an absent record.
         if let latestMineStartedAt, startedAt < latestMineStartedAt { return }
         latestMineStartedAt = startedAt
-        let byTitle = Dictionary(grouping: records) { Key(mediaType: $0.mediaType, tmdbId: $0.tmdbId) }
+        removedAt = removedAt.filter { $0.value > startedAt }
+        let retained = removedAt.isEmpty ? records : records.filter { removedAt[$0.id] == nil }
+        let byTitle = Dictionary(grouping: retained) { Key(mediaType: $0.mediaType, tmdbId: $0.tmdbId) }
         var snapshot = byTitle.compactMapValues(Self.currentRecord)
-        invalidatedAt = invalidatedAt.filter { $0.value > startedAt }
-        for key in invalidatedAt.keys { snapshot[key] = ownRecords[key] }
+        changedAt = changedAt.filter { $0.value > startedAt }
+        invalidated.formIntersection(changedAt.keys)
+        for key in changedAt.keys { snapshot[key] = ownRecords[key] }
         ownRecords = snapshot
-        awaitingOwnRecords.formIntersection(invalidatedAt.keys)
+        awaitingOwnRecords.formIntersection(invalidated)
     }
 
     /// The one of a title's requests that speaks for it: the newest active
@@ -120,6 +126,8 @@ final class RequestDetailCache {
 
     func storeOwnRecord(_ record: MediaRequest) {
         let key = Key(mediaType: record.mediaType, tmdbId: record.tmdbId)
+        changedAt[key] = .now
+        invalidated.remove(key)
         awaitingOwnRecords.remove(key)
         if record.outcome == .cancelled {
             ownRecords.removeValue(forKey: key)
@@ -131,13 +139,20 @@ final class RequestDetailCache {
     /// The user removed their request: it no longer seeds the title's page.
     func forgetOwnRecord(_ record: MediaRequest) {
         let key = Key(mediaType: record.mediaType, tmdbId: record.tmdbId)
-        if ownRecords[key]?.id == record.id { ownRecords.removeValue(forKey: key) }
+        let now = ContinuousClock.now
+        removedAt[record.id] = now
+        if ownRecords[key]?.id == record.id {
+            ownRecords.removeValue(forKey: key)
+        } else if ownRecords[key]?.outcome == .active {
+            changedAt[key] = now
+        }
     }
 
     /// A title read can confirm the follow but not the viewer's record.
     /// Keep its title and artwork without restoring Cancel before /mine.
     func invalidateRequestState(_ key: Key) {
-        invalidatedAt[key] = .now
+        changedAt[key] = .now
+        invalidated.insert(key)
         awaitingRefresh.insert(key)
         if ownRecords[key]?.outcome == .active { awaitingOwnRecords.insert(key) }
         if let record = ownRecords.removeValue(forKey: key), details[key] == nil, seeds[key] == nil {
@@ -179,7 +194,9 @@ final class RequestDetailCache {
 
     func clear() {
         latestMineStartedAt = .now
-        invalidatedAt.removeAll()
+        changedAt.removeAll()
+        removedAt.removeAll()
+        invalidated.removeAll()
         generation &+= 1
         prefetchTask?.cancel()
         prefetchTask = nil
