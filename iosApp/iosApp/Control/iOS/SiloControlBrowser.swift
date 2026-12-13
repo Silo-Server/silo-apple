@@ -20,13 +20,20 @@ struct SiloControlTarget: Identifiable, Equatable {
     /// With `.sealed`, the ID of the Roku's current pairing key (TXT `kid`).
     var keyId: String? = nil
 
-    /// The product label when Bonjour supplied a more specific name.
-    var deviceLabel: String? = nil
+    /// Keep the room name local to the picker, out of saved connection records.
+    var pickerTitle: String {
+        guard !transport.isRoku, name == "Apple TV",
+              case let .service(instance, _, _, _) = endpoint else { return name }
+        let room = instance.trimmingCharacters(in: .whitespacesAndNewlines)
+        return room.isEmpty || room.hasPrefix("SiloCast-") ? name : room
+    }
+
+    var deviceLabel: String? { pickerTitle.hasPrefix(name) ? nil : name }
 
     /// Keep a short, stable distinction even if several TVs have the
     /// same room name. Extend the suffix only when the last four match.
     func distinguishingSuffix(in targets: [Self]) -> String? {
-        let others = targets.filter { $0.name == name && $0.id != id }
+        let others = targets.filter { $0.pickerTitle == pickerTitle && $0.id != id }
         guard !others.isEmpty else { return nil }
         var length = 4
         while length < id.count && others.contains(where: { $0.id.suffix(length) == id.suffix(length) }) {
@@ -36,7 +43,7 @@ struct SiloControlTarget: Identifiable, Equatable {
     }
 
     static func == (lhs: SiloControlTarget, rhs: SiloControlTarget) -> Bool {
-        lhs.id == rhs.id && lhs.name == rhs.name && lhs.deviceLabel == rhs.deviceLabel
+        lhs.id == rhs.id && lhs.name == rhs.name && lhs.pickerTitle == rhs.pickerTitle
             && lhs.serverName == rhs.serverName && lhs.isPlaying == rhs.isPlaying
             && lhs.serverId == rhs.serverId && lhs.protocolVersion == rhs.protocolVersion
             && lhs.serverIdentity == rhs.serverIdentity
@@ -143,7 +150,7 @@ final class SiloControlBrowser {
         return serviceTypes
             .flatMap { byType[$0] ?? [] }
             .filter { seen.insert($0.id).inserted }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted { $0.pickerTitle.localizedStandardCompare($1.pickerTitle) == .orderedAscending }
     }
 
     /// The target a TXT record describes. A Roku's transport comes from
@@ -164,18 +171,9 @@ final class SiloControlBrowser {
                 return nil
             }
         }
-        let advertised = txt["name"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var name = advertised.isEmpty ? (transport.isRoku ? "Roku" : "Silo TV") : advertised
-        // Android and Roku service instances can be opaque identifiers.
-        // Only substitute the Bonjour name for Apple's generic label.
-        if !transport.isRoku, advertised == "Apple TV",
-           case let .service(instance, _, _, _) = endpoint {
-            let room = instance.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !room.isEmpty, !room.hasPrefix("SiloCast-") { name = room }
-        }
         return SiloControlTarget(
             id: txt["id"] ?? "\(endpoint)",
-            name: name,
+            name: txt["name"] ?? (transport.isRoku ? "Roku" : "Silo TV"),
             endpoint: endpoint,
             serverId: serverId,
             serverName: txt["serverName"],
@@ -183,8 +181,7 @@ final class SiloControlBrowser {
             isPlaying: txt["playing"] == "1",
             serverIdentity: ServerIdentity.usable(txt["serverIdentity"]),
             transport: transport,
-            keyId: keyId,
-            deviceLabel: advertised.isEmpty || name.hasPrefix(advertised) ? nil : advertised
+            keyId: keyId
         )
     }
 }

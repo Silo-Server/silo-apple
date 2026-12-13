@@ -13,7 +13,8 @@ final class SiloControlTests: XCTestCase {
             ))
         }
         let den = try target("Den")
-        XCTAssertEqual(den.name, "Den")
+        XCTAssertEqual(den.name, "Apple TV")
+        XCTAssertEqual(den.pickerTitle, "Den")
         XCTAssertEqual(den.deviceLabel, "Apple TV")
         let renamed = try target("Bedroom")
         XCTAssertEqual(den.id, renamed.id)
@@ -39,7 +40,7 @@ final class SiloControlTests: XCTestCase {
             endpoint: .service(name: "SiloCast-12345678", type: type, domain: "local.", interface: nil),
             serviceType: type
         ))
-        XCTAssertEqual(target.name, "Den TV")
+        XCTAssertEqual(target.pickerTitle, "Den TV")
         XCTAssertNil(target.deviceLabel)
     }
 

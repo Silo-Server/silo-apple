@@ -101,7 +101,7 @@ struct SiloControlTargetPickerView: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack {
-                            Text(target.name).font(.headline)
+                            Text(target.pickerTitle).font(.headline)
                             if let suffix = target.distinguishingSuffix(in: targets) {
                                 Text(verbatim: suffix)
                                     .font(.subheadline.monospaced())
@@ -110,25 +110,16 @@ struct SiloControlTargetPickerView: View {
                                     .truncationMode(.middle)
                             }
                         }
-                        if target.transport == .sealed, pairingKeys.key(for: target) == nil {
-                            Text(.remotePickerScanPairing)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.siloSecondaryText)
-                        } else if request != nil, target.protocolVersion < 2 {
-                            Text(.castPickerUpdateTv)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.siloSecondaryText)
-                        } else if target.isPlaying {
-                            Text(.castPickerPlayingNow)
-                                .font(.subheadline)
-                                .foregroundStyle(Color.siloPrimary)
-                        } else if let serverName = target.serverName {
-                            (target.targetsActiveServer
-                             ? Text(verbatim: [target.deviceLabel, serverName].compactMap { $0 }.joined(separator: " · "))
-                             : Text(.castPickerTemporaryServer))
-                                .font(.subheadline)
-                                .foregroundStyle(Color.siloSecondaryText)
+                        let status = statusText(for: target)
+                        HStack(spacing: 4) {
+                            if let label = target.deviceLabel {
+                                Text(verbatim: label)
+                                if status != nil { Text(verbatim: "·") }
+                            }
+                            status
                         }
+                        .font(.subheadline)
+                        .foregroundStyle(Color.siloSecondaryText)
                     }
 
                     Spacer()
@@ -152,6 +143,16 @@ struct SiloControlTargetPickerView: View {
             }
         }
         .scrollContentBackground(.hidden)
+    }
+
+    private func statusText(for target: SiloControlTarget) -> Text? {
+        if target.transport == .sealed, pairingKeys.key(for: target) == nil {
+            return Text(.remotePickerScanPairing)
+        }
+        if request != nil, target.protocolVersion < 2 { return Text(.castPickerUpdateTv) }
+        if target.isPlaying { return Text(.castPickerPlayingNow).foregroundStyle(Color.siloPrimary) }
+        guard let serverName = target.serverName else { return nil }
+        return target.targetsActiveServer ? Text(verbatim: serverName) : Text(.castPickerTemporaryServer)
     }
 
     private var displayedTargets: [SiloControlTarget] {
