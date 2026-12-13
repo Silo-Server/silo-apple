@@ -3,6 +3,46 @@ import XCTest
 @testable import Silo
 
 final class SiloControlTests: XCTestCase {
+    func testGenericAppleTVUsesBonjourNameAndTracksRenames() throws {
+        let type = SiloControlProtocol.serviceType
+        func target(_ instance: String) throws -> SiloControlTarget {
+            try XCTUnwrap(SiloControlBrowser.makeTarget(
+                txt: ["id": "tv", "name": "Apple TV", "server": "home"],
+                endpoint: .service(name: instance, type: type, domain: "local.", interface: nil),
+                serviceType: type
+            ))
+        }
+        let den = try target("Den")
+        XCTAssertEqual(den.name, "Den")
+        XCTAssertEqual(den.deviceLabel, "Apple TV")
+        let renamed = try target("Bedroom")
+        XCTAssertEqual(den.id, renamed.id)
+        XCTAssertNotEqual(den, renamed)
+        let generic = try target("Apple TV")
+        XCTAssertEqual(generic.name, "Apple TV")
+        XCTAssertNil(generic.deviceLabel)
+    }
+
+    func testDuplicateTVNamesGetDistinctShortSuffixes() {
+        let targets = ["a1234", "b1234", "c5678"].map {
+            SiloControlTarget(id: $0, name: "Den", endpoint: .hostPort(host: "localhost", port: 1234),
+                              serverId: "home", serverName: nil, protocolVersion: 2)
+        }
+        XCTAssertNil(targets[0].distinguishingSuffix(in: [targets[0]]))
+        XCTAssertEqual(targets.compactMap { $0.distinguishingSuffix(in: targets) }, ["a1234", "b1234", "5678"])
+    }
+
+    func testNamedTVKeepsFriendlyNameOverOpaqueServiceInstance() throws {
+        let type = SiloControlProtocol.serviceType
+        let target = try XCTUnwrap(SiloControlBrowser.makeTarget(
+            txt: ["name": "Den TV", "server": "home"],
+            endpoint: .service(name: "SiloCast-12345678", type: type, domain: "local.", interface: nil),
+            serviceType: type
+        ))
+        XCTAssertEqual(target.name, "Den TV")
+        XCTAssertNil(target.deviceLabel)
+    }
+
     private func roundTrip(_ message: SiloControlMessage) throws -> SiloControlMessage {
         let data = try JSONEncoder().encode(message)
         return try JSONDecoder().decode(SiloControlMessage.self, from: data)

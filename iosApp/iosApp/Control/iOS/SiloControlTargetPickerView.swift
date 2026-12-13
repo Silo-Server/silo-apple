@@ -74,7 +74,8 @@ struct SiloControlTargetPickerView: View {
     }
 
     private var foundList: some View {
-        List(displayedTargets) { target in
+        let targets = displayedTargets
+        return List(targets) { target in
             Button {
                 if let request {
                     if let onStartPlay {
@@ -99,7 +100,16 @@ struct SiloControlTargetPickerView: View {
                         .background(Circle().fill(Color.siloChromeRestingFill))
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(target.name).font(.headline)
+                        HStack {
+                            Text(target.name).font(.headline)
+                            if let suffix = target.distinguishingSuffix(in: targets) {
+                                Text(verbatim: suffix)
+                                    .font(.subheadline.monospaced())
+                                    .foregroundStyle(Color.siloSecondaryText)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
                         if target.transport == .sealed, pairingKeys.key(for: target) == nil {
                             Text(.remotePickerScanPairing)
                                 .font(.subheadline)
@@ -114,7 +124,7 @@ struct SiloControlTargetPickerView: View {
                                 .foregroundStyle(Color.siloPrimary)
                         } else if let serverName = target.serverName {
                             (target.targetsActiveServer
-                             ? Text(serverName)
+                             ? Text(verbatim: [target.deviceLabel, serverName].compactMap { $0 }.joined(separator: " · "))
                              : Text(.castPickerTemporaryServer))
                                 .font(.subheadline)
                                 .foregroundStyle(Color.siloSecondaryText)
