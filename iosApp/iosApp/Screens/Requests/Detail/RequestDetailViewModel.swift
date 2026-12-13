@@ -9,6 +9,8 @@ enum RequestPrimaryAction: Equatable {
     case loading
     /// The one-tap request CTA.
     case request
+    /// Verify the title again before allowing a request.
+    case retry
     /// Submit in flight — same button, relabeled and disabled.
     case submitting
     /// A request exists (or the title is blocked); non-interactive.
@@ -18,7 +20,7 @@ enum RequestPrimaryAction: Equatable {
 
     var isInteractive: Bool {
         switch self {
-        case .request, .openInLibrary: true
+        case .request, .retry, .openInLibrary: true
         case .loading, .submitting, .status: false
         }
     }
@@ -48,8 +50,8 @@ final class RequestDetailViewModel {
     /// Inline banner near the CTA for a failed create (already requested,
     /// quota, …) — informational, never a blocking alert.
     private var mutationError: String?
-    private var followRefreshError: String?
-    var actionErrorMessage: String? { followRefreshError ?? mutationError }
+    private var titleRefreshError: String?
+    var actionErrorMessage: String? { titleRefreshError ?? mutationError }
     /// The unconfirmed-cancel notice as it was shown, cleared once a read
     /// settles the cancel.
     private var unconfirmedCancelText: String?
@@ -61,9 +63,9 @@ final class RequestDetailViewModel {
     /// The intended state after a lost response. Until a fresh read settles
     /// it, another press retries the read without sending another mutation.
     private var unconfirmedFollow: Bool?
-    /// A season changed without identifying the request. The next press
-    /// checks this title without claiming the viewer made a change here.
-    private(set) var needsFollowRefresh = false
+    /// A change elsewhere left the current request in doubt. Check the
+    /// title before offering Request or changing notifications.
+    private(set) var needsTitleRefresh = false
     // A later read can confirm the choice even after the initial retry failed.
     private var followErrorIntent: Bool?
     private var followStartedAt: ContinuousClock.Instant?
@@ -131,7 +133,7 @@ final class RequestDetailViewModel {
         // hasn't reached the library, and would offer a duplicate request;
         // the user's own record still knows it's on the way.
         if let recordState = activeRecordState { return .status(recordState) }
-        return .request
+        return needsTitleRefresh ? .retry : .request
     }
 
     /// The user's own request for this title that ended without landing —
@@ -228,7 +230,7 @@ final class RequestDetailViewModel {
         let follow = !isFollowing
         isTogglingFollow = true
         defer { isTogglingFollow = false }
-        if needsFollowRefresh || unconfirmedFollow != nil {
+        if needsTitleRefresh || unconfirmedFollow != nil {
             await load()
             return
         }
@@ -257,7 +259,7 @@ final class RequestDetailViewModel {
             titleStateRevision &+= 1
             if superseded {
                 unconfirmedFollow = follow
-                needsFollowRefresh = true
+                needsTitleRefresh = true
                 await load()
                 return
             }
@@ -313,10 +315,16 @@ final class RequestDetailViewModel {
     func refreshTitle(_ key: RequestDetailCache.Key) -> Task<Void, Never>? {
         guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return nil }
         followNotice = nil
-        // Hold the action before returning to the event loop.
-        needsFollowRefresh = true
+        // Invalidate older reads now. A foreground read may also start
+        // before this task runs, in which case it owns the refresh.
+        needsTitleRefresh = true
+        loadGeneration &+= 1
+        let generation = loadGeneration
         reloadTask?.cancel()
-        reloadTask = Task { await load() }
+        reloadTask = Task {
+            guard generation == loadGeneration else { return }
+            await load()
+        }
         return reloadTask
     }
 
@@ -344,9 +352,9 @@ final class RequestDetailViewModel {
             // The original recovery read may still be awaiting its response.
             if following == wanted { followToggledCount += 1 }
             followErrorIntent = nil
+            // The follow is settled, but only a detail read can confirm
+            // which request is current after a separate title refresh.
             unconfirmedFollow = nil
-            needsFollowRefresh = false
-            followRefreshError = nil
             mutationError = nil
         }
         let updated = update.applying(to: current)
@@ -372,8 +380,8 @@ final class RequestDetailViewModel {
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
-            needsFollowRefresh = false
-            followRefreshError = nil
+            needsTitleRefresh = false
+            titleRefreshError = nil
             if let followErrorIntent, fresh.request.following == followErrorIntent {
                 self.followErrorIntent = nil
                 mutationError = nil
@@ -403,8 +411,8 @@ final class RequestDetailViewModel {
             guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             if detail == nil {
                 self.error = ErrorState(error)
-            } else if needsFollowRefresh, canFollow {
-                followRefreshError = RequestErrorCopy.message(for: error)
+            } else if needsTitleRefresh, canFollow || primaryAction == .retry {
+                titleRefreshError = RequestErrorCopy.message(for: error)
             }
         }
     }

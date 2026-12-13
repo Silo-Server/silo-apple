@@ -512,8 +512,7 @@ final class EpisodeGapsStore {
     /// Seasons whose answer predates the latest request: shown, but their
     /// offer waits until a read of their own answers again.
     private var staleSeasons: Set<String> = []
-    /// A sibling can confirm the follow, but only a season's own read can
-    /// confirm that the request still covers it.
+    /// A delayed notification update needs a fresh read or a confirmed unfollow.
     private var uncertainFollowSeasons: Set<String> = []
     /// The read of each season under way, shared by whoever asks for it in
     /// the same generation.
@@ -990,23 +989,18 @@ final class EpisodeGapsStore {
             let generation = readGeneration
             await readRequestStates()
             guard await service.isCurrentOwner(read.owner) else { return }
-            guard let fresh = reconciliationAnswer(
+            let answer = reconciliationAnswer(
                 for: gap.seasonId, tmdbId: tmdbId, owner: read.owner, generation: generation
-            ) else {
-                // No read settled the toggle. Retry when a covered season
-                // returns instead of offering a possibly reversed action.
-                markFollowUncertain(forTitle: tmdbId)
-                guard bus.isTitleLookupCurrent(lookup) else { return }
-                requestError = message
-                unconfirmedFollow = (gap.seasonId, tmdbId, read.owner, follow, requestId)
-                return
-            }
-            guard fresh.answer.followableTmdbId == tmdbId else {
-                // Losing coverage does not confirm the toggle. Siblings
-                // whose reads failed may have lost the same request.
+            )
+            guard let fresh = answer, fresh.answer.followableTmdbId == tmdbId else {
+                // A missing or closed request leaves unread siblings unverified.
+                // A later unfollow settles notifications, not season coverage.
                 for (id, prior) in seasonRequests where prior.answer.followableTmdbId == tmdbId {
                     if answeredGenerations[id] != generation { staleSeasons.insert(id) }
                 }
+                guard answer == nil, bus.isTitleLookupCurrent(lookup) else { return }
+                requestError = message
+                unconfirmedFollow = (gap.seasonId, tmdbId, read.owner, follow, requestId)
                 return
             }
             guard fresh.answer.following == follow else {

@@ -2197,6 +2197,31 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: card), .notifying)
     }
 
+    func testTitleUnfollowCannotRestoreASiblingAfterTheRequestCloses() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, following: true, 1),
+            "season-2": Self.requestedBy(viewer: false, following: true, 2),
+        ])
+        server.followAction = { _ in
+            server.readsFail = true
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let sibling = try gap("s2e2", in: store)
+        await store.toggleFollow(try gap("s1e2", in: store))
+        server.readsFail = false
+        server.failingSeasons = ["season-2"]
+        server.answers = ["season-1": Self.withdrawn(1), "season-2": Self.withdrawn(2)]
+        await store.retryRequestState(for: "season-1")
+        await store.applyTitleState(.unfollowed(mediaType: .series, tmdbId: 42))
+        XCTAssertEqual(store.requestState(for: sibling), .none)
+        server.failingSeasons = []
+        await store.retryRequestState(for: "season-2")
+        XCTAssertEqual(server.reads.filter { $0 == "season-2" }.count, 4)
+        XCTAssertEqual(store.requestState(for: sibling), .none)
+    }
+
     func testAmbiguousTitleUpdatesCannotDiscardAnUnconfirmedFollow() async throws {
         let bus = RequestsEventBus.shared
         for followingOnly in [false, true] {

@@ -227,7 +227,7 @@ struct RequestDetailView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isTogglingFollow)
-            .accessibilityValue(viewModel.needsFollowRefresh ? "" : AppLanguage.string(viewModel.isFollowing ? .requestsFollowOn : .requestsFollowOff))
+            .accessibilityValue(viewModel.needsTitleRefresh ? "" : AppLanguage.string(viewModel.isFollowing ? .requestsFollowOn : .requestsFollowOff))
 
             if let notice = viewModel.followNotice {
                 Text(notice)
@@ -240,12 +240,12 @@ struct RequestDetailView: View {
     #endif
 
     private var followTitle: String {
-        if viewModel.needsFollowRefresh { return AppLanguage.string(.commonRetry) }
+        if viewModel.needsTitleRefresh { return AppLanguage.string(.commonRetry) }
         return viewModel.isFollowing ? AppLanguage.string(.requestsActionStopNotify) : AppLanguage.string(.requestsActionNotify)
     }
 
     private var followIcon: String {
-        if viewModel.needsFollowRefresh { return "arrow.clockwise" }
+        if viewModel.needsTitleRefresh { return "arrow.clockwise" }
         return viewModel.isFollowing ? "bell.slash" : "bell"
     }
 
@@ -385,6 +385,8 @@ struct RequestDetailView: View {
             switch action {
             case .request:
                 Task { await viewModel.submitRequest() }
+            case .retry:
+                Task { await viewModel.load() }
             case .openInLibrary(let contentId):
                 router.navigate(to: .itemDetail(contentId: contentId))
             case .loading, .submitting, .status:
@@ -458,6 +460,8 @@ struct RequestDetailView: View {
         switch action {
         case .request:
             Image(systemName: "plus")
+        case .retry:
+            Image(systemName: "arrow.clockwise")
         case .submitting:
             ProgressView()
                 .controlSize(.small)
@@ -476,6 +480,7 @@ struct RequestDetailView: View {
     private func buttonTitle(for action: RequestPrimaryAction) -> String {
         switch action {
         case .loading: ""
+        case .retry: AppLanguage.string(.commonRetry)
         case .request: viewModel.endedRequest == nil ? AppLanguage.string(.requestsActionRequest) : AppLanguage.string(.requestsActionRequestAgain)
         case .submitting: AppLanguage.string(.requestsActionRequesting)
         case .openInLibrary: AppLanguage.string(.requestsActionOpenInLibrary)

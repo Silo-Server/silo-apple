@@ -1618,6 +1618,44 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testFollowConfirmationCannotReleaseAnIndependentTitleRefresh() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let (model, _) = try await followModel()
+        stub.fail(.timedOut)
+        await model.toggleFollow()
+        await model.refreshTitle(.init(mediaType: .movie, tmdbId: 949))?.value
+        var state = try XCTUnwrap(model.detail?.request)
+        state.following = true
+        model.applyTitleStateUpdate(.init(mediaType: .movie, tmdbId: 949, request: state, followingOnly: true))
+        XCTAssertNotNil(model.actionErrorMessage)
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.toggleFollow()
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
+        XCTAssertTrue(model.isFollowing)
+        XCTAssertNil(model.actionErrorMessage)
+    }
+
+    @MainActor
+    func testFailedTitleRefreshBlocksAStaleRequest() async throws {
+        let (model, _) = try await followModel(detail: Self.detail)
+        XCTAssertEqual(model.primaryAction, .request)
+        stub.fail(.timedOut)
+        let refresh = model.refreshTitle(.init(mediaType: .movie, tmdbId: 949))
+        XCTAssertEqual(model.primaryAction, .retry)
+        await refresh?.value
+        XCTAssertEqual(model.primaryAction, .retry)
+        XCTAssertNotNil(model.actionErrorMessage)
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: false))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.submitRequest()
+        XCTAssertEqual(stub.requests.map(\.method), ["GET"])
+        await model.load()
+        XCTAssertEqual(model.primaryAction, .status(.pending))
+        XCTAssertNil(model.actionErrorMessage)
+    }
+
+    @MainActor
     func testFailedRefreshOnMountedPageHoldsFollow() async throws {
         let bus = RequestsEventBus.shared
         defer { bus.reset() }
@@ -1633,6 +1671,20 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertTrue(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
         XCTAssertEqual(model.followToggledCount, 0)
+    }
+
+    @MainActor
+    func testQueuedTitleRefreshYieldsToANewerRead() async throws {
+        let (model, _) = try await followModel()
+        let path = "/api/v2/requests/detail/movie/949"
+        stub.reply(path: path, 200, Self.requestedByOther(following: true))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        let queued = model.refreshTitle(.init(mediaType: .movie, tmdbId: 949))
+        // A foreground read starts before the queued refresh can run.
+        await model.load()
+        await queued?.value
+        XCTAssertTrue(model.isFollowing)
+        XCTAssertEqual(stub.requestedPaths.filter { $0 == path }.count, 1)
     }
 
     @MainActor
