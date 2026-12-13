@@ -4319,12 +4319,16 @@ class PlayerViewModel {
         #endif
     }
 
+    private var waitingForNextUpChoice: Bool {
+        shuffleState == nil && settings.checkingNextUpChoice
+    }
+
     private func startNextUpCountdownIfNeeded() {
         cancelNextUpCountdown()
         guard showNextUpScreen,
               !isStartingNextUp,
               !isPickingAnotherShufflePick,
-              nextUpPickAutoPlays,
+              nextUpPickAutoPlays || (waitingForNextUpChoice && nextUpEpisode != nil),
               !nextUpAutoplayCancelled else {
             return
         }
@@ -4335,13 +4339,24 @@ class PlayerViewModel {
         }
 
         nextUpCountdownTotalSeconds = Self.nextUpCountdownDefaultSeconds
-        nextUpCountdownSeconds = Self.nextUpCountdownDefaultSeconds
+        nextUpCountdownSeconds = waitingForNextUpChoice ? nil : Self.nextUpCountdownDefaultSeconds
         nextUpCountdownTask = Task { @MainActor [weak self] in
             guard let self else { return }
             var remaining = Self.nextUpCountdownDefaultSeconds
             while remaining > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled, !self.isDisposed, self.canContinueNextUpCountdown() else { return }
+                guard !Task.isCancelled, !self.isDisposed else { return }
+                // Opening Settings can span several ticks. Hide and pause the
+                // clock until the read settles. Cancellation still owns this task.
+                if self.waitingForNextUpChoice {
+                    self.nextUpCountdownSeconds = nil
+                    continue
+                }
+                guard self.canContinueNextUpCountdown() else { return }
+                if self.nextUpCountdownSeconds == nil {
+                    self.nextUpCountdownSeconds = remaining
+                    continue
+                }
                 remaining -= 1
                 self.nextUpCountdownSeconds = remaining
             }

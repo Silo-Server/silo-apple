@@ -628,6 +628,13 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
 
     private var lifecycleObservers: [NSObjectProtocol] = []
 
+    // Reads can outlive a write, including one restored from the journal.
+    // Retire the write and advance this counter under the same lock.
+    private var nextUpWriteGeneration: UInt64 = 0
+    var nextUpWriteRevision: UInt64 {
+        lock.withLock { nextUpWriteGeneration }
+    }
+
     /// The connected server's manifest revision, from the last successful
     /// ``effectiveValues(keys:)`` since ``forgetManifestRevision()``.
     private var manifestRevision: Int?
@@ -1346,6 +1353,9 @@ final class PlayerSettingsFlusher: @unchecked Sendable {
                     }
                     switch outcome {
                     case .settled, .rejected:
+                        if key == .playbackNextUpEnabled || key == .playbackNextUpPromptSeconds || key == .playbackAutoPlayNext {
+                            nextUpWriteGeneration &+= 1
+                        }
                         failedInDrain.removeValue(forKey: key)
                         journal?.retire(key, matching: write)
                     case .leftInOriginalJournal:

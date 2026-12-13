@@ -2705,6 +2705,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     /// When set, each `effectiveValues` call waits here first, so a test can
     /// hold a refresh mid-read.
     var effectiveGate: SettingsWriteGate?
+    /// Suspend delivery after taking the snapshot, so an edit can finish first.
+    var nextUpResponseGate: SettingsWriteGate?
 
     private let lock = NSRecursiveLock()
     private var recordedWrites: [Write] = []
@@ -2788,6 +2790,9 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
             let requested = Set(keys.map(\.rawValue))
             let values = effective.filter { requested.contains($0.key) }
             return (values, effectiveError, revision, alsoDefines)
+        }
+        if keys.contains(.playbackNextUpEnabled) {
+            await nextUpResponseGate?.waitIfBlocked()
         }
         if let error { throw error }
         // Like the server, refuse a batch naming a key it doesn't define.

@@ -660,6 +660,13 @@ final class PlayerSettings {
     /// authorize unattended playback after a missing or failed read.
     private(set) var nextUpChoiceKnown = false
 
+    /// A countdown can wait for a read in progress, but a failed read ends it.
+    var checkingNextUpChoice: Bool {
+        !nextUpChoiceKnown && (latestRefreshRunning || discardReadsInFlight > 0)
+    }
+
+    private var discardReadsInFlight = 0
+
     /// Episodes that may auto-play in a row before Next Up waits for the
     /// viewer. Client-local in the settings contract; 0 never waits.
     private(set) var stillWatchingThreshold: Int = PlayerSettings.defaultStillWatchingThreshold {
@@ -925,6 +932,7 @@ final class PlayerSettings {
         await flushPendingDeviceSettings()
 
         let scopeID = scopeIdentifier()
+        let nextUpWritesAtStart = flusher.nextUpWriteRevision
         let brightnessMutationGenAtStart = subtitleBrightnessMutationGeneration
 
         do {
@@ -967,8 +975,14 @@ final class PlayerSettings {
             if brightnessReadFresh {
                 effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
             }
+            let effective = overlayingUnsettledValues(on: effectiveByKey)
+            // Check after the overlay: a write that settled during the read
+            // may be absent from both the old answer and the queue.
+            if flusher.nextUpWriteRevision != nextUpWritesAtStart {
+                return await refreshFromServer()
+            }
             applyEffectiveSettings(
-                overlayingUnsettledValues(on: effectiveByKey),
+                effective,
                 subtitleBrightnessReadSucceeded: brightnessReadFresh
             )
 
@@ -976,7 +990,7 @@ final class PlayerSettings {
                 let imported = await importLegacySettingsIfNeeded(
                     scopeID: scopeID,
                     legacySnapshot: legacySnapshot,
-                    effectiveByKey: effectiveByKey,
+                    effectiveByKey: effective,
                     subtitleBrightnessReadSucceeded: brightnessReadFresh
                 )
                 if imported {
@@ -1697,7 +1711,10 @@ final class PlayerSettings {
     @MainActor
     func discardHeldDeviceSettingChanges() async -> Bool {
         nextUpChoiceKnown = false
+        discardReadsInFlight += 1
+        defer { discardReadsInFlight -= 1 }
         let discardScopeID = scopeIdentifier()
+        let nextUpWritesAtStart = flusher.nextUpWriteRevision
         let brightnessMutationGenAtStart = subtitleBrightnessMutationGeneration
         let response: EffectiveSettingValuesResponse
         do {
@@ -1721,7 +1738,8 @@ final class PlayerSettings {
             return false
         }
         guard let subtitleBrightness = try? await subtitleBrightnessValues(atRevision: response.revision),
-              scopeIdentifier() == discardScopeID else {
+              scopeIdentifier() == discardScopeID,
+              flusher.nextUpWriteRevision == nextUpWritesAtStart else {
             return false
         }
         let brightnessReadFresh = subtitleBrightnessMutationGeneration == brightnessMutationGenAtStart
@@ -1893,14 +1911,17 @@ final class PlayerSettings {
         if !offersSubtitleBrightness || subtitleBrightnessReadSucceeded {
             unreadGated.subtract(SettingKey.playerSubtitleBrightnessSettings)
         }
-        if serverLacksNextUp {
-            unreadGated.subtract(SettingKey.playerNextUpSettings)
-        }
-        deviceOverriddenKeys = Set(
+        var overrides = Set(
             effectiveByKey.compactMap { key, entry in
                 entry.scope == .profileDevice && !clearing.contains(key) ? key : nil
             }
         ).union(deviceOverriddenKeys.intersection(unreadGated))
+        if serverLacksNextUp {
+            // A journaled Off can still be in the overlay after a downgrade.
+            flusher.forgetPendingWrite(for: .nextUpEnabled)
+            overrides.remove(.nextUpEnabled)
+        }
+        deviceOverriddenKeys = overrides
     }
 
     /// Split the resolved appearance between the device override and the
