@@ -1706,6 +1706,42 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    func testALateSiblingReadCannotReverseADelayedFollowConfirmation() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+        ])
+        server.followAction = { _ in
+            server.readsFail = true
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let tapped = try gap("s1e2", in: store)
+        let sibling = try gap("s2e2", in: store)
+        await store.toggleFollow(tapped)
+
+        server.readsFail = false
+        let oldAnswer = Gate()
+        server.heldReads["season-2"] = oldAnswer
+        let retry = Task { await store.retryRequestState(for: "season-2") }
+        await server.waitFor("sibling read", releasing: oldAnswer) { server.inFlight == 1 }
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        server.answers["season-2"] = Self.requestedBy(viewer: false, following: true, 2)
+        await store.retryRequestState(for: "season-1")
+        oldAnswer.open()
+        await retry.value
+
+        XCTAssertEqual(store.requestState(for: tapped), .notifying)
+        XCTAssertEqual(store.requestState(for: sibling), .none)
+        XCTAssertEqual(bus.lastTitleState?.following, true)
+        await store.retryRequestState(for: "season-2")
+        XCTAssertEqual(store.requestState(for: sibling), .notifying)
+        XCTAssertEqual(server.follows.count, 1)
+    }
+
     func testAFollowConfirmationDoesNotRestoreStaleSiblingCoverage() async throws {
         let server = RequestServer(answers: [
             "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),

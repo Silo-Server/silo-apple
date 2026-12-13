@@ -1249,6 +1249,8 @@ final class EpisodeGapsStore {
         guard answer.answer.following == pending.following else { return }
         clearRequestError()
         setFollowing(pending.following, forTitle: pending.tmdbId, confirmedFor: pending.owner)
+        // A sibling read already in flight can still carry the old follow state.
+        readGeneration += 1
         await publishFollow(pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner, lookup: lookup)
     }
 }
