@@ -4238,6 +4238,7 @@ class PlayerViewModel {
 
     private func shouldShowNextUpBeforeEnd(at movieTime: Double) -> Bool {
         canShowNextUpScreen
+            && closesAtEndInsteadOfNextUp == false
             && nextShufflePart == nil
             && PlayerNextUpCompletionPolicy.isInPromptWindow(
                 currentTime: movieTime,
@@ -4251,6 +4252,21 @@ class PlayerViewModel {
         guard canShowNextUpScreen else { return }
         stillWatchingGuard.recordViewerAction()
         beginNextUpPostroll(videoEnded: false, source: .hud)
+    }
+
+    /// Show Next Up is off: no Next Up before or at the end, and the player
+    /// closes when the item ends. A shuffle still moves on, and a Watch
+    /// Together room decides for everyone.
+    private var closesAtEndInsteadOfNextUp: Bool {
+        !settings.showsNextUp && shuffleState == nil && !isWatchPartyPlayback
+    }
+
+    /// The prompt window that counts an item as finished. With Show Next Up
+    /// off there is no prompt, so only the end (or a credits skip) finishes
+    /// it, as with Next Up at the end; a Next Up the viewer opens by hand
+    /// doesn't.
+    private var completionPromptSeconds: Int {
+        closesAtEndInsteadOfNextUp ? 0 : settings.nextUpPromptSeconds
     }
 
     private func beginNextUpPostroll(
@@ -4284,9 +4300,16 @@ class PlayerViewModel {
         startNextUpCountdownIfNeeded()
     }
 
+    /// Whether Next Up can auto-play at all, and so shows its Auto-play
+    /// toggle. With Show Next Up off nothing plays on by itself; a Next Up
+    /// the viewer opened waits for Play Now. A shuffle still moves on.
+    var nextUpOffersAutoPlay: Bool {
+        shuffleState != nil || (settings.nextUpChoiceKnown && settings.showsNextUp)
+    }
+
     /// Auto-play is on and there is a next episode or a shuffle's pick.
     private var nextUpPickAutoPlays: Bool {
-        guard settings.autoPlayNextEpisode, nextUpEpisode != nil else { return false }
+        guard nextUpOffersAutoPlay, settings.autoPlayNextEpisode, nextUpEpisode != nil else { return false }
         #if os(macOS)
         // The Mac player's Up Next card (`MacNextUpCard`) never asks whether
         // anyone is still watching, so it never gates.
@@ -4296,12 +4319,16 @@ class PlayerViewModel {
         #endif
     }
 
+    private var waitingForNextUpChoice: Bool {
+        shuffleState == nil && settings.checkingNextUpChoice
+    }
+
     private func startNextUpCountdownIfNeeded() {
         cancelNextUpCountdown()
         guard showNextUpScreen,
               !isStartingNextUp,
               !isPickingAnotherShufflePick,
-              nextUpPickAutoPlays,
+              nextUpPickAutoPlays || (waitingForNextUpChoice && nextUpEpisode != nil),
               !nextUpAutoplayCancelled else {
             return
         }
@@ -4312,13 +4339,24 @@ class PlayerViewModel {
         }
 
         nextUpCountdownTotalSeconds = Self.nextUpCountdownDefaultSeconds
-        nextUpCountdownSeconds = Self.nextUpCountdownDefaultSeconds
+        nextUpCountdownSeconds = waitingForNextUpChoice ? nil : Self.nextUpCountdownDefaultSeconds
         nextUpCountdownTask = Task { @MainActor [weak self] in
             guard let self else { return }
             var remaining = Self.nextUpCountdownDefaultSeconds
             while remaining > 0 {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard !Task.isCancelled, !self.isDisposed, self.canContinueNextUpCountdown() else { return }
+                guard !Task.isCancelled, !self.isDisposed else { return }
+                // Opening Settings can span several ticks. Hide and pause the
+                // clock until the read settles. Cancellation still owns this task.
+                if self.waitingForNextUpChoice {
+                    self.nextUpCountdownSeconds = nil
+                    continue
+                }
+                guard self.canContinueNextUpCountdown() else { return }
+                if self.nextUpCountdownSeconds == nil {
+                    self.nextUpCountdownSeconds = remaining
+                    continue
+                }
                 remaining -= 1
                 self.nextUpCountdownSeconds = remaining
             }
@@ -4833,7 +4871,7 @@ class PlayerViewModel {
             hasReachedEndOfFile: finishedAtEndOfFile,
             currentTime: progressReportPosition,
             duration: duration,
-            promptSeconds: settings.nextUpPromptSeconds,
+            promptSeconds: completionPromptSeconds,
             skippedCredits: skippedCreditsToEnd,
             endedPrematurely: endedPrematurely
         )
@@ -6101,6 +6139,14 @@ class PlayerViewModel {
 
         if !isPremature, let nextPart = nextShufflePart {
             playShufflePart(nextPart)
+            return
+        }
+        // Off closes at the natural end even if the viewer opened Next Up.
+        // A premature end still offers recovery through the postroll.
+        if !isPremature, closesAtEndInsteadOfNextUp {
+            // Ends the session here and closes however the player is shown,
+            // picture in picture included.
+            stopAndClose()
             return
         }
         beginNextUpPostroll(videoEnded: true)
@@ -8846,8 +8892,10 @@ class PlayerViewModel {
     /// Returns false when the caller should finish the item at EOF instead.
     private func presentNextUpOverCredits() -> Bool {
         // A shuffle plays every part of a multi-part item first: skipping
-        // credits finishes the part at EOF, which starts the next one.
+        // credits finishes the part at EOF, which starts the next one. With
+        // Next Up off, finishing at EOF closes the player.
         guard !isWatchPartyPlayback,
+              !closesAtEndInsteadOfNextUp,
               canShowNextUpScreen,
               nextShufflePart == nil,
               !hasReachedEndOfFile,
@@ -10145,7 +10193,7 @@ class PlayerViewModel {
             hasReachedEndOfFile: finishedAtEndOfFile,
             currentTime: reportedPosition,
             duration: duration,
-            promptSeconds: settings.nextUpPromptSeconds,
+            promptSeconds: completionPromptSeconds,
             skippedCredits: skippedCreditsToEnd,
             endedPrematurely: endedPrematurely
         )
@@ -10277,7 +10325,7 @@ class PlayerViewModel {
                 hasReachedEndOfFile: finishedAtEndOfFile,
                 currentTime: currentTime,
                 duration: duration,
-                promptSeconds: settings.nextUpPromptSeconds,
+                promptSeconds: completionPromptSeconds,
                 skippedCredits: skippedCreditsToEnd,
                 endedPrematurely: endedPrematurely
             )

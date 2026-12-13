@@ -71,6 +71,8 @@ extension SettingKey {
             return 31
         case .playbackSubtitleBrightness:
             return Self.subtitleBrightnessRevision
+        case .playbackNextUpEnabled:
+            return Self.nextUpEnabledRevision
         case .catalogMetadataLanguage, .downloadsDefaultQuality, .downloadsKeepWatched,
              .downloadsWifiOnly, .navShowAudiobooks, .playbackAudioLanguage,
              .playbackAutoPlayNext, .playbackAutoPlayNextPreview, .playbackAutoSkipCredits,
@@ -111,6 +113,10 @@ extension SettingKey {
 
     /// The manifest revision that added `playback.subtitle_brightness`.
     static let subtitleBrightnessRevision = 32
+
+    /// The manifest revision that added `playback.next_up_enabled` (Show Next
+    /// Up Off).
+    static let nextUpEnabledRevision = 33
 
     /// Whether sending this key depends on the server's manifest revision
     /// because the key is newer than ``minimumServerRevision``: an older
