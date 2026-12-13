@@ -656,6 +656,10 @@ final class PlayerSettings {
         didSet { cache(nextUpEnabled, for: Keys.nextUpEnabled) }
     }
 
+    /// A cached On can describe the picker while offline, but it cannot
+    /// authorize unattended playback after a missing or failed read.
+    private(set) var nextUpChoiceKnown = false
+
     /// Episodes that may auto-play in a row before Next Up waits for the
     /// viewer. Client-local in the settings contract; 0 never waits.
     private(set) var stillWatchingThreshold: Int = PlayerSettings.defaultStillWatchingThreshold {
@@ -864,6 +868,7 @@ final class PlayerSettings {
     @discardableResult
     @MainActor
     func refreshFromServer() async -> RefreshResult {
+        nextUpChoiceKnown = false
         refreshGeneration += 1
         let generation = refreshGeneration
         let task = Task { @MainActor in
@@ -1176,6 +1181,7 @@ final class PlayerSettings {
         // until the server is known to serve the key.
         guard enabled || offersNextUpOff else { return }
         nextUpEnabled = enabled
+        nextUpChoiceKnown = true
         enqueueDeviceValue(.nextUpEnabled, value: .bool(enabled))
     }
 
@@ -1690,6 +1696,7 @@ final class PlayerSettings {
     @discardableResult
     @MainActor
     func discardHeldDeviceSettingChanges() async -> Bool {
+        nextUpChoiceKnown = false
         let discardScopeID = scopeIdentifier()
         let brightnessMutationGenAtStart = subtitleBrightnessMutationGeneration
         let response: EffectiveSettingValuesResponse
@@ -1839,11 +1846,14 @@ final class PlayerSettings {
         nextUpPromptSeconds = Self.clampNextUpPromptSeconds(
             effectiveByKey[.nextUpPromptSeconds]?.value.intValue ?? 30
         )
-        // Like the cellular pair: a row only from its own read or an owed
-        // change. Without one this device keeps its value.
-        if let enabled = effectiveByKey[.nextUpEnabled]?.value.boolValue {
-            nextUpEnabled = enabled
-        }
+        let serverLacksNextUp = knownManifestRevision.map {
+            !SettingKey.nextUpEnabled.isServed(atRevision: $0)
+        } ?? false
+        // A confirmed downgrade retires cached Off, including on relaunch.
+        // A failed read leaves the last choice visible but stops auto-play.
+        let enabled = serverLacksNextUp ? true : effectiveByKey[.nextUpEnabled]?.value.boolValue
+        if let enabled { nextUpEnabled = enabled }
+        nextUpChoiceKnown = enabled != nil
         hdrEnabled = effectiveBool(.hdrEnabled, in: effectiveByKey, default: true)
         dolbyVisionEnabled = effectiveBool(.dolbyVisionEnabled, in: effectiveByKey, default: true)
         seekCacheEnabled = effectiveBool(.seekCacheEnabled, in: effectiveByKey, default: true)
@@ -1883,7 +1893,7 @@ final class PlayerSettings {
         if !offersSubtitleBrightness || subtitleBrightnessReadSucceeded {
             unreadGated.subtract(SettingKey.playerSubtitleBrightnessSettings)
         }
-        if let knownManifestRevision, !SettingKey.nextUpEnabled.isServed(atRevision: knownManifestRevision) {
+        if serverLacksNextUp {
             unreadGated.subtract(SettingKey.playerNextUpSettings)
         }
         deviceOverriddenKeys = Set(

@@ -4304,7 +4304,7 @@ class PlayerViewModel {
     /// toggle. With Show Next Up off nothing plays on by itself; a Next Up
     /// the viewer opened waits for Play Now. A shuffle still moves on.
     var nextUpOffersAutoPlay: Bool {
-        settings.showsNextUp || shuffleState != nil
+        shuffleState != nil || (settings.nextUpChoiceKnown && settings.showsNextUp)
     }
 
     /// Auto-play is on and there is a next episode or a shuffle's pick.
@@ -6126,14 +6126,9 @@ class PlayerViewModel {
             playShufflePart(nextPart)
             return
         }
-        // A Next Up the viewer opened stays up, without a countdown. The Mac
-        // player draws no Next Up screen, so there it always closes.
-        #if os(macOS)
-        let keepsOpenNextUp = false
-        #else
-        let keepsOpenNextUp = showNextUpScreen
-        #endif
-        if !isPremature, closesAtEndInsteadOfNextUp, !keepsOpenNextUp {
+        // Off closes at the natural end even if the viewer opened Next Up.
+        // A premature end still offers recovery through the postroll.
+        if !isPremature, closesAtEndInsteadOfNextUp {
             // Ends the session here and closes however the player is shown,
             // picture in picture included.
             stopAndClose()

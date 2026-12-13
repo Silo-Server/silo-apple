@@ -465,6 +465,7 @@ final class SleepTimerExpiryTests: XCTestCase {
         harness.transport.onWrite = { [weak transport = harness.transport] write in
             guard write.key == .playbackAutoPlayNext else { return }
             transport?.effective = [
+                .init(key: SettingKey.playbackNextUpEnabled.rawValue, value: .bool(true), source: .scope(.profile), scope: .profile),
                 .init(key: write.key.rawValue, value: write.value, source: .scope(.profileDevice), scope: .profileDevice)
             ]
         }
@@ -481,6 +482,7 @@ final class SleepTimerExpiryTests: XCTestCase {
         let episode = try HTTPClient.makeJSONDecoder().decode(EpisodeListItem.self, from: Data(
             #"{"content_id":"synthetic-episode-b","season_number":1,"episode_number":2,"title":"Next"}"#.utf8
         ))
+        settings.setNextUpEnabled(true)
         let model = PlayerViewModel(settings: settings)
         model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "synthetic-series", seriesTitle: "Series")
         model.duration = 2_600

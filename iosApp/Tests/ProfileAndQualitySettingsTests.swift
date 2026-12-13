@@ -484,6 +484,45 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         await harness.settings.refreshFromServer()
         XCTAssertTrue(harness.settings.showsNextUp)
         XCTAssertFalse(harness.settings.hasDeviceOverride(.nextUpPrompt))
+
+        let relaunched = PlayerSettings(
+            defaults: harness.defaults,
+            flusher: PlayerSettingsFlusher(transport: harness.transport)
+        )
+        XCTAssertTrue(relaunched.showsNextUp)
+        XCTAssertFalse(relaunched.offersNextUpOff)
+    }
+
+    func testNextUpCannotAutoPlayUntilThePreferenceIsKnown() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        XCTAssertFalse(settings.nextUpChoiceKnown)
+
+        let transport = harness.transport
+        transport.effective = [.init(
+            key: SettingKey.playbackNextUpEnabled.rawValue,
+            value: .bool(true), source: .scope(.profile), scope: .profile
+        )]
+        await settings.refreshFromServer()
+        XCTAssertTrue(settings.nextUpChoiceKnown)
+
+        transport.onEffectiveValues = { [weak transport] keys in
+            transport?.effectiveError = keys.contains(.playbackNextUpEnabled)
+                ? .transport(description: "offline") : nil
+        }
+        let discarded = await settings.discardHeldDeviceSettingChanges()
+        XCTAssertFalse(discarded)
+        XCTAssertFalse(settings.nextUpChoiceKnown, "discard could not verify the profile choice")
+
+        transport.revision = SettingKey.nextUpEnabledRevision - 1
+        await settings.refreshFromServer()
+        XCTAssertTrue(settings.nextUpChoiceKnown, "older servers keep their original behavior")
+
+        transport.revision = SettingKey.nextUpEnabledRevision
+        await settings.refreshFromServer()
+        let player = PlayerViewModel(settings: settings)
+        defer { player.cleanup() }
+        XCTAssertFalse(player.nextUpOffersAutoPlay, "a cached On cannot authorize the next episode")
     }
 
     // MARK: - Cellular quality
