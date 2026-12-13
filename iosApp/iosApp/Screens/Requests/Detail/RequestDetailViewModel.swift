@@ -60,7 +60,7 @@ final class RequestDetailViewModel {
     /// it, another press retries the read without sending another mutation.
     private var unconfirmedFollow: Bool?
     // A later read can confirm the choice even after the initial retry failed.
-    private var failedFollowIntent: Bool?
+    private var followErrorIntent: Bool?
     private var followStartedAt: ContinuousClock.Instant?
     /// Confirms the last follow toggle under the button; cleared by the next
     /// action.
@@ -230,7 +230,7 @@ final class RequestDetailViewModel {
         let bus = RequestsEventBus.shared
         let lookup = bus.beginTitleLookup(.init(mediaType: mediaType, tmdbId: tmdbId))
         followStartedAt = lookup.startedAt
-        failedFollowIntent = nil
+        followErrorIntent = nil
         defer { bus.finishTitleLookup(lookup) }
         let revision = titleStateRevision
         actionErrorMessage = nil
@@ -266,14 +266,14 @@ final class RequestDetailViewModel {
                 // It may have landed. A read under a replaced owner says
                 // nothing about this toggle.
                 if !RequestMutationFailure.isOwnerChanged(error) {
-                    let confirmations = followToggledCount
+                    // A second read may confirm the choice while this one
+                    // is still fetching the viewer's own records.
+                    followErrorIntent = follow
                     unconfirmedFollow = follow
                     await load()
                     guard api.ownerSnapshot == owner else { return }
-                    // Another page can reverse a confirmed toggle while /mine loads.
-                    if followToggledCount != confirmations { return }
+                    if followErrorIntent == nil { return }
                 }
-                failedFollowIntent = follow
                 actionErrorMessage = RequestErrorCopy.message(for: error)
                 return
             }
@@ -332,6 +332,7 @@ final class RequestDetailViewModel {
         if let wanted = unconfirmedFollow, let following = update.following, current.requestedByViewer != true {
             // The original recovery read may still be awaiting its response.
             if following == wanted { followToggledCount += 1 }
+            followErrorIntent = nil
             unconfirmedFollow = nil
             actionErrorMessage = nil
         }
@@ -358,8 +359,8 @@ final class RequestDetailViewModel {
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
-            if let failedFollowIntent, fresh.request.following == failedFollowIntent {
-                self.failedFollowIntent = nil
+            if let followErrorIntent, fresh.request.following == followErrorIntent {
+                self.followErrorIntent = nil
                 actionErrorMessage = nil
             }
             if let wanted = unconfirmedFollow {
@@ -417,7 +418,7 @@ final class RequestDetailViewModel {
     func cancel() async {
         guard let record, canCancel else { return }
         isCancelling = true
-        failedFollowIntent = nil
+        followErrorIntent = nil
         actionErrorMessage = nil
         do {
             let updated = try await api.cancelRequest(id: record.id)
@@ -440,7 +441,7 @@ final class RequestDetailViewModel {
     func submitRequest() async {
         guard let detail, !isSubmitting, primaryAction == .request else { return }
         isSubmitting = true
-        failedFollowIntent = nil
+        followErrorIntent = nil
         actionErrorMessage = nil
         do {
             let record = try await api.createRequest(CreateRequestInput(detail: detail))

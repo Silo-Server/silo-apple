@@ -1257,6 +1257,12 @@ final class RequestsV2Tests: XCTestCase {
 
     @MainActor
     func testEarlierFollowThatFinishesLaterRefreshesDetail() async throws {
+        try await checkOverlappingFollow(duringRecovery: false)
+        try await checkOverlappingFollow(duringRecovery: true)
+    }
+
+    @MainActor
+    private func checkOverlappingFollow(duringRecovery: Bool) async throws {
         defer { RequestsEventBus.shared.reset() }
         let (model, _) = try await followModel()
         let startedAt = ContinuousClock.now
@@ -1264,7 +1270,13 @@ final class RequestsV2Tests: XCTestCase {
         let path = "/api/v2/requests/detail/movie/949"
         stub.reply(path: path, 200, Self.requestedByOther())
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
-        await model.toggleFollow()
+        if duringRecovery { stub.hold(path: "/api/v2/requests/mine") }
+        let toggle = Task { await model.toggleFollow() }
+        if duringRecovery {
+            await stub.waitUntilHeld()
+        } else {
+            await toggle.value
+        }
         XCTAssertFalse(model.isFollowing)
 
         // The other page started first, but the server accepted its PUT last.
@@ -1273,6 +1285,10 @@ final class RequestsV2Tests: XCTestCase {
         stub.reply(path: path, 200, Self.requestedByOther(following: true))
         model.applyTitleStateUpdate(.init(mediaType: .movie, tmdbId: 949, request: state, startedAt: startedAt))
         await expectEventually("fresh follow state") { await model.isFollowing }
+        if duringRecovery {
+            stub.release()
+            await toggle.value
+        }
         XCTAssertNil(model.actionErrorMessage)
         XCTAssertEqual(stub.requestedPaths.filter { $0 == path }.count, 2)
     }
