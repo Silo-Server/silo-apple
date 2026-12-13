@@ -1001,6 +1001,7 @@ final class EpisodeGapsStore {
         followStartedAt = lookup.startedAt
         let cachedId = service.titleState(tmdbId)?.requestId
         let requestId = cachedId == read.cachedRequestId ? cachedId : nil
+        let sentGeneration = readGeneration
         let answered: RequestState?
         do {
             answered = try await service.setFollowing(tmdbId, follow, read.owner)
@@ -1071,15 +1072,9 @@ final class EpisodeGapsStore {
             )
             return
         }
-        // Every season the same request covers changed with it, whether or
-        // not the reads below answer. Reads begun before the change may
-        // answer from the state before, so they are not applied.
-        if let requestId = answered?.requestId { checkSeasonCoverage(for: requestId) }
-        setFollowing(follow, forTitle: tmdbId)
-        readGeneration += 1
         await publishFollow(
             follow, tmdbId: tmdbId, answered: answered, owner: read.owner, lookup: lookup,
-            accepted: true, confirmedRequestId: cachedId
+            acceptedGeneration: sentGeneration, confirmedRequestId: cachedId
         )
         guard !isReloadHeldForFollow, deferredTitleState == nil, await service.isCurrentOwner(read.owner) else { return }
         await readRequestStates()
@@ -1178,9 +1173,16 @@ final class EpisodeGapsStore {
         }
     }
 
-    private func setFollowing(_ following: Bool, forTitle tmdbId: Int, confirmedFor owner: CapturedOrdinaryRequestAuth? = nil) {
+    private func setFollowing(
+        _ following: Bool, forTitle tmdbId: Int, confirmedFor owner: CapturedOrdinaryRequestAuth? = nil,
+        matching requestId: String? = nil
+    ) {
         for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
             if let owner, !read.owner.sameCredentialIdentity(as: owner) { continue }
+            if let requestId, read.cachedRequestId != requestId {
+                uncertainFollowSeasons.insert(id)
+                continue
+            }
             var answer = read.answer
             answer.following = following
             seasonRequests[id] = EpisodeGapSeasonRead(answer: answer, owner: read.owner, cachedRequestId: read.cachedRequestId)
@@ -1191,12 +1193,12 @@ final class EpisodeGapsStore {
     /// only confirms a follow bit for the request the app already knows.
     private func publishFollow(
         _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth,
-        lookup: RequestsEventBus.TitleLookup, accepted: Bool = false, confirmedRequestId: String? = nil
+        lookup: RequestsEventBus.TitleLookup, acceptedGeneration: Int? = nil, confirmedRequestId: String? = nil
     ) async {
-        let generation = readGeneration
+        let accepted = acceptedGeneration != nil
+        let generation = acceptedGeneration ?? readGeneration
         let bus = RequestsEventBus.shared
-        let current = await service.isCurrentOwner(owner)
-        guard current else { return }
+        guard await service.isCurrentOwner(owner), requestIdentity() == pageOwner else { return }
         if accepted, deferredTitleState?.followingOnly == true, bus.isTitleLookupCurrent(lookup) {
             deferredTitleState = nil
         }
@@ -1209,9 +1211,17 @@ final class EpisodeGapsStore {
         }
         guard deferredTitleState == nil else { return }
         guard generation == readGeneration else {
-            // A sibling request can invalidate the season reads while
-            // the owner check waits. Other screens still need the receipt.
-            if accepted, bus.isTitleLookupCurrent(lookup) { refreshOtherPages(tmdbId) }
+            // A sibling create can invalidate reads without replacing the
+            // request. If none of its reads answered, keep the confirmed
+            // toggle only for seasons already known to belong to it.
+            if accepted {
+                if isUnconfirmed, let id = answered?.requestId {
+                    setFollowing(follow, forTitle: tmdbId, confirmedFor: owner, matching: id)
+                } else {
+                    markFollowUncertain(forTitle: tmdbId)
+                }
+                refreshOtherPages(tmdbId)
+            }
             return
         }
         guard bus.isTitleLookupCurrent(lookup) else {
@@ -1233,8 +1243,15 @@ final class EpisodeGapsStore {
             ? heldRecordChange == .update || replacementFollowed
             : isReloadHeldForFollow
         if needsRefresh {
+            if accepted { outdateSeasonAnswers() }
             refreshOtherPages(tmdbId)
             return
+        }
+        // Apply the receipt and publish it under the same owner and generation.
+        if accepted {
+            if let requestId = answered?.requestId { checkSeasonCoverage(for: requestId) }
+            setFollowing(follow, forTitle: tmdbId, confirmedFor: owner)
+            readGeneration += 1
         }
         let update: RequestTitleStateUpdate
         if accepted && !follow {

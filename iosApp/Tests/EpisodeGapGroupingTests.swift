@@ -1463,6 +1463,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
             let store = requestsStore(server)
             await load(store, "season-1")
             await store.toggleFollow(try gap("s1e2", in: store))
+            XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifyMe)
             XCTAssertNil(bus.lastTitleState, "fails: \(fails)")
             XCTAssertEqual(server.reads, ["season-1"], "fails: \(fails)")
         }
@@ -1792,6 +1793,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await load(store, "season-1")
         await store.toggleFollow(try gap("s1e2", in: store))
         XCTAssertEqual(server.follows.map(\.on), [false])
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
         XCTAssertNil(bus.lastTitleState)
         XCTAssertEqual(server.reads, ["season-1"])
     }
@@ -2637,6 +2639,32 @@ final class EpisodeGapGroupingTests: XCTestCase {
             XCTAssertEqual(store.requestState(for: second), offline ? .pending : .requested)
             XCTAssertNil(store.requestError)
         }
+    }
+
+    func testAcceptedFollowCannotOverwriteANewerSeasonAnswerDuringTheWrite() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestable(2),
+        ])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        server.create = { _ in try Self.record() }
+        server.followAction = { [weak store] _ in
+            server.answers["season-2"] = Self.requested(2)
+            await store?.request(second)
+            server.readsFail = true
+        }
+        await store.toggleFollow(first)
+        XCTAssertNil(bus.lastTitleState)
+        XCTAssertEqual(store.requestState(for: first), .none)
+        XCTAssertEqual(store.requestState(for: second), .requested)
+        server.readsFail = false
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(store.requestState(for: first), .notifyMe)
     }
 
     func testAcceptedFollowSurvivesAFailedReadDuringAnotherSeasonRequest() async throws {
