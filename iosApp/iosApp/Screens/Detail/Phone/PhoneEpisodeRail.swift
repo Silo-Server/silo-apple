@@ -28,6 +28,7 @@ struct PhoneEpisodeRail: View {
     /// stack (see `fold`).
     @State private var isFoldingToStack = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.detailIsPadVideo) private var isPadVideo
 
     private var cardWidth: CGFloat {
@@ -45,8 +46,14 @@ struct PhoneEpisodeRail: View {
             LazyHStack(alignment: .top, spacing: cardSpacing) {
                 ForEach(episodes) { episode in
                     if let gaps, let entry = gapEntries[episode.contentId] {
-                        gapCard(entry, id: episode.contentId, store: gaps)
-                            .id(episode.contentId)
+                        VStack(spacing: 4) {
+                            gapCard(entry, id: episode.contentId, store: gaps)
+                            if reservesPartTabs, !dynamicTypeSize.isAccessibilitySize, !entry.isFold {
+                                PhoneEpisodeCard.partTabsPlaceholder(isCurrent: false)
+                                    .frame(width: cardWidth)
+                            }
+                        }
+                        .id(episode.contentId)
                     } else {
                         episodeCard(episode, reservesPartTabs: reservesPartTabs)
                     }
@@ -572,7 +579,7 @@ private struct PhoneEpisodeCard: View {
                 .buttonStyle(.plain)
                 .accessibilityHidden(true)
                 if reservesPartTabs, !dynamicTypeSize.isAccessibilitySize {
-                    partTabsPlaceholder
+                    Self.partTabsPlaceholder(isCurrent: isCurrent)
                 }
             }
         }
@@ -587,7 +594,7 @@ private struct PhoneEpisodeCard: View {
     /// The tabs and title line a tabbed card adds, invisible, plus the Now
     /// Viewing tag the selected tabbed card may carry, so no card in the row
     /// is taller than the ones the row was measured from.
-    private var partTabsPlaceholder: some View {
+    static func partTabsPlaceholder(isCurrent: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if !isCurrent {
                 nowViewingTag
@@ -631,7 +638,7 @@ private struct PhoneEpisodeCard: View {
     private var captionHeader: some View {
         VStack(alignment: .leading, spacing: isRow ? 3 : 4) {
             if isCurrent {
-                nowViewingTag
+                Self.nowViewingTag
             }
 
             Text(EpisodeCardCaption.railTitle(for: episode, episodeLabels: episodeLabels, locale: locale))
@@ -700,7 +707,7 @@ private struct PhoneEpisodeCard: View {
         isCurrent ? .siloOnSurface : Color.siloOnSurface.opacity(0.92)
     }
 
-    private var nowViewingTag: some View {
+    private static var nowViewingTag: some View {
         Text(.detailNowViewing)
             .font(.caption2.weight(.heavy))
             .tracking(0.8)

@@ -106,8 +106,8 @@ final class RequestDetailCache {
     /// detail or a card's seed, shows the new state.
     func applyTitleState(_ update: RequestTitleStateUpdate) {
         let key = Key(mediaType: update.mediaType, tmdbId: update.tmdbId)
-        details[key]?.request = update.request
-        seeds[key]?.request = update.request
+        if let current = details[key]?.request { details[key]?.request = update.applying(to: current) }
+        if let current = seeds[key]?.request { seeds[key]?.request = update.applying(to: current) }
     }
 
     /// The title's request state as the app last read it: from its cached

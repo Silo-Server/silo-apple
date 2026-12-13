@@ -48,7 +48,9 @@ extension Array where Element == RequestMediaResult {
     /// Patch every element for the title whose request state changed
     /// without a record of the user's own (a follow toggle).
     mutating func applyTitleState(_ update: RequestTitleStateUpdate) {
-        patchRequest(update.request, mediaType: update.mediaType, tmdbId: update.tmdbId)
+        for index in indices where self[index].mediaType == update.mediaType && self[index].tmdbId == update.tmdbId {
+            self[index].request = update.applying(to: self[index].request)
+        }
     }
 
     private mutating func patchRequest(_ state: RequestState, mediaType: RequestMediaType, tmdbId: Int) {
@@ -60,7 +62,7 @@ extension Array where Element == RequestMediaResult {
 
 /// A title's request state for the viewer changed without a request record
 /// of their own changing: they followed or unfollowed someone else's
-/// request. Carries the whole new state, so consumers replace, not merge.
+/// request. Only the server's full response can replace a card's state.
 struct RequestTitleStateUpdate: Equatable {
     /// Makes every publication distinct, so `.onChange` observers hear a
     /// toggle that lands on the same state as the previous one.
@@ -68,4 +70,13 @@ struct RequestTitleStateUpdate: Equatable {
     let mediaType: RequestMediaType
     let tmdbId: Int
     let request: RequestState
+    var followingOnly = false
+
+    func applying(to current: RequestState) -> RequestState {
+        guard followingOnly else { return request }
+        guard current.requestId == request.requestId, current.requestedByViewer != true else { return current }
+        var updated = current
+        updated.following = request.following
+        return updated
+    }
 }

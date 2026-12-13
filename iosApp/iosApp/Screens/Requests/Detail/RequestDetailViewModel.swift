@@ -280,9 +280,11 @@ final class RequestDetailViewModel {
     /// Bus consumer: the title was followed or unfollowed on another page.
     func applyTitleStateUpdate(_ update: RequestTitleStateUpdate) {
         guard update.mediaType == mediaType, update.tmdbId == tmdbId,
-              !isTogglingFollow, detail?.request != update.request else { return }
+              !isTogglingFollow, let current = detail?.request else { return }
+        let updated = update.applying(to: current)
+        guard updated != current else { return }
         titleStateRevision &+= 1
-        detail?.request = update.request
+        detail?.request = updated
     }
 
     /// Recommendations, minus rows the card can't route (unknown types).

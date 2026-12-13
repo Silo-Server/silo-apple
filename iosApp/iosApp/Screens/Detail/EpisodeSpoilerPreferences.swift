@@ -110,7 +110,11 @@ final class EpisodeSpoilerPreferences {
     /// does not serve the switches hides nothing.
     var gapCardSettings: EpisodeSpoilerSettings {
         if let current = currentValues() { return current }
-        return syncState == .serverUpgradeRequired ? .off : EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+        if syncState == .serverUpgradeRequired,
+           let identity = requestIdentity(), adoptedCacheKey(for: identity) == loadedCacheKey {
+            return .off
+        }
+        return EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
     }
     /// The settings rows appear only for a server known to serve the keys, or
     /// while a cached answer from one is on screen.

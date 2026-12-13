@@ -245,6 +245,9 @@ final class EpisodeSpoilerPreferencesTests: XCTestCase {
         let older = makeStore()
         await older.refresh()
         XCTAssertEqual(older.gapCardSettings, .off)
+        identity = Self.profileB
+        XCTAssertEqual(older.gapCardSettings, safe)
+        identity = Self.profileA
 
         transport.capabilities = .available(spoilerCapabilities(revision: 17))
         transport.effective = ["catalog.hide_unwatched_episode_images": true]
