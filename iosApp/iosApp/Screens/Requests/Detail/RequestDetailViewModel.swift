@@ -309,6 +309,12 @@ final class RequestDetailViewModel {
         // a read already in flight can carry the old follow state.
         titleStateRevision &+= 1
         guard let current = detail?.request else { return }
+        // A delayed confirmation only settles the request it belongs to.
+        if update.followingOnly, update.request?.requestId != current.requestId { return }
+        if unconfirmedFollow != nil, update.following != nil, current.requestedByViewer != true {
+            unconfirmedFollow = nil
+            actionErrorMessage = nil
+        }
         let updated = update.applying(to: current)
         if updated.following != current.following { followNotice = nil }
         if updated != current { detail?.request = updated }

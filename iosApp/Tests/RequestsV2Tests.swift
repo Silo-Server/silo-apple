@@ -1235,6 +1235,25 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testExternalConfirmationReleasesAnUncertainFollowForReversal() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let (model, _) = try await followModel()
+        stub.fail(.networkConnectionLost)
+        await model.toggleFollow()
+        var state = try XCTUnwrap(model.detail?.request)
+        state.following = true
+        model.applyTitleStateUpdate(.init(mediaType: .movie, tmdbId: 949, request: state, followingOnly: true))
+        XCTAssertTrue(model.isFollowing)
+        XCTAssertNil(model.actionErrorMessage)
+        stub.reply(path: "/api/v2/requests/follows/movie/949", 204, "")
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.toggleFollow()
+        XCTAssertEqual(stub.requests.last?.method, "DELETE")
+        XCTAssertFalse(model.isFollowing)
+    }
+
+    @MainActor
     func testRetryAfterUncertainFollowReadsUntilTheServerAnswers() async throws {
         addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
         let processing = Self.requestedByOther()
