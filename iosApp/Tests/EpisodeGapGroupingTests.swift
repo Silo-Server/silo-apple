@@ -1735,10 +1735,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await retry.value
 
         XCTAssertEqual(store.requestState(for: tapped), .notifying)
-        XCTAssertEqual(store.requestState(for: sibling), .none)
         XCTAssertEqual(bus.lastTitleState?.following, true)
-        await store.retryRequestState(for: "season-2")
         XCTAssertEqual(store.requestState(for: sibling), .notifying)
+        XCTAssertEqual(server.reads.filter { $0 == "season-2" }.count, 4)
         XCTAssertEqual(server.follows.count, 1)
     }
 

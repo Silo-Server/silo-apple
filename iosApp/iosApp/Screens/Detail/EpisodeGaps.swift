@@ -519,6 +519,9 @@ final class EpisodeGapsStore {
     /// The read of each season under way, shared by whoever asks for it in
     /// the same generation.
     private var seasonReads: [String: (generation: Int, task: Task<Void, Never>)] = [:]
+    /// Reads overtaken by a delayed follow confirmation. Each existing
+    /// lane can replace its discarded answer once without another visit.
+    private var supersededByFollow: Set<String> = []
     private var deferredRequestSeasons: Set<String> = []
     /// The generation whose read last answered each season. A deferred
     /// refresh marks coverage stale without discarding the cached answer.
@@ -1189,7 +1192,13 @@ final class EpisodeGapsStore {
                             continue
                         }
                     }
+                    let generation = self.readGeneration
                     await self.readRequestState(id).value
+                    if self.readGeneration == generation + 1, self.supersededByFollow.contains(id),
+                       !Task.isCancelled, self.requestIdentity() == self.pageOwner,
+                       self.missingSeasonsRequestable, self.needsRequestRetry(id) {
+                        await self.readRequestState(id).value
+                    }
                 }
             }
         }
@@ -1206,6 +1215,7 @@ final class EpisodeGapsStore {
     /// started unless one is already under way.
     private func readRequestState(_ seasonId: String) -> Task<Void, Never> {
         if let read = seasonReads[seasonId], read.generation == readGeneration { return read.task }
+        supersededByFollow.remove(seasonId)
         let generation = readGeneration
         let libraryId = seasons[seasonId]?.libraryId
         let task = Task { [service] in
@@ -1250,6 +1260,7 @@ final class EpisodeGapsStore {
         clearRequestError()
         setFollowing(pending.following, forTitle: pending.tmdbId, confirmedFor: pending.owner)
         // A sibling read already in flight can still carry the old follow state.
+        supersededByFollow = Set(seasonReads.keys)
         readGeneration += 1
         await publishFollow(pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner, lookup: lookup)
     }
