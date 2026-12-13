@@ -1256,6 +1256,46 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testQueuedUnfollowCannotReleaseAnUncertainFollow() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        let (model, _) = try await followModel()
+        bus.publishTitleState(.unfollowed(mediaType: .movie, tmdbId: 949))
+        let queued = try XCTUnwrap(bus.lastTitleState)
+
+        stub.fail(.networkConnectionLost)
+        await model.toggleFollow()
+        // SwiftUI delivers the earlier publication after the recovery read failed.
+        model.applyTitleStateUpdate(queued)
+        XCTAssertNotNil(model.actionErrorMessage)
+        await model.toggleFollow()
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET"])
+    }
+
+    @MainActor
+    func testOlderRecoveryReadCannotReleaseAnotherPagesUncertainFollow() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        let (other, _) = try await followModel(detail: Self.requestedByOther(following: true))
+        let (model, _) = try await followModel()
+        stub.fail(.networkConnectionLost)
+        stub.sequence([.failure(URLError(.networkConnectionLost)), .json(200, Self.requestedByOther())])
+        stub.hold(path: "/api/v2/requests/detail/movie/949")
+        let older = Task { await other.toggleFollow() }
+        await stub.waitUntilHeld()
+        await model.toggleFollow()
+        stub.release()
+        await older.value
+
+        let confirmation = try XCTUnwrap(bus.lastTitleState)
+        model.applyTitleStateUpdate(confirmation)
+        XCTAssertNotNil(model.actionErrorMessage)
+        await model.toggleFollow()
+        XCTAssertEqual(stub.requests.last?.method, "GET")
+        XCTAssertEqual(stub.requests.filter { $0.method == "PUT" }.count, 1)
+    }
+
+    @MainActor
     func testExternalConfirmationReleasesAnUncertainFollowForReversal() async throws {
         defer { RequestsEventBus.shared.reset() }
         let (model, _) = try await followModel()

@@ -1071,7 +1071,7 @@ final class EpisodeGapsStore {
     /// only confirms a follow bit for the request the app already knows.
     private func publishFollow(
         _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth,
-        lookup: UUID, accepted: Bool = false, confirmedRequestId: String? = nil
+        lookup: RequestsEventBus.TitleLookup, accepted: Bool = false, confirmedRequestId: String? = nil
     ) async {
         let generation = readGeneration
         let bus = RequestsEventBus.shared
@@ -1088,7 +1088,7 @@ final class EpisodeGapsStore {
         }
         let update: RequestTitleStateUpdate
         if accepted && !follow {
-            update = .unfollowed(mediaType: .series, tmdbId: tmdbId)
+            update = .unfollowed(mediaType: .series, tmdbId: tmdbId, startedAt: lookup.startedAt)
         } else {
             guard var state = accepted ? answered : service.titleState(tmdbId),
                   accepted || (confirmedRequestId != nil && state.requestId == confirmedRequestId) else {
@@ -1099,7 +1099,8 @@ final class EpisodeGapsStore {
             }
             state.following = follow
             update = RequestTitleStateUpdate(
-                mediaType: .series, tmdbId: tmdbId, request: state, followingOnly: !accepted
+                mediaType: .series, tmdbId: tmdbId, request: state, followingOnly: !accepted,
+                startedAt: lookup.startedAt
             )
         }
         publishedTitleState = update
@@ -1266,7 +1267,7 @@ final class EpisodeGapsStore {
         return task
     }
 
-    private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int, lookup: UUID?) async {
+    private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int, lookup: RequestsEventBus.TitleLookup?) async {
         if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
         guard generation == readGeneration, requestIdentity() == pageOwner, let answer else { return }
         deferredRequestSeasons.remove(seasonId)

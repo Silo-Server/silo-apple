@@ -19,9 +19,14 @@ final class RequestsEventBus {
     /// A season confirmed a toggle without identifying its request. Deliver
     /// each refresh to mounted pages without coalescing different titles.
     let titleRefresh = PassthroughSubject<RequestDetailCache.Key, Never>()
+    struct TitleLookup: Hashable {
+        private let id = UUID()
+        let startedAt = ContinuousClock.now
+    }
+
     // Track only lookups in flight. SwiftUI can coalesce two publications
     // for different titles before a waiting page sees the first one.
-    @ObservationIgnored private var titleLookups: [UUID: RequestDetailCache.Key] = [:]
+    @ObservationIgnored private var titleLookups: [TitleLookup: RequestDetailCache.Key] = [:]
     /// The most recent request the user removed. Kept apart from
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
@@ -39,18 +44,18 @@ final class RequestsEventBus {
         lastRemoval = request
     }
 
-    func beginTitleLookup(_ key: RequestDetailCache.Key) -> UUID {
-        let token = UUID()
+    func beginTitleLookup(_ key: RequestDetailCache.Key) -> TitleLookup {
+        let token = TitleLookup()
         titleLookups[token] = key
         return token
     }
 
     /// False if a newer toggle or a profile change superseded the lookup.
-    func isTitleLookupCurrent(_ token: UUID) -> Bool {
+    func isTitleLookupCurrent(_ token: TitleLookup) -> Bool {
         titleLookups[token] != nil
     }
 
-    func finishTitleLookup(_ token: UUID) {
+    func finishTitleLookup(_ token: TitleLookup) {
         titleLookups[token] = nil
     }
 

@@ -73,9 +73,13 @@ struct RequestTitleStateUpdate: Equatable {
     /// even when the receiving page knows a different request for it.
     let request: RequestState?
     var followingOnly = false
+    /// A slow reply can arrive after a newer action on another screen.
+    var startedAt = ContinuousClock.now
 
-    static func unfollowed(mediaType: RequestMediaType, tmdbId: Int) -> Self {
-        Self(mediaType: mediaType, tmdbId: tmdbId, request: nil)
+    static func unfollowed(
+        mediaType: RequestMediaType, tmdbId: Int, startedAt: ContinuousClock.Instant = .now
+    ) -> Self {
+        Self(mediaType: mediaType, tmdbId: tmdbId, request: nil, startedAt: startedAt)
     }
 
     var following: Bool? {

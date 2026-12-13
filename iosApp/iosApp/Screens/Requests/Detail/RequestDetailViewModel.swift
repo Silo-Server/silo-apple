@@ -59,6 +59,7 @@ final class RequestDetailViewModel {
     /// The intended state after a lost response. Until a fresh read settles
     /// it, another press retries the read without sending another mutation.
     private var unconfirmedFollow: Bool?
+    private var followStartedAt: ContinuousClock.Instant?
     /// Confirms the last follow toggle under the button; cleared by the next
     /// action.
     private(set) var followNotice: String?
@@ -226,6 +227,7 @@ final class RequestDetailViewModel {
         }
         let bus = RequestsEventBus.shared
         let lookup = bus.beginTitleLookup(.init(mediaType: mediaType, tmdbId: tmdbId))
+        followStartedAt = lookup.startedAt
         defer { bus.finishTitleLookup(lookup) }
         let revision = titleStateRevision
         actionErrorMessage = nil
@@ -234,10 +236,11 @@ final class RequestDetailViewModel {
             let update: RequestTitleStateUpdate
             if follow {
                 let state = try await api.followRequestMedia(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
-                update = RequestTitleStateUpdate(mediaType: mediaType, tmdbId: tmdbId, request: state)
+                update = RequestTitleStateUpdate(mediaType: mediaType, tmdbId: tmdbId, request: state,
+                                                 startedAt: lookup.startedAt)
             } else {
                 try await api.unfollowRequestMedia(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
-                update = .unfollowed(mediaType: mediaType, tmdbId: tmdbId)
+                update = .unfollowed(mediaType: mediaType, tmdbId: tmdbId, startedAt: lookup.startedAt)
             }
             guard api.ownerSnapshot == owner else { return }
             // Another page may have reversed the toggle before this reply.
@@ -305,6 +308,9 @@ final class RequestDetailViewModel {
     /// Bus consumer: the title was followed or unfollowed on another page.
     func applyTitleStateUpdate(_ update: RequestTitleStateUpdate) {
         guard api.ownerSnapshot == owner, update.mediaType == mediaType, update.tmdbId == tmdbId else { return }
+        // SwiftUI can deliver an older publication after a toggle times out.
+        // It cannot settle that toggle or supersede its recovery read.
+        if let followStartedAt, update.startedAt < followStartedAt { return }
         // Even when the page is still loading or shows another request,
         // a read already in flight can carry the old follow state.
         titleStateRevision &+= 1
@@ -335,7 +341,7 @@ final class RequestDetailViewModel {
         defer { if generation == loadGeneration { isLoading = false } }
         error = nil
         do {
-            let fresh = try await readDetail()
+            let (fresh, startedAt) = try await readDetail()
             guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             detail = fresh
             hasFreshDetail = true
@@ -347,7 +353,8 @@ final class RequestDetailViewModel {
                     // Other screens may already show a different request
                     // or a later status for the one this read confirmed.
                     confirmFollowToggle(wanted, update: RequestTitleStateUpdate(
-                        mediaType: mediaType, tmdbId: tmdbId, request: fresh.request, followingOnly: true))
+                        mediaType: mediaType, tmdbId: tmdbId, request: fresh.request, followingOnly: true,
+                        startedAt: startedAt))
                 }
             }
             // The user's records follow the title; a failed read keeps the
@@ -369,12 +376,13 @@ final class RequestDetailViewModel {
 
     /// The title's detail, read again when a follow toggle settled while the
     /// read ran: that answer may predate the toggle.
-    private func readDetail() async throws -> RequestMediaDetail {
+    private func readDetail() async throws -> (RequestMediaDetail, ContinuousClock.Instant) {
         while true {
             guard api.ownerSnapshot == owner else { throw CancellationError() }
             let revision = titleStateRevision
+            let startedAt = ContinuousClock.now
             let fresh = try await api.requestsDetail(mediaType: mediaType, tmdbId: tmdbId)
-            if revision == titleStateRevision { return fresh }
+            if revision == titleStateRevision { return (fresh, startedAt) }
             try Task.checkCancellation()
         }
     }
