@@ -1464,7 +1464,10 @@ final class EpisodeGapGroupingTests: XCTestCase {
             await retry.value
             XCTAssertNil(bus.lastTitleState)
             XCTAssertEqual(refreshes, [.init(mediaType: .series, tmdbId: 42)])
-            XCTAssertEqual(RequestDetailCache.shared.requestState(mediaType: .series, tmdbId: 42), successor)
+            let frame = try XCTUnwrap(RequestDetailCache.shared.firstFrameDetail(.init(mediaType: .series, tmdbId: 42)))
+            XCTAssertEqual(frame.title, "Series")
+            XCTAssertNil(frame.request.following)
+            XCTAssertNil(frame.request.requestedByViewer)
         }
     }
 

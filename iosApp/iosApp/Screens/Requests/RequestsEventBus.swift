@@ -61,6 +61,7 @@ final class RequestsEventBus {
 
     func requestTitleRefresh(_ key: RequestDetailCache.Key) {
         titleLookups = titleLookups.filter { $0.value != key }
+        RequestDetailCache.shared.invalidateRequestState(key)
         titleRefresh.send(key)
     }
 

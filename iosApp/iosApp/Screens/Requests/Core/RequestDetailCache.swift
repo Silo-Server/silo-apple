@@ -31,6 +31,11 @@ final class RequestDetailCache {
     private var detailOrder: [Key] = []
     private var ownRecords: [Key: MediaRequest] = [:]
     private var seeds: [Key: RequestMediaResult] = [:]
+    /// Cards already on screen may seed the page again before a fresh read.
+    private var awaitingRefresh: Set<Key> = []
+    private static let unknownRequest = RequestState(
+        status: nil, state: nil, requestable: false, reason: nil, requestId: nil
+    )
     /// Titles waiting to be warmed, shared by every list that asked.
     private var prefetchQueue: [(key: Key, api: SiloAPI)] = []
     private var prefetchTask: Task<Void, Never>?
@@ -62,6 +67,7 @@ final class RequestDetailCache {
 
     func store(_ detail: RequestMediaDetail) {
         let key = Key(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
+        awaitingRefresh.remove(key)
         details[key] = detail
         detailOrder.removeAll { $0 == key }
         detailOrder.append(key)
@@ -102,10 +108,23 @@ final class RequestDetailCache {
         if ownRecords[key]?.id == record.id { ownRecords.removeValue(forKey: key) }
     }
 
+    /// A season confirmed a follow change without identifying the request.
+    /// Keep the title and own records, but don't offer a cached action or
+    /// let the next season lookup attribute a follow to the old request.
+    func invalidateRequestState(_ key: Key) {
+        awaitingRefresh.insert(key)
+        details[key]?.request = Self.unknownRequest
+        seeds[key]?.request = Self.unknownRequest
+    }
+
     /// A follow toggle: the next first frame of the title, from the cached
     /// detail or a card's seed, shows the new state.
     func applyTitleState(_ update: RequestTitleStateUpdate) {
         let key = Key(mediaType: update.mediaType, tmdbId: update.tmdbId)
+        if awaitingRefresh.contains(key) {
+            guard update.request != nil, !update.followingOnly else { return }
+            awaitingRefresh.remove(key)
+        }
         if let current = details[key]?.request { details[key]?.request = update.applying(to: current) }
         if let current = seeds[key]?.request { seeds[key]?.request = update.applying(to: current) }
     }
@@ -118,7 +137,9 @@ final class RequestDetailCache {
     }
 
     func seed(_ result: RequestMediaResult) {
-        seeds[Key(mediaType: result.mediaType, tmdbId: result.tmdbId)] = result
+        let key = Key(mediaType: result.mediaType, tmdbId: result.tmdbId)
+        seeds[key] = result
+        if awaitingRefresh.contains(key) { seeds[key]?.request = Self.unknownRequest }
     }
 
     func clear() {
@@ -130,6 +151,7 @@ final class RequestDetailCache {
         detailOrder.removeAll()
         ownRecords.removeAll()
         seeds.removeAll()
+        awaitingRefresh.removeAll()
     }
 
     // MARK: - Prefetch
@@ -163,9 +185,12 @@ final class RequestDetailCache {
         let session = generation
         while !Task.isCancelled, session == generation, !prefetchQueue.isEmpty {
             let (key, api) = prefetchQueue.removeFirst()
-            guard details[key] == nil,
-                  let detail = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId),
-                  !Task.isCancelled, session == generation else { continue }
+            guard details[key] == nil else { continue }
+            let bus = RequestsEventBus.shared
+            let lookup = bus.beginTitleLookup(key)
+            defer { bus.finishTitleLookup(lookup) }
+            guard let detail = try? await api.requestsDetail(mediaType: key.mediaType, tmdbId: key.tmdbId),
+                  !Task.isCancelled, session == generation, bus.isTitleLookupCurrent(lookup) else { continue }
             store(detail)
             Self.warmArtwork([(detail.backdropPath, .backdrop)])
         }

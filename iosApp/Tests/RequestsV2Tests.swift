@@ -1482,6 +1482,57 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testRefreshWithoutAnOpenDetailWithholdsCachedFollowActions() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        let cache = RequestDetailCache.shared
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        let (_, features) = try await followModel(detail: Self.requestedByOther(following: true), cache: cache,
+            mine: #"{"items":[\#(Self.record)],"page":{"has_more":false}}"#)
+        let title = cache.firstFrameDetail(key)?.title
+        bus.requestTitleRefresh(key)
+        let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache, features: features)
+        XCTAssertEqual(reopened.detail?.title, title)
+        XCTAssertEqual(cache.ownRecord(key)?.id, "request-one")
+        XCTAssertFalse(reopened.canFollow)
+        XCTAssertFalse(reopened.isFollowing)
+        XCTAssertNil(cache.requestState(mediaType: .movie, tmdbId: 949)?.requestId)
+    }
+
+    @MainActor
+    func testTitleRefreshSurvivesOlderPrefetchAndCardTap() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let cache = RequestDetailCache.shared
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let decoder = HTTPClient.makeJSONDecoder()
+        let records = try ["949", "500"].map { id in
+            try decoder.decode(MediaRequest.self, from: Data(Self.record.replacingOccurrences(of: "949", with: id).utf8))
+        }
+        let path = "/api/v2/requests/detail/movie/949"
+        stub.reply(path: path, 200, Self.requestedByOther(following: true))
+        stub.reply(path: "/api/v2/requests/detail/movie/500", 200, Self.detail.replacingOccurrences(of: "949", with: "500"))
+        stub.hold(path: path)
+        cache.prefetch(records, api: api)
+        await stub.waitUntilHeld()
+        bus.requestTitleRefresh(key)
+        stub.release()
+        try await waitUntil("the next queued title to finish") {
+            await cache.firstFrameDetail(.init(mediaType: .movie, tmdbId: 500)) != nil
+        }
+        XCTAssertNil(cache.requestState(mediaType: .movie, tmdbId: 949)?.following)
+        var card = try decoder.decode(RequestMediaResult.self, from: Data(Self.result.utf8))
+        card.request = try decoder.decode(RequestState.self, from: Data(Self.followedState.utf8))
+        cache.seed(card)
+        XCTAssertEqual(cache.firstFrameDetail(key)?.title, card.title)
+        XCTAssertNil(cache.firstFrameDetail(key)?.request.following)
+        XCTAssertNil(cache.firstFrameDetail(key)?.request.requestedByViewer)
+    }
+
+    @MainActor
     func testTitleRefreshReplacesAnOlderDetailReadWithoutPatching() async throws {
         let cache = RequestDetailCache()
         let (model, _) = try await followModel(cache: cache)
