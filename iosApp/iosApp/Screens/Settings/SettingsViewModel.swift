@@ -834,7 +834,7 @@ final class SettingsViewModel {
         // Choosing what is already checked changes nothing — in particular a
         // stored "Original language" re-chosen must not fall back to the profile.
         // A device null row from an earlier build also shows as "Original
-        // language", but a server before manifest revision 33 reads it as no
+        // language", but a server before manifest revision 34 reads it as no
         // preference, so choosing the row then stores the sentinel.
         let storesNull = setting == .audioLanguage && !usesProfileSetting(setting) && preferredAudioLanguage.isEmpty
         guard storesNull || tag != playbackSelectionTag(setting) else { return }
@@ -861,7 +861,7 @@ final class SettingsViewModel {
         case .audioLanguage:
             // "Original language" is stored as the contract's sentinel, not
             // as null: a null device row is also "Original language" from
-            // revision 33, but an older server reads it as no preference.
+            // revision 34, but an older server reads it as no preference.
             preferredAudioLanguage = tag
         case .introSkipMode:
             guard let mode = IntroSkipMode(wireValue: tag) else { return }

@@ -1086,7 +1086,7 @@ final class PlayerSettings {
     /// The empty string is not a value this device stores: it clears the
     /// device's own language so the profile's applies again. Settings stores
     /// "Original language" as `x-silo-original` instead, since a null device
-    /// row means no preference to a server before manifest revision 33. The
+    /// row means no preference to a server before manifest revision 34. The
     /// language the profile resolves to is only known once the clear lands;
     /// ``useProfileSetting(_:)`` reads it.
     func setAudioLanguage(_ value: String) {
