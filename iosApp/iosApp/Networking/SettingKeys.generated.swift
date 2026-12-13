@@ -186,7 +186,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 32
+    static let revision = 33
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -462,7 +462,7 @@ public enum SettingPresentationMetadata {
         ),
         .playbackAudioLanguage: SettingPresentation(
             suggestedOptions: "playback_audio_languages",
-            unsetLabel: "No preference"
+            unsetLabel: "Original language"
         ),
         .playbackSubtitleLanguage: SettingPresentation(
             suggestedOptions: "playback_subtitle_languages",

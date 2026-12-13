@@ -821,7 +821,7 @@ final class SettingsViewModel {
         case .maxBitrate: return PlayerSettings.shared.maxBitrateKbps.map(String.init) ?? Self.noBitrateLimitTag
         case .cellularQuality: return cellularQualityPresetId ?? Self.customQualityTag
         case .bufferingQualityMode: return bufferingQualityMode.wireValue
-        case .audioLanguage: return preferredAudioLanguage
+        case .audioLanguage: return audioLanguageChoiceID
         case .introSkipMode: return introSkipMode.wireValue
         case .autoSkipCredits: return skipCredits ? Self.onTag : Self.offTag
         case .autoPlayNext: return autoPlayNext ? Self.onTag : Self.offTag
@@ -832,11 +832,13 @@ final class SettingsViewModel {
     /// Apply a picker choice for a profile-backed Playback row.
     func selectPlayback(_ tag: String, for setting: ProfileBackedPlaybackSetting) {
         // Choosing what is already checked changes nothing — in particular a
-        // stored "No preference" re-chosen must not fall back to the profile.
-        guard tag != playbackSelectionTag(setting) else { return }
-        // "No preference" is not stored on a device either: it clears the
-        // device's own language, exactly like "Use Profile Setting".
-        if tag == Self.useProfileSettingTag || (setting == .audioLanguage && tag.isEmpty) {
+        // stored "Original language" re-chosen must not fall back to the profile.
+        // A device null row from an earlier build also shows as "Original
+        // language", but a server before manifest revision 33 reads it as no
+        // preference, so choosing the row then stores the sentinel.
+        let storesNull = setting == .audioLanguage && !usesProfileSetting(setting) && preferredAudioLanguage.isEmpty
+        guard storesNull || tag != playbackSelectionTag(setting) else { return }
+        if tag == Self.useProfileSettingTag {
             useProfileSetting(setting)
             return
         }
@@ -857,6 +859,9 @@ final class SettingsViewModel {
             guard let mode = BufferingQualityMode(wireValue: tag) else { return }
             bufferingQualityMode = mode
         case .audioLanguage:
+            // "Original language" is stored as the contract's sentinel, not
+            // as null: a null device row is also "Original language" from
+            // revision 33, but an older server reads it as no preference.
             preferredAudioLanguage = tag
         case .introSkipMode:
             guard let mode = IntroSkipMode(wireValue: tag) else { return }
@@ -879,11 +884,12 @@ final class SettingsViewModel {
         }
     }
 
-    /// A device "No preference" left by an earlier build, which stored it as
-    /// a value. It gets its own entry so the picker never shows a choice that
-    /// is not what is stored; choosing anything else replaces it.
-    var hasStoredNoAudioLanguagePreference: Bool {
-        !usesProfileSetting(.audioLanguage) && preferredAudioLanguage.isEmpty
+    /// The audio language picker's row for the resolved value. Unset and the
+    /// original-language sentinel are one row, "Original language", whose id
+    /// is the sentinel, whether this device stores it or the profile does.
+    var audioLanguageChoiceID: String {
+        let code = preferredAudioLanguage
+        return code.isEmpty ? PlaybackPrefSentinel.originalLanguage : PlaybackPrefSentinel.canonical(code)
     }
 
     // MARK: Use Profile Settings

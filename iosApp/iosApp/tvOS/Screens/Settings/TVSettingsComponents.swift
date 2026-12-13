@@ -47,24 +47,20 @@ enum TVSettingsOptions {
     }
 
     static func audioLanguage(_ languages: [PlaybackLanguageOption], language: String) -> [TVSettingsOption] {
-        languageOptions(
-            languages,
-            language: language,
-            key: .playbackAudioLanguage,
-            unsetID: "",
-            fallbackUnsetLabel: "No preference"
-        )
+        [.init(
+            id: PlaybackPrefSentinel.originalLanguage,
+            label: .verbatim(SettingPresentationMetadata.audioLanguageUnsetLabel(language: language))
+        )]
+            + languages.map { .init(id: $0.code, label: .verbatim($0.label)) }
     }
 
-    /// The device's audio language choices. "No preference" is not stored on
-    /// a device, so it only appears for a value an earlier build stored.
+    /// The device's audio language choices: "Use Profile Setting", then
+    /// "Original language", then each language.
     static func deviceAudioLanguage(
         _ languages: [PlaybackLanguageOption],
-        includingNoPreference: Bool,
         language: String
     ) -> [TVSettingsOption] {
-        let options = audioLanguage(languages, language: language)
-        return [useProfileSetting] + (includingNoPreference ? options : Array(options.dropFirst()))
+        [useProfileSetting] + audioLanguage(languages, language: language)
     }
 
     static let bufferAhead: [TVSettingsOption] =

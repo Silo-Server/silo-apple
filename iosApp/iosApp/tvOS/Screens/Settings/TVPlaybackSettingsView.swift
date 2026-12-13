@@ -178,7 +178,7 @@ struct TVPlaybackSettingsPane: View {
         TVSettingsPickerRow(
             title: .settingsControlAudioLanguage,
             value: TVSettingsOptions.label(
-                for: viewModel.preferredAudioLanguage,
+                for: viewModel.audioLanguageChoiceID,
                 in: TVSettingsOptions.audioLanguage(viewModel.audioLanguageOptions, language: AppLanguage.language(of: locale))
             )
         ) { showPicker(.audioLanguage) }
@@ -471,7 +471,6 @@ struct TVPlaybackSettingsPane: View {
                 title: .settingsControlAudioLanguage,
                 options: TVSettingsOptions.deviceAudioLanguage(
                     viewModel.audioLanguageOptions,
-                    includingNoPreference: viewModel.hasStoredNoAudioLanguagePreference,
                     language: AppLanguage.language(of: locale)
                 ),
                 selection: selection(.audioLanguage),

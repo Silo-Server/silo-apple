@@ -113,6 +113,14 @@ extension SettingPresentationMetadata {
             language: language
         )
     }
+
+    /// The audio language picker's unset row. From manifest revision 33 an
+    /// unset audio language plays each title in its original language, so
+    /// the row reads "Original language" and stands for `x-silo-original`
+    /// too.
+    static func audioLanguageUnsetLabel(language: String = AppLanguage.displayedLanguage) -> String {
+        unsetLabel(for: .playbackAudioLanguage, fallback: "Original language", language: language)
+    }
 }
 
 /// Sentinel used by the library-prefs editor to mean "no override —
@@ -124,6 +132,20 @@ enum PlaybackPrefSentinel {
     /// Private-use BCP-47 tag used by the settings contract. Keep accepting
     /// the legacy spelling when reading older local settings.
     static let originalLanguage = "x-silo-original"
+
+    /// Whether `value` is the original-language sentinel, in the contract's
+    /// spelling or the legacy `original`. Neither names a language a player
+    /// can match: only the server knows a title's original language.
+    static func isOriginalLanguage(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.caseInsensitiveCompare(originalLanguage) == .orderedSame
+            || trimmed.caseInsensitiveCompare("original") == .orderedSame
+    }
+
+    /// `value` with either sentinel spelling written as the contract's.
+    static func canonical(_ value: String) -> String {
+        isOriginalLanguage(value) ? originalLanguage : value
+    }
 }
 
 /// One language row in a settings picker. Values come from the generated
@@ -158,13 +180,14 @@ struct PlaybackLanguageOption: Identifiable, Hashable {
         var indexByIdentity: [String: Int] = [:]
 
         func add(_ rawValue: String, replacingAlias: Bool) {
-            let trimmedValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let value = trimmedValue.caseInsensitiveCompare("original") == .orderedSame
-                ? PlaybackPrefSentinel.originalLanguage
-                : trimmedValue
+            let value = PlaybackPrefSentinel.canonical(rawValue.trimmingCharacters(in: .whitespacesAndNewlines))
             guard !value.isEmpty,
                   value != PlaybackPrefSentinel.none,
                   value != PlaybackPrefSentinel.inherit else { return }
+            // The audio picker's unset row is "Original language", so the
+            // sentinel is that row rather than a second one beside it. The
+            // metadata language picker keeps it as a row of its own.
+            if key == .playbackAudioLanguage, value == PlaybackPrefSentinel.originalLanguage { return }
             let identity = languageIdentity(value)
             if let index = indexByIdentity[identity] {
                 if replacingAlias { values[index] = value }
@@ -184,8 +207,11 @@ struct PlaybackLanguageOption: Identifiable, Hashable {
     }
 
     static func label(forCode code: String, locale: Locale = AppLanguage.formattingLocale) -> String {
-        if code.caseInsensitiveCompare(PlaybackPrefSentinel.originalLanguage) == .orderedSame
-            || code.caseInsensitiveCompare("original") == .orderedSame { return "Original Language" }
+        // The audio picker shows the sentinel as its unset row, so this only
+        // names it for other settings, such as the metadata language picker.
+        if PlaybackPrefSentinel.isOriginalLanguage(code) {
+            return AppLanguage.string(.subtitleSearchOriginalLanguage, locale: locale)
+        }
         let identifier = code.replacingOccurrences(of: "_", with: "-")
         let primary = identifier.split(separator: "-").first.map(String.init) ?? identifier
         return (locale.localizedString(forIdentifier: identifier) ?? locale.localizedString(forLanguageCode: primary))
@@ -195,7 +221,7 @@ struct PlaybackLanguageOption: Identifiable, Hashable {
 
     static func languageIdentity(_ value: String) -> String {
         // The legacy `original` spelling and the BCP-47 sentinel are one row.
-        if value.caseInsensitiveCompare("original") == .orderedSame {
+        if PlaybackPrefSentinel.isOriginalLanguage(value) {
             return PlaybackPrefSentinel.originalLanguage
         }
         let normalized = value.replacingOccurrences(of: "_", with: "-")

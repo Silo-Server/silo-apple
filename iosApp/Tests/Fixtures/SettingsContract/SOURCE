@@ -1,6 +1,6 @@
 repository=https://github.com/Silo-Server/silo-server
 path=contracts/settings/v1
-manifest_revision=32
+manifest_revision=33
 fixture_version=1
 
 Both files are byte-identical copies of the server's canonical settings
@@ -19,6 +19,16 @@ manifest.json    commit=33df12ff4846f42b90282e39317bc409b6f1e8d9
 copied from      commit=33df12ff4846f42b90282e39317bc409b6f1e8d9 (feat/subtitle-brightness-per-dynamic-range)
 generated with   commit=33df12ff4846f42b90282e39317bc409b6f1e8d9 (cmd/settingsgen -lang swift)
 
+PENDING: revision 33 comes from Silo-Server/silo-server#6281, which has no
+merged commit yet. Both files are server main at db2ac8d8b (identical to
+33df12ff here) plus that issue's proposed change:
+"revision" 33, "manifest_revision" 33, and the playback.audio_language
+unset_label "Original language". Re-vendor both files from the server commit
+that lands #6281, update the four commits above, and regenerate the bindings
+before this copy merges.
+
+Revision 33 makes an unset playback.audio_language mean the item's original
+language, and relabels it from "No preference" to "Original language".
 Revision 32 adds playback.subtitle_brightness (per-dynamic-range SDR, HDR, and
 Dolby Vision subtitle luminance scaling at profile and profile_device scopes).
 Revision 31 added client-local playback.connection_path. Revision 28 added
@@ -41,4 +51,4 @@ contract rather than by a hand-copied table.
 
 Android vendors the same pair at
 shared/src/commonTest/resources/settings/v1/ in silo-android; the two SOURCE
-notes are meant to stay in step. This copy is revision 32.
+notes are meant to stay in step. This copy is revision 33.
