@@ -318,13 +318,23 @@ final class PressCaptureUIView: UIView {
 
     override var canBecomeFocused: Bool { true }
 
+    deinit {
+        for entry in pending.values {
+            entry.holdTimer?.cancel()
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        guard window == nil else { return }
+        // Cancel pending arrow holds so a removed view never fires hold-seek
+        // after SwiftUI swaps it out (Up Next, item change, HUD).
+        cancelAllPendingArrows()
         // SwiftUI removes this view whenever the player covers it (Up Next,
         // an item change, the HUD), so the end of a touch already in progress
         // may never reach it. End the contact here so nothing keyed to it,
         // such as the timeline preview, stays up waiting for that report.
-        guard window == nil, !activeIndirectTouchIDs.isEmpty else { return }
+        guard !activeIndirectTouchIDs.isEmpty else { return }
         activeIndirectTouchIDs.removeAll()
         onTouchSurfaceContactCancelled()
     }
@@ -378,7 +388,7 @@ final class PressCaptureUIView: UIView {
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         for press in presses where Self.arrowDirection(from: press.type) != nil {
-            endArrow(type: press.type)
+            cancelArrow(type: press.type)
         }
         super.pressesCancelled(presses, with: event)
     }
@@ -402,6 +412,18 @@ final class PressCaptureUIView: UIView {
         if !entry.didFireHold {
             onArrowTap(entry.direction)
         }
+    }
+
+    private func cancelArrow(type: UIPress.PressType) {
+        guard let entry = pending.removeValue(forKey: type) else { return }
+        entry.holdTimer?.cancel()
+    }
+
+    private func cancelAllPendingArrows() {
+        for entry in pending.values {
+            entry.holdTimer?.cancel()
+        }
+        pending.removeAll()
     }
 
     private func finishIndirectTouches(_ touches: Set<UITouch>, cancelled: Bool) {

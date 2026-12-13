@@ -403,7 +403,7 @@ struct SeriesDownloadSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 8)
         .padding(.bottom, 4)
-        .background(.ultraThinMaterial)
+        .background(.bar)
     }
 
     // MARK: - Version & Edition
@@ -718,8 +718,8 @@ struct SeriesDownloadSheet: View {
         case .episode:
             guard let episode else { return text(.downloadsSeriesSheetThisEpisode) }
             let code = EpisodeLabel.text(
-                season: episode.seasonNumber, episode: episode.episodeNumber, style: .caption,
-                labels: episodeLabels, airDate: episode.airDate, locale: locale
+                season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
+                style: .caption, labels: episodeLabels, airDate: episode.airDate, locale: locale
             )
             if let title = episode.title { return EpisodeCardCaption.titled(code: code, title: title, locale: locale) }
             // An untitled game named by its air date shows the date alone,

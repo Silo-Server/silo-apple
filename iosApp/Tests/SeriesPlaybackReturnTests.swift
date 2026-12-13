@@ -15,6 +15,16 @@ final class SeriesPlaybackReturnTests: XCTestCase {
         XCTAssertEqual(playback("s1e2", completed: true).episodeToSelect(in: episodes), "s1e3")
     }
 
+    func testFoldedEpisodeReturnsToTheRowThatPlaysIt() throws {
+        // E2 plays the E1–E2 file, so the season list has no row of its own for it.
+        var anchor = try episode(1, 1)
+        anchor.episodeNumberEnd = 2
+        anchor.spannedEpisodes = [SpannedEpisode(contentId: "s1e2", episodeNumber: 2, title: nil, overview: nil)]
+        let episodes = try [anchor, episode(1, 3)]
+        XCTAssertEqual(playback("s1e2", completed: false).episodeToSelect(in: episodes), "s1e1")
+        XCTAssertEqual(playback("s1e2", completed: true).episodeToSelect(in: episodes), "s1e3")
+    }
+
     func testFinishedLastLoadedEpisodeNeedsAnotherPage() throws {
         let episodes = try (1...3).map { try episode(1, $0) }
         XCTAssertNil(playback("s1e3", completed: true).episodeToSelect(in: episodes))
@@ -58,6 +68,26 @@ final class SeriesPlaybackReturnTests: XCTestCase {
 
         let selected = await model.prepareSeriesPlaybackReturn(
             playback("s2e2", season: 2, completed: true),
+            fetchEpisodes: { _, season in try self.page(season, count: 2) }
+        )
+
+        XCTAssertEqual(selected, "s2e2")
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 2)
+    }
+
+    /// E3 plays the series' last file, E2–E3, so the list's last row is E2.
+    func testFinishedFoldedFinaleOfTheLastSeasonStaysOnItsRow() async throws {
+        let model = try seriesModel(showing: 2, seasons: [1, 2])
+        var finale = try episode(2, 2)
+        finale.episodeNumberEnd = 3
+        finale.spannedEpisodes = [SpannedEpisode(contentId: "s2e3", episodeNumber: 3, title: nil, overview: nil)]
+        let shown = try [episode(2, 1), finale]
+        model.episodesBySeason[2] = shown
+        model.episodes = shown
+        defer { clearCache() }
+
+        let selected = await model.prepareSeriesPlaybackReturn(
+            playback("s2e3", season: 2, completed: true),
             fetchEpisodes: { _, season in try self.page(season, count: 2) }
         )
 

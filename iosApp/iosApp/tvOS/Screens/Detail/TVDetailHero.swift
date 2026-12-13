@@ -35,7 +35,7 @@ struct TVDetailPageSurface<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     private static var fallbackTints: HeroBackdropPalette.Tints {
-        .flat(Color(red: 0.04, green: 0.12, blue: 0.14))
+        .flat(Color.siloDefaultHeroTint)
     }
 
     @State private var sampledTints = Self.fallbackTints
@@ -90,7 +90,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// Inline facts row shown above the action buttons. Mixes plain text
     /// (year / runtime / maturity) and outlined quality chips
     /// (4K / HDR / ATMOS / CC).
-    let factsLine: [TVHeroFactToken]
+    let factsLine: [DetailHeroFactToken]
     /// External ratings in server order, shown inline after the facts and
     /// before the genre labels. The row stays on one line: entries that
     /// don't fit drop from the end.
@@ -130,6 +130,10 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     /// This keeps the selector and season tabs from moving when summaries have
     /// different lengths.
     var synopsisReservedHeight: CGFloat = 0
+    /// A row drawn as the synopsis block's last line, in place of its third
+    /// line of text, so it moves nothing below it: a multi-episode video's
+    /// episode tabs.
+    var synopsisAccessory: AnyView? = nil
     /// Keeps the playback summary on one baseline whether the Show credit is
     /// present or the focused episode has no credit of its own.
     var creditReservedHeight: CGFloat = 0
@@ -163,13 +167,20 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
         }
     }
 
+    /// The hero lays out in an overlay on a slot of its fixed size, so the
+    /// page never measures it. Laid out in the page's stack, every focus move
+    /// in a rail below measured the facts row and synopsis again, which
+    /// stalled older Apple TVs on each Up and Down.
     private var heroComposition: some View {
-        ZStack(alignment: .topLeading) {
-            backdrop
-            content
-        }
-        .frame(height: heroHeight)
-        .frame(maxWidth: .infinity)
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: heroHeight)
+            .overlay(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    backdrop
+                    content
+                }
+            }
     }
 
     // MARK: - Backdrop
@@ -213,10 +224,23 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
             // with that greedy child and leave the section too narrow.
             // Still a full-width focus destination so lower rails can move
             // "up" into this cluster even from a far-right card.
-            actions()
-                .padding(.top, 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .focusSection()
+            //
+            // The cluster hangs from an empty slot as an overlay, so its
+            // layout never feeds back into the hero's. A focused action
+            // widens with an animation on every Left and Right; laid out in
+            // the stack, each frame of it measured the title, facts row and
+            // synopsis again, which stalled older Apple TVs for about a
+            // quarter of a second per press. Nothing sits below the cluster,
+            // so the slot needs no height.
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: 0)
+                .overlay(alignment: .topLeading) {
+                    actions()
+                        .padding(.top, 2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .focusSection()
+                }
         }
         .padding(.top, topInset)
         .padding(.horizontal, TVDetailLayout.horizontalInset)
@@ -330,13 +354,23 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     @ViewBuilder
     private var synopsisBlock: some View {
         if synopsisReservedHeight > 0 {
-            Group {
+            synopsisContent
+                .frame(height: synopsisReservedHeight, alignment: .topLeading)
+                .clipped()
+        } else {
+            synopsisContent
+        }
+    }
+
+    @ViewBuilder
+    private var synopsisContent: some View {
+        if let synopsisAccessory {
+            VStack(alignment: .leading, spacing: 8) {
                 if let overview, !overview.isEmpty {
-                    TVHeroSynopsis(overview: overview, status: synopsisStatus)
+                    TVHeroSynopsis(overview: overview, status: synopsisStatus, maxLines: 2)
                 }
+                synopsisAccessory
             }
-            .frame(height: synopsisReservedHeight, alignment: .topLeading)
-            .clipped()
         } else if let overview, !overview.isEmpty {
             TVHeroSynopsis(overview: overview, status: synopsisStatus)
         }
@@ -468,7 +502,7 @@ struct TVDetailHero<Actions: View, BelowSynopsis: View>: View {
     }
 
     @ViewBuilder
-    private func factsItem(_ token: TVHeroFactToken) -> some View {
+    private func factsItem(_ token: DetailHeroFactToken) -> some View {
         switch token {
         case .text(let value):
             Text(value)
@@ -545,7 +579,7 @@ private struct TVHeroTitle: View {
     let title: String
 
     var body: some View {
-        let parts = split(title)
+        let parts = DetailHeroMetadata.splitTitle(title)
         VStack(alignment: .leading, spacing: 4) {
             Text(parts.primary.uppercased())
                 .font(primaryFont)
@@ -567,20 +601,6 @@ private struct TVHeroTitle: View {
 
     private let primaryFont = Font.system(size: 92, weight: .black).width(.compressed)
     private let subtitleFont = Font.system(size: 40, weight: .heavy).width(.compressed)
-
-    private func split(_ raw: String) -> (primary: String, subtitle: String?) {
-        let separators: [String] = [": ", " — ", " – ", " - "]
-        for sep in separators {
-            if let range = raw.range(of: sep) {
-                let head = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let tail = String(raw[range.upperBound...]).trimmingCharacters(in: .whitespaces)
-                if !head.isEmpty, !tail.isEmpty {
-                    return (head, tail)
-                }
-            }
-        }
-        return (raw, nil)
-    }
 }
 
 /// Keeps the text identity on screen until server logo artwork has actually
@@ -692,149 +712,6 @@ private struct TVHeroEyebrow: View {
 }
 
 // MARK: - Tokens
-
-/// A token in the combined facts row, separated by "·".
-enum TVHeroFactToken: Hashable {
-    case text(String)
-}
-
-// MARK: - Metadata builders
-
-enum TVHeroMetadata {
-    // Source row (type · genres)
-
-    static func movieSourceTokens(
-        from detail: ItemDetail,
-        locale: Locale = AppLanguage.displayedLocale
-    ) -> [String] {
-        if detail.type == "episode" {
-            if let label = episodeNumberLabel(from: detail, locale: locale) {
-                return [label]
-            }
-            return []
-        }
-        if let genres = detail.genres, !genres.isEmpty {
-            return [genres.prefix(2).joined(separator: ", ")]
-        }
-        return []
-    }
-
-    /// "Season 3 · Episode 8" (or "Specials · Episode 5" / "Episode 5")
-    /// for an episode `ItemDetail`.
-    private static func episodeNumberLabel(from detail: ItemDetail, locale: Locale) -> String? {
-        // A date-labeled series (sports): the facts line shows the air date,
-        // which replaces the synthetic season and episode numbers.
-        if EpisodeLabel.isNamedByDate(labels: detail.episodeLabels, airDate: detail.airDate) {
-            return nil
-        }
-        let seasonPart: String?
-        if let season = detail.seasonNumber {
-            seasonPart = AppLanguage.string(
-                season == 0 ? .detailSpecials : .detailSeason(LocaleFormat.integer(season)),
-                locale: locale
-            )
-        } else {
-            seasonPart = nil
-        }
-        let episode = detail.episodeNumber.flatMap { n in n > 0 ? n : nil }
-
-        switch (seasonPart, episode) {
-        case let (.some(s), .some(e)): return AppLanguage.string(.detailEpisodeEyebrow(s, LocaleFormat.integer(e, locale: locale)), locale: locale)
-        case let (.some(s), .none):    return s
-        case let (.none, .some(e)):    return AppLanguage.string(.detailEpisode(LocaleFormat.integer(e, locale: locale)), locale: locale)
-        case (.none, .none):           return nil
-        }
-    }
-
-    static func seriesSourceTokens(from detail: ItemDetail) -> [String] {
-        if let genres = detail.genres, !genres.isEmpty {
-            return [genres.prefix(2).joined(separator: ", ")]
-        }
-        return []
-    }
-
-    static func contentRatingChip(from detail: ItemDetail) -> String? {
-        guard let rating = detail.contentRating?
-            .trimmingCharacters(in: .whitespaces), !rating.isEmpty
-        else { return nil }
-        return rating
-    }
-
-    // Movie/episode year or air date and runtime; series year and season count.
-
-    static func movieFactsLine(from detail: ItemDetail, version selectedVersion: FileVersion? = nil) -> [TVHeroFactToken] {
-        var tokens: [TVHeroFactToken] = []
-        if detail.type == "episode",
-           let airDate = DetailDateFormatting.abbreviatedDate(detail.airDate) {
-            tokens.append(.text(airDate))
-        } else if let year = detail.year, year > 0 {
-            tokens.append(.text(LocaleFormat.integer(year)))
-        }
-        let runtime = SelectedMediaRuntime.minutes(detail: detail, selectedVersion: selectedVersion)
-        if let runtimeText = MediaTextFormatting.runtime(minutes: runtime) {
-            tokens.append(.text(runtimeText))
-        }
-        return tokens
-    }
-
-    /// `seasons` is the season list the page loaded from the library; the
-    /// count stays off the line until it arrives.
-    static func seriesFactsLine(
-        from detail: ItemDetail,
-        seasons: [Season],
-        locale: Locale = AppLanguage.displayedLocale
-    ) -> [TVHeroFactToken] {
-        var tokens: [TVHeroFactToken] = []
-        if let year = detail.year, year > 0 {
-            tokens.append(.text(LocaleFormat.integer(year, locale: locale)))
-        }
-        let count = seasons.librarySeasonCount
-        if count > 0 {
-            tokens.append(.text(AppLanguage.string(.catalogSeasons(count), locale: locale)))
-        }
-        return tokens
-    }
-
-    static func seriesEpisodeFactsLine(
-        episode: EpisodeListItem,
-        playbackDetail: ItemDetail?,
-        selectedVersion: FileVersion?
-    ) -> [TVHeroFactToken] {
-        var tokens: [TVHeroFactToken] = []
-        if let airDate = DetailDateFormatting.abbreviatedDate(episode.airDate) {
-            tokens.append(.text(airDate))
-        }
-        let runtime = playbackDetail.flatMap {
-            SelectedMediaRuntime.minutes(detail: $0, selectedVersion: selectedVersion)
-        } ?? episode.runtime
-        if let runtimeText = MediaTextFormatting.runtime(minutes: runtime) {
-            tokens.append(.text(runtimeText))
-        }
-        return tokens
-    }
-
-    // Starring (first 3 cast names)
-
-    static func starringText(
-        from detail: ItemDetail,
-        locale: Locale = AppLanguage.displayedLocale
-    ) -> String? {
-        if detail.type == "movie" {
-            let directors = detail.crew?
-                .filter { $0.job?.caseInsensitiveCompare("Director") == .orderedSame }
-                .map(\.name) ?? []
-            guard !directors.isEmpty else { return nil }
-            return AppLanguage.string(
-                .detailDirectedBy(directors.prefix(2).joined(separator: ", ")),
-                locale: locale
-            )
-        }
-        guard let cast = detail.cast, !cast.isEmpty else { return nil }
-        let names = cast.prefix(3).map(\.name)
-        guard !names.isEmpty else { return nil }
-        return AppLanguage.string(.detailStarring(names.joined(separator: ", ")), locale: locale)
-    }
-}
 
 /// Fixed-width readout matching the Android TV detail branch. Labels stay in
 /// place and unresolved values render quiet skeletons while the newly focused

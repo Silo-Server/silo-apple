@@ -133,9 +133,10 @@ struct WatchPartySelectedItem: Equatable, Sendable {
 }
 
 extension WatchPartySelectedItem {
-    /// "S1:E2", or the air date for a date-labeled series (sports).
-    fileprivate static func episodeCode(season: Int, episode: Int, labels: String?, airDate: String?) -> String {
-        EpisodeLabel.text(season: season, episode: episode, style: .watchParty, labels: labels, airDate: airDate)
+    /// "S1:E2" ("S1·E4–E5" for a multi-episode video), or the air date for a
+    /// date-labeled series (sports).
+    fileprivate static func episodeCode(season: Int, episode: Int, end: Int? = nil, labels: String?, airDate: String?) -> String {
+        EpisodeLabel.text(season: season, episode: episode, end: end, style: .watchParty, labels: labels, airDate: airDate)
     }
 
     init(previewing detail: ItemDetail) {
@@ -154,7 +155,7 @@ extension WatchPartySelectedItem {
         let season = seasons.first { $0.seasonNumber == episode.seasonNumber }
         let seasonPoster = season?.posterUrl?.nilIfEmpty
         let code = {
-            Self.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber,
+            Self.episodeCode(season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd,
                              labels: series.episodeLabels, airDate: episode.airDate)
         }
         self.init(previewContentId: episode.contentId, type: "episode",

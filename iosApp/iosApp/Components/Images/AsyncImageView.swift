@@ -19,6 +19,7 @@ struct AsyncImageView: View {
     /// measures itself.
     var targetSize: CGSize? = nil
     var contentMode: ContentMode = .fill
+    var contentAlignment: Alignment = .center
     var placeholderStyle: ImagePlaceholderStyle = .surface
     /// Mark drawn when the artwork is missing. Pass the item's type through
     /// `ArtworkPlaceholderSymbol` so a series without artwork does not show a
@@ -31,6 +32,9 @@ struct AsyncImageView: View {
     /// slot never falls back to the ThumbHash.
     var fallbackUrl: String? = nil
     var onImageLoaded: (() -> Void)? = nil
+    /// Called when a load that was made fails; retries carry on as for any
+    /// other caller. Not called for a cancelled or unstarted load.
+    var onLoadFailed: ((Error) -> Void)? = nil
 
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -126,7 +130,7 @@ struct AsyncImageView: View {
             image
                 .resizable()
                 .aspectRatio(contentMode: contentMode)
-                .framed(frame)
+                .framed(frame, alignment: contentAlignment)
                 .clipped()
                 .transition(.opacity)
                 .onAppear(perform: notifyImageLoaded)
@@ -167,6 +171,9 @@ struct AsyncImageView: View {
         case .success:
             backoff.reset()
         case let .failure(error):
+            if let onLoadFailed, !Self.isUnstartedRequest(error), !Self.isCancellation(error) {
+                onLoadFailed(error)
+            }
             guard let delay = backoff.delay(afterFailure: error) else { return }
             cancelPendingRetry()
             pendingRetry = Task { @MainActor in
@@ -202,6 +209,12 @@ struct AsyncImageView: View {
         return false
     }
 
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if case .cancelled = error as? ImagePipeline.Error { return true }
+        return false
+    }
+
     private struct ResolvedArtwork {
         var request: ImageRequest?
         var cached: (image: PlatformImage, isSufficient: Bool)?
@@ -230,7 +243,7 @@ struct AsyncImageView: View {
         Image(platformImage: image)
             .resizable()
             .aspectRatio(contentMode: contentMode)
-            .framed(frame)
+            .framed(frame, alignment: contentAlignment)
             .clipped()
             .onAppear(perform: notifyImageLoaded)
     }
@@ -279,11 +292,11 @@ private extension View {
     /// An exact frame when the container was measured, else fill the frame
     /// the caller set.
     @ViewBuilder
-    func framed(_ size: CGSize?) -> some View {
+    func framed(_ size: CGSize?, alignment: Alignment = .center) -> some View {
         if let size {
-            frame(width: size.width, height: size.height)
+            frame(width: size.width, height: size.height, alignment: alignment)
         } else {
-            frame(maxWidth: .infinity, maxHeight: .infinity)
+            frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
         }
     }
 }

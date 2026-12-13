@@ -24,6 +24,24 @@ struct PhoneEpisodeCarousel: View {
     /// finger.
     @State private var settledContentHeight: CGFloat = 0
 
+    @Environment(\.detailUsesCenteredColumn) private var detailUsesCenteredColumn
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #if os(iOS)
+    @Environment(\.statusColumn) private var statusColumn
+    #endif
+
+    /// Episodes run down the page where it has room for them: a grid under
+    /// a centred column, a list beside the folded iPhone Duo's status
+    /// column. Everywhere else, and on a split page's content pane, they
+    /// stay on the rail.
+    private var stackStyle: PhoneEpisodeStack.Style? {
+        if detailUsesCenteredColumn { return .grid }
+        #if os(iOS)
+        if statusColumn != nil, horizontalSizeClass == .compact { return .list }
+        #endif
+        return nil
+    }
+
     var body: some View {
         Group {
             if isLoading, episodes.isEmpty {
@@ -34,6 +52,21 @@ struct PhoneEpisodeCarousel: View {
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, SiloTheme.safePadding)
                     .padding(.vertical, 12)
+            } else if let stackStyle {
+                PhoneEpisodeStack(
+                    style: stackStyle,
+                    episodes: episodes,
+                    onSelect: onSelect,
+                    onPlay: onPlay,
+                    currentContentId: currentContentId,
+                    episodeLabels: episodeLabels,
+                    onSetWatched: onSetWatched,
+                    isUpdatingWatched: isUpdatingWatched,
+                    favoriteStates: favoriteStates,
+                    watchlistStates: watchlistStates,
+                    onSetFavorite: onSetFavorite,
+                    onSetWatchlist: onSetWatchlist
+                )
             } else {
                 PhoneEpisodeRail(
                     episodes: episodes,

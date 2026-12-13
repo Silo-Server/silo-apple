@@ -135,6 +135,7 @@ final class BrowseCollectionGridTests: XCTestCase {
 }
 #endif
 
+#if !os(tvOS)
 /// The Mac grid lays its posters out in one adaptive column; jumps and the
 /// titles read above a jump need the number of cards it fits in a row.
 final class CatalogGridColumnCountTests: XCTestCase {
@@ -150,3 +151,4 @@ final class CatalogGridColumnCountTests: XCTestCase {
         XCTAssertEqual(CatalogGrid.laidOutColumnCount(three, width: 1000), 3)
     }
 }
+#endif

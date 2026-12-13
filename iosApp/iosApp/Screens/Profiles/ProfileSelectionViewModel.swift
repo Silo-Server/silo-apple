@@ -135,15 +135,6 @@ class ProfileSelectionViewModel {
         #endif
     }
 
-    /// Records the answer to the TV's offer and continues to Home. If the
-    /// answer cannot be saved, the offer stays open so it can be answered
-    /// again.
-    func answerRememberOffer(remember: Bool, router: AppRouter) {
-        guard launchPreferences.answerRememberOffer(remember: remember) else { return }
-        rememberOffer = nil
-        router.resetToHome()
-    }
-
     /// The picker itself has no active profile, but the server requires the
     /// primary household profile (or admin role) for profile management.
     /// Borrow that context just long enough to create a profile, then clear it.

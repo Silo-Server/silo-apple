@@ -115,6 +115,46 @@ final class PlanSummaryJournalTests: XCTestCase {
         XCTAssertEqual(journal.entries.map(\.eventId), ["slow"])
     }
 
+    /// A playback start or a connection read waits for the summary on its
+    /// way, so the server has it first, and no longer than that.
+    func testWaitForSendsEndsOnceTheSummaryIsSent() async {
+        sent.delay = .milliseconds(300)
+        let auth = owner()
+        let final = entry("final")
+        journal.record(sending: true) { (final, auth) }
+        let clock = ContinuousClock()
+        let started = clock.now
+        await journal.waitForSends()
+        XCTAssertEqual(sent.eventIds, ["final"], "sent before the wait ends")
+        XCTAssertFalse(journal.hasWorkInFlight)
+        XCTAssertLessThan(started.duration(to: clock.now), PlanSummaryJournal.sendWait)
+    }
+
+    /// A send that does not get through holds the start up for 1000 ms at
+    /// most; the summary stays kept for the next launch.
+    func testWaitForSendsEndsAtItsBound() async {
+        sent.delay = .seconds(5)
+        let auth = owner()
+        let slow = entry("slow")
+        journal.record(sending: true) { (slow, auth) }
+        let clock = ContinuousClock()
+        let started = clock.now
+        await journal.waitForSends()
+        let waited = started.duration(to: clock.now)
+        XCTAssertGreaterThanOrEqual(waited, .milliseconds(950))
+        XCTAssertLessThan(waited, .seconds(3))
+        XCTAssertTrue(journal.hasWorkInFlight)
+        XCTAssertEqual(journal.entries.map(\.eventId), ["slow"])
+    }
+
+    /// With nothing on its way, a start does not wait at all.
+    func testWaitForSendsReturnsAtOnceWithNothingOnItsWay() async {
+        let clock = ContinuousClock()
+        let started = clock.now
+        await journal.waitForSends()
+        XCTAssertLessThan(started.duration(to: clock.now), .milliseconds(100))
+    }
+
     /// A summary this run kept belongs to a plan that may still be playing:
     /// a sign-in during the run replays only what earlier runs kept.
     func testAReplayLeavesThisRunsSummaries() async {

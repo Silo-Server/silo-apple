@@ -57,8 +57,8 @@ struct AccountSignInView: View {
                 }
             }
         }
-        .siloGroupedListStyle()
-        .navigationTitle(Text(.settingsSignInTitle))
+        .settingsListChrome()
+        .settingsPage(title: .settingsSignInTitle)
         .siloNavigationTitleDisplayMode(.inline)
         .overlay {
             if model.isLoading && !model.hasLoaded { ProgressView() }

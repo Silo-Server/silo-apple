@@ -268,9 +268,9 @@ struct TVLoginView: View {
                 .minimumScaleFactor(0.7)
                 .padding(.top, 18)
         } else if case .approved = qrVM.status {
-            MarqueeTVCardSymbol(systemImage: "checkmark", tint: Color(hex: "#30D158"), size: 140)
+            MarqueeTVCardSymbol(systemImage: "checkmark", tint: .siloStatusLive, size: 140)
         } else if qrVM.status.isTerminal {
-            MarqueeTVCardSymbol(systemImage: terminalSymbol, tint: Color(hex: "#F4C869"))
+            MarqueeTVCardSymbol(systemImage: terminalSymbol, tint: .siloStatusWarning)
         } else {
             qrFrame {
                 ProgressView().tint(.black.opacity(0.5)).scaleEffect(1.4)

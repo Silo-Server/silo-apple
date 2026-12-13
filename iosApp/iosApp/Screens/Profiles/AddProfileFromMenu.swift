@@ -50,6 +50,31 @@ private struct AddProfileFromMenuView: View {
         if isUnlocked {
             CreateProfileView { router.finishAddProfile(request) }
         } else {
+            #if os(iOS)
+            NavigationStack {
+                PINEntryView(
+                    profile: request.primary,
+                    errorMessage: pinError,
+                    errorCount: wrongPINCount,
+                    isVerifying: isVerifyingPIN,
+                    usesNativeToolbarBack: true,
+                    onCancel: { dismiss() }
+                ) { pin in
+                    verify(pin)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button {
+                            dismiss()
+                        } label: {
+                            Label(.commonCancel, systemImage: "xmark")
+                        }
+                        .disabled(isVerifyingPIN)
+                    }
+                }
+                .marqueeTransparentNavigation(showsNavigationBar: true)
+            }
+            #else
             PINEntryView(
                 profile: request.primary,
                 errorMessage: pinError,
@@ -59,6 +84,7 @@ private struct AddProfileFromMenuView: View {
             ) { pin in
                 verify(pin)
             }
+            #endif
         }
     }
 

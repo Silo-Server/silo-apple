@@ -20,9 +20,9 @@ struct TVPlaybackActionSelectors: View {
     let onSelectEdition: (String) -> Void
     let onSelectAudioTrack: (Int?) -> Void
     let onSelectSubtitleTrack: (Int?) -> Void
-    /// The action row's focus binding, so the row can return to the selector
-    /// the viewer left.
-    let focusedAction: FocusState<TVDetailAction?>.Binding
+    /// The action row's focus, so the row can return to the selector the
+    /// viewer left.
+    let focus: TVDetailActionFocus
 
     @Environment(\.locale) private var locale
 
@@ -30,14 +30,14 @@ struct TVPlaybackActionSelectors: View {
         HStack(spacing: 18) {
             if showsEditions {
                 editionMenu
-                    .focused(focusedAction, equals: .edition)
+                    .tvDetailActionFocus(.edition, focus)
             }
             versionMenu
-                .focused(focusedAction, equals: .version)
+                .tvDetailActionFocus(.version, focus)
             audioMenu
-                .focused(focusedAction, equals: .audio)
+                .tvDetailActionFocus(.audio, focus)
             subtitleMenu
-                .focused(focusedAction, equals: .subtitles)
+                .tvDetailActionFocus(.subtitles, focus)
         }
         .preference(key: TVDisabledDetailActionsKey.self, value: disabledActions)
         // The parent observes the store, so hydration repaints it.

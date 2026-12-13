@@ -162,6 +162,11 @@ enum TVSettingsOptions {
         opacityOptions(current: current, from: 5)
     }
 
+    static func brightness(current: Int) -> [TVSettingsOption] {
+        SubtitleBrightness.pickerValues(current: current, step: 5)
+            .map { .init(id: String($0), label: .verbatim(LocaleFormat.percent($0))) }
+    }
+
     static let backgroundColor: [TVSettingsOption] =
         SubtitleAppearance.backgroundColors.map { .init(id: $0.hex, label: .verbatim($0.label)) }
 
@@ -284,7 +289,7 @@ private struct TVSettingsPaneRowBody: View {
 
     private var foreground: Color {
         if isDestructive {
-            return isFocused ? Color(hex: "#D22F3F") : .siloError
+            return isFocused ? .siloErrorFocused : .siloError
         }
         return isFocused ? .siloBackground : .siloOnSurface
     }
@@ -935,9 +940,10 @@ private struct TVSettingsPickerOptionRow: View {
 /// Rounded-card wrapper over the shared `SubtitleAppearancePreview`.
 struct TVSettingsSubtitlePreview: View {
     let appearance: SubtitleAppearance
+    var brightnessPercent: Int = SubtitleBrightness.maxPercent
 
     var body: some View {
-        SubtitleAppearancePreview(appearance: appearance)
+        SubtitleAppearancePreview(appearance: appearance, brightnessPercent: brightnessPercent)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }

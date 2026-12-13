@@ -12,9 +12,7 @@ extension APIv2Client {
     func themePlayback(ownerId: String, themeId: String, accepting formats: [APIv2ThemeAudioFormat],
                        auth: CapturedOrdinaryRequestAuth) async throws -> APIv2ThemePlayback {
         let path = "/api/v2/catalog/items/\(try catalogPathSegment(ownerId))/themes/\(try catalogPathSegment(themeId))/playback"
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let body = try encoder.encode(ThemePlaybackBody(acceptedFormats: formats))
+        let body = try Self.snakeCaseEncoder.encode(ThemePlaybackBody(acceptedFormats: formats))
         let raw = try await collectionRequest("POST", path: path, body: body, status: 200, auth: auth)
         return try HTTPClient.makeJSONDecoder().decode(APIv2ThemePlayback.self, from: raw.data)
     }

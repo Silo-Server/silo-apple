@@ -54,7 +54,7 @@ struct SectionCatalogView: View {
             if let onClose {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(action: onClose) {
-                        Image(systemName: "xmark")
+                        Label(.rowPageClose, systemImage: "xmark")
                     }
                     .accessibilityLabel(Text(.rowPageClose))
                 }
@@ -79,6 +79,17 @@ struct SectionCatalogView: View {
                         .foregroundColor(.siloSecondaryText)
                 }
 
+                #if os(tvOS)
+                TVCatalogGrid(
+                    items: viewModel.items,
+                    isLoading: viewModel.isLoading,
+                    hasMore: viewModel.hasMore,
+                    onItemTap: { item in
+                        router.navigate(to: .itemDetail(browseItem: item, libraryId: libraryId))
+                    },
+                    onNearEnd: { _ in Task { await load(reset: false) } }
+                )
+                #else
                 CatalogGrid(
                     items: viewModel.items,
                     isLoading: viewModel.isLoading,
@@ -91,6 +102,7 @@ struct SectionCatalogView: View {
                         Task { await load(reset: false) }
                     }
                 )
+                #endif
             }
             .padding(.horizontal, SiloTheme.padding)
             .padding(.top, SiloTheme.smallPadding)

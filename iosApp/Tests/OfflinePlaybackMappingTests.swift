@@ -82,6 +82,37 @@ final class OfflinePlaybackMappingTests: XCTestCase {
     }]
     """
 
+    func testLegacyDownloadQualitySurvivesResaving() throws {
+        let legacy = Data("""
+        {"downloadId":"d1","contentId":"c1","type":"movie","title":"Old download",
+         "mediaFileId":"42","format":"5mbps"}
+        """.utf8)
+        let restored = try JSONDecoder().decode(OfflineManifest.self, from: legacy)
+        XCTAssertEqual(restored.quality, "5mbps")
+        let saved = try JSONEncoder().encode(restored)
+        let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        XCTAssertEqual(fields["quality"] as? String, "5mbps")
+        XCTAssertNil(fields["format"])
+    }
+
+    func testOfflineNowPlayingProtectsUnwatchedEpisodeStills() {
+        let still = URL(fileURLWithPath: "/episode.jpg")
+        let series = URL(fileURLWithPath: "/series.jpg")
+        func artwork(_ progress: LocalProgressEntry?, type: String = "episode", hide: Bool = true, parent: URL? = nil) -> URL? {
+            OfflinePlaybackBuilder.posterFileURL(
+                type: type, progress: progress, spoilers: .init(hidesImages: hide, hidesOverviews: false),
+                poster: still, seriesPoster: parent
+            )
+        }
+
+        XCTAssertEqual(artwork(nil, parent: series), series)
+        XCTAssertNil(artwork(nil))
+        XCTAssertEqual(artwork(nil, hide: false), still)
+        XCTAssertEqual(artwork(nil, type: "movie"), still)
+        XCTAssertEqual(artwork(.init(position: 5, duration: 60, completed: false, updatedAt: .distantPast)), still)
+        XCTAssertEqual(artwork(.init(position: 0, duration: 60, completed: true, updatedAt: .distantPast)), still)
+    }
+
     // MARK: - Markers
 
     /// Offline playback honours every occurrence, from the server's manifest

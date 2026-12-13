@@ -39,6 +39,10 @@ struct PageChromeGlass: View {
     /// The length of the soft edge's fade. Longer than the tail, so the
     /// fade is already under way at the chrome's lower edge.
     private static let softEdgeFadeLength: CGFloat = 70
+    #if os(macOS)
+    /// Height of the soft fade below the scrolling header strip on macOS.
+    private static let macFadeLength: CGFloat = 32
+    #endif
 
     let scrollState: PageChromeScrollState
 
@@ -94,7 +98,7 @@ struct PageChromeGlass: View {
             // Extend the strip a little below the chrome and fade only that
             // extension, so the title and pills keep a full blur behind them
             // while the strip still melts into the page with no hard line.
-            .padding(.bottom, -SiloTheme.macPageChromeFadeLength)
+            .padding(.bottom, -Self.macFadeLength)
             .mask {
                 VStack(spacing: 0) {
                     Color.black
@@ -103,7 +107,7 @@ struct PageChromeGlass: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: SiloTheme.macPageChromeFadeLength)
+                    .frame(height: Self.macFadeLength)
                 }
             }
             // Run under the Mac sidebar too, so the strip does not end in a

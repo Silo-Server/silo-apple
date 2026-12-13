@@ -124,4 +124,69 @@ private struct SplitPaneLeadEndProbe: View {
         }
     }
 }
+final class PhoneDetailDuoLandscapeCanvasTests: XCTestCase {
+    func testOnlyMoviesAndSeriesAdoptThePadVideoLayout() {
+        func applies(_ type: String?, idiom: UIUserInterfaceIdiom = .pad, onMac: Bool = false) -> Bool {
+            PhoneDetailHeroLayout.isPadVideo(itemType: type, idiom: idiom, isiOSAppOnMac: onMac)
+        }
+
+        XCTAssertTrue(applies("movie"))
+        XCTAssertTrue(applies("series"))
+        XCTAssertFalse(applies("audiobook"))
+        XCTAssertFalse(applies("boxset"))
+        XCTAssertFalse(applies(nil))
+        XCTAssertFalse(applies("movie", idiom: .phone))
+        XCTAssertFalse(applies("series", onMac: true))
+    }
+
+    func testPadVideoCanvasFollowsWindowSizeWithoutAVerticalToolbar() {
+        func usesCanvas(_ width: CGFloat, _ height: CGFloat, vertical: UserInterfaceSizeClass = .regular) -> Bool {
+            PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
+                isPhoneIdiom: false,
+                isPadVideo: true,
+                pageSize: CGSize(width: width, height: height),
+                verticalSizeClass: vertical,
+                hasVerticalEdgeBar: false,
+                activeFold: nil
+            )
+        }
+
+        XCTAssertTrue(usesCanvas(1194, 834))
+        XCTAssertFalse(usesCanvas(834, 1194))
+        XCTAssertFalse(usesCanvas(820, 800))
+        XCTAssertFalse(usesCanvas(759, 580))
+        XCTAssertTrue(usesCanvas(760, 580))
+        XCTAssertFalse(usesCanvas(1024, 430, vertical: .compact))
+    }
+
+    func testPhoneRequiresTheFlatOpenDuoInLandscape() throws {
+        let duoLandscape = CGSize(width: 875, height: 669)
+        func usesCanvas(
+            phone: Bool = true,
+            size: CGSize = duoLandscape,
+            verticalBar: Bool = true,
+            fold: ActiveFoldDivision? = nil
+        ) -> Bool {
+            PhoneDetailHeroLayout.usesDuoLandscapeCanvas(
+                isPhoneIdiom: phone,
+                pageSize: size,
+                verticalSizeClass: .regular,
+                hasVerticalEdgeBar: verticalBar,
+                activeFold: fold
+            )
+        }
+        let bookFold = try XCTUnwrap(ActiveFoldDivision(
+            containerSize: duoLandscape,
+            foldFrame: CGRect(x: 418, y: 0, width: 40, height: 669),
+            isActive: true
+        ))
+
+        XCTAssertTrue(usesCanvas())
+        XCTAssertFalse(usesCanvas(fold: bookFold))
+        XCTAssertFalse(usesCanvas(size: CGSize(width: 669, height: 951)))
+        XCTAssertFalse(usesCanvas(size: CGSize(width: 382, height: 678)))
+        XCTAssertFalse(usesCanvas(phone: false, size: CGSize(width: 1210, height: 802), verticalBar: false))
+        XCTAssertFalse(usesCanvas(verticalBar: false))
+    }
+}
 #endif

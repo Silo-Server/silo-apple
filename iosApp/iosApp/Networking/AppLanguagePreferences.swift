@@ -92,9 +92,9 @@ protocol AppLanguageSystem: AnyObject {
 
 @MainActor
 final class StandardAppLanguageSystem: AppLanguageSystem {
-    private static let key = "AppleLanguages"
-    private static let ledgerKey = "appLanguage.ledger.v1"
-    private static let deviceListKey = "appLanguage.deviceList.v1"
+    private nonisolated static let key = "AppleLanguages"
+    private nonisolated static let ledgerKey = "appLanguage.ledger.v1"
+    private nonisolated static let deviceListKey = "appLanguage.deviceList.v1"
     private let defaults = UserDefaults.standard
 
     /// The device's language list, for what follows the device rather than
@@ -193,7 +193,7 @@ final class AppLanguagePreferences {
     private var loadedIdentity: HTTPRequestIdentity?
 
     @ObservationIgnored let shipped: [String]
-    @ObservationIgnored private let transport: TitleArtTransport
+    @ObservationIgnored private let transport: ScopedSettingTransport
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     @ObservationIgnored private let system: AppLanguageSystem
     /// A system choice still to write back. Held for this process only: until
@@ -202,8 +202,8 @@ final class AppLanguagePreferences {
     @ObservationIgnored private var refreshSequence = 0
 
     init(
-        transport: TitleArtTransport = SiloTitleArtTransport(),
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = TitleArtPreferences.activeRequestIdentity,
+        transport: ScopedSettingTransport = SiloSettingTransport(),
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile,
         system: AppLanguageSystem? = nil,
         shipped: [String] = AppLanguage.shipped
     ) {

@@ -36,80 +36,6 @@
 
 import Foundation
 
-// MARK: - Transport
-
-/// The slice of the settings API title art needs.
-protocol TitleArtTransport: AnyObject, Sendable {
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult
-    func effectiveValues(
-        keys: [SettingKey],
-        requestIdentity: HTTPRequestIdentity
-    ) async throws -> EffectiveSettingValuesResponse
-    func putValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        value: SettingJSONValue,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws
-    /// Throws ``SettingsAPIError/noValueAtScope`` when nothing was stored.
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws
-}
-
-final class SiloTitleArtTransport: TitleArtTransport {
-    private let api: SiloAPI
-
-    init(api: SiloAPI = .shared) {
-        self.api = api
-    }
-
-    func contractCapabilities(
-        requestIdentity: HTTPRequestIdentity
-    ) async -> SettingsCapabilitiesResult {
-        await api.getContractCapabilities(requestIdentity: requestIdentity)
-    }
-
-    func effectiveValues(
-        keys: [SettingKey],
-        requestIdentity: HTTPRequestIdentity
-    ) async throws -> EffectiveSettingValuesResponse {
-        try await api.getEffectiveValues(keys: keys, requestIdentity: requestIdentity)
-    }
-
-    func putValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        value: SettingJSONValue,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        try await api.putValue(
-            key: key,
-            scope: scope,
-            value: value,
-            profileId: requestIdentity.profileId,
-            requestIdentity: requestIdentity
-        )
-    }
-
-    func deleteValue(
-        key: SettingKey,
-        scope: SettingScopeIdentity,
-        requestIdentity: HTTPRequestIdentity
-    ) async throws {
-        try await api.deleteValue(
-            key: key,
-            scope: scope,
-            profileId: requestIdentity.profileId,
-            requestIdentity: requestIdentity
-        )
-    }
-}
-
 // MARK: - Value
 
 /// The resolved title-art choice for this device.
@@ -215,7 +141,7 @@ final class TitleArtPreferences {
     var allowsEditing: Bool { syncState == .supported && setting != nil && hasServerAnswer }
 
     @ObservationIgnored private let defaults: SharedDefaults
-    @ObservationIgnored private let transport: TitleArtTransport
+    @ObservationIgnored private let transport: ScopedSettingTransport
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     /// Observed on purpose: a view that answered from another identity's cache
     /// (``currentSetting()``) must re-render once a refresh adopts that identity.
@@ -246,9 +172,9 @@ final class TitleArtPreferences {
 
     init(
         defaults: SharedDefaults = .shared,
-        transport: TitleArtTransport = SiloTitleArtTransport(),
+        transport: ScopedSettingTransport = SiloSettingTransport(),
         requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? =
-            TitleArtPreferences.activeRequestIdentity
+            HTTPRequestIdentity.activeProfile
     ) {
         self.defaults = defaults
         self.transport = transport
@@ -580,18 +506,8 @@ final class TitleArtPreferences {
 
     nonisolated static let cachePrefix = "silo.titleArt"
 
-    /// `silo.titleArt.v2.<server>.<account>.<profile>`.
-    static func cacheKey(for identity: HTTPRequestIdentity) -> String {
-        identity.accountScopedKey(cachePrefix)
-    }
-
-    /// `cacheKey(for:)`, after the legacy owner takes over the cache saved
-    /// before accounts.
+    /// Adopt the pre-account cache only for its legacy owner.
     private func adoptedCacheKey(for identity: HTTPRequestIdentity) -> String {
         identity.adoptedAccountScopedKey(Self.cachePrefix, defaults: defaults)
-    }
-
-    static func activeRequestIdentity() -> HTTPRequestIdentity? {
-        HTTPRequestIdentity.activeProfile()
     }
 }

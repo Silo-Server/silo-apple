@@ -40,6 +40,16 @@ enum ArtworkRetryPolicy {
         return isRetryable(error)
     }
 
+    /// Whether a failed load means the server has no image at this URL, so
+    /// a screen that would rather show something else can stop asking for
+    /// it this session. Only 404 and 410: a 401, 403, or 429 can pass once
+    /// the session or the rate limit recovers.
+    static func isKnownMissing(_ error: Error) -> Bool {
+        guard case let ImagePipeline.Error.dataLoadingFailed(underlying) = error,
+              case let DataLoader.Error.statusCodeUnacceptable(status) = underlying else { return false }
+        return status == 404 || status == 410
+    }
+
     static func isRetryable(_ error: Error) -> Bool {
         guard case let ImagePipeline.Error.dataLoadingFailed(underlying) = error else { return false }
         if case let DataLoader.Error.statusCodeUnacceptable(status) = underlying {

@@ -77,8 +77,12 @@ struct ShuffleItem: Decodable, Equatable, Sendable {
     var airDate: String? = nil
     @ArtworkURL var posterUrl: String? = nil
     let posterThumbhash: String?
+    let posterIsEpisodeStill: Bool?
     @ArtworkURL var backdropUrl: String? = nil
     let backdropThumbhash: String?
+    let backdropIsEpisodeStill: Bool?
+    let userState: MediaItemUserState?
+    let positionSeconds: Double?
 
     var isEpisode: Bool { SiloMediaType.isEpisode(type) }
 }

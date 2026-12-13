@@ -71,10 +71,7 @@ packages:
   # reviewed revision; Package.resolved also freezes its binary dependencies.
   AetherEngine:
     url: https://github.com/Silo-Server/AetherEngine
-    revision: f470d8dc610537929c83ef31877287e9d2ad9d28
-  SwiftAssRenderer:
-    url: https://github.com/mihai8804858/swift-ass-renderer
-    exactVersion: 1.3.1
+    revision: 16ee9d866a6dd48f7a171a23736936d9873db37a
   SwiftLibass:
     url: https://github.com/mihai8804858/swift-libass
     exactVersion: 1.4.0
@@ -133,8 +130,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
@@ -192,8 +187,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
@@ -246,8 +239,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
@@ -414,8 +405,6 @@ targets:
           # tvOS opens from its route seed and focus-time warm-up).
           - "DetailPrewarmerTests.swift"
           - "DetailSeedTests.swift"
-          # DetailFrameCommit (PhoneDetailPageLayout, #if os(iOS)).
-          - "DetailFrameCommitTests.swift"
           # PlayerOrientationCoordinator, AppRouter, DetailDismissalPolicy (iOS player/detail).
           - "DetailDismissalNavigationTests.swift"
           # Unguarded `import UIKit`, UIApplication.shared, phone home-feed rails.

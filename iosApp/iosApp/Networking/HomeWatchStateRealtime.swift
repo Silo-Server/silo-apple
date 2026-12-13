@@ -4,8 +4,8 @@ import Foundation
 /// and their resume positions. Each subscription also covers any missed events.
 @MainActor
 enum HomeWatchStateRealtime {
-    private static let wireProtocol = "silo.events.v2"
-    private static let channel = "user_state"
+    private nonisolated static let wireProtocol = "silo.events.v2"
+    private nonisolated static let channel = "user_state"
 
     static func observe(onChange: () -> Void) async {
         let tokens = TokenStore.shared

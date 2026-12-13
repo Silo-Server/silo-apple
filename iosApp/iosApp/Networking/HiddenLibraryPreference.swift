@@ -21,7 +21,7 @@ enum HiddenLibraryPreference {
     /// hides nothing, as the web app does.
     static func hiddenLibraryIds(
         defaults: SharedDefaults = .shared,
-        requestIdentity: @MainActor () -> HTTPRequestIdentity? = SeekIntervalPreferences.activeRequestIdentity,
+        requestIdentity: @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile,
         read: (HTTPRequestIdentity?) async throws -> EffectiveSettingValuesResponse = {
             try await SiloAPI.shared.getEffectiveValues(
                 keys: [.uiDisabledLibraryIds],

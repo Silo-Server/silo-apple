@@ -535,7 +535,7 @@ struct LibraryCollectionsView: View {
     let libraryId: Int
     var mediaScope: LibraryVideoScope? = nil
 
-    @Environment(\.libraryPageDidRefresh) private var pageDidRefresh
+    @Environment(\.libraryPageRefreshCount) private var pageRefreshCount
     @State private var viewModel = LibraryCollectionsViewModel()
     @State private var uiCustomization = UICustomizationPreferences.shared
     @State private var gridWidth: CGFloat = 0
@@ -544,20 +544,27 @@ struct LibraryCollectionsView: View {
     @Environment(\.verticalSizeClass) private var vSize
     @Environment(\.locale) private var locale
 
-    private var columns: [GridItem] {
-        if let fit = widePhonePosterFit {
-            return fit.columns
-        }
-        if usesThreeColumnPhoneLayout {
-            return Array(
-                repeating: GridItem(.flexible(), spacing: 8),
-                count: 3
-            )
-        }
-        return AdaptiveColumns.posters(
-            for: hSize,
-            posterSize: uiCustomization.cardPresentation.posterSize
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var metrics: BrowseGridMetrics {
+        BrowseGridMetrics.resolve(
+            containerWidth: gridWidth,
+            horizontalSizeClass: hSize,
+            verticalSizeClass: vSize,
+            dynamicTypeSize: dynamicTypeSize,
+            posterSize: uiCustomization.cardPresentation.posterSize,
+            forcesThreeColumnsOnPhone: true
         )
+    }
+    #endif
+
+    private var columns: [GridItem] {
+        #if os(iOS)
+        metrics.columns
+        #else
+        AdaptiveColumns.posters(for: hSize, posterSize: uiCustomization.cardPresentation.posterSize)
+        #endif
     }
 
     var body: some View {
@@ -592,7 +599,7 @@ struct LibraryCollectionsView: View {
         }
         .refreshable {
             await viewModel.loadCollections(libraryId: libraryId)
-            pageDidRefresh?()
+            pageRefreshCount?.wrappedValue += 1
         }
     }
 
@@ -644,33 +651,12 @@ struct LibraryCollectionsView: View {
         }
     }
 
-    private var usesThreeColumnPhoneLayout: Bool {
-        #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .phone
-        #else
-        false
-        #endif
-    }
-
-    /// A phone window too wide for three-up cards (the iPhone Duo's inner
-    /// display) fills the row with more columns.
-    private var widePhonePosterFit: AdaptiveColumns.PosterGridFit? {
-        guard usesThreeColumnPhoneLayout else { return nil }
-        return AdaptiveColumns.widePhonePosterFit(
-            containerWidth: gridWidth,
-            posterSize: uiCustomization.cardPresentation.posterSize,
-            verticalSizeClass: vSize
-        )
-    }
-
     private var libraryCollectionCardWidthOverride: CGFloat? {
-        if let fit = widePhonePosterFit { return fit.cardWidth }
-        guard usesThreeColumnPhoneLayout else { return nil }
-        return AdaptiveColumns.fittedPosterWidth(
-            containerWidth: gridWidth,
-            columnCount: 3,
-            spacing: 8
-        )
+        #if os(iOS)
+        metrics.cardWidth
+        #else
+        nil
+        #endif
     }
 }
 
@@ -694,44 +680,54 @@ struct LibraryCollectionCard: View {
 
     /// The poster's size at `width`, as the card draws and decodes it.
     static func artworkSize(width: CGFloat) -> CGSize {
-        CGSize(width: width, height: width * (SiloTheme.posterCardHeight / SiloTheme.posterCardWidth))
+        MediaCardAspect.poster.artworkSize(width: width)
     }
 
     var body: some View {
+        #if os(tvOS)
         VStack(alignment: .leading, spacing: 4) {
-            ZStack(alignment: .bottomTrailing) {
-                poster
-
-                if showItemCount {
-                    Text(countLabel)
-                        .font(.siloSmall)
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(Color.black.opacity(0.65))
-                        .clipShape(Capsule())
-                        .padding(8)
-                }
-            }
-            .frame(width: cardWidth, height: cardHeight)
-            .clipShape(RoundedRectangle(cornerRadius: SiloTheme.smallCornerRadius))
-
-            Text(collection.name)
-                .font(.siloCaption)
-                .foregroundStyle(Color.siloOnSurface)
-                #if os(iOS)
-                // One line, like the 2:3 cards in the other iOS grids.
-                .lineLimit(1)
-                #else
-                .lineLimit(2, reservesSpace: true)
-                #endif
-
-            Text(typeLabel)
-                .font(.siloSmall)
-                .foregroundStyle(Color.siloSecondaryText)
-                .lineLimit(1)
+            artwork
+            Text(collection.name).font(.siloCardTitle).lineLimit(1)
+            metadata
         }
         .frame(width: cardWidth, alignment: .leading)
+        #else
+        PosterCardLayout(title: collection.name, width: cardWidth) {
+            artwork
+        } metadata: {
+            metadata
+        }
+        #endif
+    }
+
+    private var artwork: some View {
+        ZStack(alignment: .bottomTrailing) {
+            poster
+
+            if showItemCount {
+                Text(countLabel)
+                    .font(.siloSmall)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(Color.black.opacity(0.65))
+                    .clipShape(Capsule())
+                    .padding(8)
+            }
+        }
+        .frame(width: cardWidth, height: cardHeight)
+        .clipShape(RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: SiloTheme.posterCornerRadius, style: .continuous)
+                .stroke(SiloTheme.cardBorderColor, lineWidth: SiloTheme.cardBorderWidth)
+        )
+    }
+
+    private var metadata: some View {
+        Text(typeLabel)
+            .font(.siloCardMetadata)
+            .foregroundStyle(Color.siloSecondaryText)
+            .lineLimit(1)
     }
 
     @ViewBuilder
@@ -861,6 +857,17 @@ struct LibraryCollectionDetailView: View {
                 .focusSection()
                 #endif
 
+                #if os(tvOS)
+                TVCatalogGrid(
+                    items: viewModel.items,
+                    isLoading: viewModel.isLoading,
+                    hasMore: viewModel.hasMore,
+                    onItemTap: { item in
+                        router.navigate(to: .itemDetail(browseItem: item))
+                    },
+                    onNearEnd: { _ in Task { await loadMoreIfNeeded() } }
+                )
+                #else
                 CatalogGrid(
                     items: viewModel.items,
                     isLoading: viewModel.isLoading,
@@ -873,6 +880,7 @@ struct LibraryCollectionDetailView: View {
                         Task { await loadMoreIfNeeded() }
                     }
                 )
+                #endif
             }
             .padding(.horizontal, SiloTheme.padding)
             .padding(.top, SiloTheme.smallPadding)

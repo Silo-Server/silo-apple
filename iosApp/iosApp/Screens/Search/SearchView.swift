@@ -13,15 +13,25 @@ enum SearchMasterDetailLayout {
 
     static let minimumWidth: CGFloat = 620
 
+    /// Split master-detail search layout for wide landscape screens (Open
+    /// iPhone Duo landscape and wide iPads) and partially folded Duo postures
+    /// (Book and Tabletop) where an active hinge divides the view.
     static func usesSplitLayout(
         containerSize: CGSize,
         horizontalSizeClass: UserInterfaceSizeClass?,
-        verticalSizeClass: UserInterfaceSizeClass?
+        verticalSizeClass: UserInterfaceSizeClass?,
+        hasActiveFold: Bool = false
     ) -> Bool {
-        horizontalSizeClass == .regular
-            && verticalSizeClass == .regular
-            && containerSize.width >= minimumWidth
-            && containerSize.width > containerSize.height
+        guard horizontalSizeClass == .regular, verticalSizeClass == .regular else {
+            return false
+        }
+        if containerSize.width >= minimumWidth && containerSize.width > containerSize.height {
+            return true
+        }
+        if hasActiveFold {
+            return containerSize.width >= 500 && containerSize.height >= 400
+        }
+        return false
     }
 
     /// Directly playable video types in the Search Quick Preview pane,
@@ -184,12 +194,124 @@ enum SearchMasterDetailLayout {
         return parts.joined(separator: " · ")
     }
 }
+
+/// Title results grouped by kind, for the iPhone Duo's open screen, where
+/// each kind gets its own row of posters.
+struct SearchResultSection: Identifiable {
+    enum Kind: CaseIterable {
+        case movies, series, episodes, audiobooks, other
+
+        init(type: String) {
+            if SiloMediaType.isMovieLibrary(type) {
+                self = .movies
+            } else if SiloMediaType.isSeries(type) {
+                self = .series
+            } else if SiloMediaType.isEpisode(type) {
+                self = .episodes
+            } else if SiloMediaType.isAudiobook(type) {
+                self = .audiobooks
+            } else {
+                self = .other
+            }
+        }
+
+        /// The row's heading; the filter names where there is one. Titles
+        /// of any other kind follow under no heading.
+        var title: LocalizedStringResource? {
+            switch self {
+            case .movies: .searchFilterMovies
+            case .series: .searchFilterSeries
+            case .episodes: .detailEpisodesTitle
+            case .audiobooks: .searchFilterAudiobooks
+            case .other: nil
+            }
+        }
+    }
+
+    let kind: Kind
+    let items: [BrowseItem]
+    var id: Kind { kind }
+
+    /// One section per kind present, in a fixed order, each keeping the
+    /// server's relevance order.
+    static func sections(for results: [BrowseItem]) -> [SearchResultSection] {
+        let grouped = Dictionary(grouping: results) { Kind(type: $0.type) }
+        return Kind.allCases.compactMap { kind in
+            guard let items = grouped[kind], !items.isEmpty else { return nil }
+            return SearchResultSection(kind: kind, items: items)
+        }
+    }
+
+    /// Posters this many across fill the open iPhone Duo's page in either
+    /// orientation and either sidebar state.
+    static let postersAcross = 5
+    static let posterSpacing: CGFloat = 12
+
+    /// True when every row shows all its posters at once, so no row end is
+    /// left to scroll to and the markers already on screen will not appear
+    /// again: the next page then has to be asked for directly.
+    static func allRowsFitOnScreen(_ sections: [SearchResultSection]) -> Bool {
+        sections.allSatisfy { $0.items.count <= postersAcross }
+    }
+
+    /// The poster width that fits `postersAcross` in a row `rowWidth` wide.
+    static func posterWidth(rowWidth: CGFloat) -> CGFloat {
+        let across = CGFloat(postersAcross)
+        return max(0, ((rowWidth - posterSpacing * (across - 1)) / across).rounded(.down))
+    }
+}
+#endif
+
+#if os(iOS)
+/// Shell-owned Search state so query, media-type filter, loaded results,
+/// request matches, and selected preview item survive folding, unfolding,
+/// orientation changes, and iPad sidebar/compact transitions without loss.
+@MainActor
+@Observable
+final class SearchSessionState {
+    private(set) var viewModel: SearchViewModel
+    private(set) var requestsViewModel = RequestSearchSectionViewModel()
+    var selectedPreviewItemID: String?
+
+    init(audiobooksEnabled: Bool = AppNavPreferences.shared.showAudiobooks) {
+        let model = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
+        model.audiobooksEnabled = audiobooksEnabled
+        self.viewModel = model
+    }
+
+    /// Resets search state in place when the server or profile changes so any
+    /// mounted sidebar `SearchView` and any newly pushed compact `SearchView`
+    /// continue sharing one session identity.
+    func reset(audiobooksEnabled: Bool? = nil) {
+        viewModel.query = ""
+        viewModel.onQueryChanged()
+        requestsViewModel.onQueryChanged("")
+        let resolvedAudiobooks: Bool
+        if let audiobooksEnabled {
+            resolvedAudiobooks = audiobooksEnabled
+        } else {
+            AppNavPreferences.shared.refresh()
+            resolvedAudiobooks = AppNavPreferences.shared.showAudiobooks
+        }
+        let replacement = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
+        replacement.audiobooksEnabled = resolvedAudiobooks
+        viewModel = replacement
+        requestsViewModel = RequestSearchSectionViewModel()
+        selectedPreviewItemID = nil
+    }
+}
 #endif
 
 /// Full-screen search with debounced query and grid results — Plezy style.
 struct SearchView: View {
+    #if os(iOS)
+    @State private var session: SearchSessionState
+    private var viewModel: SearchViewModel { session.viewModel }
+    private var requestsViewModel: RequestSearchSectionViewModel { session.requestsViewModel }
+    #else
     @State private var viewModel = SearchViewModel(includesPeople: true, includesEpisodes: true, includesBoxSets: true)
     @State private var requestsViewModel = RequestSearchSectionViewModel()
+    #endif
     @State private var navPrefs = AppNavPreferences.shared
     @Environment(AppRouter.self) private var router
     @Environment(\.locale) private var locale
@@ -205,16 +327,29 @@ struct SearchView: View {
     @Environment(SiloControlClient.self) private var siloControl
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.siloVerticalToolbarEdge) private var verticalToolbarEdge
     @State private var canUseMasterDetailSplit = false
-    @State private var selectedPreviewItemID: String?
     @State private var offlinePlayChoice: QuickPlayOfflineChoice?
     @State private var unreachablePlayItem: BrowseItem?
+    @State private var isBesideStatusColumn = false
+    @State private var resultsWidth: CGFloat = 0
     #endif
     private let usesTVTopMenuInset: Bool
     /// A query handed over by Siri. Search replaces whatever the field held
     /// with it, then clears it so no later Search picks it up again.
     @Binding private var seededQuery: AppRouter.SearchRequest?
 
+    #if os(iOS)
+    init(
+        session: SearchSessionState? = nil,
+        usesTVTopMenuInset: Bool = true,
+        seededQuery: Binding<AppRouter.SearchRequest?> = .constant(nil)
+    ) {
+        _session = State(initialValue: session ?? SearchSessionState())
+        self.usesTVTopMenuInset = usesTVTopMenuInset
+        self._seededQuery = seededQuery
+    }
+    #else
     init(
         usesTVTopMenuInset: Bool = true,
         seededQuery: Binding<AppRouter.SearchRequest?> = .constant(nil)
@@ -222,15 +357,33 @@ struct SearchView: View {
         self.usesTVTopMenuInset = usesTVTopMenuInset
         self._seededQuery = seededQuery
     }
+    #endif
 
     #if os(iOS)
     private var usesMasterDetailResults: Bool {
         canUseMasterDetailSplit && !viewModel.results.isEmpty && viewModel.contentState == .results
     }
 
+    /// Expanded iPhone Duo in either orientation (phone idiom, regular×regular).
+    private var isExpandedDuo: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            && horizontalSizeClass == .regular
+            && verticalSizeClass == .regular
+    }
+
+    /// Closed iPhone Duo cover screen (compact width beside a vertical bar).
+    private var isFoldedDuo: Bool {
+        horizontalSizeClass == .compact && (verticalToolbarEdge != nil || isBesideStatusColumn)
+    }
+
+    /// The iPhone Duo, open or folded, shows every filter chip at once.
+    private var showsFilterChips: Bool {
+        isExpandedDuo || isFoldedDuo
+    }
+
     private var activePreviewItem: BrowseItem? {
-        if let selectedPreviewItemID,
-           let matched = viewModel.results.first(where: { $0.id == selectedPreviewItemID }) {
+        if let selectedID = session.selectedPreviewItemID,
+           let matched = viewModel.results.first(where: { $0.id == selectedID }) {
             return matched
         }
         return viewModel.results.first
@@ -238,63 +391,12 @@ struct SearchView: View {
     #endif
 
     var body: some View {
-        Group {
-            #if os(iOS)
-            if usesMasterDetailResults {
-                masterDetailBody
-            } else {
-                standardScrollBody
-            }
-            #else
-            standardScrollBody
-            #endif
-        }
+        searchField(on: page)
         #if os(iOS)
-        // Track only the boolean split decision so animated sidebar width
-        // changes never trigger frame-by-frame SearchView body rebuilds.
-        .onGeometryChange(for: Bool.self) { proxy in
-            SearchMasterDetailLayout.usesSplitLayout(
-                containerSize: proxy.size,
-                horizontalSizeClass: horizontalSizeClass,
-                verticalSizeClass: verticalSizeClass
-            )
-        } action: { canSplit in
-            if canSplit != canUseMasterDetailSplit {
-                canUseMasterDetailSplit = canSplit
-            }
-        }
-        .onChange(of: viewModel.results.map(\.id)) { _, newIDs in
-            if let current = selectedPreviewItemID, newIDs.contains(current) { return }
-            selectedPreviewItemID = newIDs.first
-        }
-        #endif
-        #if os(tvOS)
-        .tvCatalogGridWidthFitting()
-        .safeAreaPadding(.horizontal, tvSearchSafeHorizontalPadding)
-        // Search opens with no navigation bar, but popping a title or box
-        // set off the stack brings the bar back with a "Search" title that
-        // sits over the field and stays put while the results scroll.
-        // Hiding the bar keeps the page as it first opened.
-        .toolbar(.hidden, for: .navigationBar)
-        #else
-        .siloPageBackground()
-        #endif
-        .navigationTitle(Text(.searchTitle))
-        .siloNavigationTitleDisplayMode(.inline)
-        .siloToolbarColorSchemeDark()
-        .siloNavigationBarSurfaceBackground()
-        .siloSearchable(text: $viewModel.query, prompt: searchPrompt)
-        #if os(tvOS)
-        // Outside `.searchable`, so the page background runs behind the
-        // keyboard too. Behind the results alone, it drew a black panel beside
-        // the Grid keyboard, which sits on the system's search background.
-        .siloPageBackground()
-        #endif
-        #if os(iOS)
-        .searchFocused($isSearchFieldFocused)
         .task {
-            // A Siri search shows its results; the keyboard would cover them.
-            guard seededQuery == nil else { return }
+            // A Siri search or preserved active query already shows results;
+            // auto-focusing would cover them with the keyboard.
+            guard seededQuery == nil, viewModel.query.isEmpty else { return }
             await focusSearchField()
         }
         .onChange(of: router.presentedItemDetail != nil) { _, isPresented in
@@ -312,16 +414,7 @@ struct SearchView: View {
             presenting: offlinePlayChoice
         ) { choice in
             Button(choice.downloadedLabel) {
-                let localProgress = DownloadManager.shared.localProgress(forMediaItemId: choice.leafContentId)
-                router.presentOfflinePlayer(
-                    downloadId: choice.downloadId,
-                    contentId: choice.leafContentId,
-                    startFromBeginning: false,
-                    resumePosition: SearchMasterDetailLayout.offlineResumePosition(
-                        for: choice.item,
-                        localProgress: localProgress
-                    )
-                )
+                playDownload(for: choice.item, downloadId: choice.downloadId, leafContentId: choice.leafContentId)
             }
             Button(.detailOfflineChoiceStream) {
                 presentQuickPlayStream(for: choice.item)
@@ -372,6 +465,98 @@ struct SearchView: View {
         }
     }
 
+    private var page: some View {
+        Group {
+            #if os(iOS)
+            if usesMasterDetailResults {
+                masterDetailBody
+            } else {
+                standardScrollBody
+            }
+            #else
+            standardScrollBody
+            #endif
+        }
+        #if os(iOS)
+        // Track only the boolean split decision (including active fold
+        // divisions so bending at fixed window dimensions updates layout).
+        .onGeometryChange(for: Bool.self) { proxy in
+            let hasActiveFold: Bool
+            #if canImport(SwiftUICore, _version: 8.0.85)
+            if #available(iOS 27.1, *) {
+                hasActiveFold = proxy.reservedRegions(kind: .division).contains(where: \.isActive)
+            } else {
+                hasActiveFold = false
+            }
+            #else
+            hasActiveFold = false
+            #endif
+            return SearchMasterDetailLayout.usesSplitLayout(
+                containerSize: proxy.size,
+                horizontalSizeClass: horizontalSizeClass,
+                verticalSizeClass: verticalSizeClass,
+                hasActiveFold: hasActiveFold
+            )
+        } action: { canSplit in
+            if canSplit != canUseMasterDetailSplit {
+                canUseMasterDetailSplit = canSplit
+            }
+        }
+        .onGeometryChange(for: Bool.self) { proxy in
+            StatusColumnLayout(safeArea: proxy.safeAreaInsets) != nil
+        } action: { isBesideStatusColumn = $0 }
+        .onChange(of: viewModel.results.map(\.id)) { _, newIDs in
+            if let current = session.selectedPreviewItemID, newIDs.contains(current) { return }
+            session.selectedPreviewItemID = newIDs.first
+        }
+        #endif
+        #if os(tvOS)
+        .tvCatalogGridWidthFitting()
+        .safeAreaPadding(.horizontal, tvSearchSafeHorizontalPadding)
+        // Search opens with no navigation bar, but popping a title or box
+        // set off the stack brings the bar back with a "Search" title that
+        // sits over the field and stays put while the results scroll.
+        // Hiding the bar keeps the page as it first opened.
+        .toolbar(.hidden, for: .navigationBar)
+        #else
+        .siloPageBackground()
+        #endif
+        .navigationTitle(Text(.searchTitle))
+        .siloNavigationTitleDisplayMode(.inline)
+        .siloToolbarColorSchemeDark()
+        .siloNavigationBarSurfaceBackground()
+        #if os(iOS)
+        .siloRootToolbar(
+            showsSearch: false,
+            isEnabled: UIDevice.current.userInterfaceIdiom == .pad && router.activeDestinationID == .app(.search) && router.path.isEmpty
+        )
+        #endif
+    }
+
+    @ViewBuilder
+    private func searchField(on page: some View) -> some View {
+        #if os(iOS)
+        @Bindable var vm = viewModel
+        page
+            .siloSearchable(text: $vm.query, prompt: searchPrompt)
+            .searchFocused($isSearchFieldFocused)
+        #elseif os(tvOS)
+        page
+            .siloSearchable(text: $viewModel.query, prompt: searchPrompt)
+            // Outside `.searchable`, so the page background runs behind the
+            // keyboard too. Behind the results alone, it drew a black panel
+            // beside the Grid keyboard, which sits on the system's search
+            // background.
+            .siloPageBackground()
+        #else
+        page
+            .siloSearchable(text: $viewModel.query, prompt: searchPrompt)
+        #endif
+    }
+
+    // Filters are also usable before search activates, including in the
+    // results column beside the Duo's preview. Native search scopes attach
+    // to the search field's presentation instead of that results column.
     private var standardScrollBody: some View {
         ScrollView {
             VStack(spacing: SiloTheme.padding) {
@@ -386,8 +571,6 @@ struct SearchView: View {
                         // to the search field above.
                         .frame(maxWidth: .infinity)
                         .focusSection()
-                    #elseif os(macOS)
-                        .padding(.horizontal, SiloTheme.padding)
                     #endif
                 }
 
@@ -407,89 +590,129 @@ struct SearchView: View {
 #if os(tvOS)
             .siloFormWidth(tvSearchContentWidth)
 #endif
+            #if os(iOS)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width - SiloTheme.padding * 2
+            } action: { width in
+                guard abs(width - resultsWidth) >= 0.5 else { return }
+                resultsWidth = width
+            }
+            #endif
         }
     }
 
     #if os(iOS)
-    /// Split master-detail search layout for Open iPhone Duo landscape:
-    /// scrollable results list on the left, live Liquid Glass quick-preview
-    /// card on the right.
+    /// Split master-detail search layout for wide landscape screens (Open
+    /// iPhone Duo landscape and wide iPads) and partially folded Duo postures.
+    /// Uses native `ArrangementView(.split)` on iOS 27.1+ so results and quick
+    /// preview split cleanly across active vertical (Book) and horizontal
+    /// (Tabletop) folds without overlapping the hinge.
+    @ViewBuilder
     private var masterDetailBody: some View {
-        HStack(alignment: .top, spacing: 16) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: SiloTheme.padding) {
-                    if shouldShowFilters {
-                        mediaTypeFilter
-                    }
-
-                    if !viewModel.boxSets.isEmpty {
-                        boxSetSection
-                    }
-
-                    if !viewModel.people.isEmpty {
-                        peopleSection
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(.searchResultCount(count: viewModel.total, LocaleFormat.integer(viewModel.total)))
-                            .font(.siloCaption)
-                            .foregroundColor(.siloSecondaryText)
-
-                        LazyVStack(spacing: 6) {
-                            ForEach(viewModel.results) { item in
-                                let isSelected = activePreviewItem?.id == item.id
-                                SearchMasterResultRow(
-                                    item: item,
-                                    isSelected: isSelected,
-                                    locale: locale
-                                ) {
-                                    if isSelected {
-                                        router.navigate(to: .itemDetail(browseItem: item))
-                                    } else {
-                                        isSearchFieldFocused = false
-                                        selectedPreviewItemID = item.id
-                                    }
-                                }
-                                .onAppear {
-                                    if item.id == viewModel.results.last?.id, viewModel.hasMore {
-                                        Task { await viewModel.loadMore() }
-                                    }
-                                }
-                            }
-                            if viewModel.isSearching {
-                                ProgressView()
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                            }
-                        }
-                    }
-
-                    RequestSearchSectionView(viewModel: requestsViewModel)
+        // Resolve the selected title once for the preview and every visible row.
+        let preview = activePreviewItem
+        #if canImport(SwiftUICore, _version: 8.0.85)
+        if #available(iOS 27.1, *) {
+            ArrangementView {
+                masterResultsColumn(selectedID: preview?.id)
+            } secondary: {
+                if let preview {
+                    SearchSplitPreviewWrapper(preview: quickPreview(for: preview))
                 }
-                .padding(.top, SiloTheme.smallPadding)
-                .padding(.bottom, SiloTheme.largePadding)
             }
-            .frame(maxWidth: .infinity)
+            .arrangementViewStyle(.split)
+            .padding(.horizontal, SiloTheme.padding)
+        } else {
+            legacyMasterDetailBody(preview: preview)
+        }
+        #else
+        legacyMasterDetailBody(preview: preview)
+        #endif
+    }
 
-            if let previewItem = activePreviewItem {
-                SearchQuickPreviewPane(
-                    item: previewItem,
-                    locale: locale,
-                    onPlay: {
-                        isSearchFieldFocused = false
-                        presentQuickPlay(for: previewItem)
-                    },
-                    onOpenDetails: {
-                        isSearchFieldFocused = false
-                        router.navigate(to: .itemDetail(browseItem: previewItem))
-                    }
-                )
-                .frame(width: 360)
-                .padding(.top, SiloTheme.smallPadding)
-                .padding(.bottom, SiloTheme.padding)
+    private func legacyMasterDetailBody(preview: BrowseItem?) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            masterResultsColumn(selectedID: preview?.id)
+            if let preview {
+                quickPreview(for: preview)
+                    .frame(width: 360)
+                    .padding(.top, SiloTheme.smallPadding)
+                    .padding(.bottom, SiloTheme.padding)
             }
         }
         .padding(.horizontal, SiloTheme.padding)
+    }
+
+    private func quickPreview(for item: BrowseItem) -> SearchQuickPreviewPane {
+        SearchQuickPreviewPane(
+            item: item,
+            locale: locale,
+            onPlay: {
+                isSearchFieldFocused = false
+                presentQuickPlay(for: item)
+            },
+            onOpenDetails: {
+                isSearchFieldFocused = false
+                router.navigate(to: .itemDetail(browseItem: item))
+            }
+        )
+    }
+
+    private func masterResultsColumn(selectedID: String?) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: SiloTheme.padding) {
+                if shouldShowFilters {
+                    mediaTypeFilter
+                }
+
+                if !viewModel.boxSets.isEmpty {
+                    boxSetSection
+                }
+
+                if !viewModel.people.isEmpty {
+                    peopleSection
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(.searchResultCount(count: viewModel.total, LocaleFormat.integer(viewModel.total)))
+                        .font(.siloCaption)
+                        .foregroundColor(.siloSecondaryText)
+
+                    LazyVStack(spacing: 6) {
+                        ForEach(viewModel.results) { item in
+                            let isSelected = selectedID == item.id
+                            SearchMasterResultRow(
+                                item: item,
+                                isSelected: isSelected,
+                                locale: locale
+                            ) {
+                                if isSelected {
+                                    router.navigate(to: .itemDetail(browseItem: item))
+                                } else {
+                                    isSearchFieldFocused = false
+                                    session.selectedPreviewItemID = item.id
+                                }
+                            }
+                            .onAppear {
+                                if item.id == viewModel.results.last?.id, viewModel.hasMore {
+                                    Task { await viewModel.loadMore() }
+                                }
+                            }
+                        }
+                        if viewModel.isSearching {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                        }
+                    }
+                }
+
+                RequestSearchSectionView(viewModel: requestsViewModel)
+            }
+            .padding(.top, SiloTheme.smallPadding)
+            .padding(.bottom, SiloTheme.largePadding)
+        }
+        .frame(maxWidth: .infinity)
     }
 
     private func presentQuickPlay(for item: BrowseItem) {
@@ -503,16 +726,7 @@ struct SearchView: View {
         if let record = DownloadManager.shared.record(forContentId: item.contentId),
            record.isPlayableOffline {
             guard ConnectionMonitor.shared.isServerReachable else {
-                let localProgress = DownloadManager.shared.localProgress(forMediaItemId: record.leafMediaItemId)
-                router.presentOfflinePlayer(
-                    downloadId: record.id,
-                    contentId: record.leafMediaItemId,
-                    startFromBeginning: false,
-                    resumePosition: SearchMasterDetailLayout.offlineResumePosition(
-                        for: item,
-                        localProgress: localProgress
-                    )
-                )
+                playDownload(for: item, downloadId: record.id, leafContentId: record.leafMediaItemId)
                 return
             }
             offlinePlayChoice = QuickPlayOfflineChoice(
@@ -530,6 +744,16 @@ struct SearchView: View {
         }
 
         presentQuickPlayStream(for: item)
+    }
+
+    private func playDownload(for item: BrowseItem, downloadId: String, leafContentId: String) {
+        let localProgress = DownloadManager.shared.localProgress(forMediaItemId: leafContentId)
+        router.presentOfflinePlayer(
+            downloadId: downloadId,
+            contentId: leafContentId,
+            startFromBeginning: false,
+            resumePosition: SearchMasterDetailLayout.offlineResumePosition(for: item, localProgress: localProgress)
+        )
     }
 
     private func presentQuickPlayStream(for item: BrowseItem) {
@@ -577,10 +801,8 @@ struct SearchView: View {
             return false
         }
         return cached.libraries.contains { $0.isAudiobookLibrary }
-        #elseif os(iOS)
-        return navPrefs.showAudiobooks
         #else
-        return true
+        return navPrefs.showAudiobooks
         #endif
     }
 
@@ -737,19 +959,128 @@ struct SearchView: View {
                 cardWidth: 220,
                 prefersDefaultFocusOnFirstItem: true
             )
+#elseif os(iOS)
+            if isExpandedDuo, case let sections = SearchResultSection.sections(for: viewModel.results),
+               sections.count > 1 {
+                sectionedPosterRows(sections)
+            } else if isFoldedDuo {
+                resultList
+            } else {
+                resultGrid
+            }
 #else
-            CatalogGrid(
-                items: viewModel.results,
-                isLoading: viewModel.isSearching,
-                hasMore: viewModel.hasMore,
-                onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
-                onLoadMore: {
-                    Task { await viewModel.loadMore() }
-                }
-            )
+            resultGrid
 #endif
         }
     }
+
+    #if !os(tvOS)
+    private var resultGrid: some View {
+        CatalogGrid(
+            items: viewModel.results,
+            isLoading: viewModel.isSearching,
+            hasMore: viewModel.hasMore,
+            onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) },
+            onLoadMore: {
+                Task { await viewModel.loadMore() }
+            }
+        )
+    }
+
+    #endif
+
+    #if os(iOS)
+    /// Asks for the next page of results when it scrolls into view.
+    private var loadMoreMarker: some View {
+        Color.clear
+            .onAppear {
+                if viewModel.hasMore {
+                    Task { await viewModel.loadMore() }
+                }
+            }
+    }
+
+    /// One row of posters per kind of title, five across, on the open iPhone
+    /// Duo. A single kind (a filtered search) keeps the grid.
+    private func sectionedPosterRows(_ sections: [SearchResultSection]) -> some View {
+        let posterWidth = SearchResultSection.posterWidth(rowWidth: resultsWidth)
+        let widthOverride = posterWidth / UICustomizationPreferences.shared.cardPresentation.posterSize.scale
+        return LazyVStack(alignment: .leading, spacing: SiloTheme.largePadding) {
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: 12) {
+                    if let title = section.kind.title {
+                        PhoneSectionHeader(title: AppLanguage.string(title, locale: locale))
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: SearchResultSection.posterSpacing) {
+                            ForEach(section.items) { item in
+                                CatalogGridCard(
+                                    item: item,
+                                    widthOverride: widthOverride,
+                                    onItemTap: { router.navigate(to: .itemDetail(browseItem: $0)) }
+                                )
+                                .frame(width: posterWidth)
+                            }
+                            // A new page mostly lengthens the rows, so each
+                            // row asks for the next one when its end scrolls
+                            // into view. The marker keeps its identity as the
+                            // row grows: a row short enough to show it at
+                            // once asks a single time rather than once per
+                            // page.
+                            loadMoreMarker
+                                .frame(width: 1)
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.viewAligned)
+                    .contentMargins(.horizontal, SiloTheme.padding, for: .scrollContent)
+                    .padding(.horizontal, -SiloTheme.padding)
+                }
+            }
+
+            // Also at the end of the stack, for results whose rows all fit
+            // on screen.
+            loadMoreMarker
+                .frame(height: 1)
+
+            if viewModel.isSearching {
+                ProgressView()
+                    .tint(.siloOnSurface)
+                    .frame(maxWidth: .infinity)
+                    .padding()
+            }
+        }
+        .onChange(of: viewModel.results.count) {
+            if viewModel.hasMore, SearchResultSection.allRowsFitOnScreen(sections) {
+                Task { await viewModel.loadMore() }
+            }
+        }
+    }
+
+    /// The folded iPhone Duo's narrow page lists titles one per row: a
+    /// small cover beside the title and its year.
+    private var resultList: some View {
+        LazyVStack(spacing: 6) {
+            ForEach(viewModel.results) { item in
+                SearchMasterResultRow(item: item, isSelected: false, locale: locale, opensDetails: true) {
+                    isSearchFieldFocused = false
+                    router.navigate(to: .itemDetail(browseItem: item))
+                }
+                .onAppear {
+                    if item.id == viewModel.results.last?.id, viewModel.hasMore {
+                        Task { await viewModel.loadMore() }
+                    }
+                }
+            }
+            if viewModel.isSearching {
+                ProgressView()
+                    .tint(.siloOnSurface)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+            }
+        }
+    }
+    #endif
 
     private var shouldShowFilters: Bool {
         !viewModel.query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -758,22 +1089,32 @@ struct SearchView: View {
     @ViewBuilder
     private var mediaTypeFilter: some View {
         #if os(iOS)
-        HStack {
-            SearchMediaTypeMenu(
-                selectedMediaType: $viewModel.selectedMediaType,
-                availableTypes: viewModel.availableMediaTypes
+        @Bindable var vm = viewModel
+        if showsFilterChips {
+            SearchMediaTypeChips(
+                selectedMediaType: $vm.selectedMediaType,
+                availableTypes: vm.availableMediaTypes
             )
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack {
+                SearchMediaTypeMenu(
+                    selectedMediaType: $vm.selectedMediaType,
+                    availableTypes: vm.availableMediaTypes
+                )
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         #else
         mediaTypePicker
         #endif
     }
 
     private var mediaTypePicker: some View {
-        Picker(selection: $viewModel.selectedMediaType) {
-            ForEach(viewModel.availableMediaTypes) { mediaType in
+        @Bindable var vm = viewModel
+        return Picker(selection: $vm.selectedMediaType) {
+            ForEach(vm.availableMediaTypes) { mediaType in
                 Text(mediaType.title)
                     .tag(mediaType)
             }
@@ -820,12 +1161,30 @@ private extension CastMember {
 }
 
 #if os(iOS)
+#if canImport(SwiftUICore, _version: 8.0.85)
+@available(iOS 27.1, *)
+private struct SearchSplitPreviewWrapper: View {
+    let preview: SearchQuickPreviewPane
+    @Environment(\.splitArrangementAxis) private var splitAxis
+
+    var body: some View {
+        preview
+            .padding(.top, SiloTheme.smallPadding)
+            .padding(.bottom, SiloTheme.padding)
+            .padding(.leading, splitAxis == .horizontal ? 12 : 0)
+            .splitArrangementLayoutSize(minWidth: 300, idealWidth: 360, maxWidth: 440)
+    }
+}
+#endif
+
 private struct SearchMasterResultRow: View {
     private static let previewAccessibilityHint = "Show preview" // i18n-ignore: pending key search.result.a11yShowPreview
 
     let item: BrowseItem
     let isSelected: Bool
     let locale: Locale
+    /// The row opens the title's page rather than a preview beside the list.
+    var opensDetails = false
     let onTap: () -> Void
 
     private var isSquareCover: Bool {
@@ -898,7 +1257,7 @@ private struct SearchMasterResultRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityHint(isSelected ? Text(.detailDetails) : Text(verbatim: Self.previewAccessibilityHint))
+        .accessibilityHint(isSelected || opensDetails ? Text(.detailDetails) : Text(verbatim: Self.previewAccessibilityHint))
     }
 }
 

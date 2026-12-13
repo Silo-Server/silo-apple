@@ -110,12 +110,16 @@ extension EpisodeCardCaption {
     ) -> String {
         if let name = EpisodeLabel.datedSeriesName(
             title: episode.title, season: episode.seasonNumber, episode: episode.episodeNumber,
-            labels: episodeLabels, airDate: episode.airDate, locale: locale
+            end: episode.episodeNumberEnd, labels: episodeLabels, airDate: episode.airDate, locale: locale
         ) {
             return name
         }
+        // A multi-episode video reads "S01E04–E05 · Aliens of London (1)",
+        // its first episode's title.
         let title = episode.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let code = EpisodeLabel.code(season: episode.seasonNumber, episode: episode.episodeNumber, locale: locale)
+        let code = EpisodeLabel.code(
+            season: episode.seasonNumber, episode: episode.episodeNumber, end: episode.episodeNumberEnd, locale: locale
+        )
         guard let title, !title.isEmpty else { return code }
         return titled(code: code, title: title, locale: locale)
     }

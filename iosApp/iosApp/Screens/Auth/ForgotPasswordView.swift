@@ -17,26 +17,53 @@ struct ForgotPasswordView: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: model.isSending ? nil : { dismiss() }) {
+            phaseContent
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    dismiss()
+                } label: {
+                    Label(.accountBackToSignIn, systemImage: "chevron.backward")
+                }
+                .disabled(model.isSending)
+                .accessibilityLabel(Text(.accountBackToSignIn))
+            }
+        }
+        .navigationBarBackButtonHidden()
+        .marqueeTransparentNavigation(showsNavigationBar: true)
+        .animation(.easeInOut(duration: 0.2), value: model.error)
+        .animation(.easeInOut(duration: 0.2), value: model.phase)
+        .sensoryFeedback(.error, trigger: model.error) { _, error in error != nil }
+        #else
         MarqueeStage(scrim: .bottomDeep, frostStart: 0.40, onBack: model.isSending ? nil : { dismiss() }) {
             MarqueeTopBar {
                 MarqueeIconButton(systemImage: "chevron.backward", accessibilityLabel: AppLanguage.string(.accountBackToSignIn)) { dismiss() }
                     .disabled(model.isSending)
             } trailing: { EmptyView() }
         } content: {
-            switch model.phase {
-            case .sent(let login):
-                sent(login: login)
-            case .unavailable:
-                unavailable
-            case .editing, .sending:
-                form
-            }
+            phaseContent
         }
         .animation(.easeInOut(duration: 0.2), value: model.error)
         .animation(.easeInOut(duration: 0.2), value: model.phase)
         .sensoryFeedback(.error, trigger: model.error) { _, error in error != nil }
         .navigationBarBackButtonHidden()
         .marqueeTransparentNavigation()
+        #endif
+    }
+
+    @ViewBuilder
+    private var phaseContent: some View {
+        switch model.phase {
+        case .sent(let login):
+            sent(login: login)
+        case .unavailable:
+            unavailable
+        case .editing, .sending:
+            form
+        }
     }
 
     // MARK: - Form

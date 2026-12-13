@@ -50,7 +50,7 @@ enum AdaptiveColumns {
     ) -> Int {
         switch posterSize {
         case .compact:
-            return min(6, standardCount + 1)
+            return max(standardCount, min(6, standardCount + 1))
         case .standard:
             return standardCount
         case .large:
@@ -70,13 +70,6 @@ enum AdaptiveColumns {
         let columnCount: Int
         let cardWidth: CGFloat
 
-        /// Flexible, top-aligned columns at the fitted count.
-        var columns: [GridItem] {
-            Array(
-                repeating: GridItem(.flexible(), spacing: AdaptiveColumns.tabletPosterSpacing, alignment: .top),
-                count: columnCount
-            )
-        }
     }
 
     /// A poster grid that fills `containerWidth`: as many columns as fit at
@@ -103,11 +96,10 @@ enum AdaptiveColumns {
     /// app fills it or runs in its compatibility window.
     static let widePhoneGridMinimumWidth: CGFloat = 560
 
-    /// Narrowest poster in a wide phone grid. A phone's points are physically
-    /// smaller than an iPad's, so the iPhone Duo's inner display keeps the
-    /// three-up grid's ~115pt posters and gains columns instead: six across
-    /// open in landscape, five in portrait.
-    static let widePhoneMinimumPosterWidth: CGFloat = 112
+    /// Narrowest poster in a wide phone grid (Open iPhone Duo). Fits four bold
+    /// ~150pt columns in open portrait and five ~157pt columns in open
+    /// landscape, matching the horizontal rails' poster scale.
+    static let widePhoneMinimumPosterWidth: CGFloat = 136
 
     /// A width-fitted grid for a phone container too wide for three-up
     /// posters, such as the iPhone Duo's inner display. Nil for narrower

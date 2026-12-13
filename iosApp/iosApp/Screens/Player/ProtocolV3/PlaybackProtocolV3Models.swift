@@ -75,6 +75,10 @@ enum PlaybackProtocolV3 {
     /// probe results, and adds `probe` and `auto_budget_kbps` to the
     /// connection endpoint. See ``BandwidthProbeScheduler``.
     static let connectionSpeedFeature = "connection_speed_v1"
+    /// Native v2 only. The server supports `retest_after` on connection reads
+    /// and post-stall recovery diagnostics (`headroom_kbps`, `clean_played_ms`)
+    /// on `plan_summary`.
+    static let connectionRecoveryFeature = "connection_recovery_v1"
 
     /// Where a request's `bandwidth_estimate_kbps` came from.
     enum BandwidthEstimateSource {
@@ -529,6 +533,8 @@ extension BufferingQualityController.PlanSummary {
         values["delivered_kbps"] = deliveredKbps.map(String.init)
         values["bandwidth_estimate_kbps"] = bandwidthEstimateKbps.map(String.init)
         values["throughput_kbps"] = throughputKbps.map(String.init)
+        values["headroom_kbps"] = headroomKbps.map(String.init)
+        values["clean_played_ms"] = cleanPlayedMs.map { String(max(0, $0)) }
         return values
     }
 }

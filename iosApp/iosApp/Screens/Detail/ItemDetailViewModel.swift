@@ -269,20 +269,9 @@ class ItemDetailViewModel {
     // Version / Audio / Subtitle picks survive those round trips instead of
     // being reset every time the detail task restarts. The phone page keeps
     // its own per-visit copies in ItemDetailPhoneContent.
-    var preferredVersionFileId: Int?
-    /// The edition picked on the page; nil opens on the last-played one.
-    var preferredEditionId: String?
-    var preferredAudioTrackIndex: Int?
-    var preferredSubtitleTrackIndex: Int?
-    /// Distinguishes a selector choice from a server-derived launch seed so
-    /// enabling device caption settings can discard only the latter.
-    var preferredSubtitleTrackWasManuallySelected = false
-    var preferredNextUpFileId: Int?
-    var preferredNextUpEditionId: String?
-    var preferredNextUpAudioTrackIndex: Int?
-    var preferredNextUpSubtitleTrackIndex: Int?
-    /// As `preferredSubtitleTrackWasManuallySelected`, for the selected episode.
-    var preferredNextUpSubtitleTrackWasManuallySelected = false
+    var selection = DetailPlaybackSelection()
+    /// As `selection`, for the selected episode.
+    var nextUpSelection = DetailPlaybackSelection()
     #endif
 
     // Track the series contentId for season/episode loading
@@ -1318,7 +1307,9 @@ class ItemDetailViewModel {
         guard let playedIndex = ordered.firstIndex(where: { $0.seasonNumber == playback.seasonNumber }) else {
             return nil
         }
-        if !loadedSeriesEpisodes.contains(where: { $0.contentId == playback.episodeContentId }) {
+        // An episode a multi-episode video plays (E16 of E15–E16) counts as
+        // loaded when the row that plays it is.
+        if loadedSeriesEpisodes.row(for: playback.episodeContentId) == nil {
             // Autoplay can carry playback into a season the page is not showing.
             guard await selectSeasonForPlaybackReturn(ordered[playedIndex], fetchEpisodes: fetchEpisodes) else {
                 return nil
@@ -1332,8 +1323,7 @@ class ItemDetailViewModel {
         guard let next = ordered[(playedIndex + 1)...].first(where: {
             $0.episodeCount > 0 && !($0.isSpecials == true || $0.seasonNumber == 0)
         }) else {
-            return loadedSeriesEpisodes.contains(where: { $0.contentId == playback.episodeContentId })
-                ? playback.episodeContentId : nil
+            return loadedSeriesEpisodes.row(for: playback.episodeContentId)?.contentId
         }
         guard await selectSeasonForPlaybackReturn(next, fetchEpisodes: fetchEpisodes),
               let first = episodes.first,
@@ -1882,19 +1872,6 @@ class ItemDetailViewModel {
             }
             personalStateNotice = PersonalStateNotice(outcome)
         }
-    }
-
-    /// Series overview action: mutate the season currently selected in the
-    /// pill row, not the whole series. The server already fans a season
-    /// mutation out to its episodes; refreshing the season + episode payloads
-    /// keeps every checkmark and next-up calculation consistent afterward.
-    func toggleSelectedSeasonWatched() async {
-        guard let selectedSeason else { return }
-        let outcome = await setSeasonWatched(
-            selectedSeason,
-            played: !(selectedSeason.userData?.played ?? false)
-        )
-        personalStateNotice = PersonalStateNotice(outcome)
     }
 
     /// Capture the menu's season rather than consulting selection after the

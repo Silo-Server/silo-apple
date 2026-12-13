@@ -127,7 +127,7 @@ extension ThemeMusicPreferencesTests {
 }
 
 @MainActor
-final class FakeThemeMusicTransport: TitleArtTransport, @unchecked Sendable {
+final class FakeThemeMusicTransport: ScopedSettingTransport, @unchecked Sendable {
     struct Write: Equatable {
         let key: SettingKey
         let scope: SettingScope

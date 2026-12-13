@@ -486,7 +486,7 @@ struct WatchPartyBanner: View {
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             text
                 .font(.system(size: WatchPartyMetrics.caption + 1))
-                .foregroundStyle(tone == .warning ? Color(hex: "#F5C563") : Color.siloOnSurface)
+                .foregroundStyle(tone == .warning ? Color.siloStatusWarning : Color.siloOnSurface)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, WatchPartyMetrics.caption)

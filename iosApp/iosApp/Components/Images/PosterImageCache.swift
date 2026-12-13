@@ -117,13 +117,6 @@ enum PosterImageCache {
         prefetcher.startPrefetching(with: requests)
     }
 
-    @MainActor
-    static func stopPrefetchingArtwork(_ urls: [URL], pointSize: CGSize) {
-        let requests = warmRequests(urls, pointSize: pointSize)
-        guard !requests.isEmpty else { return }
-        prefetcher.stopPrefetching(with: requests)
-    }
-
     /// Warm each card's artwork at the size that card draws it.
     @MainActor
     static func prefetchArtwork(_ artwork: [CardArtwork]) {

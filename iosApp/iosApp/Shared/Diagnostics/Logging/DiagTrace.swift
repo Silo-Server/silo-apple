@@ -105,17 +105,15 @@ enum DiagTrace {
         message: @autoclosure () -> String,
         attrs: @autoclosure () -> [String: DiagLogAttributeValue] = [:]
     ) {
-        guard shouldCapture(verbosity) else { return }
-        switch level {
-        case .verbose, .debug:
-            DiagLog.d(category, tag, message(), attrs())
-        case .info:
-            DiagLog.i(category, tag, message(), attrs())
-        case .warning:
-            DiagLog.w(category, tag, message(), attrs())
-        case .error:
-            DiagLog.e(category, tag, message(), attrs())
-        }
+        // Rendering can overlap a profile or destination change. A line
+        // authorized before the ring was cleared must not enter the new ring.
+        let generation = DiagLog.ring.currentGeneration
+        guard shouldCapture(verbosity),
+              let line = DiagLog.renderedLine(
+                level: level == .verbose ? .debug : level, category: category,
+                tag: tag, message: message(), attrs: attrs()
+              ) else { return }
+        DiagLog.ring.append(line, generation: generation)
     }
 
     /// Records a line in the persistent breadcrumb journal when the tier allows

@@ -434,10 +434,6 @@ final class WatchPartyPlaybackAdapter {
         return try await player.applyWatchPartyTransport(action, context: context, origin: origin)
     }
 
-    func canSeekLocally(to position: Double) -> Bool {
-        player?.canSeekWatchPartyLocally(to: position) == true
-    }
-
     /// Only for a server-targeted correction of an already playing viewer.
     /// Explicit host seeks continue to use apply(.seek). Drift beyond
     /// `seekBand` seeks; see `WatchPartyCorrection.seekBand(isHost:)`.
