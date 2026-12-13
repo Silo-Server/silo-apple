@@ -1788,6 +1788,37 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testTitleRefreshWaitsForMineBeforeOfferingAnotherRequest() async throws {
+        let downloaded = Self.record
+            .replacingOccurrences(of: #""status":"pending""#, with: #""status":"completed","state":"processing""#)
+        let mine = #"{"items":[\#(downloaded)]}"#
+        let cache = RequestDetailCache()
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        let (model, _) = try await followModel(detail: Self.detail, cache: cache, mine: mine)
+        XCTAssertEqual(model.primaryAction, .status(.onTheWay))
+
+        cache.invalidateRequestState(key)
+        stub.fail(.timedOut)
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        await model.refreshTitle(key)?.value
+        XCTAssertEqual(model.primaryAction, .retry)
+        XCTAssertFalse(model.canCancel)
+        let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache)
+        XCTAssertEqual(reopened.primaryAction, .retry)
+        await model.submitRequest()
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET"])
+
+        stub.reply(path: "/api/v2/requests/mine", 200, mine)
+        await model.load()
+        XCTAssertEqual(model.primaryAction, .status(.onTheWay))
+        cache.invalidateRequestState(key)
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.refreshTitle(key)?.value
+        XCTAssertEqual(model.primaryAction, .request)
+        XCTAssertEqual(RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache).primaryAction, .request)
+    }
+
+    @MainActor
     func testTitleRefreshWithholdsCancelUntilMineConfirmsTheRecord() async throws {
         let mine = #"{"items":[\#(Self.record)]}"#
         let (model, _) = try await followModel(detail: Self.detail, mine: mine)

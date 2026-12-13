@@ -33,6 +33,8 @@ final class RequestDetailCache {
     private var seeds: [Key: RequestMediaResult] = [:]
     /// Cards already on screen may seed the page again before a fresh read.
     private var awaitingRefresh: Set<Key> = []
+    /// A title read can omit a completed download that is still being imported.
+    private var awaitingOwnRecords: Set<Key> = []
     private static let unknownRequest = RequestState(
         status: nil, state: nil, requestable: false, reason: nil, requestId: nil
     )
@@ -51,6 +53,8 @@ final class RequestDetailCache {
     // MARK: - Reads
 
     func needsRefresh(_ key: Key) -> Bool { awaitingRefresh.contains(key) }
+
+    func needsOwnRecordRefresh(_ key: Key) -> Bool { awaitingOwnRecords.contains(key) }
 
     /// The page also derives progress and Cancel directly from this record.
     func ownRecord(_ key: Key) -> MediaRequest? {
@@ -86,6 +90,7 @@ final class RequestDetailCache {
     func storeOwnRecords(_ records: [MediaRequest]) {
         let byTitle = Dictionary(grouping: records) { Key(mediaType: $0.mediaType, tmdbId: $0.tmdbId) }
         ownRecords = byTitle.compactMapValues(Self.currentRecord)
+        awaitingOwnRecords.removeAll()
     }
 
     /// The one of a title's requests that speaks for it: the newest active
@@ -100,6 +105,7 @@ final class RequestDetailCache {
 
     func storeOwnRecord(_ record: MediaRequest) {
         let key = Key(mediaType: record.mediaType, tmdbId: record.tmdbId)
+        awaitingOwnRecords.remove(key)
         if record.outcome == .cancelled {
             ownRecords.removeValue(forKey: key)
         } else {
@@ -117,6 +123,7 @@ final class RequestDetailCache {
     /// Keep its title and artwork without restoring Cancel before /mine.
     func invalidateRequestState(_ key: Key) {
         awaitingRefresh.insert(key)
+        if ownRecords[key]?.outcome == .active { awaitingOwnRecords.insert(key) }
         if let record = ownRecords.removeValue(forKey: key), details[key] == nil, seeds[key] == nil {
             seeds[key] = RequestMediaResult(
                 mediaType: record.mediaType, tmdbId: record.tmdbId, title: record.title,
@@ -164,6 +171,7 @@ final class RequestDetailCache {
         ownRecords.removeAll()
         seeds.removeAll()
         awaitingRefresh.removeAll()
+        awaitingOwnRecords.removeAll()
     }
 
     // MARK: - Prefetch

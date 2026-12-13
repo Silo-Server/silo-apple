@@ -2266,17 +2266,22 @@ final class EpisodeGapGroupingTests: XCTestCase {
         ])
         server.titleState = nil
         server.followAction = { on in
-            server.answers["season-1"] = Self.requestedBy(viewer: false, following: on, 1)
+            server.answers["season-1"] = Self.requestable(1)
             server.answers["season-2"] = Self.requestedBy(viewer: false, following: on, 2)
             server.failingSeasons = ["season-1"]
             throw HTTPError.network(underlying: URLError(.timedOut))
         }
         let store = requestsStore(server)
         await load(store, "season-1", "season-2")
-        await store.toggleFollow(try gap("s1e2", in: store))
+        let first = try gap("s1e2", in: store)
+        await store.toggleFollow(first)
         XCTAssertNil(store.requestError)
-        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
+        // Without a request ID, the sibling cannot confirm this season is still covered.
+        XCTAssertEqual(store.requestState(for: first), .none)
         XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifying)
+        server.failingSeasons = []
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(store.requestState(for: first), .requestable)
         XCTAssertEqual(server.follows.map(\.on), [true])
         XCTAssertNil(bus.lastTitleState)
     }

@@ -1187,6 +1187,9 @@ final class EpisodeGapsStore {
                 staleSeasons.insert(id)
             } else if answeredGenerations[id] == readGeneration {
                 if read.answer.following != following { uncertainFollowSeasons.insert(id) }
+            } else if currentId == nil {
+                // A failed read and two unknown IDs cannot establish shared coverage.
+                staleSeasons.insert(id)
             } else {
                 var answer = read.answer
                 answer.following = following

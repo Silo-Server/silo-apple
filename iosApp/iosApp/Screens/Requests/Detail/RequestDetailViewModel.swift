@@ -66,6 +66,7 @@ final class RequestDetailViewModel {
     /// A change elsewhere left the current request in doubt. Check the
     /// title before offering Request or changing notifications.
     private var needsTitleRefresh = false
+    private var needsOwnRecordRefresh: Bool
     // A later read can confirm the choice even after the initial retry failed.
     private var followErrorIntent: Bool?
     private var followStartedAt: ContinuousClock.Instant?
@@ -116,6 +117,7 @@ final class RequestDetailViewModel {
         detail = cache.firstFrameDetail(key)
         record = cache.ownRecord(key)
         needsTitleRefresh = cache.needsRefresh(key)
+        needsOwnRecordRefresh = cache.needsOwnRecordRefresh(key)
     }
 
     var primaryAction: RequestPrimaryAction {
@@ -135,7 +137,7 @@ final class RequestDetailViewModel {
         // hasn't reached the library, and would offer a duplicate request;
         // the user's own record still knows it's on the way.
         if let recordState = activeRecordState { return .status(recordState) }
-        return .request
+        return needsOwnRecordRefresh ? .retry : .request
     }
 
     /// The user's own request for this title that ended without landing —
@@ -321,6 +323,7 @@ final class RequestDetailViewModel {
     func refreshTitle(_ key: RequestDetailCache.Key) -> Task<Void, Never>? {
         guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return nil }
         // Only a fresh /mine result can restore progress and Cancel for this record.
+        if record?.outcome == .active { needsOwnRecordRefresh = true }
         record = nil
         followNotice = nil
         // Invalidate older reads now. A foreground read may also start
@@ -447,6 +450,7 @@ final class RequestDetailViewModel {
 
     private func applyOwnRecords(_ mine: [MediaRequest]) {
         cache.storeOwnRecords(mine)
+        needsOwnRecordRefresh = false
         // The list now shows what the held cancel did.
         if isCancelUnconfirmed {
             isCancelUnconfirmed = false
