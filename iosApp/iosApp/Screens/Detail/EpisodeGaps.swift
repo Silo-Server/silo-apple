@@ -1175,11 +1175,11 @@ final class EpisodeGapsStore {
 
     private func setFollowing(
         _ following: Bool, forTitle tmdbId: Int, confirmedFor owner: CapturedOrdinaryRequestAuth? = nil,
-        matching requestId: String? = nil
+        matching receipt: (requestId: String, generation: Int)? = nil
     ) {
         for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
             if let owner, !read.owner.sameCredentialIdentity(as: owner) { continue }
-            if let requestId, read.cachedRequestId != requestId {
+            if let receipt, read.cachedRequestId != receipt.requestId || (answeredGenerations[id] ?? 0) > receipt.generation {
                 uncertainFollowSeasons.insert(id)
                 continue
             }
@@ -1212,11 +1212,13 @@ final class EpisodeGapsStore {
         guard deferredTitleState == nil else { return }
         guard generation == readGeneration else {
             // A sibling create can invalidate reads without replacing the
-            // request. If none of its reads answered, keep the confirmed
-            // toggle only for seasons already known to belong to it.
+            // request. Keep the confirmed toggle only for matching seasons
+            // that have not received a newer answer.
             if accepted {
-                if isUnconfirmed, let id = answered?.requestId {
-                    setFollowing(follow, forTitle: tmdbId, confirmedFor: owner, matching: id)
+                // Do not join a sibling read started before this reply.
+                readGeneration += 1
+                if isSending || isUnconfirmed, let id = answered?.requestId {
+                    setFollowing(follow, forTitle: tmdbId, confirmedFor: owner, matching: (id, generation))
                 } else {
                     markFollowUncertain(forTitle: tmdbId)
                 }

@@ -2667,6 +2667,71 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: first), .notifyMe)
     }
 
+    func testAcceptedFollowDoesNotJoinSeasonReadsStartedBeforeItsReply() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestable(2),
+        ])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        let oldRead = Gate()
+        server.create = { _ in try Self.record() }
+        var creating: Task<Void, Never>?
+        server.followAction = { [weak store] _ in
+            guard let store else { return }
+            server.answers["season-2"] = Self.requested(2)
+            server.heldReads["season-1"] = oldRead
+            creating = Task { await store.request(second) }
+            await server.waitFor("old season read", releasing: oldRead) {
+                server.reads.filter { $0 == "season-1" }.count == 2
+            }
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        }
+        let toggle = Task { await store.toggleFollow(first) }
+        await server.waitFor("post-follow read", releasing: oldRead) {
+            server.reads.filter { $0 == "season-1" }.count == 3
+        }
+        oldRead.open()
+        await toggle.value
+        await creating?.value
+        XCTAssertEqual(store.requestState(for: first), .notifying)
+        XCTAssertEqual(store.requestState(for: second), .requested)
+    }
+
+    func testAcceptedFollowWhileAnotherSeasonRequestIsStillSending() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestable(2),
+        ])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        let reply = Gate()
+        server.create = { _ in
+            await reply.wait()
+            return try Self.record()
+        }
+        var creating: Task<Void, Never>?
+        server.followAction = { [weak store] _ in
+            guard let store else { return }
+            server.readsFail = true
+            creating = Task { await store.request(second) }
+            await server.waitFor("sibling request", releasing: reply) { !server.posts.isEmpty }
+        }
+        await store.toggleFollow(first)
+        reply.open()
+        await creating?.value
+        XCTAssertEqual(store.requestState(for: first), .notifying)
+        XCTAssertEqual(store.requestState(for: second), .pending)
+    }
+
     func testAcceptedFollowSurvivesAFailedReadDuringAnotherSeasonRequest() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
