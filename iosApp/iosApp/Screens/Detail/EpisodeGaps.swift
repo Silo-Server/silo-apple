@@ -999,7 +999,9 @@ final class EpisodeGapsStore {
             return
         }
         guard !isSending, !isUnconfirmedForGood else { return }
-        if let following = update.following {
+        // A delayed confirmation belongs to one request. Season answers
+        // have no request ID, so only a fresh read can apply it here.
+        if !update.followingOnly, let following = update.following {
             setFollowing(following, forTitle: update.tmdbId)
         }
         readGeneration += 1

@@ -1500,6 +1500,24 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(bus.lastTitleState?.following, false)
     }
 
+    func testDelayedFollowRequiresASeasonReadBeforeChangingAnotherRail() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let card = try gap("s1e2", in: store)
+        let delayed = RequestTitleStateUpdate(
+            mediaType: .series, tmdbId: 42, request: server.followAnswer, followingOnly: true
+        )
+        server.readsFail = true
+        await store.applyTitleState(delayed)
+        XCTAssertEqual(store.requestState(for: card), .notifyMe)
+
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        await store.applyTitleState(delayed)
+        XCTAssertEqual(store.requestState(for: card), .notifying)
+    }
+
     /// A follow toggled on another screen shows on the page's cards at
     /// once, and the seasons are read again. Other titles, and the page's
     /// own toggle heard back, read nothing.
