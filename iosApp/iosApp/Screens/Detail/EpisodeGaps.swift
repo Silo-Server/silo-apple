@@ -545,9 +545,9 @@ final class EpisodeGapsStore {
     /// A follow or unfollow of the title is sending, or the reads after it
     /// are under way: every Notify me / Notifying chip waits.
     private var isFollowSending = false
-    /// Starting a new toggle supersedes a delayed confirmation without
-    /// discarding season reads still needed to establish coverage.
-    @ObservationIgnored private var followGeneration = 0
+    /// A recovered follow cannot be reversed until Requests has heard
+    /// the confirmation. Other screens can still send updates meanwhile.
+    private var isPublishingFollowConfirmation = false
     /// A request change was heard while a follow sent: its reload waits
     /// until the follow settles.
     private var isReloadHeldForFollow = false
@@ -828,7 +828,9 @@ final class EpisodeGapsStore {
             if uncertainFollowSeasons.contains(gap.seasonId) { return .none }
             guard requests.followSupported, answer.followableTmdbId != nil else { return .requested }
             let following = answer.following == true
-            if isFollowSending { return .notifyPending(following: following) }
+            if isFollowSending || isPublishingFollowConfirmation {
+                return .notifyPending(following: following)
+            }
             return following ? .notifying : .notifyMe
         case .requestable where answer.request != nil && !refusedSeasons.contains(gap.seasonId):
             if isSending || isUnconfirmed { return .pending }
@@ -894,7 +896,6 @@ final class EpisodeGapsStore {
               let read = seasonRequests[gap.seasonId],
               let tmdbId = read.answer.followableTmdbId else { return }
         let follow = state == .notifyMe
-        followGeneration += 1
         isFollowSending = true
         await sendFollow(follow, tmdbId: tmdbId, from: gap, read: read)
         // A request change heard meanwhile may postdate the follow's own
@@ -1061,13 +1062,11 @@ final class EpisodeGapsStore {
         lookup: UUID, accepted: Bool = false
     ) async {
         let generation = readGeneration
-        let toggle = followGeneration
         let bus = RequestsEventBus.shared
         var known = answered
         if !accepted { known = await service.titleState(tmdbId, owner) }
         let current = await service.isCurrentOwner(owner)
-        guard current, generation == readGeneration, toggle == followGeneration,
-              !isReloadHeldForFollow else { return }
+        guard current, generation == readGeneration, !isReloadHeldForFollow else { return }
         guard bus.isTitleLookupCurrent(lookup) else {
             // SwiftUI can coalesce a newer toggle with an unrelated event.
             // Withhold the old action until a fresh season read settles it.
@@ -1268,6 +1267,8 @@ final class EpisodeGapsStore {
         // A sibling read already in flight can still carry the old follow state.
         supersededByFollow = Set(seasonReads.keys)
         readGeneration += 1
+        isPublishingFollowConfirmation = true
+        defer { isPublishingFollowConfirmation = false }
         await publishFollow(pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner, lookup: lookup)
     }
 }

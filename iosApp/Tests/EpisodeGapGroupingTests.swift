@@ -1424,16 +1424,18 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
-    func testAnUnfollowStartsBeforeThePreviousConfirmationPublishes() async throws {
+    func testAnUnfollowWaitsForThePreviousConfirmationToPublish() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
         defer { bus.reset() }
         let cache = RequestDetailCache.shared
         let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        var original = server.followAnswer
+        original.following = false
         cache.seed(RequestMediaResult(
             mediaType: .series, tmdbId: 42, title: "Series", year: nil, overview: nil,
             posterPath: nil, backdropPath: nil, releaseDate: nil, voteAverage: nil,
-            availability: .missing, libraryContentId: nil, request: server.followAnswer
+            availability: .missing, libraryContentId: nil, request: original
         ))
         let store = requestsStore(server)
         await load(store, "season-1")
@@ -1454,19 +1456,27 @@ final class EpisodeGapGroupingTests: XCTestCase {
         server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
         let retry = Task { await store.retryRequestState(for: "season-1") }
         await server.waitFor("confirmation lookup", releasing: lookup) { lookingUp }
-        XCTAssertEqual(store.requestState(for: gap), .notifying)
-
-        let response = Gate()
-        server.followAction = { _ in await response.wait() }
-        let unfollow = Task { await store.toggleFollow(gap) }
-        await server.waitFor("unfollow", releasing: response) { server.follows.count == 2 }
+        XCTAssertEqual(store.requestState(for: gap), .notifyPending(following: true))
+        server.followAction = { _ in throw HTTPError.http(statusCode: 503, body: nil) }
+        await store.toggleFollow(gap)
+        XCTAssertEqual(server.follows.map(\.on), [true])
         lookup.open()
         await retry.value
-        server.answers["season-1"] = Self.requestedBy(viewer: false, 1)
-        response.open()
-        await unfollow.value
 
+        // Once the confirmation lands, a rejected unfollow must leave
+        // the confirmed state on the rail and in Requests.
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+        await store.toggleFollow(gap)
         XCTAssertEqual(server.follows.map(\.on), [true, false])
+        XCTAssertNotNil(store.requestError)
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+        XCTAssertEqual(bus.lastTitleState?.following, true)
+        XCTAssertEqual(cache.requestState(mediaType: .series, tmdbId: 42)?.following, true)
+
+        server.followAction = { _ in }
+        server.answers["season-1"] = Self.requestedBy(viewer: false, 1)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(server.follows.map(\.on), [true, false, false])
         XCTAssertEqual(store.requestState(for: gap), .notifyMe)
         XCTAssertEqual(bus.lastTitleState?.following, false)
         XCTAssertEqual(cache.requestState(mediaType: .series, tmdbId: 42)?.following, false)
