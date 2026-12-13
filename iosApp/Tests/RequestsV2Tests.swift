@@ -1686,6 +1686,41 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testSupersededFollowRefreshesPeersEvenWhenRecoveryFails() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let cache = RequestDetailCache.shared
+        let (model, _) = try await followModel(cache: cache)
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        var refreshes: [RequestDetailCache.Key] = []
+        let listener = bus.titleRefresh.sink { title in
+            refreshes.append(title)
+            model.refreshTitle(title)
+        }
+        defer { listener.cancel() }
+        let path = "/api/v2/requests/follows/movie/949"
+        stub.reply(path: path, 200, Self.followedState)
+        stub.hold(path: path)
+        let toggle = Task { await model.toggleFollow() }
+        await stub.waitUntilHeld()
+        bus.publishTitleState(.unfollowed(mediaType: .movie, tmdbId: 949))
+        stub.fail(.timedOut)
+        stub.release()
+        await toggle.value
+
+        XCTAssertEqual(refreshes, [key])
+        XCTAssertTrue(cache.needsRefresh(key))
+        XCTAssertTrue(model.needsFollowRetry)
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET"])
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+        await reopened.load()
+        XCTAssertEqual(reopened.primaryAction, .retry)
+    }
+
+    @MainActor
     func testSupersededUnfollowShowsAFailedStatusCheck() async throws {
         let bus = RequestsEventBus.shared
         defer { bus.reset() }

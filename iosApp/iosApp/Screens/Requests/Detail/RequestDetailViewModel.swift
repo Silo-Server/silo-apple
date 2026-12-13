@@ -260,6 +260,9 @@ final class RequestDetailViewModel {
             if !bus.isTitleLookupCurrent(lookup) {
                 unconfirmedFollow = follow
                 needsTitleRefresh = true
+                // Either write may have committed last. Invalidate the cached
+                // action even if this page cannot read the result.
+                bus.requestTitleRefresh(.init(mediaType: mediaType, tmdbId: tmdbId))
                 await load()
                 return
             }
