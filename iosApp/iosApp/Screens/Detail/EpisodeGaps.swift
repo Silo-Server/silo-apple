@@ -513,11 +513,15 @@ final class EpisodeGapsStore {
     /// Seasons whose answer predates the latest request: shown, but their
     /// offer waits until a read of their own answers again.
     private var staleSeasons: Set<String> = []
+    /// A sibling can confirm the follow, but only a season's own read can
+    /// confirm that the request still covers it.
+    private var uncertainFollowSeasons: Set<String> = []
     /// The read of each season under way, shared by whoever asks for it in
     /// the same generation.
     private var seasonReads: [String: (generation: Int, task: Task<Void, Never>)] = [:]
     private var deferredRequestSeasons: Set<String> = []
-    /// The generation whose read last answered each season.
+    /// The generation whose read last answered each season. A deferred
+    /// refresh clears it until a new read answers, keeping the cached card.
     private var answeredGenerations: [String: Int] = [:]
     private var seriesTmdbId: Int?
     /// A request for the title is sending, or has ended and no read since
@@ -554,7 +558,9 @@ final class EpisodeGapsStore {
     /// Why the last request failed, until it is dismissed or retried.
     private(set) var requestError: String?
     private var unconfirmedErrorSeason: String?
-    private var unconfirmedFollow: (tmdbId: Int, owner: CapturedOrdinaryRequestAuth, following: Bool)?
+    private var unconfirmedFollow: (
+        seasonId: String, tmdbId: Int, owner: CapturedOrdinaryRequestAuth, following: Bool
+    )?
     /// The content ids of the real episodes the page last listed, per
     /// season number: a fileless episode among them got a file and has no
     /// card. A season the page no longer lists keeps what it listed last.
@@ -675,7 +681,7 @@ final class EpisodeGapsStore {
 
     private func needsRequestRetry(_ id: String) -> Bool {
         !isSending && !isUnconfirmedForGood &&
-            (seasonRequests[id] == nil || staleSeasons.contains(id) || isUnconfirmed)
+            (seasonRequests[id] == nil || staleSeasons.contains(id) || uncertainFollowSeasons.contains(id) || isUnconfirmed)
     }
 
     /// The real episodes with every loaded gap placed by episode number in
@@ -813,7 +819,8 @@ final class EpisodeGapsStore {
             // own request, sending or unconfirmed, cannot. Nobody here is
             // requesting, so it shows nothing until its read answers again.
             if staleSeasons.contains(gap.seasonId) && !isSending && !isUnconfirmed { return .none }
-            guard answer.followableTmdbId != nil else { return .requested }
+            if uncertainFollowSeasons.contains(gap.seasonId) { return .none }
+            guard requests.followSupported, answer.followableTmdbId != nil else { return .requested }
             let following = answer.following == true
             if isFollowSending { return .notifyPending(following: following) }
             return following ? .notifying : .notifyMe
@@ -942,10 +949,10 @@ final class EpisodeGapsStore {
                 // No read settled the toggle. Retry when a covered season
                 // returns instead of offering a possibly reversed action.
                 for (id, prior) in seasonRequests where prior.answer.followableTmdbId == tmdbId {
-                    staleSeasons.insert(id)
+                    uncertainFollowSeasons.insert(id)
                 }
                 requestError = message
-                unconfirmedFollow = (tmdbId, read.owner, follow)
+                unconfirmedFollow = (gap.seasonId, tmdbId, read.owner, follow)
                 return
             }
             guard fresh.answer.followableTmdbId == tmdbId else {
@@ -973,10 +980,7 @@ final class EpisodeGapsStore {
         // answer from the state before, so they are not applied.
         setFollowing(follow, forTitle: tmdbId)
         readGeneration += 1
-        // Another profile acts now: the request screens and the reads
-        // would be its own.
-        guard await service.isCurrentOwner(read.owner) else { return }
-        await publishFollow(follow, tmdbId: tmdbId, answered: answered, owner: read.owner)
+        await publishFollow(follow, tmdbId: tmdbId, answered: answered, owner: read.owner, accepted: true)
         guard await service.isCurrentOwner(read.owner) else { return }
         await readRequestStates()
     }
@@ -995,7 +999,7 @@ final class EpisodeGapsStore {
             return
         }
         guard !isSending, !isUnconfirmedForGood else { return }
-        if let following = update.request.following {
+        if let following = update.following {
             setFollowing(following, forTitle: update.tmdbId)
         }
         readGeneration += 1
@@ -1022,7 +1026,7 @@ final class EpisodeGapsStore {
         for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
             if let owner {
                 guard read.owner.sameCredentialIdentity(as: owner) else { continue }
-                staleSeasons.remove(id)
+                uncertainFollowSeasons.remove(id)
             }
             var answer = read.answer
             answer.following = following
@@ -1030,25 +1034,36 @@ final class EpisodeGapsStore {
         }
     }
 
-    /// Tells the request screens about this page's toggle, as the request
-    /// page does: with the state the follow answered, else the title's
-    /// state as they know it, now (un)followed. When they know nothing of
-    /// the title, nothing is told.
+    /// A successful DELETE clears the whole title. A later season read
+    /// only confirms a follow bit for the request the app already knows.
     private func publishFollow(
-        _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth
+        _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth,
+        accepted: Bool = false
     ) async {
         let generation = readGeneration
         let bus = RequestsEventBus.shared
         let lookup = bus.beginTitleLookup(.init(mediaType: .series, tmdbId: tmdbId))
         var known = answered
-        if known == nil { known = await service.titleState(tmdbId, owner) }
+        if !accepted { known = await service.titleState(tmdbId, owner) }
         let current = await service.isCurrentOwner(owner)
-        guard bus.finishTitleLookup(lookup), current, generation == readGeneration,
-              !isReloadHeldForFollow, var state = known else { return }
-        state.following = follow
-        let update = RequestTitleStateUpdate(
-            mediaType: .series, tmdbId: tmdbId, request: state, followingOnly: answered == nil
-        )
+        let latest = bus.finishTitleLookup(lookup)
+        guard current, generation == readGeneration, !isReloadHeldForFollow else { return }
+        guard latest else {
+            // SwiftUI can coalesce a newer toggle with an unrelated event.
+            // Withhold the old action until a fresh season read settles it.
+            outdateSeasonAnswers()
+            return
+        }
+        let update: RequestTitleStateUpdate
+        if accepted && !follow {
+            update = .unfollowed(mediaType: .series, tmdbId: tmdbId)
+        } else {
+            guard var state = known else { return }
+            state.following = follow
+            update = RequestTitleStateUpdate(
+                mediaType: .series, tmdbId: tmdbId, request: state, followingOnly: !accepted
+            )
+        }
         publishedTitleState = update
         bus.publishTitleState(update)
     }
@@ -1135,6 +1150,9 @@ final class EpisodeGapsStore {
             guard requestIdentity() == pageOwner else { return }
         }
         guard requests.missingSeasonsRequestable else {
+            // A forced refresh can invalidate coverage we already showed.
+            // Keep those actions hidden until a read succeeds.
+            if retries == nil { staleSeasons.formUnion(ids) }
             deferredRequestSeasons.formUnion(ids)
             return
         }
@@ -1194,6 +1212,7 @@ final class EpisodeGapsStore {
         seasonRequests[seasonId] = answer
         answeredGenerations[seasonId] = generation
         staleSeasons.remove(seasonId)
+        uncertainFollowSeasons.remove(seasonId)
         if unconfirmedErrorSeason == seasonId, answer.answer.state == .requested {
             clearRequestError()
         }
@@ -1201,8 +1220,14 @@ final class EpisodeGapsStore {
             isUnconfirmed = false
         }
         guard let pending = unconfirmedFollow,
-              answer.answer.followableTmdbId == pending.tmdbId,
               answer.owner.sameCredentialIdentity(as: pending.owner) else { return }
+        guard answer.answer.followableTmdbId == pending.tmdbId else {
+            if seasonId == pending.seasonId {
+                unconfirmedFollow = nil
+                clearRequestError()
+            }
+            return
+        }
         unconfirmedFollow = nil
         guard answer.answer.following == pending.following else { return }
         clearRequestError()

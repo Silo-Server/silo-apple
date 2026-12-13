@@ -1111,17 +1111,40 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertTrue(model.canFollow, "the action stays on screen; only its label flips")
         XCTAssertEqual(model.followNotice, RequestDetailViewModel.followedNotice)
         XCTAssertNil(model.actionErrorMessage)
-        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.request.following, true, "cards hear about it")
+        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.following, true, "cards hear about it")
 
         stub.reply(.response(StubURLProtocol.Response(status: 204, headers: [:], body: Data())))
         await model.toggleFollow()
         XCTAssertFalse(model.isFollowing)
         XCTAssertTrue(model.canFollow)
         XCTAssertEqual(model.followNotice, RequestDetailViewModel.unfollowedNotice)
-        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.request.following, false)
+        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.following, false)
 
         XCTAssertEqual(stub.requests.map(\.method), ["PUT", "DELETE"])
         XCTAssertEqual(Set(stub.requestedPaths), ["/api/v2/requests/follows/movie/949"])
+    }
+
+    @MainActor
+    func testUnfollowClearsOtherRequestsForTheTitleWithoutReplacingTheirState() async throws {
+        addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
+        let (sender, _) = try await followModel(detail: Self.requestedByOther(following: true))
+        let newer = Self.requestedByOther(following: true)
+            .replacingOccurrences(of: "request-two", with: "request-three")
+            .replacingOccurrences(of: #""state":"pending""#, with: #""state":"processing""#)
+        let (receiver, _) = try await followModel(detail: newer)
+        let (own, _) = try await followModel(detail: Self.requestedByOther(following: true, byViewer: true))
+        let ownState = own.detail?.request
+        var expected = try XCTUnwrap(receiver.detail?.request)
+        expected.following = false
+
+        stub.reply(Self.noContent)
+        await sender.toggleFollow()
+        let update = try XCTUnwrap(RequestsEventBus.shared.lastTitleState)
+        receiver.applyTitleStateUpdate(update)
+        own.applyTitleStateUpdate(update)
+
+        XCTAssertEqual(receiver.detail?.request, expected)
+        XCTAssertEqual(own.detail?.request, ownState)
     }
 
     @MainActor
@@ -1226,12 +1249,34 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
         XCTAssertTrue(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
-        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.request.following, true)
+        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.following, true)
 
         stub.reply(path: "/api/v2/requests/follows/movie/949", 204, "")
         await model.toggleFollow()
         XCTAssertEqual(stub.requests.last?.method, "DELETE")
         XCTAssertFalse(model.isFollowing)
+    }
+
+    @MainActor
+    func testUnfollowDuringReadOnlyRetryWinsWhileOwnRecordsLoad() async throws {
+        addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
+        let (model, _) = try await followModel()
+        stub.fail(.networkConnectionLost)
+        await model.toggleFollow()
+
+        let mine = "/api/v2/requests/mine"
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
+        stub.reply(path: mine, 200, #"{"items":[]}"#)
+        stub.hold(path: mine)
+        let retry = Task { await model.toggleFollow() }
+        await stub.waitUntilHeld()
+        XCTAssertTrue(model.isFollowing)
+        model.applyTitleStateUpdate(.unfollowed(mediaType: .movie, tmdbId: 949))
+        stub.release()
+        await retry.value
+
+        XCTAssertFalse(model.isFollowing)
+        XCTAssertNil(model.followNotice)
     }
 
     @MainActor
@@ -1249,7 +1294,7 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertFalse(model.isTogglingFollow)
         XCTAssertNil(model.actionErrorMessage, "a follow that landed is not reported as failed")
         XCTAssertEqual(model.followNotice, RequestDetailViewModel.followedNotice)
-        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.request.following, true, "cards hear about it")
+        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.following, true, "cards hear about it")
         XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET"])
 
         // Lost again, and this time the re-read shows it did not land.

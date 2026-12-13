@@ -69,14 +69,28 @@ struct RequestTitleStateUpdate: Equatable {
     private let publicationId = UUID()
     let mediaType: RequestMediaType
     let tmdbId: Int
-    let request: RequestState
+    /// DELETE returns no request. It clears the follow for the whole title,
+    /// even when the receiving page knows a different request for it.
+    let request: RequestState?
     var followingOnly = false
 
+    static func unfollowed(mediaType: RequestMediaType, tmdbId: Int) -> Self {
+        Self(mediaType: mediaType, tmdbId: tmdbId, request: nil)
+    }
+
+    var following: Bool? {
+        if let request { return request.following }
+        return false
+    }
+
     func applying(to current: RequestState) -> RequestState {
-        guard followingOnly else { return request }
-        guard current.requestId == request.requestId, current.requestedByViewer != true else { return current }
+        if let request {
+            guard followingOnly else { return request }
+            guard current.requestId == request.requestId else { return current }
+        }
+        guard current.requestedByViewer != true else { return current }
         var updated = current
-        updated.following = request.following
+        updated.following = following
         return updated
     }
 }

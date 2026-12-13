@@ -55,7 +55,9 @@ final class RequestDetailViewModel {
     private(set) var submittedCount = 0
     /// A follow or unfollow is in flight. The button stays enabled and
     /// focusable (tvOS keeps focus on it); `toggleFollow` ignores presses.
-    private(set) var isTogglingFollow = false
+    private enum FollowOperation { case sending, reading }
+    private var followOperation: FollowOperation?
+    var isTogglingFollow: Bool { followOperation != nil }
     /// The intended state after a lost response. Until a fresh read settles
     /// it, another press retries the read without sending another mutation.
     private var unconfirmedFollow: Bool?
@@ -218,34 +220,34 @@ final class RequestDetailViewModel {
     func toggleFollow() async {
         guard api.ownerSnapshot == owner, canFollow, let detail, !isTogglingFollow else { return }
         let follow = !isFollowing
-        isTogglingFollow = true
-        defer { isTogglingFollow = false }
+        defer { followOperation = nil }
         if unconfirmedFollow != nil {
+            followOperation = .reading
             await load()
             return
         }
+        followOperation = .sending
         actionErrorMessage = nil
         followNotice = nil
         do {
-            let state: RequestState
+            let update: RequestTitleStateUpdate
             if follow {
-                state = try await api.followRequestMedia(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
+                let state = try await api.followRequestMedia(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
+                update = RequestTitleStateUpdate(mediaType: mediaType, tmdbId: tmdbId, request: state)
             } else {
-                // 204: nothing comes back but the change itself.
                 try await api.unfollowRequestMedia(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
-                // From the page as it is now: a read may have refreshed it
-                // while the call ran.
-                var unfollowed = self.detail?.request ?? detail.request
-                unfollowed.following = false
-                state = unfollowed
+                update = .unfollowed(mediaType: mediaType, tmdbId: tmdbId)
             }
             guard api.ownerSnapshot == owner else { return }
             titleStateRevision &+= 1
-            applyTitleState(state)
-            confirmFollowToggle(follow, state: state)
+            let current = self.detail?.request ?? detail.request
+            self.detail?.request = update.applying(to: current)
+            cache.applyTitleState(update)
+            confirmFollowToggle(follow, update: update)
         } catch {
             guard api.ownerSnapshot == owner else { return }
             titleStateRevision &+= 1
+            followOperation = .reading
             if RequestMutationFailure.isUncertain(error) {
                 // It may have landed. A read under a replaced owner says
                 // nothing about this toggle.
@@ -270,15 +272,9 @@ final class RequestDetailViewModel {
         }
     }
 
-    private func applyTitleState(_ state: RequestState) {
-        detail?.request = state
-        if let detail { cache.store(detail) }
-    }
-
     /// Tells the user, and every card, about a toggle the server accepted.
-    private func confirmFollowToggle(_ follow: Bool, state: RequestState) {
-        RequestsEventBus.shared.publishTitleState(
-            RequestTitleStateUpdate(mediaType: mediaType, tmdbId: tmdbId, request: state))
+    private func confirmFollowToggle(_ follow: Bool, update: RequestTitleStateUpdate) {
+        RequestsEventBus.shared.publishTitleState(update)
         followNotice = follow ? Self.followedNotice : Self.unfollowedNotice
         followToggledCount += 1
     }
@@ -294,8 +290,11 @@ final class RequestDetailViewModel {
         // Even when the page is still loading or shows another request,
         // a read already in flight can carry the old follow state.
         titleStateRevision &+= 1
-        guard !isTogglingFollow, let current = detail?.request else { return }
+        // A retry only reads the server. Keep duplicate presses blocked,
+        // but accept a later toggle while the page finishes reading /mine.
+        guard followOperation != .sending, let current = detail?.request else { return }
         let updated = update.applying(to: current)
+        if updated.following != current.following { followNotice = nil }
         if updated != current { detail?.request = updated }
     }
 
@@ -321,7 +320,8 @@ final class RequestDetailViewModel {
                 unconfirmedFollow = nil
                 if fresh.request.following == wanted {
                     actionErrorMessage = nil
-                    confirmFollowToggle(wanted, state: fresh.request)
+                    confirmFollowToggle(wanted, update: RequestTitleStateUpdate(
+                        mediaType: mediaType, tmdbId: tmdbId, request: fresh.request))
                 }
             }
             // The user's records follow the title; a failed read keeps the
