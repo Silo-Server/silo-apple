@@ -413,6 +413,62 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(server.reads.sorted(), ["season-1", "season-2"])
     }
 
+    func testDeferredSeasonRecoveryReadsFourAtATimeWithoutRepeatingTheQueue() async {
+        var enabled = false
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: enabled, state: enabled ? "available" : "disabled",
+                                  allowed: true, missingSeasonsRequestable: enabled)
+        })
+        await features.refresh()
+        let ids = (1...7).map { "season-\($0)" }
+        let server = RequestServer(answers: [:])
+        var missing: [String: [EpisodeListItem]] = [:]
+        for (index, id) in ids.enumerated() {
+            missing[id] = [Self.episode("s\(index + 1)e2", season: index + 1, number: 2, airDate: "2001-01-01")]
+            server.answers[id] = Self.requestable(index + 1)
+        }
+        let store = requestsStore(server, missing: missing, features: features)
+        for id in ids { await load(store, id) }
+        enabled = true
+        await features.refresh()
+        let hold = Gate()
+        for id in ids.prefix(4) { server.heldReads[id] = hold }
+        let recovery = Task { await store.retryDeferredRequests() }
+        await server.waitFor("four simultaneous season reads", releasing: hold) { server.inFlight >= 4 }
+        await store.retryDeferredRequests()
+        hold.open()
+        await recovery.value
+        XCTAssertEqual(server.mostInFlight, 4)
+        XCTAssertEqual(server.reads.sorted(), ids)
+    }
+
+    func testAProbeThatOutlivesItsProfileCannotQueueDeferredRequests() async {
+        var profile = "a"
+        var started = false
+        let finish = Gate()
+        let features = RequestsFeatureStore(probe: {
+            started = true
+            await finish.wait()
+            return RequestsFeatureStatus(requestsEnabled: true, state: "available", allowed: true,
+                                         missingSeasonsRequestable: true)
+        })
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        let store = requestsStore(server, features: features, requestIdentity: {
+            HTTPRequestIdentity(serverId: "server", serverURL: "https://silo.example", profileId: profile, clientFamily: "ios")
+        })
+        let loading = Task { await load(store, "season-1") }
+        await server.waitFor("capability probe", releasing: finish) { started }
+        profile = "b"
+        features.reset()
+        finish.open()
+        await loading.value
+
+        profile = "a"
+        await features.refresh()
+        await store.retryDeferredRequests()
+        XCTAssertTrue(server.reads.isEmpty)
+    }
+
     func testDeferredSeasonRequestsStayWithTheOriginalProfile() async throws {
         var enabled = false
         var profile = "a"

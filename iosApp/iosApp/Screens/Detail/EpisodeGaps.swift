@@ -658,10 +658,8 @@ final class EpisodeGapsStore {
     /// The page can become active before the session's capability refresh
     /// finishes. Resume only the season reads the old answer suppressed.
     func retryDeferredRequests() async {
-        guard missingSeasonsRequestable else { return }
-        for id in deferredRequestSeasons.sorted() {
-            await retryRequestState(for: id)
-        }
+        guard missingSeasonsRequestable, !deferredRequestSeasons.isEmpty else { return }
+        await readRequestStates(only: deferredRequestSeasons)
     }
 
     /// Reads `seasonId`'s request state when the viewer comes to it and no
@@ -672,10 +670,12 @@ final class EpisodeGapsStore {
             await load(season)
             return
         }
-        guard !isSending, !isUnconfirmedForGood, seasons[seasonId] != nil,
-              seasonRequests[seasonId] == nil || staleSeasons.contains(seasonId) || isUnconfirmed
-        else { return }
-        await readRequestStates(only: seasonId)
+        await readRequestStates(only: [seasonId])
+    }
+
+    private func needsRequestRetry(_ id: String) -> Bool {
+        !isSending && !isUnconfirmedForGood &&
+            (seasonRequests[id] == nil || staleSeasons.contains(id) || isUnconfirmed)
     }
 
     /// The real episodes with every loaded gap placed by episode number in
@@ -1112,25 +1112,28 @@ final class EpisodeGapsStore {
         staleSeasons.formUnion(seasonRequests.keys)
     }
 
-    /// Reads the request state of each loaded season (or only `seasonId`)
+    /// Reads the request state of each loaded season (or only the retries)
     /// that has a missing card: `first` before the others, which go at most
     /// `maxConcurrentReads` at a time (each read queries the whole series). A season never read
     /// successfully (failure or 404) offers nothing; a failed re-read keeps
     /// the last answer, without its offer if a request outdated it. The
     /// reads are authoritative: any answer settles an unconfirmed request,
     /// and only reads that all fail keep it held.
-    private func readRequestStates(only seasonId: String? = nil, first: String? = nil) async {
+    private func readRequestStates(only retries: Set<String>? = nil, first: String? = nil) async {
         guard requestIdentity() == pageOwner else { return }
         let ids = seasons.compactMap { id, season -> String? in
-            guard seasonId == nil || id == seasonId,
-                  let number = season.episodes.first?.seasonNumber,
+            if let retries, !retries.contains(id) || !needsRequestRetry(id) { return nil }
+            guard let number = season.episodes.first?.seasonNumber,
                   !EpisodeGapRules.split(season.episodes, listed: listedEpisodes[number] ?? []).missing.isEmpty
             else { return nil }
             return id
         }
         guard !ids.isEmpty else { return }
         // The requests probe may still be running when the page opens.
-        if !requests.isResolved { await requests.refresh() }
+        if !requests.isResolved {
+            await requests.refresh()
+            guard requestIdentity() == pageOwner else { return }
+        }
         guard requests.missingSeasonsRequestable else {
             deferredRequestSeasons.formUnion(ids)
             return
@@ -1146,7 +1149,10 @@ final class EpisodeGapsStore {
         let lanes = (0..<min(Self.maxConcurrentReads, rest.count)).map { lane in
             Task { @MainActor in
                 for index in stride(from: lane, to: rest.count, by: Self.maxConcurrentReads) {
-                    await self.readRequestState(rest[index]).value
+                    let id = rest[index]
+                    // A foreground retry may have answered while this season waited.
+                    if retries != nil && !self.needsRequestRetry(id) { continue }
+                    await self.readRequestState(id).value
                 }
             }
         }
