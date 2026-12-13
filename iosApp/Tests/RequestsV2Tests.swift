@@ -1832,10 +1832,17 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(model.primaryAction, .retry)
         XCTAssertFalse(model.canCancel)
         XCTAssertNotNil(model.actionErrorMessage)
-        let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache)
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
         XCTAssertEqual(reopened.primaryAction, .retry)
         await model.submitRequest()
         XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET"])
+
+        stub.sequence([.failure(URLError(.timedOut))])
+        await reopened.load()
+        XCTAssertEqual(reopened.primaryAction, .retry)
+        XCTAssertNotNil(reopened.actionErrorMessage)
 
         stub.reply(path: "/api/v2/requests/mine", 200, mine)
         await model.load()
@@ -1846,6 +1853,27 @@ final class RequestsV2Tests: XCTestCase {
         await model.refreshTitle(key)?.value
         XCTAssertEqual(model.primaryAction, .request)
         XCTAssertEqual(RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache).primaryAction, .request)
+    }
+
+    @MainActor
+    func testTitleRefreshProtectsAnActiveRecordAnotherPageLoaded() async throws {
+        let cache = RequestDetailCache()
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        let (model, _) = try await followModel(detail: Self.detail, cache: cache)
+        XCTAssertEqual(model.primaryAction, .request)
+
+        // Another page learned about the download after this one opened.
+        let downloaded = Self.record
+            .replacingOccurrences(of: #""status":"pending""#, with: #""status":"completed","state":"processing""#)
+        let record = try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(downloaded.utf8))
+        cache.storeOwnRecords([record], startedAt: .now)
+        cache.invalidateRequestState(key)
+        stub.fail(.timedOut)
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        await model.refreshTitle(key)?.value
+        XCTAssertEqual(model.primaryAction, .retry)
+        await model.submitRequest()
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET"])
     }
 
     @MainActor

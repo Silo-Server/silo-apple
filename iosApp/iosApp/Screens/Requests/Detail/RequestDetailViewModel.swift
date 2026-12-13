@@ -323,7 +323,9 @@ final class RequestDetailViewModel {
     func refreshTitle(_ key: RequestDetailCache.Key) -> Task<Void, Never>? {
         guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return nil }
         // Only a fresh /mine result can restore progress and Cancel for this record.
-        if record?.outcome == .active { needsOwnRecordRefresh = true }
+        if record?.outcome == .active || cache.needsOwnRecordRefresh(key) {
+            needsOwnRecordRefresh = true
+        }
         record = nil
         followNotice = nil
         // Invalidate older reads now. A foreground read may also start
@@ -431,7 +433,7 @@ final class RequestDetailViewModel {
             guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             if detail == nil {
                 self.error = ErrorState(error)
-            } else if needsTitleRefresh, canFollow || primaryAction == .retry {
+            } else if (needsTitleRefresh && canFollow) || primaryAction == .retry {
                 titleRefreshError = RequestErrorCopy.message(for: error)
             }
         }
