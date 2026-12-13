@@ -1421,6 +1421,37 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testRetryCannotPublishAnOlderFollowAfterACoalescedUnfollow() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        let cache = RequestDetailCache.shared
+        let (model, _) = try await followModel(cache: cache)
+        stub.fail(.networkConnectionLost)
+        await model.toggleFollow()
+
+        let path = "/api/v2/requests/detail/movie/949"
+        stub.reply(path: path, 200, Self.requestedByOther(following: true))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        stub.hold(path: path)
+        let retry = Task { await model.toggleFollow() }
+        await stub.waitUntilHeld()
+        // SwiftUI delivers only the second title to the waiting page.
+        bus.publishTitleState(.unfollowed(mediaType: .movie, tmdbId: 949))
+        let unrelated = RequestTitleStateUpdate.unfollowed(mediaType: .series, tmdbId: 949)
+        bus.publishTitleState(unrelated)
+        model.applyTitleStateUpdate(unrelated)
+        stub.reply(path: path, 200, Self.requestedByOther())
+        stub.release()
+        await retry.value
+
+        XCTAssertFalse(model.isFollowing)
+        XCTAssertNil(model.followNotice)
+        XCTAssertEqual(cache.requestState(mediaType: .movie, tmdbId: 949)?.following, false)
+        XCTAssertEqual(bus.lastTitleState, unrelated)
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
+    }
+
+    @MainActor
     func testUnfollowDuringReadOnlyRetryWinsWhileOwnRecordsLoad() async throws {
         addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
         try await checkUnfollowDuringRecovery(retryOnTap: false)

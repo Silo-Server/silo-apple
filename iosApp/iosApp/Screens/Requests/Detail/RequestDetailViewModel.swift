@@ -354,7 +354,7 @@ final class RequestDetailViewModel {
         defer { if generation == loadGeneration { isLoading = false } }
         error = nil
         do {
-            let (fresh, startedAt) = try await readDetail()
+            let (fresh, startedAt) = try await readDetail(generation: generation)
             guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             detail = fresh
             hasFreshDetail = true
@@ -393,13 +393,19 @@ final class RequestDetailViewModel {
 
     /// The title's detail, read again when a follow toggle settled while the
     /// read ran: that answer may predate the toggle.
-    private func readDetail() async throws -> (RequestMediaDetail, ContinuousClock.Instant) {
+    private func readDetail(generation: Int) async throws -> (RequestMediaDetail, ContinuousClock.Instant) {
+        let bus = RequestsEventBus.shared
+        let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
         while true {
-            guard api.ownerSnapshot == owner else { throw CancellationError() }
+            guard api.ownerSnapshot == owner, generation == loadGeneration else { throw CancellationError() }
             let revision = titleStateRevision
-            let startedAt = ContinuousClock.now
+            // The bus sees a reversal even if SwiftUI delivers only the next title.
+            let lookup = bus.beginTitleLookup(key)
+            defer { bus.finishTitleLookup(lookup) }
             let fresh = try await api.requestsDetail(mediaType: mediaType, tmdbId: tmdbId)
-            if revision == titleStateRevision { return (fresh, startedAt) }
+            if revision == titleStateRevision, bus.isTitleLookupCurrent(lookup) {
+                return (fresh, lookup.startedAt)
+            }
             try Task.checkCancellation()
         }
     }
