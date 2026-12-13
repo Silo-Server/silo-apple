@@ -635,7 +635,10 @@ final class EpisodeGapsStore {
                 seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
             }
         } else {
-            guard let episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId) else { return }
+            guard let episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId) else {
+                if seasons[season.contentId] == nil { interruptedProbes[season.contentId] = season }
+                return
+            }
             seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
         }
         await retryRequestState(for: season.contentId)
@@ -860,14 +863,19 @@ final class EpisodeGapsStore {
         let follow = state == .notifyMe
         isFollowSending = true
         await sendFollow(follow, tmdbId: tmdbId, from: gap, read: read)
-        isFollowSending = false
         // A request change heard meanwhile may postdate the follow's own
         // reads, or the follow read nothing: read every season again now.
-        guard isReloadHeldForFollow else { return }
+        guard isReloadHeldForFollow else {
+            isFollowSending = false
+            return
+        }
+        // Continue collecting updates until the last suspension before applying one.
+        let current = await service.isCurrentOwner(read.owner)
+        isFollowSending = false
         isReloadHeldForFollow = false
         let deferred = deferredTitleState
         deferredTitleState = nil
-        guard await service.isCurrentOwner(read.owner) else { return }
+        guard current else { return }
         if let deferred {
             await applyTitleState(deferred)
         } else {
@@ -878,6 +886,7 @@ final class EpisodeGapsStore {
     private func sendFollow(
         _ follow: Bool, tmdbId: Int, from gap: EpisodeGap, read: EpisodeGapSeasonRead
     ) async {
+        unconfirmedFollow = nil
         clearRequestError()
         let answered: RequestState?
         do {
@@ -931,7 +940,7 @@ final class EpisodeGapsStore {
             }
             // It landed: confirm it like any other toggle, on every season
             // the request covers, whether or not their own reads answered.
-            setFollowing(follow, forTitle: tmdbId)
+            setFollowing(follow, forTitle: tmdbId, confirmedFor: read.owner)
             readGeneration += 1
             // Not sent again for the title's full state: by now its open
             // request may be another one the viewer never chose to follow.
@@ -989,8 +998,12 @@ final class EpisodeGapsStore {
             .first { $0.owner.sameCredentialIdentity(as: owner) && $0.answer.followableTmdbId == tmdbId }
     }
 
-    private func setFollowing(_ following: Bool, forTitle tmdbId: Int) {
+    private func setFollowing(_ following: Bool, forTitle tmdbId: Int, confirmedFor owner: CapturedOrdinaryRequestAuth? = nil) {
         for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
+            if let owner {
+                guard read.owner.sameCredentialIdentity(as: owner) else { continue }
+                staleSeasons.remove(id)
+            }
             var answer = read.answer
             answer.following = following
             seasonRequests[id] = EpisodeGapSeasonRead(answer: answer, owner: read.owner)
@@ -1004,6 +1017,9 @@ final class EpisodeGapsStore {
     private func publishFollow(
         _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth
     ) async {
+        let generation = readGeneration
+        let bus = RequestsEventBus.shared
+        let previous = bus.lastTitleState
         guard await service.isCurrentOwner(owner) else { return }
         var known = answered
         if known == nil {
@@ -1011,15 +1027,18 @@ final class EpisodeGapsStore {
             // The profile may have changed during the lookup.
             guard await service.isCurrentOwner(owner) else { return }
         }
-        guard var state = known else { return }
+        // A newer event can reach the cache before SwiftUI delivers it to
+        // this page. Neither that event nor an already deferred one may be
+        // overwritten by the result of the suspended lookup.
+        if let latest = bus.lastTitleState, latest != previous,
+           latest.mediaType == .series, latest.tmdbId == tmdbId { return }
+        guard generation == readGeneration, !isReloadHeldForFollow, var state = known else { return }
         state.following = follow
         let update = RequestTitleStateUpdate(
             mediaType: .series, tmdbId: tmdbId, request: state, followingOnly: answered == nil
         )
-        // A toggle heard before our own receipt may already be obsolete.
-        deferredTitleState = nil
         publishedTitleState = update
-        RequestsEventBus.shared.publishTitleState(update)
+        bus.publishTitleState(update)
     }
 
     /// Reads every loaded season's request state again, for a request
@@ -1071,12 +1090,12 @@ final class EpisodeGapsStore {
     func clearRequestError() {
         requestError = nil
         unconfirmedErrorSeason = nil
-        unconfirmedFollow = nil
     }
 
     /// A request is starting or has ended: every answer so far may be out
     /// of date, and reads still under way are not applied.
     private func outdateSeasonAnswers() {
+        unconfirmedFollow = nil
         readGeneration += 1
         staleSeasons.formUnion(seasonRequests.keys)
     }
@@ -1127,13 +1146,13 @@ final class EpisodeGapsStore {
         let libraryId = seasons[seasonId]?.libraryId
         let task = Task { [service] in
             let answer = try? await service.requestState(seasonId, libraryId)
-            self.apply(answer, for: seasonId, generation: generation)
+            await self.apply(answer, for: seasonId, generation: generation)
         }
         seasonReads[seasonId] = (generation, task)
         return task
     }
 
-    private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int) {
+    private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int) async {
         if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
         guard generation == readGeneration, let answer else { return }
         seasonRequests[seasonId] = answer
@@ -1142,15 +1161,17 @@ final class EpisodeGapsStore {
         if unconfirmedErrorSeason == seasonId, answer.answer.state == .requested {
             clearRequestError()
         }
-        if let pending = unconfirmedFollow,
-           answer.answer.followableTmdbId == pending.tmdbId,
-           answer.owner.sameCredentialIdentity(as: pending.owner),
-           answer.answer.following == pending.following {
-            clearRequestError()
-        }
         if !isSending, !isUnconfirmedForGood {
             isUnconfirmed = false
         }
+        guard let pending = unconfirmedFollow,
+              answer.answer.followableTmdbId == pending.tmdbId,
+              answer.owner.sameCredentialIdentity(as: pending.owner) else { return }
+        unconfirmedFollow = nil
+        guard answer.answer.following == pending.following else { return }
+        clearRequestError()
+        setFollowing(pending.following, forTitle: pending.tmdbId, confirmedFor: pending.owner)
+        await publishFollow(pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner)
     }
 }
 

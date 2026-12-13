@@ -192,6 +192,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         var owner = EpisodeGapGroupingTests.owner("profile-a")
         /// The profile acting now.
         var currentOwner = EpisodeGapGroupingTests.owner("profile-a")
+        var checkingOwner: (() async -> Void)?
         /// What a POST does once recorded.
         var create: (CreateRequestInput) async throws -> MediaRequest = { _ in throw CancellationError() }
 
@@ -250,10 +251,10 @@ final class EpisodeGapGroupingTests: XCTestCase {
             following: true, requestedByViewer: false
         )
         /// What a lookup of the title's state does before it answers.
-        var titleStateLookup: () -> Void = {}
+        var titleStateLookup: () async -> Void = {}
 
         func lookUpTitleState() async -> RequestState? {
-            titleStateLookup()
+            await titleStateLookup()
             await Task.yield()
             return titleState
         }
@@ -347,7 +348,10 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 unavailableEpisodes: { id, _ in missing[id] ?? [] },
                 requestState: { id, _ in try await server.read(id) },
                 createRequest: { try await server.post($0, for: $1) },
-                isCurrentOwner: { $0.sameCredentialIdentity(as: server.currentOwner) },
+                isCurrentOwner: {
+                    await server.checkingOwner?()
+                    return $0.sameCredentialIdentity(as: server.currentOwner)
+                },
                 setFollowing: { try await server.setFollowing($0, $1, for: $2) },
                 titleState: { _, _ in await server.lookUpTitleState() }
             ),
@@ -725,7 +729,11 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 if probes == 1 { throw CancellationError() }
                 return true
             },
-            unavailableEpisodes: { _, _ in listCalls += 1; return [] },
+            unavailableEpisodes: { _, _ in
+                listCalls += 1
+                if listCalls == 1 { throw URLError(.timedOut) }
+                return []
+            },
             requestState: { _, _ in throw CancellationError() },
             createRequest: { _, _ in throw CancellationError() },
             isCurrentOwner: { _ in true }
@@ -733,8 +741,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await store.load(season())
         XCTAssertEqual(listCalls, 0)
         await store.retryRequestState(for: season().contentId)
+        await store.retryRequestState(for: season().contentId)
         XCTAssertEqual(probes, 2)
-        XCTAssertEqual(listCalls, 1)
+        XCTAssertEqual(listCalls, 2)
     }
 
     /// The season list is read once, but its cards follow the artwork the
@@ -1215,6 +1224,25 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    func testANewerFollowDuringAnUnfollowLookupIsNotOverwritten() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+        let store = requestsStore(server)
+        let newer = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
+        server.titleStateLookup = {
+            server.readsFail = true
+            bus.publishTitleState(newer)
+            await store.applyTitleState(newer)
+        }
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(bus.lastTitleState, newer)
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+    }
+
     /// An unfollow, which answers nothing, looks up the title's state to
     /// tell the request screens. A profile switch during that lookup tells
     /// them nothing, and no season is read for the new profile.
@@ -1369,21 +1397,32 @@ final class EpisodeGapGroupingTests: XCTestCase {
     }
 
     func testAnInconclusiveFollowRetriesWhenTheSeasonReturns() async throws {
-        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
-        server.followAction = { _ in
-            server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
-            server.readsFail = true
-            throw HTTPError.network(underlying: URLError(.timedOut))
+        let bus = RequestsEventBus.shared
+        for dismiss in [false, true] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: [
+                "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+            ])
+            server.followAction = { _ in
+                server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+                server.readsFail = true
+                throw HTTPError.network(underlying: URLError(.timedOut))
+            }
+            let store = requestsStore(server)
+            await load(store, "season-1", "season-2")
+            let gap = try gap("s1e2", in: store)
+            await store.toggleFollow(gap)
+            XCTAssertNotNil(store.requestError)
+            if dismiss { store.clearRequestError() }
+            server.readsFail = false
+            await store.retryRequestState(for: "season-1")
+            XCTAssertEqual(store.requestState(for: gap), .notifying)
+            XCTAssertNil(store.requestError)
+            XCTAssertEqual(store.requestState(for: try self.gap("s2e2", in: store)), .notifying)
+            XCTAssertEqual(bus.lastTitleState?.request.following, true)
+            XCTAssertEqual(server.follows.count, 1)
         }
-        let store = requestsStore(server)
-        await load(store, "season-1")
-        let gap = try gap("s1e2", in: store)
-        await store.toggleFollow(gap)
-        XCTAssertNotNil(store.requestError)
-        server.readsFail = false
-        await store.retryRequestState(for: "season-1")
-        XCTAssertEqual(store.requestState(for: gap), .notifying)
-        XCTAssertNil(store.requestError)
     }
 
     /// A lost follow confirmed by the tapped season's read shows on every
@@ -1535,6 +1574,31 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await store.toggleFollow(gap)
         XCTAssertEqual(server.reads, ["season-1", "season-1"])
         XCTAssertEqual(store.requestState(for: gap), .none)
+    }
+
+    func testANewerToggleWinsWhileADelayedUpdateChecksItsOwner() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        let followed = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
+        var off = server.followAnswer
+        off.following = false
+        let unfollowed = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: off)
+        server.followAction = { _ in
+            server.readsFail = true
+            await store.applyTitleState(followed)
+            server.checkingOwner = {
+                // First the failed send checks the owner, then the deferred event does.
+                server.checkingOwner = {
+                    server.checkingOwner = nil
+                    await store.applyTitleState(unfollowed)
+                }
+            }
+            throw HTTPError.http(statusCode: 503, body: nil)
+        }
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        await store.toggleFollow(gap)
+        XCTAssertEqual(store.requestState(for: gap), .notifyMe)
     }
 
     /// A follow toggled on another screen while this page's own follow
