@@ -666,6 +666,7 @@ final class EpisodeGapsStore {
     /// state when a missing card could offer a request. Any failure leaves
     /// the season without gap cards; the real episodes are never affected.
     func load(_ season: EpisodeGapsSeason) async {
+        guard !Task.isCancelled else { return }
         seriesTmdbId = season.seriesTmdbId
         interruptedProbes[season.contentId] = nil
         if let loaded = seasons[season.contentId] {

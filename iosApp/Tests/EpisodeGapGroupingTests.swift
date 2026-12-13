@@ -2465,6 +2465,28 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: first), .notifying)
     }
 
+    func testCancelledRailDoesNotStartAnotherSeasonRead() async {
+        var lists = 0
+        let store = EpisodeGapsStore(service: EpisodeGapsService(
+            isAvailable: { true },
+            unavailableEpisodes: { _, _ in
+                lists += 1
+                return []
+            },
+            requestState: { _, _ in throw CancellationError() },
+            createRequest: { _, _ in throw CancellationError() },
+            isCurrentOwner: { _ in true }
+        ))
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await store.load(season())
+        }
+        await cancelled.value
+        XCTAssertEqual(lists, 0)
+        await store.load(season())
+        XCTAssertEqual(lists, 1)
+    }
+
     func testOlderFollowRecoveryCannotHideANewerSeasonRequestAnswer() async throws {
         for offline in [false, true] {
             let bus = RequestsEventBus.shared

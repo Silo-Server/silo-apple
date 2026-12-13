@@ -225,10 +225,8 @@ final class RequestDetailViewModel {
     static var followedNotice: String { AppLanguage.string(.requestsNoticeFollowing) }
     static var unfollowedNotice: String { AppLanguage.string(.requestsNoticeUnfollowed) }
 
-    /// Follows or unfollows the title. Both are naturally idempotent, so a
-    /// failure leaves the button as it was for another try. An uncertain
-    /// outcome may have landed: the button stays held until a re-read shows
-    /// the server's state.
+    /// Recheck a rejected or uncertain toggle before offering another write.
+    /// If that read fails, Retry checks the current state again.
     func toggleFollow() async {
         guard api.ownerSnapshot == owner, canFollow, let detail, !isTogglingFollow else { return }
         let follow = !isFollowing
