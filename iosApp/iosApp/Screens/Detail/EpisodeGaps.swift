@@ -549,6 +549,7 @@ final class EpisodeGapsStore {
     /// A request change was heard while a follow sent: its reload waits
     /// until the follow settles.
     private var isReloadHeldForFollow = false
+    private var followStartedAt: ContinuousClock.Instant?
     private var deferredTitleState: RequestTitleStateUpdate?
     /// The follow this page last told the request screens about. Heard
     /// back from the requests event bus, it needs nothing.
@@ -938,6 +939,7 @@ final class EpisodeGapsStore {
         let bus = RequestsEventBus.shared
         let lookup = bus.beginTitleLookup(.init(mediaType: .series, tmdbId: tmdbId))
         defer { bus.finishTitleLookup(lookup) }
+        followStartedAt = lookup.startedAt
         let cachedId = service.titleState(tmdbId)?.requestId
         let requestId = cachedId == read.cachedRequestId ? cachedId : nil
         let answered: RequestState?
@@ -1023,15 +1025,20 @@ final class EpisodeGapsStore {
     func applyTitleState(_ update: RequestTitleStateUpdate) async {
         guard update.mediaType == .series, let seriesTmdbId, update.tmdbId == seriesTmdbId,
               update != publishedTitleState else { return }
+        // SwiftUI can deliver an earlier publication after the next tap.
+        // It must not suppress the new result or replay over it.
+        if let followStartedAt, update.receivedAt < followStartedAt { return }
         if isFollowSending {
             deferredTitleState = update
             return
         }
         guard !isSending, !isUnconfirmedForGood else { return }
         unconfirmedFollow = nil
-        // A delayed confirmation belongs to one request. Season answers
-        // have no request ID, so only a fresh read can apply it here.
-        if update.followingOnly {
+        // Season answers lack request IDs. A delayed confirmation or
+        // overlapping writes that may have committed in either order
+        // need a fresh answer before the card can offer another action.
+        let overlapsToggle = followStartedAt.map { update.startedAt < $0 } ?? false
+        if update.followingOnly || overlapsToggle {
             markFollowUncertain(forTitle: update.tmdbId)
         } else if let following = update.following {
             setFollowing(following, forTitle: update.tmdbId)

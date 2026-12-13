@@ -1385,6 +1385,57 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    func testDelayedFollowEventCannotSuppressALaterUnfollow() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, following: true, 1),
+        ])
+        let store = requestsStore(server)
+        let earlier = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
+        bus.publishTitleState(earlier)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        let response = Gate()
+        server.followAction = { _ in await response.wait() }
+        let sending = Task { await store.toggleFollow(gap) }
+        await server.waitFor("unfollow request", releasing: response) { !server.follows.isEmpty }
+        await store.applyTitleState(earlier)
+        server.readsFail = true
+        response.open()
+        await sending.value
+        XCTAssertEqual(bus.lastTitleState?.following, false)
+        XCTAssertEqual(store.requestState(for: gap), .notifyMe)
+    }
+
+    func testOverlappingFollowReplyNeedsAFreshSeasonAnswerAfterUnfollow() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, following: true, 1),
+        ])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        let started = ContinuousClock.now
+        server.followAction = { _ in
+            let overlap = RequestTitleStateUpdate(
+                mediaType: .series, tmdbId: 42, request: server.followAnswer, startedAt: started
+            )
+            bus.publishTitleState(overlap)
+            await store.applyTitleState(overlap)
+            server.readsFail = true
+        }
+        await store.toggleFollow(gap)
+        XCTAssertEqual(store.requestState(for: gap), .none)
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: false, 1)
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(store.requestState(for: gap), .notifyMe)
+    }
+
     func testANewerToggleSurvivesADelayedFollowOrUnfollowResponse() async throws {
         let bus = RequestsEventBus.shared
         let cache = RequestDetailCache.shared
@@ -1563,17 +1614,17 @@ final class EpisodeGapGroupingTests: XCTestCase {
         defer { bus.reset() }
         let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
         let store = requestsStore(server)
-        let newer = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
         server.checkingOwner = {
             server.checkingOwner = nil
             server.readsFail = true
+            let newer = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
             bus.publishTitleState(newer)
             await store.applyTitleState(newer)
         }
         await load(store, "season-1")
         let gap = try gap("s1e2", in: store)
         await store.toggleFollow(gap)
-        XCTAssertEqual(bus.lastTitleState, newer)
+        XCTAssertEqual(bus.lastTitleState?.following, true)
         XCTAssertEqual(store.requestState(for: gap), .notifying)
     }
 
@@ -2124,18 +2175,16 @@ final class EpisodeGapGroupingTests: XCTestCase {
     func testANewerToggleWinsWhileADelayedUpdateChecksItsOwner() async throws {
         let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
         let store = requestsStore(server)
-        let followed = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
         var off = server.followAnswer
         off.following = false
-        let unfollowed = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: off)
         server.followAction = { _ in
             server.readsFail = true
-            await store.applyTitleState(followed)
+            await store.applyTitleState(RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer))
             server.checkingOwner = {
                 // First the failed send checks the owner, then the deferred event does.
                 server.checkingOwner = {
                     server.checkingOwner = nil
-                    await store.applyTitleState(unfollowed)
+                    await store.applyTitleState(RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: off))
                 }
             }
             throw HTTPError.http(statusCode: 503, body: nil)
@@ -2152,10 +2201,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
     func testAFollowToggledElsewhereWhileAFollowFailsIsReadOnceItSettles() async throws {
         let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
         let store = requestsStore(server)
-        let elsewhere = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
         server.followAction = { _ in
             server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
-            await store.applyTitleState(elsewhere)
+            await store.applyTitleState(RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer))
             throw HTTPError.http(statusCode: 503, body: nil)
         }
         await load(store, "season-1")
