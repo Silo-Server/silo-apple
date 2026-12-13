@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Observation
 
@@ -550,6 +551,7 @@ final class EpisodeGapsStore {
     /// until the follow settles.
     private var heldRecordChange: RecordChange?
     private var isReloadHeldForFollow: Bool { heldRecordChange != nil }
+    private var skippedEarlierUpdate = false
     private var followStartedAt: ContinuousClock.Instant?
     private var deferredTitleState: RequestTitleStateUpdate?
     /// The follow this page last told the request screens about. Heard
@@ -573,6 +575,8 @@ final class EpisodeGapsStore {
     @ObservationIgnored private var listedEpisodes: [Int: Set<String>] = [:]
 
     private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
+    @ObservationIgnored private var titleRefreshSubscription: AnyCancellable?
+    @ObservationIgnored private var publishingRefresh = false
     private let pageOwner: HTTPRequestIdentity?
 
     init(
@@ -583,6 +587,17 @@ final class EpisodeGapsStore {
         self.pageOwner = requestIdentity()
         self.service = service
         self.requests = requests ?? .shared
+        titleRefreshSubscription = RequestsEventBus.shared.titleRefresh.sink { [weak self] key in
+            guard let self, !publishingRefresh, key.mediaType == .series,
+                  key.tmdbId == seriesTmdbId, requestIdentity() == pageOwner else { return }
+            if isFollowSending {
+                heldRecordChange = .update
+                return
+            }
+            guard !isSending, !isUnconfirmedForGood else { return }
+            outdateSeasonAnswers()
+            Task { [weak self] in await self?.readRequestStates() }
+        }
     }
 
     /// Unfolds a folded run, or folds an unfolded one. `cardId` is the card
@@ -940,6 +955,7 @@ final class EpisodeGapsStore {
         let bus = RequestsEventBus.shared
         let lookup = bus.beginTitleLookup(.init(mediaType: .series, tmdbId: tmdbId))
         defer { bus.finishTitleLookup(lookup) }
+        skippedEarlierUpdate = false
         followStartedAt = lookup.startedAt
         let cachedId = service.titleState(tmdbId)?.requestId
         let requestId = cachedId == read.cachedRequestId ? cachedId : nil
@@ -959,7 +975,10 @@ final class EpisodeGapsStore {
             guard RequestMutationFailure.isUncertain(error),
                   !RequestMutationFailure.isOwnerChanged(error) else {
                 requestError = message
-                if case APIv2Error.problem = error {
+                // A failed toggle cannot supersede a queued title change.
+                if skippedEarlierUpdate && !RequestMutationFailure.isOwnerChanged(error) {
+                    heldRecordChange = .update
+                } else if case APIv2Error.problem = error {
                     outdateSeasonAnswers()
                     await readRequestStates()
                 }
@@ -1028,7 +1047,10 @@ final class EpisodeGapsStore {
               update != publishedTitleState else { return }
         // SwiftUI can deliver an earlier publication after the next tap.
         // It must not suppress the new result or replay over it.
-        if let followStartedAt, update.receivedAt < followStartedAt { return }
+        if let followStartedAt, update.receivedAt < followStartedAt {
+            if isFollowSending { skippedEarlierUpdate = true }
+            return
+        }
         if isFollowSending {
             deferredTitleState = update
             return
@@ -1044,6 +1066,15 @@ final class EpisodeGapsStore {
             markFollowUncertain(forTitle: update.tmdbId)
         } else if let following = update.following {
             unconfirmedFollow = nil
+            // A confirmed title-wide removal settles the notification bit.
+            // Independent coverage holds still require a season read.
+            if let requestId = update.request?.requestId {
+                for (id, read) in seasonRequests where read.cachedRequestId != requestId {
+                    staleSeasons.insert(id)
+                }
+            } else if !following {
+                uncertainFollowSeasons.removeAll()
+            }
             setFollowing(following, forTitle: update.tmdbId)
         }
         readGeneration += 1
@@ -1100,14 +1131,17 @@ final class EpisodeGapsStore {
         // A record change can replace the request during a follow. Even
         // a title-wide DELETE may predate a follow on a new request.
         let cached = service.titleState(tmdbId)
-        let replacementFollowed = cached?.following == true && cached?.requestId != confirmedRequestId
+        // A first detail response during DELETE can still describe the
+        // original follow. Only two known, distinct IDs prove a replacement.
+        let replacementFollowed = confirmedRequestId != nil && cached?.requestId != nil
+            && cached?.following == true && cached?.requestId != confirmedRequestId
         // Removing an old record alone doesn't replace the active request.
         // An update can, even if the cached title still names the old one.
         let needsRefresh = accepted && !follow
             ? heldRecordChange == .update || replacementFollowed
             : isReloadHeldForFollow
         if needsRefresh {
-            bus.requestTitleRefresh(.init(mediaType: .series, tmdbId: tmdbId))
+            refreshOtherPages(tmdbId)
             return
         }
         let update: RequestTitleStateUpdate
@@ -1118,7 +1152,7 @@ final class EpisodeGapsStore {
                   accepted || (confirmedRequestId != nil && state.requestId == confirmedRequestId) else {
                 // A season read can't identify the request on an open detail page.
                 // Ask that page to verify it instead of patching a replacement.
-                bus.requestTitleRefresh(.init(mediaType: .series, tmdbId: tmdbId))
+                refreshOtherPages(tmdbId)
                 return
             }
             state.following = follow
@@ -1129,6 +1163,14 @@ final class EpisodeGapsStore {
         }
         publishedTitleState = update
         bus.publishTitleState(update)
+    }
+
+    // The sender has already reconciled its own seasons. Only other pages
+    // need the synchronous invalidation and a new read.
+    private func refreshOtherPages(_ tmdbId: Int) {
+        publishingRefresh = true
+        defer { publishingRefresh = false }
+        RequestsEventBus.shared.requestTitleRefresh(.init(mediaType: .series, tmdbId: tmdbId))
     }
 
     enum RecordChange { case update, removal }
@@ -1269,6 +1311,27 @@ final class EpisodeGapsStore {
 
     private static let maxConcurrentReads = 4
 
+    // Recovery, season selection and refreshes can run concurrently.
+    // Share slots across batches, handing each free slot to the oldest waiter.
+    @ObservationIgnored private var activeReads = 0
+    @ObservationIgnored private var readWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func acquireReadSlot() async {
+        if activeReads < Self.maxConcurrentReads {
+            activeReads += 1
+        } else {
+            await withCheckedContinuation { readWaiters.append($0) }
+        }
+    }
+
+    private func releaseReadSlot() {
+        if readWaiters.isEmpty {
+            activeReads -= 1
+        } else {
+            readWaiters.removeFirst().resume()
+        }
+    }
+
     /// The read of `seasonId`'s request state for the current generation,
     /// started unless one is already under way.
     private func readRequestState(_ seasonId: String) -> Task<Void, Never> {
@@ -1277,15 +1340,17 @@ final class EpisodeGapsStore {
         let generation = readGeneration
         let libraryId = seasons[seasonId]?.libraryId
         let task = Task { [service] in
-            // After a timeout, this read can itself publish a confirmation.
+            await self.acquireReadSlot()
+            // A different title can replace an event before SwiftUI observes it.
             let bus = RequestsEventBus.shared
-            let lookup = self.unconfirmedFollow.map {
-                bus.beginTitleLookup(.init(mediaType: .series, tmdbId: $0.tmdbId))
+            let lookup = (self.seriesTmdbId ?? self.unconfirmedFollow?.tmdbId).map {
+                bus.beginTitleLookup(.init(mediaType: .series, tmdbId: $0))
             }
             defer { if let lookup { bus.finishTitleLookup(lookup) } }
             let cachedId = self.seriesTmdbId.flatMap { service.titleState($0)?.requestId }
-            var answer = self.requestIdentity() == self.pageOwner
+            var answer = generation == self.readGeneration && self.requestIdentity() == self.pageOwner
                 ? try? await service.requestState(seasonId, libraryId) : nil
+            self.releaseReadSlot()
             answer?.cachedRequestId = cachedId
             await self.apply(answer, for: seasonId, generation: generation, lookup: lookup)
         }
@@ -1295,7 +1360,13 @@ final class EpisodeGapsStore {
 
     private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int, lookup: RequestsEventBus.TitleLookup?) async {
         if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
-        guard generation == readGeneration, requestIdentity() == pageOwner, let answer else { return }
+        guard generation == readGeneration, requestIdentity() == pageOwner else { return }
+        if let lookup, !RequestsEventBus.shared.isTitleLookupCurrent(lookup) {
+            staleSeasons.insert(seasonId)
+            deferredRequestSeasons.insert(seasonId)
+            return
+        }
+        guard let answer else { return }
         deferredRequestSeasons.remove(seasonId)
         seasonRequests[seasonId] = answer
         answeredGenerations[seasonId] = generation

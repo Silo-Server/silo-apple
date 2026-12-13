@@ -47,7 +47,9 @@ final class RequestDetailViewModel {
     private(set) var isSubmitting = false
     /// Inline banner near the CTA for a failed create (already requested,
     /// quota, …) — informational, never a blocking alert.
-    private(set) var actionErrorMessage: String?
+    private var mutationError: String?
+    private var followRefreshError: String?
+    var actionErrorMessage: String? { followRefreshError ?? mutationError }
     /// The unconfirmed-cancel notice as it was shown, cleared once a read
     /// settles the cancel.
     private var unconfirmedCancelText: String?
@@ -59,6 +61,9 @@ final class RequestDetailViewModel {
     /// The intended state after a lost response. Until a fresh read settles
     /// it, another press retries the read without sending another mutation.
     private var unconfirmedFollow: Bool?
+    /// A season changed without identifying the request. The next press
+    /// checks this title without claiming the viewer made a change here.
+    private(set) var needsFollowRefresh = false
     // A later read can confirm the choice even after the initial retry failed.
     private var followErrorIntent: Bool?
     private var followStartedAt: ContinuousClock.Instant?
@@ -223,7 +228,7 @@ final class RequestDetailViewModel {
         let follow = !isFollowing
         isTogglingFollow = true
         defer { isTogglingFollow = false }
-        if unconfirmedFollow != nil {
+        if needsFollowRefresh || unconfirmedFollow != nil {
             await load()
             return
         }
@@ -233,7 +238,7 @@ final class RequestDetailViewModel {
         followErrorIntent = nil
         defer { bus.finishTitleLookup(lookup) }
         let revision = titleStateRevision
-        actionErrorMessage = nil
+        mutationError = nil
         followNotice = nil
         do {
             let update: RequestTitleStateUpdate
@@ -252,6 +257,7 @@ final class RequestDetailViewModel {
             titleStateRevision &+= 1
             if superseded {
                 unconfirmedFollow = follow
+                needsFollowRefresh = true
                 await load()
                 return
             }
@@ -274,10 +280,10 @@ final class RequestDetailViewModel {
                     guard api.ownerSnapshot == owner else { return }
                     if followErrorIntent == nil { return }
                 }
-                actionErrorMessage = RequestErrorCopy.message(for: error)
+                mutationError = RequestErrorCopy.message(for: error)
                 return
             }
-            actionErrorMessage = RequestErrorCopy.message(for: error)
+            mutationError = RequestErrorCopy.message(for: error)
             if Self.isCapabilityProblem(error) {
                 // Requests or following went away: let entry points and this
                 // button follow the server.
@@ -303,10 +309,15 @@ final class RequestDetailViewModel {
 
     /// The season could not identify its request. A new load supersedes
     /// any detail read started before the confirmation.
-    func refreshTitle(_ key: RequestDetailCache.Key) async {
-        guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return }
+    @discardableResult
+    func refreshTitle(_ key: RequestDetailCache.Key) -> Task<Void, Never>? {
+        guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return nil }
         followNotice = nil
-        await load()
+        // Hold the action before returning to the event loop.
+        needsFollowRefresh = true
+        reloadTask?.cancel()
+        reloadTask = Task { await load() }
+        return reloadTask
     }
 
     /// Bus consumer: the title was followed or unfollowed on another page.
@@ -334,7 +345,9 @@ final class RequestDetailViewModel {
             if following == wanted { followToggledCount += 1 }
             followErrorIntent = nil
             unconfirmedFollow = nil
-            actionErrorMessage = nil
+            needsFollowRefresh = false
+            followRefreshError = nil
+            mutationError = nil
         }
         let updated = update.applying(to: current)
         if updated.following != current.following { followNotice = nil }
@@ -359,14 +372,16 @@ final class RequestDetailViewModel {
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
+            needsFollowRefresh = false
+            followRefreshError = nil
             if let followErrorIntent, fresh.request.following == followErrorIntent {
                 self.followErrorIntent = nil
-                actionErrorMessage = nil
+                mutationError = nil
             }
             if let wanted = unconfirmedFollow {
                 unconfirmedFollow = nil
                 if fresh.request.following == wanted {
-                    actionErrorMessage = nil
+                    mutationError = nil
                     // Other screens may already show a different request
                     // or a later status for the one this read confirmed.
                     confirmFollowToggle(wanted, update: RequestTitleStateUpdate(
@@ -382,11 +397,14 @@ final class RequestDetailViewModel {
             // The server's answer now decides the CTA; release the hold.
             if isSubmissionUnconfirmed {
                 isSubmissionUnconfirmed = false
-                actionErrorMessage = nil
+                mutationError = nil
             }
         } catch {
-            if api.ownerSnapshot == owner, generation == loadGeneration, detail == nil {
+            guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
+            if detail == nil {
                 self.error = ErrorState(error)
+            } else if needsFollowRefresh, canFollow {
+                followRefreshError = RequestErrorCopy.message(for: error)
             }
         }
     }
@@ -415,7 +433,7 @@ final class RequestDetailViewModel {
         // The list now shows what the held cancel did.
         if isCancelUnconfirmed {
             isCancelUnconfirmed = false
-            if let shown = unconfirmedCancelText, actionErrorMessage == shown { actionErrorMessage = nil }
+            if let shown = unconfirmedCancelText, mutationError == shown { mutationError = nil }
             unconfirmedCancelText = nil
         }
         record = cache.ownRecord(.init(mediaType: mediaType, tmdbId: tmdbId))
@@ -425,7 +443,7 @@ final class RequestDetailViewModel {
         guard let record, canCancel else { return }
         isCancelling = true
         followErrorIntent = nil
-        actionErrorMessage = nil
+        mutationError = nil
         do {
             let updated = try await api.cancelRequest(id: record.id)
             RequestsEventBus.shared.publish(updated)
@@ -435,10 +453,10 @@ final class RequestDetailViewModel {
             isCancelUnconfirmed = true
             // Kept as shown, so a language switch meanwhile still matches it.
             unconfirmedCancelText = RequestErrorCopy.unconfirmedCancelMessage
-            actionErrorMessage = unconfirmedCancelText
+            mutationError = unconfirmedCancelText
             if !RequestMutationFailure.isOwnerChanged(error) { await load() }
         } catch {
-            actionErrorMessage = RequestErrorCopy.message(for: error)
+            mutationError = RequestErrorCopy.message(for: error)
         }
         isCancelling = false
     }
@@ -448,7 +466,7 @@ final class RequestDetailViewModel {
         guard let detail, !isSubmitting, primaryAction == .request else { return }
         isSubmitting = true
         followErrorIntent = nil
-        actionErrorMessage = nil
+        mutationError = nil
         do {
             let record = try await api.createRequest(CreateRequestInput(detail: detail))
             RequestsEventBus.shared.publish(record)
@@ -466,10 +484,10 @@ final class RequestDetailViewModel {
                 await load()
             }
             if isSubmissionUnconfirmed {
-                actionErrorMessage = RequestErrorCopy.unconfirmedSubmitMessage
+                mutationError = RequestErrorCopy.unconfirmedSubmitMessage
             }
         } catch {
-            actionErrorMessage = RequestErrorCopy.message(for: error)
+            mutationError = RequestErrorCopy.message(for: error)
         }
         isSubmitting = false
     }

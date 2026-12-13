@@ -1592,11 +1592,55 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testSupersededUnfollowShowsAFailedStatusCheck() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        let (model, _) = try await followModel(detail: Self.requestedByOther(following: true))
+        let path = "/api/v2/requests/follows/movie/949"
+        stub.reply(path: path, 204, "")
+        stub.hold(path: path)
+        let toggle = Task { await model.toggleFollow() }
+        await stub.waitUntilHeld()
+        bus.publishTitleState(.unfollowed(mediaType: .movie, tmdbId: 949))
+        bus.publishTitleState(.unfollowed(mediaType: .series, tmdbId: 949))
+        model.applyTitleStateUpdate(try XCTUnwrap(bus.lastTitleState))
+        stub.fail(.timedOut)
+        stub.release()
+        await toggle.value
+        XCTAssertNotNil(model.actionErrorMessage)
+
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: false))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.toggleFollow()
+        XCTAssertEqual(stub.requests.map(\.method), ["DELETE", "GET", "GET", "GET"])
+        XCTAssertFalse(model.isFollowing)
+        XCTAssertNil(model.actionErrorMessage)
+    }
+
+    @MainActor
+    func testFailedRefreshOnMountedPageHoldsFollow() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        let (model, _) = try await followModel()
+        stub.fail(.timedOut)
+        await model.refreshTitle(.init(mediaType: .movie, tmdbId: 949))?.value
+        XCTAssertNotNil(model.actionErrorMessage)
+
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.toggleFollow()
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET", "GET"])
+        XCTAssertTrue(model.isFollowing)
+        XCTAssertNil(model.actionErrorMessage)
+        XCTAssertEqual(model.followToggledCount, 0)
+    }
+
+    @MainActor
     func testTitleRefreshReplacesAnOlderDetailReadWithoutPatching() async throws {
         let cache = RequestDetailCache()
         let (model, _) = try await followModel(cache: cache)
-        await model.refreshTitle(.init(mediaType: .series, tmdbId: 949))
-        await model.refreshTitle(.init(mediaType: .movie, tmdbId: 950))
+        await model.refreshTitle(.init(mediaType: .series, tmdbId: 949))?.value
+        await model.refreshTitle(.init(mediaType: .movie, tmdbId: 950))?.value
         XCTAssertTrue(stub.requests.isEmpty)
 
         let path = "/api/v2/requests/detail/movie/949"
@@ -1606,7 +1650,7 @@ final class RequestsV2Tests: XCTestCase {
         let older = Task { await model.load() }
         await stub.waitUntilHeld()
         stub.reply(path: path, 200, Self.requestedByOther(following: true))
-        await model.refreshTitle(.init(mediaType: .movie, tmdbId: 949))
+        await model.refreshTitle(.init(mediaType: .movie, tmdbId: 949))?.value
         XCTAssertTrue(model.isFollowing)
         stub.release()
         await older.value

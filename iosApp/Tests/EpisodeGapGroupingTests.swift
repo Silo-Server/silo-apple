@@ -468,11 +468,15 @@ final class EpisodeGapGroupingTests: XCTestCase {
             secondFinished = true
         }
         await server.waitFor("second recovery to finish", releasing: hold) { secondFinished }
+        let tap = Task { await store.retryRequestState(for: "season-5") }
+        // Give the tap time to reach the held reads before cancelling recovery.
+        for _ in 0..<20 { await Task.yield() }
         recovery.cancel()
         hold.open()
         await second.value
         await recovery.value
-        XCTAssertEqual(server.reads.sorted(), Array(ids.prefix(4)))
+        await tap.value
+        XCTAssertEqual(server.reads.sorted(), Array(ids.prefix(5)))
         await store.retryDeferredRequests()
         XCTAssertEqual(server.mostInFlight, 4)
         XCTAssertEqual(server.reads.sorted(), ids)
@@ -1556,9 +1560,15 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await server.waitFor("confirmation lookup", releasing: lookup) { lookingUp }
         XCTAssertEqual(store.requestState(for: gap), .notifyPending(following: true))
         server.followAction = { _ in throw HTTPError.http(statusCode: 503, body: nil) }
-        await store.toggleFollow(gap)
+        var finished = false
+        let second = Task {
+            await store.toggleFollow(gap)
+            finished = true
+        }
+        await server.waitFor("second toggle to finish", releasing: lookup) { finished }
         XCTAssertEqual(server.follows.map(\.on), [true])
         lookup.open()
+        await second.value
         await retry.value
 
         // Once the confirmation lands, a rejected unfollow must leave
@@ -2090,6 +2100,103 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertNil(bus.lastTitleState, "the request may have changed during the write")
     }
 
+    func testConfirmedUnfollowSupersedesAnUnverifiedFollowNotice() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let card = try gap("s1e2", in: store)
+        server.readsFail = true
+        await store.applyTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer, followingOnly: true))
+        XCTAssertEqual(store.requestState(for: card), .none)
+        await store.applyTitleState(.unfollowed(mediaType: .series, tmdbId: 42))
+        XCTAssertEqual(store.requestState(for: card), .notifyMe)
+    }
+
+    func testTitleRefreshHoldsAnotherRailUntilItsSeasonAnswers() async throws {
+        let bus = RequestsEventBus.shared
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let card = try gap("s1e2", in: store)
+        bus.requestTitleRefresh(.init(mediaType: .movie, tmdbId: 42))
+        XCTAssertEqual(store.requestState(for: card), .notifyMe)
+        server.readsFail = true
+        bus.requestTitleRefresh(.init(mediaType: .series, tmdbId: 42))
+        XCTAssertEqual(store.requestState(for: card), .none)
+        await server.untilRead("season-1", count: 2)
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(store.requestState(for: card), .notifying)
+    }
+
+    func testAnInitialDetailReadDuringUnfollowDoesNotProveAReplacement() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+        let initial = server.titleState
+        server.titleState = nil
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        server.followAction = { _ in server.titleState = initial }
+        await store.toggleFollow(try gap("s1e2", in: store))
+        XCTAssertEqual(bus.lastTitleState?.following, false)
+    }
+
+    func testInitialSeasonReadCannotOutliveACoalescedTitleChange() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        let gate = Gate()
+        server.heldReads["season-1"] = gate
+        let loading = Task { await load(store, "season-1") }
+        await server.waitFor("first read", releasing: gate) { !server.reads.isEmpty }
+        bus.publishTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer))
+        bus.publishTitleState(.unfollowed(mediaType: .series, tmdbId: 99))
+        gate.open()
+        await loading.value
+        let card = try gap("s1e2", in: store)
+        XCTAssertEqual(store.requestState(for: card), .none)
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(store.requestState(for: card), .notifying)
+    }
+
+    func testReplacementTitleCannotRenewCoverageWhenTheSeasonReadFails() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let card = try gap("s1e2", in: store)
+        let replacement = RequestState(
+            status: .pending, state: nil, requestable: false, reason: "already_requested",
+            requestId: "replacement", following: true, requestedByViewer: false
+        )
+        server.readsFail = true
+        await store.applyTitleState(.init(mediaType: .series, tmdbId: 42, request: replacement))
+        XCTAssertEqual(store.requestState(for: card), .none)
+        server.readsFail = false
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(store.requestState(for: card), .notifyMe)
+    }
+
+    func testFailedFollowRechecksAChangePublishedBeforeTheTap() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let card = try gap("s1e2", in: store)
+        let queued = RequestTitleStateUpdate(mediaType: .series, tmdbId: 42, request: server.followAnswer)
+        server.followAction = { _ in
+            await store.applyTitleState(queued)
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+            throw APIv2Error.httpStatus(409)
+        }
+        await store.toggleFollow(card)
+        XCTAssertEqual(store.requestState(for: card), .notifying)
+    }
+
     func testAmbiguousTitleUpdatesCannotDiscardAnUnconfirmedFollow() async throws {
         let bus = RequestsEventBus.shared
         for followingOnly in [false, true] {
@@ -2293,6 +2400,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
         server.readsFail = true
         reading.open()
         await toggle
+        for id in ["season-1", "season-2"] {
+            XCTAssertEqual(server.reads.filter { $0 == id }.count, 3, id)
+        }
         XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifyMe)
         XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifyMe)
     }

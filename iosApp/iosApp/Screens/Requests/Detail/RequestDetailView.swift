@@ -65,7 +65,7 @@ struct RequestDetailView: View {
             }
         }
         .onReceive(RequestsEventBus.shared.titleRefresh) { key in
-            Task { await viewModel.refreshTitle(key) }
+            viewModel.refreshTitle(key)
         }
         .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
             if let update {
@@ -227,7 +227,7 @@ struct RequestDetailView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isTogglingFollow)
-            .accessibilityValue(viewModel.isFollowing ? LocalizedStringResource.requestsFollowOn : .requestsFollowOff)
+            .accessibilityValue(viewModel.needsFollowRefresh ? "" : AppLanguage.string(viewModel.isFollowing ? .requestsFollowOn : .requestsFollowOff))
 
             if let notice = viewModel.followNotice {
                 Text(notice)
@@ -240,11 +240,13 @@ struct RequestDetailView: View {
     #endif
 
     private var followTitle: String {
-        viewModel.isFollowing ? AppLanguage.string(.requestsActionStopNotify) : AppLanguage.string(.requestsActionNotify)
+        if viewModel.needsFollowRefresh { return AppLanguage.string(.commonRetry) }
+        return viewModel.isFollowing ? AppLanguage.string(.requestsActionStopNotify) : AppLanguage.string(.requestsActionNotify)
     }
 
     private var followIcon: String {
-        viewModel.isFollowing ? "bell.slash" : "bell"
+        if viewModel.needsFollowRefresh { return "arrow.clockwise" }
+        return viewModel.isFollowing ? "bell.slash" : "bell"
     }
 
     // MARK: - tvOS
