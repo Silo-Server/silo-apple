@@ -975,7 +975,7 @@ final class PlayerSettings {
             if brightnessReadFresh {
                 effectiveByKey.merge(brightness) { _, brightnessValue in brightnessValue }
             }
-            let effective = overlayingUnsettledValues(on: effectiveByKey)
+            let effective = overlaying(flusher.unsettledScopedValues(), on: effectiveByKey)
             // Check after the overlay: a write that settled during the read
             // may be absent from both the old answer and the queue.
             if flusher.nextUpWriteRevision != nextUpWritesAtStart {
@@ -1673,11 +1673,12 @@ final class PlayerSettings {
     /// Keep showing this device's own values for keys whose change has not
     /// reached the server (queued, failed or held): the server's answer does
     /// not have them yet, and painting it would silently undo the edit.
-    private func overlayingUnsettledValues(
+    private func overlaying(
+        _ values: PlayerSettingsFlusher.ScopedValues,
         on effectiveByKey: [SettingKey: EffectiveSettingValue]
     ) -> [SettingKey: EffectiveSettingValue] {
         var merged = effectiveByKey
-        for (key, unsettled) in flusher.unsettledScopedValues() {
+        for (key, unsettled) in values {
             // Painted at the scope it is being written to, so a pending
             // profile edit does not read as this device's own value.
             let scope = unsettled.scope.settingScope
@@ -1723,8 +1724,7 @@ final class PlayerSettings {
             guard scopeIdentifier() == discardScopeID else { return false }
             // The server stores no settings for this device at all, so the
             // local value is the only one there is.
-            flusher.discardHeldChanges()
-            return true
+            return flusher.discardHeldChanges(ifNextUpWriteRevision: nextUpWritesAtStart) != nil
         } catch {
             return false
         }
@@ -1738,12 +1738,14 @@ final class PlayerSettings {
             return false
         }
         guard let subtitleBrightness = try? await subtitleBrightnessValues(atRevision: response.revision),
-              scopeIdentifier() == discardScopeID,
-              flusher.nextUpWriteRevision == nextUpWritesAtStart else {
+              scopeIdentifier() == discardScopeID else {
             return false
         }
         let brightnessReadFresh = subtitleBrightnessMutationGeneration == brightnessMutationGenAtStart
-        flusher.discardHeldChanges(excluding: brightnessReadFresh ? [] : [.subtitleBrightness])
+        guard let remaining = flusher.discardHeldChanges(
+            excluding: brightnessReadFresh ? [] : [.subtitleBrightness],
+            ifNextUpWriteRevision: nextUpWritesAtStart
+        ) else { return false }
         var merged = response.byKey
             .merging(gated) { _, value in value }
             .merging(buffering) { _, bufferingValue in bufferingValue }
@@ -1751,7 +1753,7 @@ final class PlayerSettings {
             merged.merge(subtitleBrightness) { _, brightnessValue in brightnessValue }
         }
         applyEffectiveSettings(
-            overlayingUnsettledValues(on: merged),
+            overlaying(remaining, on: merged),
             subtitleBrightnessReadSucceeded: brightnessReadFresh
         )
         return true
@@ -2219,7 +2221,7 @@ final class PlayerSettings {
         subtitleBrightnessReadSucceeded: Bool = true
     ) async -> Bool {
         var importedAny = false
-        var locallyEffective = overlayingUnsettledValues(on: effectiveByKey)
+        var locallyEffective = overlaying(flusher.unsettledScopedValues(), on: effectiveByKey)
         // A key with its own change still owed (a held one included) is the
         // user's newer choice; the legacy value must not replace it.
         let unsettled = flusher.unsettledKeys

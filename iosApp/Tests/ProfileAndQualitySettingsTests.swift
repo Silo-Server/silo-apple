@@ -588,6 +588,42 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         }
     }
 
+    func testDiscardKeepsOffWhenTheWriteFinishesAsHoldsAreCleared() async throws {
+        let harness = try PlayerSettingsHarness()
+        let transport = harness.transport
+        let flusher = PlayerSettingsFlusher(
+            transport: transport, debounce: .seconds(30),
+            retryPolicy: .init(maximumAutomaticRetries: 0)
+        )
+        let settings = PlayerSettings(defaults: harness.defaults, flusher: flusher)
+        let key = SettingKey.playbackNextUpEnabled
+        transport.effective = [.init(
+            key: key.rawValue, value: .bool(true), source: .scope(.profile), scope: .profile
+        )]
+        await settings.refreshFromServer()
+        transport.failNextWrites(1, with: .transport(description: "offline"))
+        flusher.enqueue(.playerHdrEnabled, value: .bool(false))
+        await flusher.flushNow()
+        XCTAssertEqual(flusher.heldKeys, [.playerHdrEnabled])
+
+        settings.setNextUpEnabled(false)
+        // Complete the queued write before discard returns to the settings model.
+        flusher.observeHeldKeys { [weak flusher] keys in
+            guard keys.isEmpty, let flusher else { return }
+            let finished = XCTestExpectation(description: "Off acknowledged during discard")
+            Task.detached {
+                await flusher.flushNow()
+                finished.fulfill()
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 5), .completed)
+        }
+        let discarded = await settings.discardHeldDeviceSettingChanges()
+        XCTAssertTrue(discarded)
+        XCTAssertEqual(transport.writesByKey()[key]?.value, .bool(false))
+        XCTAssertFalse(settings.showsNextUp)
+        XCTAssertTrue(settings.hasDeviceOverride(.nextUpPrompt))
+    }
+
     // MARK: - Cellular quality
 
     private static func cellularRows(
