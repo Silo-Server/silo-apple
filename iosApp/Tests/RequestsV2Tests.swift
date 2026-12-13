@@ -1240,8 +1240,7 @@ final class RequestsV2Tests: XCTestCase {
         let (model, _) = try await followModel()
         stub.fail(.networkConnectionLost)
         let path = "/api/v2/requests/detail/movie/949"
-        stub.reply(path: path, 200, Self.requestedByOther(following: true))
-        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        stub.reply(path: path, 503, "")
         stub.hold(path: path)
         let follow = Task { await model.toggleFollow() }
         await stub.waitUntilHeld()
@@ -1256,13 +1255,32 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
-    func testEarlierFollowThatFinishesLaterRefreshesDetail() async throws {
-        try await checkOverlappingFollow(duringRecovery: false)
-        try await checkOverlappingFollow(duringRecovery: true)
+    func testMatchingFollowUpdateClearsAnErrorAfterRecoveryDisagreed() async throws {
+        defer { RequestsEventBus.shared.reset() }
+        let (model, _) = try await followModel()
+        stub.fail(.timedOut)
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther())
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.toggleFollow()
+        XCTAssertNotNil(model.actionErrorMessage)
+        model.applyTitleStateUpdate(.unfollowed(mediaType: .movie, tmdbId: 949))
+        XCTAssertNotNil(model.actionErrorMessage)
+        var state = try XCTUnwrap(model.detail?.request)
+        state.following = true
+        model.applyTitleStateUpdate(.init(mediaType: .movie, tmdbId: 949, request: state))
+        XCTAssertTrue(model.isFollowing)
+        XCTAssertNil(model.actionErrorMessage)
     }
 
     @MainActor
-    private func checkOverlappingFollow(duringRecovery: Bool) async throws {
+    func testEarlierFollowThatFinishesLaterRefreshesDetail() async throws {
+        try await checkOverlappingFollow(duringRecovery: false)
+        try await checkOverlappingFollow(duringRecovery: true)
+        try await checkOverlappingFollow(duringRecovery: false, followingOnly: true)
+    }
+
+    @MainActor
+    private func checkOverlappingFollow(duringRecovery: Bool, followingOnly: Bool = false) async throws {
         defer { RequestsEventBus.shared.reset() }
         let (model, _) = try await followModel()
         let startedAt = ContinuousClock.now
@@ -1283,7 +1301,9 @@ final class RequestsV2Tests: XCTestCase {
         var state = try XCTUnwrap(model.detail?.request)
         state.following = true
         stub.reply(path: path, 200, Self.requestedByOther(following: true))
-        model.applyTitleStateUpdate(.init(mediaType: .movie, tmdbId: 949, request: state, startedAt: startedAt))
+        model.applyTitleStateUpdate(.init(
+            mediaType: .movie, tmdbId: 949, request: state, followingOnly: followingOnly, startedAt: startedAt
+        ))
         await expectEventually("fresh follow state") { await model.isFollowing }
         if duringRecovery {
             stub.release()
@@ -1367,6 +1387,7 @@ final class RequestsV2Tests: XCTestCase {
         stub.fail(.networkConnectionLost)
         await model.toggleFollow()
         await model.toggleFollow()
+        XCTAssertTrue(model.needsFollowRetry)
         XCTAssertNotNil(model.actionErrorMessage)
         XCTAssertFalse(model.isFollowing)
 
@@ -1374,6 +1395,7 @@ final class RequestsV2Tests: XCTestCase {
         stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
         await model.toggleFollow()
         XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
+        XCTAssertFalse(model.needsFollowRetry)
         XCTAssertTrue(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
         let confirmation = try XCTUnwrap(RequestsEventBus.shared.lastTitleState)
@@ -1386,6 +1408,31 @@ final class RequestsV2Tests: XCTestCase {
         await model.toggleFollow()
         XCTAssertEqual(stub.requests.last?.method, "DELETE")
         XCTAssertFalse(model.isFollowing)
+    }
+
+    @MainActor
+    func testFollowReadCannotSuppressAnAcceptedUnfollow() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        let cache = RequestDetailCache.shared
+        let (model, _) = try await followModel(detail: Self.requestedByOther(following: true), cache: cache)
+        let path = "/api/v2/requests/follows/movie/949"
+        stub.reply(path: path, 204, "")
+        stub.hold(path: path)
+        let unfollow = Task { await model.toggleFollow() }
+        await stub.waitUntilHeld()
+        let observation = RequestTitleStateUpdate(
+            mediaType: .movie, tmdbId: 949, request: model.detail?.request, followingOnly: true
+        )
+        bus.publishTitleState(observation)
+        model.applyTitleStateUpdate(observation)
+        stub.fail(.timedOut)
+        stub.release()
+        await unfollow.value
+        XCTAssertFalse(model.isFollowing)
+        XCTAssertEqual(cache.requestState(mediaType: .movie, tmdbId: 949)?.following, false)
+        XCTAssertEqual(bus.lastTitleState?.following, false)
+        XCTAssertNil(model.actionErrorMessage)
     }
 
     @MainActor
@@ -1529,6 +1576,27 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertFalse(reopened.canFollow)
         XCTAssertFalse(reopened.isFollowing)
         XCTAssertNil(cache.requestState(mediaType: .movie, tmdbId: 949)?.requestId)
+    }
+
+    @MainActor
+    func testReopeningAnInvalidatedTitleCanRetry() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let cache = RequestDetailCache()
+        cache.storeOwnRecord(try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(Self.record.utf8)))
+        cache.invalidateRequestState(.init(mediaType: .movie, tmdbId: 949))
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+        stub.fail(.timedOut)
+        await model.load()
+        XCTAssertEqual(model.primaryAction, .retry)
+        XCTAssertNotNil(model.actionErrorMessage)
+        await model.submitRequest()
+        XCTAssertEqual(stub.requests.map(\.method), ["GET"])
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+        await model.load()
+        XCTAssertEqual(model.primaryAction, .request)
+        XCTAssertNil(model.actionErrorMessage)
     }
 
     @MainActor

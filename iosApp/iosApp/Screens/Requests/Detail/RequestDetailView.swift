@@ -227,7 +227,7 @@ struct RequestDetailView: View {
             }
             .buttonStyle(.plain)
             .disabled(viewModel.isTogglingFollow)
-            .accessibilityValue(viewModel.needsTitleRefresh ? "" : AppLanguage.string(viewModel.isFollowing ? .requestsFollowOn : .requestsFollowOff))
+            .accessibilityValue(viewModel.needsFollowRetry ? "" : AppLanguage.string(viewModel.isFollowing ? .requestsFollowOn : .requestsFollowOff))
 
             if let notice = viewModel.followNotice {
                 Text(notice)
@@ -240,12 +240,12 @@ struct RequestDetailView: View {
     #endif
 
     private var followTitle: String {
-        if viewModel.needsTitleRefresh { return AppLanguage.string(.commonRetry) }
+        if viewModel.needsFollowRetry { return AppLanguage.string(.commonRetry) }
         return viewModel.isFollowing ? AppLanguage.string(.requestsActionStopNotify) : AppLanguage.string(.requestsActionNotify)
     }
 
     private var followIcon: String {
-        if viewModel.needsTitleRefresh { return "arrow.clockwise" }
+        if viewModel.needsFollowRetry { return "arrow.clockwise" }
         return viewModel.isFollowing ? "bell.slash" : "bell"
     }
 

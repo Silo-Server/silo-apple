@@ -12,6 +12,9 @@ import Foundation
 final class RequestsEventBus {
     static let shared = RequestsEventBus()
 
+    // A rail needs every record change, including two titles updated
+    // before SwiftUI renders the next frame.
+    let recordChanges = PassthroughSubject<(record: MediaRequest, removed: Bool), Never>()
     private(set) var lastUpdate: MediaRequest?
     /// The most recent follow toggle. Kept apart from `lastUpdate`: no
     /// record of the user's own changed, only their state on the title.
@@ -21,6 +24,7 @@ final class RequestsEventBus {
     let titleRefresh = PassthroughSubject<RequestDetailCache.Key, Never>()
     struct TitleLookup: Hashable {
         private let id = UUID()
+        let isMutation: Bool
         let startedAt = ContinuousClock.now
     }
 
@@ -34,6 +38,7 @@ final class RequestsEventBus {
     func publish(_ request: MediaRequest) {
         RequestDetailCache.shared.storeOwnRecord(request)
         lastUpdate = request
+        recordChanges.send((request, false))
     }
 
     /// Lists drop the row, and the record no longer seeds the title's page.
@@ -42,10 +47,19 @@ final class RequestsEventBus {
     func publishRemoval(_ request: MediaRequest) {
         RequestDetailCache.shared.forgetOwnRecord(request)
         lastRemoval = request
+        recordChanges.send((request, true))
     }
 
     func beginTitleLookup(_ key: RequestDetailCache.Key) -> TitleLookup {
-        let token = TitleLookup()
+        let token = TitleLookup(isMutation: false)
+        titleLookups[token] = key
+        return token
+    }
+
+    /// A recovery GET can supersede other reads, but a write that finishes
+    /// after the GET still needs to publish its receipt.
+    func beginTitleMutation(_ key: RequestDetailCache.Key) -> TitleLookup {
+        let token = TitleLookup(isMutation: true)
         titleLookups[token] = key
         return token
     }
@@ -67,7 +81,7 @@ final class RequestsEventBus {
 
     func publishTitleState(_ update: RequestTitleStateUpdate) {
         let key = RequestDetailCache.Key(mediaType: update.mediaType, tmdbId: update.tmdbId)
-        titleLookups = titleLookups.filter { $0.value != key }
+        titleLookups = titleLookups.filter { $0.value != key || (update.followingOnly && $0.key.isMutation) }
         RequestDetailCache.shared.applyTitleState(update)
         lastTitleState = update
     }

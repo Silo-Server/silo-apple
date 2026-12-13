@@ -65,7 +65,7 @@ final class RequestDetailViewModel {
     private var unconfirmedFollow: Bool?
     /// A change elsewhere left the current request in doubt. Check the
     /// title before offering Request or changing notifications.
-    private(set) var needsTitleRefresh = false
+    private var needsTitleRefresh = false
     // A later read can confirm the choice even after the initial retry failed.
     private var followErrorIntent: Bool?
     private var followStartedAt: ContinuousClock.Instant?
@@ -115,6 +115,7 @@ final class RequestDetailViewModel {
         let key = RequestDetailCache.Key(mediaType: mediaType, tmdbId: tmdbId)
         detail = cache.firstFrameDetail(key)
         record = cache.ownRecord(key)
+        needsTitleRefresh = cache.needsRefresh(key)
     }
 
     var primaryAction: RequestPrimaryAction {
@@ -128,12 +129,13 @@ final class RequestDetailViewModel {
         }
         if isSubmitting { return .submitting }
         if isSubmissionUnconfirmed { return .status(.unavailable(reason: RequestErrorCopy.unconfirmedToken)) }
+        if needsTitleRefresh && !canFollow { return .retry }
         if let state { return .status(state) }
         // The title annotation drops a request whose download finished but
         // hasn't reached the library, and would offer a duplicate request;
         // the user's own record still knows it's on the way.
         if let recordState = activeRecordState { return .status(recordState) }
-        return needsTitleRefresh ? .retry : .request
+        return .request
     }
 
     /// The user's own request for this title that ended without landing —
@@ -216,6 +218,8 @@ final class RequestDetailViewModel {
         }
     }
 
+    var needsFollowRetry: Bool { needsTitleRefresh || unconfirmedFollow != nil }
+
     var isFollowing: Bool { detail?.request.following == true }
 
     static var followedNotice: String { AppLanguage.string(.requestsNoticeFollowing) }
@@ -230,16 +234,15 @@ final class RequestDetailViewModel {
         let follow = !isFollowing
         isTogglingFollow = true
         defer { isTogglingFollow = false }
-        if needsTitleRefresh || unconfirmedFollow != nil {
+        if needsFollowRetry {
             await load()
             return
         }
         let bus = RequestsEventBus.shared
-        let lookup = bus.beginTitleLookup(.init(mediaType: mediaType, tmdbId: tmdbId))
+        let lookup = bus.beginTitleMutation(.init(mediaType: mediaType, tmdbId: tmdbId))
         followStartedAt = lookup.startedAt
         followErrorIntent = nil
         defer { bus.finishTitleLookup(lookup) }
-        let revision = titleStateRevision
         mutationError = nil
         followNotice = nil
         do {
@@ -253,11 +256,10 @@ final class RequestDetailViewModel {
                 update = .unfollowed(mediaType: mediaType, tmdbId: tmdbId, startedAt: lookup.startedAt)
             }
             guard api.ownerSnapshot == owner else { return }
-            // Another page may have reversed the toggle before this reply.
-            // SwiftUI can coalesce its publication with an unrelated title.
-            let superseded = revision != titleStateRevision || !bus.isTitleLookupCurrent(lookup)
+            // The bus tracks competing writes even if SwiftUI coalesces
+            // them. A recovery read alone cannot supersede this receipt.
             titleStateRevision &+= 1
-            if superseded {
+            if !bus.isTitleLookupCurrent(lookup) {
                 unconfirmedFollow = follow
                 needsTitleRefresh = true
                 await load()
@@ -336,7 +338,7 @@ final class RequestDetailViewModel {
         if let followStartedAt, update.startedAt < followStartedAt {
             // Overlapping writes can commit in either order. Only a fresh
             // read can settle them. An older read or queued reply cannot.
-            if !update.followingOnly, update.receivedAt >= followStartedAt {
+            if update.receivedAt >= followStartedAt {
                 titleStateRevision &+= 1
                 Task { await load() }
             }
@@ -348,9 +350,10 @@ final class RequestDetailViewModel {
         guard let current = detail?.request else { return }
         // A delayed confirmation only settles the request it belongs to.
         if update.followingOnly, update.request?.requestId != current.requestId { return }
-        if let wanted = unconfirmedFollow, let following = update.following, current.requestedByViewer != true {
+        if let following = update.following, current.requestedByViewer != true,
+           unconfirmedFollow != nil || following == followErrorIntent {
             // The original recovery read may still be awaiting its response.
-            if following == wanted { followToggledCount += 1 }
+            if following == unconfirmedFollow { followToggledCount += 1 }
             followErrorIntent = nil
             // The follow is settled, but only a detail read can confirm
             // which request is current after a separate title refresh.

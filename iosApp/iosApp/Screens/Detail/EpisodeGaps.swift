@@ -497,6 +497,7 @@ final class EpisodeGapsStore {
 
     /// Nil until the capability probe answers.
     private var isAvailable: Bool?
+    @ObservationIgnored private var seasonLoads: [String: UUID] = [:]
     private var interruptedProbes: [String: EpisodeGapsSeason] = [:]
     /// Season content id → its fileless episodes and art.
     private var seasons: [String: (
@@ -552,6 +553,7 @@ final class EpisodeGapsStore {
     private var isReloadHeldForFollow: Bool { heldRecordChange != nil }
     private var isReconcilingFollow = false
     private var skippedEarlierUpdate = false
+    private var followRejected = false
     private var followStartedAt: ContinuousClock.Instant?
     private var deferredTitleState: RequestTitleStateUpdate?
     /// The follow this page last told the request screens about. Heard
@@ -567,7 +569,7 @@ final class EpisodeGapsStore {
     private(set) var requestError: String?
     private var unconfirmedErrorSeason: String?
     private var unconfirmedFollow: (
-        seasonId: String, tmdbId: Int, owner: CapturedOrdinaryRequestAuth, following: Bool, requestId: String?
+        seasonId: String, tmdbId: Int, owner: CapturedOrdinaryRequestAuth, following: Bool, requestId: String?, showsError: Bool
     )?
     /// The content ids of the real episodes the page last listed, per
     /// season number: a fileless episode among them got a file and has no
@@ -575,6 +577,7 @@ final class EpisodeGapsStore {
     @ObservationIgnored private var listedEpisodes: [Int: Set<String>] = [:]
 
     private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
+    @ObservationIgnored private var recordSubscription: AnyCancellable?
     @ObservationIgnored private var titleRefreshSubscription: AnyCancellable?
     @ObservationIgnored private var publishingRefresh = false
     private let pageOwner: HTTPRequestIdentity?
@@ -590,14 +593,23 @@ final class EpisodeGapsStore {
         titleRefreshSubscription = RequestsEventBus.shared.titleRefresh.sink { [weak self] key in
             guard let self, !publishingRefresh, key.mediaType == .series,
                   key.tmdbId == seriesTmdbId, requestIdentity() == pageOwner else { return }
-            if isFollowSending {
-                heldRecordChange = .update
-                return
-            }
-            guard !isSending, !isUnconfirmedForGood else { return }
-            outdateSeasonAnswers()
-            Task { [weak self] in await self?.readRequestStates() }
+            scheduleReload(after: .update)
         }
+        recordSubscription = RequestsEventBus.shared.recordChanges.sink { [weak self] change in
+            guard let self, requestIdentity() == pageOwner,
+                  change.removed ? concernsRemoval(change.record) : concerns(change.record) else { return }
+            scheduleReload(after: change.removed ? .removal : .update)
+        }
+    }
+
+    private func scheduleReload(after change: RecordChange) {
+        // A pending create can keep known requested seasons visible, but
+        // a separate title change invalidates their notification actions.
+        if isSending || isUnconfirmed, let seriesTmdbId {
+            markFollowUncertain(forTitle: seriesTmdbId)
+        }
+        guard prepareReload(after: change) else { return }
+        Task { [weak self] in await self?.readRequestStates() }
     }
 
     /// Unfolds a folded run, or folds an unfolded one. `cardId` is the card
@@ -655,9 +667,17 @@ final class EpisodeGapsStore {
     func load(_ season: EpisodeGapsSeason) async {
         seriesTmdbId = season.seriesTmdbId
         interruptedProbes[season.contentId] = nil
+        // A foreground retry can still be waiting when newer artwork arrives.
+        let load = UUID()
+        seasonLoads[season.contentId] = load
+        defer {
+            if seasonLoads[season.contentId] == load { seasonLoads[season.contentId] = nil }
+        }
         if isAvailable == nil {
             // Kept only once the server answered; anything else asks again.
-            guard let answer = try? await service.isAvailable() else {
+            let answer = try? await service.isAvailable()
+            guard seasonLoads[season.contentId] == load else { return }
+            guard let answer else {
                 if seasons[season.contentId] == nil { interruptedProbes[season.contentId] = season }
                 return
             }
@@ -671,7 +691,9 @@ final class EpisodeGapsStore {
                 seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
             }
         } else {
-            guard let episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId) else {
+            let episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId)
+            guard seasonLoads[season.contentId] == load else { return }
+            guard let episodes else {
                 if seasons[season.contentId] == nil { interruptedProbes[season.contentId] = season }
                 return
             }
@@ -958,9 +980,10 @@ final class EpisodeGapsStore {
         // A reversal can arrive before the mutation's response, even if
         // another title replaces it before SwiftUI delivers the event.
         let bus = RequestsEventBus.shared
-        let lookup = bus.beginTitleLookup(.init(mediaType: .series, tmdbId: tmdbId))
+        let lookup = bus.beginTitleMutation(.init(mediaType: .series, tmdbId: tmdbId))
         defer { bus.finishTitleLookup(lookup) }
         skippedEarlierUpdate = false
+        followRejected = false
         followStartedAt = lookup.startedAt
         let cachedId = service.titleState(tmdbId)?.requestId
         let requestId = cachedId == read.cachedRequestId ? cachedId : nil
@@ -981,7 +1004,8 @@ final class EpisodeGapsStore {
                   !RequestMutationFailure.isOwnerChanged(error) else {
                 requestError = message
                 // A failed toggle cannot supersede a queued title change.
-                if skippedEarlierUpdate && !RequestMutationFailure.isOwnerChanged(error) {
+                followRejected = !RequestMutationFailure.isOwnerChanged(error)
+                if skippedEarlierUpdate && followRejected {
                     heldRecordChange = .update
                 } else if case APIv2Error.problem = error {
                     outdateSeasonAnswers()
@@ -1012,7 +1036,7 @@ final class EpisodeGapsStore {
                 markFollowUncertain(forTitle: tmdbId)
                 guard bus.isTitleLookupCurrent(lookup) else { return }
                 requestError = message
-                unconfirmedFollow = (gap.seasonId, tmdbId, read.owner, follow, requestId)
+                unconfirmedFollow = (gap.seasonId, tmdbId, read.owner, follow, requestId, true)
                 return
             }
             guard fresh.answer.following == follow else {
@@ -1054,7 +1078,13 @@ final class EpisodeGapsStore {
         // SwiftUI can deliver an earlier publication after the next tap.
         // It must not suppress the new result or replay over it.
         if let followStartedAt, update.receivedAt < followStartedAt {
-            if isFollowSending { skippedEarlierUpdate = true }
+            if followRejected {
+                // A failed tap cannot supersede the earlier publication,
+                // even if SwiftUI delivers it after the failure.
+                await reloadRequestStates()
+            } else if isFollowSending {
+                skippedEarlierUpdate = true
+            }
             return
         }
         if isFollowSending {
@@ -1071,12 +1101,20 @@ final class EpisodeGapsStore {
             // until a season read succeeds or a newer toggle arrives.
             markFollowUncertain(forTitle: update.tmdbId)
         } else if let following = update.following {
+            if let pending = unconfirmedFollow, pending.showsError, pending.following == following,
+               !following || pending.requestId == nil || pending.requestId == update.request?.requestId {
+                clearRequestError()
+            }
             unconfirmedFollow = nil
             // A confirmed title-wide removal settles the notification bit.
             // Independent coverage holds still require a season read.
             if let requestId = update.request?.requestId {
-                for (id, read) in seasonRequests where read.cachedRequestId != requestId {
-                    staleSeasons.insert(id)
+                for (id, read) in seasonRequests {
+                    if read.cachedRequestId != requestId {
+                        staleSeasons.insert(id)
+                    } else if !staleSeasons.contains(id) {
+                        uncertainFollowSeasons.remove(id)
+                    }
                 }
             } else if !following {
                 uncertainFollowSeasons.removeAll()
@@ -1127,7 +1165,17 @@ final class EpisodeGapsStore {
         let generation = readGeneration
         let bus = RequestsEventBus.shared
         let current = await service.isCurrentOwner(owner)
-        guard current, generation == readGeneration, deferredTitleState == nil else { return }
+        guard current else { return }
+        if accepted, deferredTitleState?.followingOnly == true, bus.isTitleLookupCurrent(lookup) {
+            deferredTitleState = nil
+        }
+        guard deferredTitleState == nil else { return }
+        guard generation == readGeneration else {
+            // A sibling request can invalidate the season reads while
+            // the owner check waits. Other screens still need the receipt.
+            if accepted, bus.isTitleLookupCurrent(lookup) { refreshOtherPages(tmdbId) }
+            return
+        }
         guard bus.isTitleLookupCurrent(lookup) else {
             // SwiftUI can coalesce a newer toggle with an unrelated event.
             // Withhold the old action until a fresh season read settles it.
@@ -1187,12 +1235,18 @@ final class EpisodeGapsStore {
     /// follow sends (its reads settle a follow whose answer was lost) until
     /// the follow settles.
     func reloadRequestStates(after change: RecordChange = .update) async {
+        guard prepareReload(after: change) else { return }
+        await readRequestStates()
+    }
+
+    private func prepareReload(after change: RecordChange) -> Bool {
+        guard requestIdentity() == pageOwner else { return false }
         if isFollowSending, heldRecordChange != .update {
             heldRecordChange = change
         }
-        guard !isSending, !isFollowSending, !isUnconfirmedForGood else { return }
+        guard !isSending, !isFollowSending, !isUnconfirmedForGood else { return false }
         outdateSeasonAnswers()
-        await readRequestStates()
+        return true
     }
 
     /// Whether a request update concerns this page's title, other than the
@@ -1229,6 +1283,7 @@ final class EpisodeGapsStore {
     func clearRequestError() {
         requestError = nil
         unconfirmedErrorSeason = nil
+        unconfirmedFollow?.showsError = false
     }
 
     /// A request is starting or has ended: every answer so far may be out
@@ -1322,6 +1377,8 @@ final class EpisodeGapsStore {
     @ObservationIgnored private var activeReads = 0
     @ObservationIgnored private var readWaiters: [CheckedContinuation<Void, Never>] = []
 
+    var hasQueuedSeasonReads: Bool { !readWaiters.isEmpty }
+
     private func acquireReadSlot() async {
         if activeReads < Self.maxConcurrentReads {
             activeReads += 1
@@ -1347,6 +1404,16 @@ final class EpisodeGapsStore {
         let libraryId = seasons[seasonId]?.libraryId
         let task = Task { [service] in
             await self.acquireReadSlot()
+            // Access can change while this read waits behind another batch.
+            guard self.missingSeasonsRequestable else {
+                self.releaseReadSlot()
+                if self.seasonReads[seasonId]?.generation == generation { self.seasonReads[seasonId] = nil }
+                if generation == self.readGeneration, self.requestIdentity() == self.pageOwner {
+                    self.staleSeasons.insert(seasonId)
+                    self.deferredRequestSeasons.insert(seasonId)
+                }
+                return
+            }
             // A different title can replace an event before SwiftUI observes it.
             let bus = RequestsEventBus.shared
             let lookup = (self.seriesTmdbId ?? self.unconfirmedFollow?.tmdbId).map {
@@ -1389,13 +1456,17 @@ final class EpisodeGapsStore {
         guard answer.answer.followableTmdbId == pending.tmdbId else {
             if seasonId == pending.seasonId {
                 unconfirmedFollow = nil
-                clearRequestError()
+                if pending.showsError { clearRequestError() }
             }
             return
         }
+        guard answer.answer.following == pending.following else {
+            // A sibling may have read the title before the toggle landed.
+            if seasonId == pending.seasonId { unconfirmedFollow = nil }
+            return
+        }
         unconfirmedFollow = nil
-        guard answer.answer.following == pending.following else { return }
-        clearRequestError()
+        if pending.showsError { clearRequestError() }
         setFollowing(pending.following, forTitle: pending.tmdbId, confirmedFor: pending.owner)
         // A sibling read already in flight can still carry the old follow state.
         supersededByFollow = Set(seasonReads.keys)

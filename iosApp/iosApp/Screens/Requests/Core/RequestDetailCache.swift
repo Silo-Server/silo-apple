@@ -50,6 +50,8 @@ final class RequestDetailCache {
 
     // MARK: - Reads
 
+    func needsRefresh(_ key: Key) -> Bool { awaitingRefresh.contains(key) }
+
     /// The page also derives progress and Cancel directly from this record.
     func ownRecord(_ key: Key) -> MediaRequest? {
         awaitingRefresh.contains(key) ? nil : ownRecords[key]

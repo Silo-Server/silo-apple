@@ -369,20 +369,9 @@ extension View {
         modifier(EpisodeGapRequestRetry(store: store, seasonId: seasonId))
     }
 
-    /// Reads the season request states again when a request for the title
-    /// is made, cancelled or removed elsewhere (My Requests, the request
-    /// page), and shows a follow toggled there.
+    /// The store subscribes directly to record changes and refreshes.
     func reloadsEpisodeGapRequests(_ store: EpisodeGapsStore) -> some View {
-        let bus = RequestsEventBus.shared
-        return onChange(of: bus.lastUpdate) { _, record in
-            guard store.concerns(record) else { return }
-            Task { await store.reloadRequestStates() }
-        }
-        .onChange(of: bus.lastRemoval) { _, record in
-            guard store.concernsRemoval(record) else { return }
-            Task { await store.reloadRequestStates(after: .removal) }
-        }
-        .onChange(of: bus.lastTitleState) { _, update in
+        onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
             guard let update else { return }
             Task { await store.applyTitleState(update) }
         }
