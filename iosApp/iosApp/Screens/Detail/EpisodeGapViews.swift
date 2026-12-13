@@ -401,7 +401,9 @@ private struct EpisodeGapRequestRetry: ViewModifier {
                 await store.retryDeferredRequests()
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { retry() }
+                if phase == .active {
+                    Task { await store.retryDeferredRequests(including: seasonId) }
+                }
             }
     }
 
