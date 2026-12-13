@@ -998,7 +998,11 @@ final class EpisodeGapsStore {
                 for (id, prior) in seasonRequests where prior.answer.followableTmdbId == tmdbId {
                     if answeredGenerations[id] != generation { staleSeasons.insert(id) }
                 }
-                guard answer == nil, bus.isTitleLookupCurrent(lookup) else { return }
+                guard answer == nil else { return }
+                // A create on another season can temporarily show stale
+                // coverage, but cannot settle this notification change.
+                markFollowUncertain(forTitle: tmdbId)
+                guard bus.isTitleLookupCurrent(lookup) else { return }
                 requestError = message
                 unconfirmedFollow = (gap.seasonId, tmdbId, read.owner, follow, requestId)
                 return

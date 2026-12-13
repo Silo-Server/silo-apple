@@ -2222,6 +2222,28 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: sibling), .none)
     }
 
+    func testRequestingAnotherSeasonKeepsAnUnresolvedFollowHidden() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestable(2),
+        ])
+        server.followAction = { _ in
+            server.readsFail = true
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        await store.toggleFollow(first)
+        server.create = { [weak store] _ in
+            XCTAssertEqual(store?.requestState(for: first), EpisodeGapRequestState.none)
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        await store.request(second)
+        XCTAssertEqual(store.requestState(for: second), .pending)
+        XCTAssertEqual(store.requestState(for: first), .none)
+    }
+
     func testAmbiguousTitleUpdatesCannotDiscardAnUnconfirmedFollow() async throws {
         let bus = RequestsEventBus.shared
         for followingOnly in [false, true] {
