@@ -497,7 +497,8 @@ final class EpisodeGapsStore {
 
     /// Nil until the capability probe answers.
     private var isAvailable: Bool?
-    @ObservationIgnored private var seasonLoads: [String: UUID] = [:]
+    /// Callers share a season's list read, with the latest caller's art.
+    @ObservationIgnored private var gapReads: [String: (season: EpisodeGapsSeason, task: Task<Void, Never>)] = [:]
     private var interruptedProbes: [String: EpisodeGapsSeason] = [:]
     /// Season content id → its fileless episodes and art.
     private var seasons: [String: (
@@ -667,23 +668,6 @@ final class EpisodeGapsStore {
     func load(_ season: EpisodeGapsSeason) async {
         seriesTmdbId = season.seriesTmdbId
         interruptedProbes[season.contentId] = nil
-        // A foreground retry can still be waiting when newer artwork arrives.
-        let load = UUID()
-        seasonLoads[season.contentId] = load
-        defer {
-            if seasonLoads[season.contentId] == load { seasonLoads[season.contentId] = nil }
-        }
-        if isAvailable == nil {
-            // Kept only once the server answered; anything else asks again.
-            let answer = try? await service.isAvailable()
-            guard seasonLoads[season.contentId] == load else { return }
-            guard let answer else {
-                if seasons[season.contentId] == nil { interruptedProbes[season.contentId] = season }
-                return
-            }
-            if isAvailable == nil { isAvailable = answer }
-        }
-        guard isAvailable == true else { return }
         if let loaded = seasons[season.contentId] {
             // The list stays; the art follows what the page passes now (a
             // season poster can arrive with a later read of the seasons).
@@ -691,15 +675,35 @@ final class EpisodeGapsStore {
                 seasons[season.contentId] = (loaded.episodes, season.poster, season.seriesPoster, loaded.libraryId)
             }
         } else {
-            let episodes = try? await service.unavailableEpisodes(season.contentId, season.libraryId)
-            guard seasonLoads[season.contentId] == load else { return }
-            guard let episodes else {
-                if seasons[season.contentId] == nil { interruptedProbes[season.contentId] = season }
-                return
-            }
-            seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
+            await readGaps(season)
         }
+        guard !Task.isCancelled, seasons[season.contentId] != nil else { return }
         await retryRequestState(for: season.contentId)
+    }
+
+    private func readGaps(_ season: EpisodeGapsSeason) async {
+        let id = season.contentId
+        let key = "\(id) \(season.libraryId.map(String.init) ?? "-")"
+        if let read = gapReads[key] {
+            gapReads[key]?.season = season
+            await read.task.value
+            return
+        }
+        let read = Task { [service] in
+            if isAvailable == nil, let answer = try? await service.isAvailable(), isAvailable == nil {
+                isAvailable = answer
+            }
+            let episodes = isAvailable == true ? try? await service.unavailableEpisodes(id, season.libraryId) : nil
+            let latest = gapReads.removeValue(forKey: key)?.season ?? season
+            guard seasons[id] == nil else { return }
+            if let episodes {
+                seasons[id] = (episodes, latest.poster, latest.seriesPoster, latest.libraryId)
+            } else if isAvailable != false {
+                interruptedProbes[id] = latest
+            }
+        }
+        gapReads[key] = (season, read)
+        await read.value
     }
 
     var missingSeasonsRequestable: Bool { requests.missingSeasonsRequestable }

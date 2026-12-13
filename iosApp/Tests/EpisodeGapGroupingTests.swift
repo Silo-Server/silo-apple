@@ -911,8 +911,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
             isAvailable: { true },
             unavailableEpisodes: { _, _ in
                 calls += 1
-                if calls == 1 { throw URLError(.timedOut) }
-                if calls == 2 { await hold.wait() }
+                guard calls == 2 else { throw URLError(.timedOut) }
+                await hold.wait()
                 return [Self.episode("e2", number: 2, airDate: "2001-01-01")]
             },
             requestState: { _, _ in throw CancellationError() },
@@ -922,18 +922,20 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await store.load(season())
         let retry = Task { await store.retryRequestState(for: "season-1") }
         await server.waitFor("foreground list read", releasing: hold) { calls == 2 }
-        var loaded = false
+        var started = false
         let newer = Task {
+            // On the main actor, this load joins the list read before yielding.
+            started = true
             await store.load(EpisodeGapsSeason(
                 contentId: "season-1", poster: EpisodeGapImage(url: "/season.webp"),
                 seriesPoster: EpisodeGapImage(), seriesTmdbId: nil
             ))
-            loaded = true
         }
-        await server.waitFor("newer season load", releasing: hold) { loaded }
+        await server.waitFor("newer season load", releasing: hold) { started }
         hold.open()
         await newer.value
         await retry.value
+        XCTAssertEqual(calls, 2)
         guard case .gap(let gap) = store.merged(realEpisodes).entries["e2"] else {
             return XCTFail("Missing episode card")
         }

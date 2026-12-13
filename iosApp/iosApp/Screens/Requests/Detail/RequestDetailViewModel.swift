@@ -292,8 +292,11 @@ final class RequestDetailViewModel {
                 // Requests or following went away: let entry points and this
                 // button follow the server.
                 await features.refresh()
-            } else if case APIv2Error.problem = error {
-                // The request may have landed or been cancelled meanwhile.
+            } else if APIv2MutationOutcome(error, dispatched: false) == .definite {
+                // A rejected write cannot supersede a queued change from another
+                // page. Recheck even if SwiftUI has not delivered that change yet.
+                followErrorIntent = follow
+                needsTitleRefresh = true
                 await load()
             }
         }

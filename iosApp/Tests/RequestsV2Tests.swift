@@ -1314,6 +1314,32 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testRejectedFollowRechecksAQueuedConfirmation() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        for duringSend in [true, false] {
+            let (model, _) = try await followModel()
+            let state = try HTTPClient.makeJSONDecoder().decode(RequestState.self, from: Data(Self.followedState.utf8))
+            let earlier = RequestTitleStateUpdate(mediaType: .movie, tmdbId: 949, request: state)
+            bus.publishTitleState(earlier)
+            let path = "/api/v2/requests/follows/movie/949"
+            stub.reply(path: path, 503, "")
+            stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
+            stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+            stub.hold(path: path)
+            let sending = Task { await model.toggleFollow() }
+            await stub.waitUntilHeld()
+            if duringSend { model.applyTitleStateUpdate(earlier) }
+            stub.release()
+            await sending.value
+            if !duringSend { model.applyTitleStateUpdate(earlier) }
+            XCTAssertTrue(model.isFollowing)
+            XCTAssertNil(model.actionErrorMessage)
+            XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET"])
+        }
+    }
+
+    @MainActor
     func testQueuedUnfollowCannotReleaseAnUncertainFollow() async throws {
         let bus = RequestsEventBus.shared
         defer { bus.reset() }
