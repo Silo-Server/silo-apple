@@ -15,6 +15,9 @@ final class RequestsEventBus {
     /// The most recent follow toggle. Kept apart from `lastUpdate`: no
     /// record of the user's own changed, only their state on the title.
     private(set) var lastTitleState: RequestTitleStateUpdate?
+    // Track only lookups in flight. SwiftUI can coalesce two publications
+    // for different titles before a waiting page sees the first one.
+    @ObservationIgnored private var titleLookups: [UUID: RequestDetailCache.Key] = [:]
     /// The most recent request the user removed. Kept apart from
     /// `lastUpdate`: the record no longer exists, so lists drop it.
     private(set) var lastRemoval: MediaRequest?
@@ -32,7 +35,20 @@ final class RequestsEventBus {
         lastRemoval = request
     }
 
+    func beginTitleLookup(_ key: RequestDetailCache.Key) -> UUID {
+        let token = UUID()
+        titleLookups[token] = key
+        return token
+    }
+
+    /// False if a newer toggle or a profile change superseded the lookup.
+    func finishTitleLookup(_ token: UUID) -> Bool {
+        titleLookups.removeValue(forKey: token) != nil
+    }
+
     func publishTitleState(_ update: RequestTitleStateUpdate) {
+        let key = RequestDetailCache.Key(mediaType: update.mediaType, tmdbId: update.tmdbId)
+        titleLookups = titleLookups.filter { $0.value != key }
         RequestDetailCache.shared.applyTitleState(update)
         lastTitleState = update
     }
@@ -40,6 +56,7 @@ final class RequestsEventBus {
     /// Sign-out / profile switch: don't leak one account's last mutation
     /// into the next session's `.onChange` observers.
     func reset() {
+        titleLookups.removeAll()
         lastUpdate = nil
         lastTitleState = nil
         lastRemoval = nil

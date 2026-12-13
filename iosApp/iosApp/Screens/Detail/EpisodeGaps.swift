@@ -1019,20 +1019,12 @@ final class EpisodeGapsStore {
     ) async {
         let generation = readGeneration
         let bus = RequestsEventBus.shared
-        let previous = bus.lastTitleState
-        guard await service.isCurrentOwner(owner) else { return }
+        let lookup = bus.beginTitleLookup(.init(mediaType: .series, tmdbId: tmdbId))
         var known = answered
-        if known == nil {
-            known = await service.titleState(tmdbId, owner)
-            // The profile may have changed during the lookup.
-            guard await service.isCurrentOwner(owner) else { return }
-        }
-        // A newer event can reach the cache before SwiftUI delivers it to
-        // this page. Neither that event nor an already deferred one may be
-        // overwritten by the result of the suspended lookup.
-        if let latest = bus.lastTitleState, latest != previous,
-           latest.mediaType == .series, latest.tmdbId == tmdbId { return }
-        guard generation == readGeneration, !isReloadHeldForFollow, var state = known else { return }
+        if known == nil { known = await service.titleState(tmdbId, owner) }
+        let current = await service.isCurrentOwner(owner)
+        guard bus.finishTitleLookup(lookup), current, generation == readGeneration,
+              !isReloadHeldForFollow, var state = known else { return }
         state.following = follow
         let update = RequestTitleStateUpdate(
             mediaType: .series, tmdbId: tmdbId, request: state, followingOnly: answered == nil

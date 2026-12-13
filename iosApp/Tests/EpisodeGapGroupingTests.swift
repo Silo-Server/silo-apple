@@ -1243,6 +1243,32 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: gap), .notifying)
     }
 
+    func testAnUnrelatedPublicationDoesNotHideANewerFollowDuringAnUnfollowLookup() async throws {
+        let bus = RequestsEventBus.shared
+        for newerFollow in [false, true] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+            let store = requestsStore(server)
+            let cache = RequestDetailCache.shared
+            cache.seed(RequestMediaResult(
+                mediaType: .series, tmdbId: 42, title: "Series", year: nil, overview: nil,
+                posterPath: nil, backdropPath: nil, releaseDate: nil, voteAverage: nil,
+                availability: .missing, libraryContentId: nil, request: server.followAnswer
+            ))
+            server.titleStateLookup = {
+                // SwiftUI can coalesce these before the page sees the first update.
+                if newerFollow {
+                    bus.publishTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer))
+                }
+                bus.publishTitleState(.init(mediaType: .movie, tmdbId: 42, request: server.followAnswer))
+            }
+            await load(store, "season-1")
+            await store.toggleFollow(try gap("s1e2", in: store))
+            XCTAssertEqual(cache.requestState(mediaType: .series, tmdbId: 42)?.following, newerFollow)
+        }
+    }
+
     /// An unfollow, which answers nothing, looks up the title's state to
     /// tell the request screens. A profile switch during that lookup tells
     /// them nothing, and no season is read for the new profile.
