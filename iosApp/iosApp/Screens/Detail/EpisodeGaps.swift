@@ -876,6 +876,11 @@ final class EpisodeGapsStore {
               let body = offer.answer.request else { return }
         isSending = true
         clearRequestError()
+        // This request supersedes a follow's recovery reads. If our own
+        // reads fail too, keep the old notification offer unavailable.
+        if isFollowSending, let seriesTmdbId {
+            markFollowUncertain(forTitle: seriesTmdbId)
+        }
         outdateSeasonAnswers()
         var created: MediaRequest?
         do {

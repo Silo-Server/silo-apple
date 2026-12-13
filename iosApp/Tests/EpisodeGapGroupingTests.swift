@@ -2245,39 +2245,44 @@ final class EpisodeGapGroupingTests: XCTestCase {
     }
 
     func testOlderFollowRecoveryCannotHideANewerSeasonRequestAnswer() async throws {
-        let bus = RequestsEventBus.shared
-        bus.reset()
-        defer { bus.reset() }
-        let server = RequestServer(answers: [
-            "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestable(2),
-        ])
-        let store = requestsStore(server)
-        await load(store, "season-1", "season-2")
-        let first = try gap("s1e2", in: store)
-        let second = try gap("s2e2", in: store)
-        server.followAction = { _ in throw HTTPError.network(underlying: URLError(.timedOut)) }
-        server.create = { _ in try Self.record() }
-        let gate = Gate()
-        var checkingRecovery = false
-        server.checkingOwner = {
-            server.checkingOwner = {
-                server.checkingOwner = nil
-                checkingRecovery = true
-                await gate.wait()
+        for offline in [false, true] {
+            let bus = RequestsEventBus.shared
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: [
+                "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestable(2),
+            ])
+            let store = requestsStore(server)
+            await load(store, "season-1", "season-2")
+            let first = try gap("s1e2", in: store)
+            let second = try gap("s2e2", in: store)
+            server.followAction = { _ in
+                server.readsFail = offline
+                throw HTTPError.network(underlying: URLError(.timedOut))
             }
+            server.create = { _ in try Self.record() }
+            let gate = Gate()
+            var checkingRecovery = false
+            server.checkingOwner = {
+                server.checkingOwner = {
+                    server.checkingOwner = nil
+                    checkingRecovery = true
+                    await gate.wait()
+                }
+            }
+            let recovery = Task { await store.toggleFollow(first) }
+            await server.waitFor("owner check after follow recovery", releasing: gate) { checkingRecovery }
+            server.answers = [
+                "season-1": Self.requestedBy(viewer: false, following: true, 1),
+                "season-2": Self.requestedBy(viewer: true, 2),
+            ]
+            await store.request(second)
+            gate.open()
+            await recovery.value
+            XCTAssertEqual(store.requestState(for: first), offline ? .none : .notifying)
+            XCTAssertEqual(store.requestState(for: second), offline ? .pending : .requested)
+            XCTAssertNil(store.requestError)
         }
-        let recovery = Task { await store.toggleFollow(first) }
-        await server.waitFor("owner check after follow recovery", releasing: gate) { checkingRecovery }
-        server.answers = [
-            "season-1": Self.requestedBy(viewer: false, following: true, 1),
-            "season-2": Self.requestedBy(viewer: true, 2),
-        ]
-        await store.request(second)
-        gate.open()
-        await recovery.value
-        XCTAssertEqual(store.requestState(for: first), .notifying)
-        XCTAssertEqual(store.requestState(for: second), .requested)
-        XCTAssertNil(store.requestError)
     }
 
     func testAmbiguousTitleUpdatesCannotDiscardAnUnconfirmedFollow() async throws {
