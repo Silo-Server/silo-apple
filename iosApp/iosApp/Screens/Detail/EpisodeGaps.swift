@@ -1174,6 +1174,13 @@ final class EpisodeGapsStore {
         if accepted, deferredTitleState?.followingOnly == true, bus.isTitleLookupCurrent(lookup) {
             deferredTitleState = nil
         }
+        // Overlapping writes can commit in either order. The receipt is
+        // unsafe to replay, but other pages need their own fresh answer.
+        if accepted && (deferredTitleState != nil || !bus.isTitleLookupCurrent(lookup)) {
+            outdateSeasonAnswers()
+            refreshOtherPages(tmdbId)
+            return
+        }
         guard deferredTitleState == nil else { return }
         guard generation == readGeneration else {
             // A sibling request can invalidate the season reads while
