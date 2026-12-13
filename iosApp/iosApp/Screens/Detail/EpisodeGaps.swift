@@ -521,7 +521,7 @@ final class EpisodeGapsStore {
     private var seasonReads: [String: (generation: Int, task: Task<Void, Never>)] = [:]
     private var deferredRequestSeasons: Set<String> = []
     /// The generation whose read last answered each season. A deferred
-    /// refresh clears it until a new read answers, keeping the cached card.
+    /// refresh marks coverage stale without discarding the cached answer.
     private var answeredGenerations: [String: Int] = [:]
     private var seriesTmdbId: Int?
     /// A request for the title is sending, or has ended and no read since

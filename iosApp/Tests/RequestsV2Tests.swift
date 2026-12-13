@@ -1260,9 +1260,15 @@ final class RequestsV2Tests: XCTestCase {
     @MainActor
     func testUnfollowDuringReadOnlyRetryWinsWhileOwnRecordsLoad() async throws {
         addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
+        try await checkUnfollowDuringRecovery(retryOnTap: false)
+        try await checkUnfollowDuringRecovery(retryOnTap: true)
+    }
+
+    @MainActor
+    private func checkUnfollowDuringRecovery(retryOnTap: Bool) async throws {
         let (model, _) = try await followModel()
         stub.fail(.networkConnectionLost)
-        await model.toggleFollow()
+        if retryOnTap { await model.toggleFollow() }
 
         let mine = "/api/v2/requests/mine"
         stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
@@ -1277,6 +1283,7 @@ final class RequestsV2Tests: XCTestCase {
 
         XCTAssertFalse(model.isFollowing)
         XCTAssertNil(model.followNotice)
+        XCTAssertNil(model.actionErrorMessage)
     }
 
     @MainActor

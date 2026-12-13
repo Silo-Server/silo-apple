@@ -252,10 +252,12 @@ final class RequestDetailViewModel {
                 // It may have landed. A read under a replaced owner says
                 // nothing about this toggle.
                 if !RequestMutationFailure.isOwnerChanged(error) {
+                    let confirmations = followToggledCount
                     unconfirmedFollow = follow
                     await load()
                     guard api.ownerSnapshot == owner else { return }
-                    if unconfirmedFollow == nil, self.detail?.request.following == follow { return }
+                    // Another page can reverse a confirmed toggle while /mine loads.
+                    if followToggledCount != confirmations { return }
                 }
                 actionErrorMessage = RequestErrorCopy.message(for: error)
                 return
