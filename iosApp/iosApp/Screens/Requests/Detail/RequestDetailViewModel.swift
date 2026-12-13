@@ -76,6 +76,9 @@ final class RequestDetailViewModel {
     /// In-flight bus-triggered reload; cancelled and replaced on the next
     /// event so a slow earlier response can't overwrite a newer one.
     private var reloadTask: Task<Void, Never>?
+    /// A mutation can start a fresh load while the page is still reading
+    /// the previous list. Only the newest load can update the page or cache.
+    private var loadGeneration = 0
     /// Bumped when a follow toggle settles or another page's toggle arrives.
     /// A detail read that started before the bump may predate the change,
     /// so `load()` reads again instead of installing it.
@@ -303,12 +306,14 @@ final class RequestDetailViewModel {
 
     func load() async {
         guard api.ownerSnapshot == owner else { return }
+        loadGeneration &+= 1
+        let generation = loadGeneration
         isLoading = detail == nil
-        defer { isLoading = false }
+        defer { if generation == loadGeneration { isLoading = false } }
         error = nil
         do {
             let fresh = try await readDetail()
-            guard api.ownerSnapshot == owner else { return }
+            guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
@@ -321,16 +326,16 @@ final class RequestDetailViewModel {
             }
             // The user's records follow the title; a failed read keeps the
             // previous value, so a slow list never blocks the page.
-            let own = await loadOwnRecord()
-            guard api.ownerSnapshot == owner else { return }
-            record = own
+            let mine = try? await api.myRequests()
+            guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
+            if let mine { applyOwnRecords(mine) }
             // The server's answer now decides the CTA; release the hold.
             if isSubmissionUnconfirmed {
                 isSubmissionUnconfirmed = false
                 actionErrorMessage = nil
             }
         } catch {
-            if detail == nil {
+            if api.ownerSnapshot == owner, generation == loadGeneration, detail == nil {
                 self.error = ErrorState(error)
             }
         }
@@ -348,12 +353,7 @@ final class RequestDetailViewModel {
         }
     }
 
-    /// The user's current request for this title (see
-    /// `RequestDetailCache.currentRecord`). A failed read keeps what the
-    /// page has.
-    private func loadOwnRecord() async -> MediaRequest? {
-        guard api.ownerSnapshot == owner, let mine = try? await api.myRequests(),
-              api.ownerSnapshot == owner else { return record }
+    private func applyOwnRecords(_ mine: [MediaRequest]) {
         cache.storeOwnRecords(mine)
         // The list now shows what the held cancel did.
         if isCancelUnconfirmed {
@@ -361,7 +361,7 @@ final class RequestDetailViewModel {
             if let shown = unconfirmedCancelText, actionErrorMessage == shown { actionErrorMessage = nil }
             unconfirmedCancelText = nil
         }
-        return RequestDetailCache.currentRecord(among: mine.filter { $0.mediaType == mediaType && $0.tmdbId == tmdbId })
+        record = cache.ownRecord(.init(mediaType: mediaType, tmdbId: tmdbId))
     }
 
     func cancel() async {

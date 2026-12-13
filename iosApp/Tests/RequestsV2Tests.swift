@@ -549,6 +549,8 @@ final class RequestsV2Tests: XCTestCase {
         stub.sequence([
             .json(200, pendingDetail),
             .json(200, #"{"items":[\#(Self.record)]}"#),
+            .json(200, pendingDetail),
+            .json(200, #"{"items":[\#(Self.record)]}"#),
             .failure(URLError(.networkConnectionLost)),
             // The refresh after the uncertain cancel fails too.
             .failure(URLError(.notConnectedToInternet)),
@@ -556,11 +558,43 @@ final class RequestsV2Tests: XCTestCase {
         await model.load()
         XCTAssertTrue(model.canCancel)
 
+        stub.hold(path: "/api/v2/requests/mine")
+        let older = Task { await model.load() }
+        await stub.waitUntilHeld()
         await model.cancel()
+        stub.release()
+        await older.value
         XCTAssertFalse(model.canCancel, "an unconfirmed cancel holds until a fresh read")
         XCTAssertEqual(model.actionErrorMessage, RequestErrorCopy.unconfirmedCancelMessage)
         await model.cancel()
         XCTAssertEqual(stub.requests.filter { $0.method == "POST" }.count, 1, "held cancel is never resent")
+    }
+
+    @MainActor
+    func testOlderReadCannotRestoreACancelledRequest() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let cache = RequestDetailCache()
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: cache)
+        let mine = "/api/v2/requests/mine"
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        stub.reply(path: mine, 200, #"{"items":[\#(Self.record)]}"#)
+        await model.load()
+        XCTAssertTrue(model.canCancel)
+
+        stub.hold(path: mine)
+        let older = Task { await model.load() }
+        await stub.waitUntilHeld()
+        stub.sequence([.failure(URLError(.networkConnectionLost))])
+        stub.reply(path: mine, 200, #"{"items":[]}"#)
+        await model.cancel()
+        XCTAssertNil(model.record)
+        stub.release()
+        await older.value
+
+        XCTAssertNil(model.record)
+        XCTAssertFalse(model.canCancel)
+        XCTAssertNil(cache.ownRecord(.init(mediaType: .movie, tmdbId: 949)))
     }
 
     // MARK: Remove in My Requests
