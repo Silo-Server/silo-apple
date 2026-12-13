@@ -397,6 +397,9 @@ private struct EpisodeGapRequestRetry: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear(perform: retry)
+            .task(id: store.missingSeasonsRequestable) {
+                await store.retryDeferredRequests()
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { retry() }
             }

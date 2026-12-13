@@ -516,6 +516,7 @@ final class EpisodeGapsStore {
     /// The read of each season under way, shared by whoever asks for it in
     /// the same generation.
     private var seasonReads: [String: (generation: Int, task: Task<Void, Never>)] = [:]
+    private var deferredRequestSeasons: Set<String> = []
     /// The generation whose read last answered each season.
     private var answeredGenerations: [String: Int] = [:]
     private var seriesTmdbId: Int?
@@ -559,7 +560,15 @@ final class EpisodeGapsStore {
     /// card. A season the page no longer lists keeps what it listed last.
     @ObservationIgnored private var listedEpisodes: [Int: Set<String>] = [:]
 
-    init(service: EpisodeGapsService = .live, requests: RequestsFeatureStore? = nil) {
+    private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
+    private let pageOwner: HTTPRequestIdentity?
+
+    init(
+        service: EpisodeGapsService = .live, requests: RequestsFeatureStore? = nil,
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
+    ) {
+        self.requestIdentity = requestIdentity
+        self.pageOwner = requestIdentity()
         self.service = service
         self.requests = requests ?? .shared
     }
@@ -642,6 +651,17 @@ final class EpisodeGapsStore {
             seasons[season.contentId] = (episodes, season.poster, season.seriesPoster, season.libraryId)
         }
         await retryRequestState(for: season.contentId)
+    }
+
+    var missingSeasonsRequestable: Bool { requests.missingSeasonsRequestable }
+
+    /// The page can become active before the session's capability refresh
+    /// finishes. Resume only the season reads the old answer suppressed.
+    func retryDeferredRequests() async {
+        guard missingSeasonsRequestable else { return }
+        for id in deferredRequestSeasons.sorted() {
+            await retryRequestState(for: id)
+        }
     }
 
     /// Reads `seasonId`'s request state when the viewer comes to it and no
@@ -1100,6 +1120,7 @@ final class EpisodeGapsStore {
     /// reads are authoritative: any answer settles an unconfirmed request,
     /// and only reads that all fail keep it held.
     private func readRequestStates(only seasonId: String? = nil, first: String? = nil) async {
+        guard requestIdentity() == pageOwner else { return }
         let ids = seasons.compactMap { id, season -> String? in
             guard seasonId == nil || id == seasonId,
                   let number = season.episodes.first?.seasonNumber,
@@ -1110,7 +1131,11 @@ final class EpisodeGapsStore {
         guard !ids.isEmpty else { return }
         // The requests probe may still be running when the page opens.
         if !requests.isResolved { await requests.refresh() }
-        guard requests.missingSeasonsRequestable else { return }
+        guard requests.missingSeasonsRequestable else {
+            deferredRequestSeasons.formUnion(ids)
+            return
+        }
+        deferredRequestSeasons.subtract(ids)
         var queue = ids.sorted()
         if let first, let index = queue.firstIndex(of: first) {
             queue.remove(at: index)
@@ -1137,7 +1162,8 @@ final class EpisodeGapsStore {
         let generation = readGeneration
         let libraryId = seasons[seasonId]?.libraryId
         let task = Task { [service] in
-            let answer = try? await service.requestState(seasonId, libraryId)
+            let answer = self.requestIdentity() == self.pageOwner
+                ? try? await service.requestState(seasonId, libraryId) : nil
             await self.apply(answer, for: seasonId, generation: generation)
         }
         seasonReads[seasonId] = (generation, task)
@@ -1146,7 +1172,7 @@ final class EpisodeGapsStore {
 
     private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int) async {
         if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
-        guard generation == readGeneration, let answer else { return }
+        guard generation == readGeneration, requestIdentity() == pageOwner, let answer else { return }
         seasonRequests[seasonId] = answer
         answeredGenerations[seasonId] = generation
         staleSeasons.remove(seasonId)

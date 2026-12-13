@@ -335,9 +335,11 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
     private func requestsStore(
         _ server: RequestServer,
-        missing: [String: [EpisodeListItem]] = missingEpisodes
+        missing: [String: [EpisodeListItem]] = missingEpisodes,
+        features: RequestsFeatureStore? = nil,
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = { nil }
     ) -> EpisodeGapsStore {
-        let requests = RequestsFeatureStore(probe: {
+        let requests = features ?? RequestsFeatureStore(probe: {
             RequestsFeatureStatus(
                 requestsEnabled: true, state: "available", allowed: true, missingSeasonsRequestable: true
             )
@@ -355,7 +357,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 setFollowing: { try await server.setFollowing($0, $1, for: $2) },
                 titleState: { _, _ in await server.lookUpTitleState() }
             ),
-            requests: requests
+            requests: requests, requestIdentity: requestIdentity
         )
     }
 
@@ -386,6 +388,50 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(gap.kind, .missing)
         XCTAssertEqual(store.requestState(for: gap), .requestable)
         XCTAssertEqual(server.reads, ["season-1"])
+    }
+
+    func testRequestsEnabledAfterTheForegroundRetryReachEveryLoadedSeasonOnce() async throws {
+        var enabled = false
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: enabled, state: enabled ? "available" : "disabled",
+                                  allowed: true, missingSeasonsRequestable: enabled)
+        })
+        await features.refresh()
+        let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requested(2)])
+        let store = requestsStore(server, features: features)
+        await load(store, "season-1", "season-2")
+        await store.retryRequestState(for: "season-1")
+        XCTAssertTrue(server.reads.isEmpty)
+
+        enabled = true
+        await features.refresh()
+        async let retry: Void = store.retryRequestState(for: "season-1")
+        await store.retryDeferredRequests()
+        await retry
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .requestable)
+        XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .requested)
+        XCTAssertEqual(server.reads.sorted(), ["season-1", "season-2"])
+    }
+
+    func testDeferredSeasonRequestsStayWithTheOriginalProfile() async throws {
+        var enabled = false
+        var profile = "a"
+        let features = RequestsFeatureStore(probe: {
+            RequestsFeatureStatus(requestsEnabled: enabled, state: enabled ? "available" : "disabled",
+                                  allowed: true, missingSeasonsRequestable: enabled)
+        })
+        await features.refresh()
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        let store = requestsStore(server, features: features, requestIdentity: {
+            HTTPRequestIdentity(serverId: "server", serverURL: "https://silo.example", profileId: profile, clientFamily: "ios")
+        })
+        await load(store, "season-1")
+        profile = "b"
+        enabled = true
+        await features.refresh()
+        await store.retryDeferredRequests()
+        XCTAssertTrue(server.reads.isEmpty)
+        XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .none)
     }
 
     /// Request posts exactly the body the server offered, then reads the
