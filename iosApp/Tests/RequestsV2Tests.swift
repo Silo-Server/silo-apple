@@ -1815,18 +1815,24 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
-    func testAnOlderMineReadCannotUndoRemovalOrDisplaceTheActiveRequest() throws {
+    func testAnOlderMineReadSkipsOnlyTheRemovedRequest() throws {
         let decoder = HTTPClient.makeJSONDecoder()
         let failedJSON = Self.record("failed", outcome: "failed", createdAt: "2025-01-02T03:04:05.000Z")
         let failed = try decoder.decode(MediaRequest.self, from: Data(failedJSON.utf8))
         let active = try decoder.decode(MediaRequest.self, from: Data(Self.record.utf8))
+        let approvedJSON = Self.record.replacingOccurrences(of: "pending", with: "approved")
+        let approved = try decoder.decode(MediaRequest.self, from: Data(approvedJSON.utf8))
+        let replacementJSON = Self.record.replacingOccurrences(of: "request-one", with: "replacement")
+        let replacement = try decoder.decode(MediaRequest.self, from: Data(replacementJSON.utf8))
         let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
         let now = ContinuousClock.now
-        let cases: [([MediaRequest], [MediaRequest], String?)] = [
+        let cases: [([MediaRequest], [MediaRequest], MediaRequest?)] = [
             ([failed], [failed], nil),
             ([], [failed], nil),
-            ([failed, active], [failed], active.id),
-            ([], [failed, active], active.id),
+            ([failed, active], [failed], nil),
+            ([failed, active], [failed, approved], approved),
+            ([failed, active], [failed, replacement], replacement),
+            ([], [failed, active], active),
         ]
         for (records, delayed, expected) in cases {
             let cache = RequestDetailCache()
@@ -1834,7 +1840,9 @@ final class RequestsV2Tests: XCTestCase {
             let beforeRemoval = now.advanced(by: .seconds(-1))
             cache.forgetOwnRecord(failed)
             cache.storeOwnRecords(delayed, startedAt: beforeRemoval)
-            XCTAssertEqual(cache.ownRecord(key)?.id, expected)
+            XCTAssertEqual(cache.ownRecord(key), expected)
+            let reopened = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache)
+            XCTAssertEqual(reopened.canCancel, expected?.status == .pending)
             XCTAssertTrue(cache.hasCurrentOwnRecords(for: key))
             cache.storeOwnRecords([active], startedAt: .now)
             XCTAssertEqual(cache.ownRecord(key)?.id, active.id)

@@ -139,13 +139,8 @@ final class RequestDetailCache {
     /// The user removed their request: it no longer seeds the title's page.
     func forgetOwnRecord(_ record: MediaRequest) {
         let key = Key(mediaType: record.mediaType, tmdbId: record.tmdbId)
-        let now = ContinuousClock.now
-        removedAt[record.id] = now
-        if ownRecords[key]?.id == record.id {
-            ownRecords.removeValue(forKey: key)
-        } else if ownRecords[key]?.outcome == .active {
-            changedAt[key] = now
-        }
+        removedAt[record.id] = .now
+        if ownRecords[key]?.id == record.id { ownRecords.removeValue(forKey: key) }
     }
 
     /// A title read can confirm the follow but not the viewer's record.
