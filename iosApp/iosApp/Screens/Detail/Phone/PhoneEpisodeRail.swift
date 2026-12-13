@@ -26,7 +26,7 @@ struct PhoneEpisodeRail: View {
     @State private var railWidth: CGFloat = 0
     /// Set while a fold from a run's end card returns the rail to the run's
     /// stack (see `fold`).
-    @State private var isFoldingToStack = false
+    @State private var foldReturn: (id: String, task: Task<Void, Never>)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.detailIsPadVideo) private var isPadVideo
@@ -82,7 +82,7 @@ struct PhoneEpisodeRail: View {
             // A fold from a run's end card removes that card; `fold` moves
             // the rail to the run's stack, so it must not first snap to the
             // current episode.
-            guard !isFoldingToStack else { return }
+            guard foldReturn == nil else { return }
             guard !newIds.isEmpty, !newIds.contains(visibleEpisodeId ?? "") else { return }
             // A season replacement invalidates the previous rail id. Seed the
             // new rail synchronously instead of animating a scroll from an id
@@ -106,7 +106,7 @@ struct PhoneEpisodeRail: View {
         .onScrollPhaseChange { _, newPhase in
             // The collapse and the return to the stack are not the viewer
             // choosing an episode.
-            guard selectsCenteredEpisode, !isFoldingToStack,
+            guard selectsCenteredEpisode, foldReturn == nil,
                   newPhase == .idle,
                   let visibleEpisodeId,
                   visibleEpisodeId != currentContentId,
@@ -174,6 +174,11 @@ extension PhoneEpisodeRail {
         }
     }
 
+    private func cancelFoldReturn() {
+        foldReturn?.task.cancel()
+        foldReturn = nil
+    }
+
     /// Folds an unfolded run. From the run's end card, whose slot goes
     /// away, the rail first returns to the run's own slot (its first Fold
     /// card, which becomes the stack), then folds. Folding first and
@@ -182,28 +187,30 @@ extension PhoneEpisodeRail {
     private func fold(_ stack: EpisodeGapStack, from cardId: String, store: EpisodeGapsStore) {
         let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)
         guard cardId != stack.id else {
+            // A delayed fold must not close this run if the viewer reopens it.
+            if foldReturn?.id == stack.id { cancelFoldReturn() }
             withAnimation(animation) { store.toggleRun(stack.id, from: stack.id) }
             return
         }
         // A second tap while the rail moves back to the run is ignored.
-        guard !isFoldingToStack else { return }
-        isFoldingToStack = true
+        guard foldReturn == nil else { return }
         withAnimation(animation) {
             visibleEpisodeId = stack.id
         }
         // A `scrollPosition` change never reports an animation completion,
         // so wait out the 0.28 s return scroll instead of waiting for one.
-        Task { @MainActor in
+        let task = Task { @MainActor in
             if animation != nil {
                 try? await Task.sleep(for: .milliseconds(300))
             }
-            // Folds only: after a season change meanwhile the run is already
-            // folded and stays so.
+            guard !Task.isCancelled else { return }
             withAnimation(animation) { store.foldRun(stack.id) }
             // Past the collapse, so its settling selects nothing.
             try? await Task.sleep(for: .milliseconds(450))
-            isFoldingToStack = false
+            guard !Task.isCancelled else { return }
+            foldReturn = nil
         }
+        foldReturn = (stack.id, task)
     }
 
     /// Match the Duo's selection anchor and end padding so a swipe can
@@ -271,7 +278,7 @@ struct PhoneEpisodeStack: View {
     @State private var width: CGFloat = 0
     /// Set while a fold from a run's end card returns the page to the run's
     /// stack (see `fold`).
-    @State private var isFoldingToStack = false
+    @State private var foldReturn: (id: String, task: Task<Void, Never>)?
 
     var body: some View {
         let layout = PhoneEpisodeStackLayout(
@@ -306,6 +313,16 @@ struct PhoneEpisodeStack: View {
             guard abs(newWidth - width) >= 0.5 else { return }
             width = newWidth
         }
+        .onChange(of: episodes.map(\.contentId)) { _, ids in
+            guard let id = foldReturn?.id, !ids.contains(id) else { return }
+            cancelFoldReturn()
+        }
+        .onDisappear(perform: cancelFoldReturn)
+    }
+
+    private func cancelFoldReturn() {
+        foldReturn?.task.cancel()
+        foldReturn = nil
     }
 
     private func cards(layout: PhoneEpisodeStackLayout) -> some View {
@@ -388,20 +405,23 @@ struct PhoneEpisodeStack: View {
     ) {
         let animation: Animation? = reduceMotion ? nil : .snappy(duration: 0.25)
         guard cardId != stack.id else {
+            // A delayed fold must not close this run if the viewer reopens it.
+            if foldReturn?.id == stack.id { cancelFoldReturn() }
             withAnimation(animation) { store.foldRun(stack.id) }
             return
         }
         // A second tap while the page moves back to the run is ignored.
-        guard !isFoldingToStack else { return }
-        isFoldingToStack = true
+        guard foldReturn == nil else { return }
         withAnimation(animation) { scrollToEpisodeStack(stack.id) }
-        Task { @MainActor in
+        let task = Task { @MainActor in
             if animation != nil {
                 try? await Task.sleep(for: .milliseconds(300))
             }
+            guard !Task.isCancelled else { return }
             withAnimation(animation) { store.foldRun(stack.id) }
-            isFoldingToStack = false
+            foldReturn = nil
         }
+        foldReturn = (stack.id, task)
     }
 }
 
