@@ -1396,6 +1396,29 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    func testFailedFollowRechecksAChangeHiddenByAnotherTitle() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        server.followAction = { _ in
+            bus.publishTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer))
+            bus.publishTitleState(.unfollowed(mediaType: .movie, tmdbId: 42))
+            server.readsFail = true
+            throw HTTPError.network(underlying: URLError(.notConnectedToInternet))
+        }
+        await store.toggleFollow(gap)
+        XCTAssertEqual(store.requestState(for: gap), .none)
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        await store.retryDeferredRequests(including: "season-1")
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+        XCTAssertEqual(server.follows.count, 1)
+    }
+
     /// A follow the server took shows as taken on every season of the
     /// title even when the reads after it fail.
     func testAFollowTheServerTookShowsWhenTheReadsAfterItFail() async throws {

@@ -1010,7 +1010,10 @@ final class EpisodeGapsStore {
                 requestError = message
                 // A failed toggle cannot supersede a queued title change.
                 followRejected = !RequestMutationFailure.isOwnerChanged(error)
-                if skippedEarlierUpdate && followRejected {
+                // SwiftUI can deliver only the next title's update. The bus
+                // still knows that this title changed while the tap failed.
+                let missedUpdate = deferredTitleState == nil && !bus.isTitleLookupCurrent(lookup)
+                if followRejected && (skippedEarlierUpdate || missedUpdate) {
                     heldRecordChange = .update
                 } else if case APIv2Error.problem = error {
                     outdateSeasonAnswers()
