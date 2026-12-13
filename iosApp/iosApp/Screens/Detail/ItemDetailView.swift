@@ -160,6 +160,7 @@ struct PhoneDetailTopChrome: View {
     @State private var topSafeAreaInset: CGFloat = 0
     @Environment(\.detailPageWidthHint) private var pageWidthHint
     @Environment(\.detailIsPadVideo) private var isPadVideo
+    @Environment(\.detailUsesDuoPortraitArtwork) private var usesDuoPortraitArtwork
     @Environment(\.layoutDirection) private var layoutDirection
     #if os(iOS)
     @State private var statusColumn: StatusColumnLayout?
@@ -176,7 +177,7 @@ struct PhoneDetailTopChrome: View {
             horizontalSizeClass: horizontalSizeClass,
             verticalSizeClass: verticalSizeClass
         ) {
-            return .centered
+            return usesDuoPortraitArtwork ? .compact : .centered
         }
         return .forHero(isExpanded: PhoneDetailHeroLayout.usesExpandedLayout(
             availableWidth: layoutWidth,
@@ -635,6 +636,17 @@ private struct ItemDetailPhoneContent: View {
     /// Resolved sidebar width for split chrome (accounts for active book folds).
     @State private var splitSidebarWidth: CGFloat?
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    private var usesDuoPortraitArtwork: Bool {
+        guard supportsScrollGlassChrome, viewModel.detail?.isAudiobook == false else { return false }
+        return PhoneDetailHeroLayout.usesCenteredColumn(
+            isPhoneIdiom: PhoneDetailHeroLayout.isPhoneIdiom,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        )
+    }
+
     private var isPadVideo: Bool {
         guard let detail = viewModel.detail, !detail.isAudiobook else { return false }
         return PhoneDetailHeroLayout.isPadVideo(
@@ -899,6 +911,7 @@ private struct ItemDetailPhoneContent: View {
             detailTopControls
         }
         .environment(\.detailIsPadVideo, isPadVideo)
+        .environment(\.detailUsesDuoPortraitArtwork, usesDuoPortraitArtwork)
         .onGeometryChange(for: PhoneDetailSplitChromeMetrics.self) { proxy in
             PhoneDetailSplitChromeMetrics.resolve(
                 pageSize: proxy.size,
