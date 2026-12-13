@@ -1082,6 +1082,7 @@ final class RequestsV2Tests: XCTestCase {
     @MainActor
     private func followModel(status: String = RequestsV2Tests.statusWithFollow,
                              detail: String = RequestsV2Tests.requestedByOther(),
+                             cache: RequestDetailCache? = nil,
                              mine: String = #"{"items":[],"page":{"has_more":false}}"#)
         async throws -> (RequestDetailViewModel, RequestsFeatureStore) {
         let tokens = try await tokens()
@@ -1092,7 +1093,7 @@ final class RequestsV2Tests: XCTestCase {
         let features = RequestsFeatureStore(api: api)
         await features.refresh()
         let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api,
-            cache: RequestDetailCache(), features: features)
+            cache: cache ?? RequestDetailCache(), features: features)
         await model.load()
         stub.reset()
         return (model, features)
@@ -1267,6 +1268,38 @@ final class RequestsV2Tests: XCTestCase {
         await model.toggleFollow()
         XCTAssertEqual(stub.requests.last?.method, "DELETE")
         XCTAssertFalse(model.isFollowing)
+    }
+
+    @MainActor
+    func testDelayedFollowResponseDoesNotUndoANewerUnfollow() async throws {
+        let bus = RequestsEventBus.shared
+        defer { bus.reset() }
+        for coalesced in [false, true] {
+            bus.reset()
+            let cache = RequestDetailCache.shared
+            let (model, _) = try await followModel(cache: cache)
+            let path = "/api/v2/requests/follows/movie/949"
+            stub.reply(path: path, 200, Self.followedState)
+            stub.hold(path: path)
+            let follow = Task { await model.toggleFollow() }
+            await stub.waitUntilHeld()
+
+            // The server accepted the follow, then another page reversed it.
+            bus.publishTitleState(.unfollowed(mediaType: .movie, tmdbId: 949))
+            if coalesced { bus.publishTitleState(.unfollowed(mediaType: .series, tmdbId: 949)) }
+            let latest = try XCTUnwrap(bus.lastTitleState)
+            model.applyTitleStateUpdate(latest)
+            stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther())
+            stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[]}"#)
+            stub.release()
+            await follow.value
+
+            XCTAssertFalse(model.isFollowing)
+            XCTAssertNil(model.followNotice)
+            XCTAssertEqual(cache.requestState(mediaType: .movie, tmdbId: 949)?.following, false)
+            XCTAssertEqual(bus.lastTitleState, latest)
+            XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET"])
+        }
     }
 
     @MainActor

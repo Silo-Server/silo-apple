@@ -55,9 +55,7 @@ final class RequestDetailViewModel {
     private(set) var submittedCount = 0
     /// A follow or unfollow is in flight. The button stays enabled and
     /// focusable (tvOS keeps focus on it); `toggleFollow` ignores presses.
-    private enum FollowOperation { case sending, reading }
-    private var followOperation: FollowOperation?
-    var isTogglingFollow: Bool { followOperation != nil }
+    private(set) var isTogglingFollow = false
     /// The intended state after a lost response. Until a fresh read settles
     /// it, another press retries the read without sending another mutation.
     private var unconfirmedFollow: Bool?
@@ -220,13 +218,16 @@ final class RequestDetailViewModel {
     func toggleFollow() async {
         guard api.ownerSnapshot == owner, canFollow, let detail, !isTogglingFollow else { return }
         let follow = !isFollowing
-        defer { followOperation = nil }
+        isTogglingFollow = true
+        defer { isTogglingFollow = false }
         if unconfirmedFollow != nil {
-            followOperation = .reading
             await load()
             return
         }
-        followOperation = .sending
+        let bus = RequestsEventBus.shared
+        let lookup = bus.beginTitleLookup(.init(mediaType: mediaType, tmdbId: tmdbId))
+        defer { bus.finishTitleLookup(lookup) }
+        let revision = titleStateRevision
         actionErrorMessage = nil
         followNotice = nil
         do {
@@ -239,7 +240,15 @@ final class RequestDetailViewModel {
                 update = .unfollowed(mediaType: mediaType, tmdbId: tmdbId)
             }
             guard api.ownerSnapshot == owner else { return }
+            // Another page may have reversed the toggle before this reply.
+            // SwiftUI can coalesce its publication with an unrelated title.
+            let superseded = revision != titleStateRevision || !bus.isTitleLookupCurrent(lookup)
             titleStateRevision &+= 1
+            if superseded {
+                unconfirmedFollow = follow
+                await load()
+                return
+            }
             let current = self.detail?.request ?? detail.request
             self.detail?.request = update.applying(to: current)
             cache.applyTitleState(update)
@@ -247,7 +256,6 @@ final class RequestDetailViewModel {
         } catch {
             guard api.ownerSnapshot == owner else { return }
             titleStateRevision &+= 1
-            followOperation = .reading
             if RequestMutationFailure.isUncertain(error) {
                 // It may have landed. A read under a replaced owner says
                 // nothing about this toggle.
@@ -292,9 +300,7 @@ final class RequestDetailViewModel {
         // Even when the page is still loading or shows another request,
         // a read already in flight can carry the old follow state.
         titleStateRevision &+= 1
-        // A retry only reads the server. Keep duplicate presses blocked,
-        // but accept a later toggle while the page finishes reading /mine.
-        guard followOperation != .sending, let current = detail?.request else { return }
+        guard let current = detail?.request else { return }
         let updated = update.applying(to: current)
         if updated.following != current.following { followNotice = nil }
         if updated != current { detail?.request = updated }
