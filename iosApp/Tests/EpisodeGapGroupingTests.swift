@@ -1383,6 +1383,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         server.readsFail = false
         await store.retryRequestState(for: "season-1")
         XCTAssertEqual(store.requestState(for: gap), .notifying)
+        XCTAssertNil(store.requestError)
     }
 
     /// A lost follow confirmed by the tapped season's read shows on every

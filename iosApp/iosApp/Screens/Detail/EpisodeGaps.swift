@@ -553,6 +553,7 @@ final class EpisodeGapsStore {
     /// Why the last request failed, until it is dismissed or retried.
     private(set) var requestError: String?
     private var unconfirmedErrorSeason: String?
+    private var unconfirmedFollow: (tmdbId: Int, owner: CapturedOrdinaryRequestAuth, following: Bool)?
     /// The content ids of the real episodes the page last listed, per
     /// season number: a fileless episode among them got a file and has no
     /// card. A season the page no longer lists keeps what it listed last.
@@ -915,6 +916,7 @@ final class EpisodeGapsStore {
                     staleSeasons.insert(id)
                 }
                 requestError = message
+                unconfirmedFollow = (tmdbId, read.owner, follow)
                 return
             }
             guard fresh.answer.followableTmdbId == tmdbId else {
@@ -1069,6 +1071,7 @@ final class EpisodeGapsStore {
     func clearRequestError() {
         requestError = nil
         unconfirmedErrorSeason = nil
+        unconfirmedFollow = nil
     }
 
     /// A request is starting or has ended: every answer so far may be out
@@ -1137,6 +1140,12 @@ final class EpisodeGapsStore {
         answeredGenerations[seasonId] = generation
         staleSeasons.remove(seasonId)
         if unconfirmedErrorSeason == seasonId, answer.answer.state == .requested {
+            clearRequestError()
+        }
+        if let pending = unconfirmedFollow,
+           answer.answer.followableTmdbId == pending.tmdbId,
+           answer.owner.sameCredentialIdentity(as: pending.owner),
+           answer.answer.following == pending.following {
             clearRequestError()
         }
         if !isSending, !isUnconfirmedForGood {
