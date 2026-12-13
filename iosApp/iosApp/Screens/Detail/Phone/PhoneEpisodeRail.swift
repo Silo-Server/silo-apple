@@ -79,20 +79,13 @@ struct PhoneEpisodeRail: View {
             visibleEpisodeId = currentContentId ?? episodes.first?.contentId
         }
         .onChange(of: episodes.map(\.contentId)) { _, newIds in
-            // A fold from a run's end card removes that card; `fold` moves
-            // the rail to the run's stack, so it must not first snap to the
-            // current episode.
-            guard foldReturn == nil else { return }
-            guard !newIds.isEmpty, !newIds.contains(visibleEpisodeId ?? "") else { return }
-            // A season replacement invalidates the previous rail id. Seed the
-            // new rail synchronously instead of animating a scroll from an id
-            // that no longer exists.
-            if let currentContentId, newIds.contains(currentContentId) {
-                visibleEpisodeId = currentContentId
-            } else {
-                visibleEpisodeId = newIds.first
-            }
+            guard case .replace(let target) = PhoneEpisodeRailLayout.replacement(
+                in: newIds, visible: visibleEpisodeId, current: currentContentId, foldingTo: foldReturn?.id
+            ) else { return }
+            cancelFoldReturn()
+            visibleEpisodeId = target
         }
+        .onDisappear(perform: cancelFoldReturn)
         .onChange(of: currentContentId) { _, newId in
             guard let newId, visibleEpisodeId != newId else { return }
             if reduceMotion {
@@ -456,6 +449,22 @@ struct PhoneEpisodeStackLayout: Equatable {
 
 /// Scroll geometry for the phone episode rail.
 enum PhoneEpisodeRailLayout {
+    enum Replacement: Equatable {
+        case keep
+        case replace(String?)
+    }
+
+    /// The stack keeps its ID through a fold even when the visible end
+    /// card disappears. An empty rail loses the stack and must cancel
+    /// the fold even though it has no new scroll target.
+    static func replacement(
+        in ids: [String], visible: String?, current: String?, foldingTo: String?
+    ) -> Replacement {
+        if let anchor = foldingTo ?? visible, ids.contains(anchor) { return .keep }
+        if let current, ids.contains(current) { return .replace(current) }
+        return .replace(ids.first)
+    }
+
     /// Trailing margin that lets the last card snap to the leading edge.
     ///
     /// The phone rail snaps cards to its leading edge, and a rail that
