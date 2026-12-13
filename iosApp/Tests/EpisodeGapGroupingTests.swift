@@ -696,6 +696,24 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertNil(store.requestError)
     }
 
+    func testConflictWarningClearsWhenThatSeasonIsConfirmedRequested() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requested(2)])
+        server.create = { _ in
+            server.failingSeasons = ["season-1"]
+            throw APIv2Error.httpStatus(409)
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let card = try gap("s1e2", in: store)
+        await store.request(card)
+        XCTAssertNotNil(store.requestError)
+        server.failingSeasons = []
+        server.answers["season-1"] = Self.requested(1)
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(store.requestState(for: card), .requested)
+        XCTAssertNil(store.requestError)
+    }
+
     /// After the profile changed under a request, a read answers for the
     /// new profile and says nothing about it: the hold stays and nothing is
     /// read.
@@ -1996,6 +2014,81 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await store.applyTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer))
         XCTAssertEqual(store.requestState(for: current), .notifying)
         XCTAssertEqual(store.requestState(for: stale), .none)
+    }
+
+    func testConflictingSiblingAnswersCannotSettleALostFollowBySeasonOrder() async throws {
+        let bus = RequestsEventBus.shared
+        for secondFollows in [true, false] {
+            bus.reset()
+            defer { bus.reset() }
+            var missing = Self.missingEpisodes
+            missing["season-3"] = [Self.episode("s3e2", season: 3, number: 2, airDate: "2003-01-01")]
+            let server = RequestServer(answers: [
+                "season-1": Self.requestedBy(viewer: false, 1),
+                "season-2": Self.requestedBy(viewer: false, following: secondFollows, 2),
+                "season-3": Self.requestedBy(viewer: false, following: !secondFollows, 3),
+            ])
+            let store = requestsStore(server, missing: missing)
+            await load(store, "season-1", "season-2", "season-3")
+            let first = try gap("s1e2", in: store)
+            server.followAction = { _ in
+                server.failingSeasons = ["season-1"]
+                throw HTTPError.network(underlying: URLError(.timedOut))
+            }
+            await store.toggleFollow(first)
+            XCTAssertNil(bus.lastTitleState)
+            XCTAssertEqual(store.requestState(for: first), .none)
+            XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .none)
+            server.failingSeasons = []
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+            await store.retryRequestState(for: "season-1")
+            XCTAssertEqual(store.requestState(for: first), .notifying)
+            XCTAssertNil(store.requestError)
+            XCTAssertEqual(bus.lastTitleState?.following, true)
+            XCTAssertEqual(server.follows.count, 1)
+        }
+    }
+
+    func testRecoveredFollowDoesNotReplaceAConflictingSiblingAnswer() async throws {
+        let bus = RequestsEventBus.shared
+        for delayed in [false, true] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: [
+                "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestedBy(viewer: false, 2),
+            ])
+            let store = requestsStore(server)
+            await load(store, "season-1", "season-2")
+            let first = try gap("s1e2", in: store)
+            let second = try gap("s2e2", in: store)
+            server.followAction = { _ in
+                server.readsFail = delayed
+                server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+                throw HTTPError.network(underlying: URLError(.timedOut))
+            }
+            if delayed { await store.toggleFollow(first) }
+            server.readsFail = false
+            let gate = Gate()
+            server.heldReads["season-1"] = gate
+            let confirmation = Task {
+                if delayed { await store.retryRequestState(for: "season-1") }
+                else { await store.toggleFollow(first) }
+            }
+            await server.waitFor("first season held", releasing: gate) {
+                server.heldReads["season-1"] == nil
+            }
+            server.titleState = RequestState(
+                status: .pending, state: nil, requestable: false, reason: "already_requested",
+                requestId: "replacement", following: false, requestedByViewer: false
+            )
+            if delayed { await store.retryRequestState(for: "season-2") }
+            gate.open()
+            await confirmation.value
+            XCTAssertEqual(store.requestState(for: second), .none)
+            await store.retryRequestState(for: "season-2")
+            XCTAssertEqual(store.requestState(for: second), .notifyMe)
+            XCTAssertEqual(server.follows.count, 1)
+        }
     }
 
     func testDisagreeingSiblingCannotConsumePendingFollow() async throws {

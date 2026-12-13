@@ -320,6 +320,8 @@ final class RequestDetailViewModel {
     @discardableResult
     func refreshTitle(_ key: RequestDetailCache.Key) -> Task<Void, Never>? {
         guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return nil }
+        // Only a fresh /mine result can restore progress and Cancel for this record.
+        record = nil
         followNotice = nil
         // Invalidate older reads now. A foreground read may also start
         // before this task runs, in which case it owns the refresh.

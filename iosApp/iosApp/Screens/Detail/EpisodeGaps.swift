@@ -567,8 +567,10 @@ final class EpisodeGapsStore {
     /// whose own slot goes away. The rail clears it once handled.
     private(set) var pendingFoldTarget: String?
     /// Why the last request failed, until it is dismissed or retried.
-    private(set) var requestError: String?
-    private var unconfirmedErrorSeason: String?
+    private(set) var requestError: String? {
+        didSet { requestErrorSeason = nil }
+    }
+    private var requestErrorSeason: String?
     private var unconfirmedFollow: (
         seasonId: String, tmdbId: Int, owner: CapturedOrdinaryRequestAuth, following: Bool, requestId: String?, showsError: Bool
     )?
@@ -924,13 +926,14 @@ final class EpisodeGapsStore {
             created = try await service.createRequest(body, offer.owner)
         } catch where RequestMutationFailure.isUncertain(error) {
             requestError = RequestErrorCopy.unconfirmedSubmitMessage
-            unconfirmedErrorSeason = gap.seasonId
+            requestErrorSeason = gap.seasonId
             isUnconfirmedForGood = RequestMutationFailure.isOwnerChanged(error)
         } catch {
             // As on the request page: say why. The read below decides
             // whether to offer the season again, unless the server refused
             // the season itself.
             requestError = RequestErrorCopy.message(for: error)
+            requestErrorSeason = gap.seasonId
             if Self.isRefusal(error) { refusedSeasons.insert(gap.seasonId) }
         }
         // Even a failed create can finish after a switch. A different
@@ -946,9 +949,6 @@ final class EpisodeGapsStore {
         isSending = false
         if !isUnconfirmedForGood {
             await readRequestStates(first: gap.seasonId)
-        }
-        if seasonRequests[gap.seasonId]?.answer.state == .requested {
-            clearRequestError()
         }
     }
 
@@ -1061,9 +1061,7 @@ final class EpisodeGapsStore {
                 requestError = message
                 return
             }
-            // It landed: confirm it like any other toggle, on every season
-            // the request covers, whether or not their own reads answered.
-            setFollowing(follow, forTitle: tmdbId, confirmedFor: read.owner)
+            confirmRecoveredFollow(follow, forTitle: tmdbId, from: fresh)
             readGeneration += 1
             // Not sent again for the title's full state: by now its open
             // request may be another one the viewer never chose to follow.
@@ -1149,10 +1147,16 @@ final class EpisodeGapsStore {
         func isFresh(_ id: String) -> Bool { answeredGenerations[id] == generation }
         let tapped = seasonRequests[seasonId].flatMap { $0.owner.sameCredentialIdentity(as: owner) ? $0 : nil }
         if tapped != nil, isFresh(seasonId) { return tapped }
-        return seasonRequests.keys.sorted().lazy
-            .filter { $0 != seasonId && isFresh($0) }
-            .compactMap { self.seasonRequests[$0] }
-            .first { $0.owner.sameCredentialIdentity(as: owner) && $0.answer.followableTmdbId == tmdbId }
+        // A toggle can commit between two sibling reads. Neither season
+        // number nor completion order tells us which answer is current.
+        var sibling: EpisodeGapSeasonRead?
+        for (id, read) in seasonRequests where isFresh(id) {
+            guard read.owner.sameCredentialIdentity(as: owner), read.answer.followableTmdbId == tmdbId else { continue }
+            if let sibling, sibling.answer.following != read.answer.following ||
+                sibling.cachedRequestId != read.cachedRequestId { return nil }
+            sibling = read
+        }
+        return sibling
     }
 
     /// A follow receipt confirms notifications, but only a season read
@@ -1170,6 +1174,24 @@ final class EpisodeGapsStore {
     private func markFollowUncertain(forTitle tmdbId: Int) {
         for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
             uncertainFollowSeasons.insert(id)
+        }
+    }
+
+    /// A recovery read can fill a missing answer for the same request.
+    /// It cannot override a conflicting answer or prove replacement coverage.
+    private func confirmRecoveredFollow(_ following: Bool, forTitle tmdbId: Int, from source: EpisodeGapSeasonRead) {
+        let currentId = service.titleState(tmdbId)?.requestId
+        for (id, read) in seasonRequests where read.answer.followableTmdbId == tmdbId {
+            guard read.owner.sameCredentialIdentity(as: source.owner) else { continue }
+            if read.cachedRequestId != source.cachedRequestId || read.cachedRequestId != currentId {
+                staleSeasons.insert(id)
+            } else if answeredGenerations[id] == readGeneration {
+                if read.answer.following != following { uncertainFollowSeasons.insert(id) }
+            } else {
+                var answer = read.answer
+                answer.following = following
+                seasonRequests[id] = EpisodeGapSeasonRead(answer: answer, owner: read.owner, cachedRequestId: read.cachedRequestId)
+            }
         }
     }
 
@@ -1339,7 +1361,6 @@ final class EpisodeGapsStore {
 
     func clearRequestError() {
         requestError = nil
-        unconfirmedErrorSeason = nil
         unconfirmedFollow?.showsError = false
     }
 
@@ -1502,7 +1523,7 @@ final class EpisodeGapsStore {
         answeredGenerations[seasonId] = generation
         staleSeasons.remove(seasonId)
         uncertainFollowSeasons.remove(seasonId)
-        if unconfirmedErrorSeason == seasonId, answer.answer.state == .requested {
+        if requestErrorSeason == seasonId, answer.answer.state == .requested {
             clearRequestError()
         }
         if !isSending, !isUnconfirmedForGood {
@@ -1524,7 +1545,7 @@ final class EpisodeGapsStore {
         }
         unconfirmedFollow = nil
         if pending.showsError { clearRequestError() }
-        setFollowing(pending.following, forTitle: pending.tmdbId, confirmedFor: pending.owner)
+        confirmRecoveredFollow(pending.following, forTitle: pending.tmdbId, from: answer)
         // A sibling read already in flight can still carry the old follow state.
         supersededByFollow = Set(seasonReads.keys)
         readGeneration += 1

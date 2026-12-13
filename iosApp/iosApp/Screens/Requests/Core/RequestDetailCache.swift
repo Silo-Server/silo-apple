@@ -113,11 +113,18 @@ final class RequestDetailCache {
         if ownRecords[key]?.id == record.id { ownRecords.removeValue(forKey: key) }
     }
 
-    /// A season confirmed a follow change without identifying the request.
-    /// Keep the title and own records, but don't offer a cached action or
-    /// let the next season lookup attribute a follow to the old request.
+    /// A title read can confirm the follow but not the viewer's record.
+    /// Keep its title and artwork without restoring Cancel before /mine.
     func invalidateRequestState(_ key: Key) {
         awaitingRefresh.insert(key)
+        if let record = ownRecords.removeValue(forKey: key), details[key] == nil, seeds[key] == nil {
+            seeds[key] = RequestMediaResult(
+                mediaType: record.mediaType, tmdbId: record.tmdbId, title: record.title,
+                year: record.year, overview: record.overview, posterPath: record.posterPath,
+                backdropPath: record.backdropPath, releaseDate: nil, voteAverage: nil,
+                availability: .missing, libraryContentId: nil, request: Self.unknownRequest
+            )
+        }
         details[key]?.request = Self.unknownRequest
         seeds[key]?.request = Self.unknownRequest
     }
@@ -127,7 +134,7 @@ final class RequestDetailCache {
     func applyTitleState(_ update: RequestTitleStateUpdate) {
         let key = Key(mediaType: update.mediaType, tmdbId: update.tmdbId)
         if awaitingRefresh.contains(key) {
-            guard update.request != nil, !update.followingOnly else { return }
+            guard update.request != nil, !update.followingOnly, details[key] != nil || seeds[key] != nil else { return }
             awaitingRefresh.remove(key)
         }
         if let current = details[key]?.request { details[key]?.request = update.applying(to: current) }

@@ -67,10 +67,8 @@ struct RequestDetailView: View {
         .onReceive(RequestsEventBus.shared.titleRefresh) { key in
             viewModel.refreshTitle(key)
         }
-        .onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
-            if let update {
-                viewModel.applyTitleStateUpdate(update)
-            }
+        .onReceive(RequestsEventBus.shared.titleChanges) { update in
+            viewModel.applyTitleStateUpdate(update)
         }
         #if os(iOS)
         // Same card chrome as a library title: controls float over the

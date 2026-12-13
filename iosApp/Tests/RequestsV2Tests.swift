@@ -1647,9 +1647,31 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertFalse(reopened.canCancel)
 
         cache.store(original)
+        XCTAssertFalse(RequestDetailViewModel(mediaType: .series, tmdbId: 949, cache: cache).canCancel)
+        cache.storeOwnRecords([record])
         let refreshed = RequestDetailViewModel(mediaType: .series, tmdbId: 949, cache: cache)
         XCTAssertEqual(refreshed.primaryAction, .status(.pending))
         XCTAssertTrue(refreshed.canCancel)
+    }
+
+    @MainActor
+    func testTitleRefreshSurvivesAFollowBeforeTheFirstCardSeed() throws {
+        let cache = RequestDetailCache()
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        let decoder = HTTPClient.makeJSONDecoder()
+        let followed = try decoder.decode(RequestState.self, from: Data(Self.followedState.utf8))
+        let receipt = RequestTitleStateUpdate(mediaType: .movie, tmdbId: 949, request: followed)
+        cache.invalidateRequestState(key)
+        cache.applyTitleState(receipt)
+
+        var older = try decoder.decode(RequestMediaResult.self, from: Data(Self.result.utf8))
+        older.request = followed
+        older.request.following = false
+        cache.seed(older)
+        XCTAssertEqual(RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache).primaryAction, .retry)
+
+        cache.applyTitleState(receipt)
+        XCTAssertTrue(RequestDetailViewModel(mediaType: .movie, tmdbId: 949, cache: cache).isFollowing)
     }
 
     @MainActor
@@ -1763,6 +1785,30 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
         XCTAssertTrue(model.isFollowing)
         XCTAssertNil(model.actionErrorMessage)
+    }
+
+    @MainActor
+    func testTitleRefreshWithholdsCancelUntilMineConfirmsTheRecord() async throws {
+        let mine = #"{"items":[\#(Self.record)]}"#
+        let (model, _) = try await followModel(detail: Self.detail, mine: mine)
+        XCTAssertTrue(model.canCancel)
+        let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)
+        stub.fail(.timedOut)
+        let refresh = model.refreshTitle(key)
+        XCTAssertFalse(model.canCancel)
+        await refresh?.value
+        XCTAssertFalse(model.canCancel)
+
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        await model.load() // Only the detail succeeds.
+        XCTAssertFalse(model.canCancel)
+        await model.cancel()
+        XCTAssertEqual(stub.requests.map(\.method), ["GET", "GET", "GET"])
+
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        stub.reply(path: "/api/v2/requests/mine", 200, mine)
+        await model.load()
+        XCTAssertTrue(model.canCancel)
     }
 
     @MainActor
