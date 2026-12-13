@@ -368,14 +368,6 @@ extension View {
     func retriesEpisodeGapRequestState(_ store: EpisodeGapsStore, seasonId: String?) -> some View {
         modifier(EpisodeGapRequestRetry(store: store, seasonId: seasonId))
     }
-
-    /// The store subscribes directly to record changes and refreshes.
-    func reloadsEpisodeGapRequests(_ store: EpisodeGapsStore) -> some View {
-        onChange(of: RequestsEventBus.shared.lastTitleState) { _, update in
-            guard let update else { return }
-            Task { await store.applyTitleState(update) }
-        }
-    }
 }
 
 private struct EpisodeGapRequestRetry: ViewModifier {

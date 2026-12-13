@@ -944,7 +944,6 @@ struct TVSeriesDetailView: View {
                 for season in railGapSeasons { await episodeGaps.load(season) }
             }
             .episodeGapRequestErrorAlert(episodeGaps)
-            .reloadsEpisodeGapRequests(episodeGaps)
             .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
             .onChange(of: seasons.map(\.contentId)) { _, _ in
                 episodeGaps.resetUnfoldedRuns()

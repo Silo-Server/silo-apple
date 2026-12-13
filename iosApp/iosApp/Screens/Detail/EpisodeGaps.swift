@@ -579,6 +579,7 @@ final class EpisodeGapsStore {
 
     private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     @ObservationIgnored private var recordSubscription: AnyCancellable?
+    @ObservationIgnored private var titleSubscription: AnyCancellable?
     @ObservationIgnored private var titleRefreshSubscription: AnyCancellable?
     @ObservationIgnored private var publishingRefresh = false
     private let pageOwner: HTTPRequestIdentity?
@@ -591,6 +592,14 @@ final class EpisodeGapsStore {
         self.pageOwner = requestIdentity()
         self.service = service
         self.requests = requests ?? .shared
+        titleSubscription = RequestsEventBus.shared.titleChanges.sink { [weak self] update in
+            guard let self, prepareTitleState(update) else { return }
+            let generation = readGeneration
+            Task { [weak self] in
+                guard let self, generation == readGeneration else { return }
+                await readRequestStates()
+            }
+        }
         titleRefreshSubscription = RequestsEventBus.shared.titleRefresh.sink { [weak self] key in
             guard let self, !publishingRefresh, key.mediaType == .series,
                   key.tmdbId == seriesTmdbId, requestIdentity() == pageOwner else { return }
@@ -1081,25 +1090,32 @@ final class EpisodeGapsStore {
     /// and after a profile change cut one off; held while a follow sends,
     /// like any request change, until the follow settles.
     func applyTitleState(_ update: RequestTitleStateUpdate) async {
+        guard prepareTitleState(update) else { return }
+        await readRequestStates()
+    }
+
+    /// Apply the change before the next tap. Only the season reads can wait.
+    private func prepareTitleState(_ update: RequestTitleStateUpdate) -> Bool {
+        guard requestIdentity() == pageOwner else { return false }
         guard update.mediaType == .series, let seriesTmdbId, update.tmdbId == seriesTmdbId,
-              update != publishedTitleState else { return }
+              update != publishedTitleState else { return false }
         // SwiftUI can deliver an earlier publication after the next tap.
         // It must not suppress the new result or replay over it.
         if let followStartedAt, update.receivedAt < followStartedAt {
             if followRejected {
                 // A failed tap cannot supersede the earlier publication,
                 // even if SwiftUI delivers it after the failure.
-                await reloadRequestStates()
+                return prepareReload(after: .update)
             } else if isFollowSending {
                 skippedEarlierUpdate = true
             }
-            return
+            return false
         }
         if isFollowSending {
             deferredTitleState = update
-            return
+            return false
         }
-        guard !isSending, !isUnconfirmedForGood else { return }
+        guard !isSending, !isUnconfirmedForGood else { return false }
         // Season answers lack request IDs. A delayed confirmation or
         // overlapping writes that may have committed in either order
         // need a fresh answer before the card can offer another action.
@@ -1130,7 +1146,7 @@ final class EpisodeGapsStore {
             setFollowing(following, forTitle: update.tmdbId)
         }
         readGeneration += 1
-        await readRequestStates()
+        return true
     }
 
     /// The answer that settles a toggle whose own answer was lost: the

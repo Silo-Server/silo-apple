@@ -967,7 +967,6 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                             await episodeGaps.load(EpisodeGapsSeason(season: selectedSeason, series: detail, libraryId: libraryId))
                         }
                         .episodeGapRequestErrorAlert(episodeGaps)
-                        .reloadsEpisodeGapRequests(episodeGaps)
                         .retriesEpisodeGapRequestState(episodeGaps, seasonId: selectedSeason?.contentId)
                         .onChange(of: selectedSeason?.contentId) { _, _ in
                             // The rail shows one season: a new one starts folded.

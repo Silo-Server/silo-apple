@@ -19,6 +19,8 @@ final class RequestsEventBus {
     /// The most recent follow toggle. Kept apart from `lastUpdate`: no
     /// record of the user's own changed, only their state on the title.
     private(set) var lastTitleState: RequestTitleStateUpdate?
+    /// A loaded rail needs every change, even when two titles publish in one render.
+    let titleChanges = PassthroughSubject<RequestTitleStateUpdate, Never>()
     /// A season confirmed a toggle without identifying its request. Deliver
     /// each refresh to mounted pages without coalescing different titles.
     let titleRefresh = PassthroughSubject<RequestDetailCache.Key, Never>()
@@ -84,6 +86,7 @@ final class RequestsEventBus {
         titleLookups = titleLookups.filter { $0.value != key || (update.followingOnly && $0.key.isMutation) }
         RequestDetailCache.shared.applyTitleState(update)
         lastTitleState = update
+        titleChanges.send(update)
     }
 
     /// Sign-out / profile switch: don't leak one account's last mutation

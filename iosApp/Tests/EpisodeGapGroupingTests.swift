@@ -1401,6 +1401,8 @@ final class EpisodeGapGroupingTests: XCTestCase {
         bus.reset()
         defer { bus.reset() }
         let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        // A receipt without a known matching request still needs a season read.
+        server.titleState = nil
         let store = requestsStore(server)
         await load(store, "season-1")
         let gap = try gap("s1e2", in: store)
@@ -1713,13 +1715,15 @@ final class EpisodeGapGroupingTests: XCTestCase {
         server.heldReads["season-1"] = response
         let retry = Task { await store.retryRequestState(for: "season-1") }
         await server.waitFor("confirmation read", releasing: response) { server.inFlight == 1 }
+        // Only the held read saw the old signup.
+        server.answers["season-1"] = Self.requestedBy(viewer: false, 1)
         bus.publishTitleState(.unfollowed(mediaType: .series, tmdbId: 42))
         let unrelated = RequestTitleStateUpdate(mediaType: .movie, tmdbId: 42, request: server.followAnswer)
         bus.publishTitleState(unrelated)
         response.open()
         await retry.value
         XCTAssertEqual(bus.lastTitleState, unrelated)
-        XCTAssertEqual(store.requestState(for: gap), .none)
+        XCTAssertEqual(store.requestState(for: gap), .notifyMe)
     }
 
     func testANewerFollowDuringAnUnfollowOwnerCheckIsNotOverwritten() async throws {
@@ -2325,6 +2329,27 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(bus.lastTitleState?.following, false)
     }
 
+    func testLoadedRailReceivesFollowBeforeAnotherTitlePublishes() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let card = try gap("s1e2", in: store)
+        XCTAssertEqual(store.requestState(for: card), .notifyMe)
+
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        bus.publishTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer))
+        bus.publishTitleState(.unfollowed(mediaType: .series, tmdbId: 99))
+        XCTAssertEqual(store.requestState(for: card), .notifying)
+        server.followAction = { _ in
+            server.answers["season-1"] = Self.requestedBy(viewer: false, 1)
+        }
+        await store.toggleFollow(card)
+        XCTAssertEqual(server.follows.map { $0.1 }, [false])
+    }
+
     func testInitialSeasonReadCannotOutliveACoalescedTitleChange() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
@@ -2335,12 +2360,16 @@ final class EpisodeGapGroupingTests: XCTestCase {
         server.heldReads["season-1"] = gate
         let loading = Task { await load(store, "season-1") }
         await server.waitFor("first read", releasing: gate) { !server.reads.isEmpty }
+        // The new publication triggers a separate read before the first returns.
+        server.readsFail = true
         bus.publishTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer))
         bus.publishTitleState(.unfollowed(mediaType: .series, tmdbId: 99))
+        await server.waitFor("replacement read", releasing: gate) { server.reads.count == 2 }
         gate.open()
         await loading.value
         let card = try gap("s1e2", in: store)
         XCTAssertEqual(store.requestState(for: card), .none)
+        server.readsFail = false
         server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
         await store.retryRequestState(for: "season-1")
         XCTAssertEqual(store.requestState(for: card), .notifying)
