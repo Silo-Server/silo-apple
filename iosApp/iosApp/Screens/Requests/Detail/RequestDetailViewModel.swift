@@ -56,6 +56,9 @@ final class RequestDetailViewModel {
     /// A follow or unfollow is in flight. The button stays enabled and
     /// focusable (tvOS keeps focus on it); `toggleFollow` ignores presses.
     private(set) var isTogglingFollow = false
+    /// The intended state after a lost response. Until a fresh read settles
+    /// it, another press retries the read without sending another mutation.
+    private var unconfirmedFollow: Bool?
     /// Confirms the last follow toggle under the button; cleared by the next
     /// action.
     private(set) var followNotice: String?
@@ -214,6 +217,10 @@ final class RequestDetailViewModel {
         let follow = !isFollowing
         isTogglingFollow = true
         defer { isTogglingFollow = false }
+        if unconfirmedFollow != nil {
+            await load()
+            return
+        }
         actionErrorMessage = nil
         followNotice = nil
         do {
@@ -240,13 +247,10 @@ final class RequestDetailViewModel {
                 // It may have landed. A read under a replaced owner says
                 // nothing about this toggle.
                 if !RequestMutationFailure.isOwnerChanged(error) {
+                    unconfirmedFollow = follow
                     await load()
-                    // It landed: confirm it like any other toggle rather
-                    // than showing an error under the new label.
-                    if api.ownerSnapshot == owner, let landed = self.detail?.request, landed.following == follow {
-                        confirmFollowToggle(follow, state: landed)
-                        return
-                    }
+                    guard api.ownerSnapshot == owner else { return }
+                    if unconfirmedFollow == nil, self.detail?.request.following == follow { return }
                 }
                 actionErrorMessage = RequestErrorCopy.message(for: error)
                 return
@@ -308,9 +312,18 @@ final class RequestDetailViewModel {
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
+            if let wanted = unconfirmedFollow {
+                unconfirmedFollow = nil
+                if fresh.request.following == wanted {
+                    actionErrorMessage = nil
+                    confirmFollowToggle(wanted, state: fresh.request)
+                }
+            }
             // The user's records follow the title; a failed read keeps the
             // previous value, so a slow list never blocks the page.
-            record = await loadOwnRecord()
+            let own = await loadOwnRecord()
+            guard api.ownerSnapshot == owner else { return }
+            record = own
             // The server's answer now decides the CTA; release the hold.
             if isSubmissionUnconfirmed {
                 isSubmissionUnconfirmed = false

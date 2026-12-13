@@ -856,6 +856,28 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testProfileChangeDuringOwnRecordReadKeepsAnUnconfirmedCreateHeld() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let model = RequestDetailViewModel(mediaType: .movie, tmdbId: 949, api: api, cache: RequestDetailCache())
+        let mine = "/api/v2/requests/mine"
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.detail)
+        stub.reply(path: mine, 200, #"{"items":[],"page":{"has_more":false}}"#)
+        await model.load()
+
+        stub.sequence([.failure(URLError(.networkConnectionLost))])
+        stub.hold(path: mine)
+        let submit = Task { await model.submitRequest() }
+        await stub.waitUntilHeld()
+        await tokens.setProfileId("profile-two")
+        stub.release()
+        await submit.value
+
+        XCTAssertTrue(model.isSubmissionUnconfirmed)
+        XCTAssertFalse(model.primaryAction.isInteractive)
+    }
+
+    @MainActor
     func testCreateInterruptedByAnOwnerChangeHoldsWithoutReReading() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
@@ -1152,6 +1174,30 @@ final class RequestsV2Tests: XCTestCase {
             let (model, _) = try await followModel(detail: detail(state: ended))
             XCTAssertFalse(model.canFollow, "\(ended) has nothing on its way to follow")
         }
+    }
+
+    @MainActor
+    func testRetryAfterUncertainFollowReadsUntilTheServerAnswers() async throws {
+        addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
+        let (model, _) = try await followModel()
+        stub.fail(.networkConnectionLost)
+        await model.toggleFollow()
+        await model.toggleFollow()
+        XCTAssertNotNil(model.actionErrorMessage)
+        XCTAssertFalse(model.isFollowing)
+
+        stub.reply(path: "/api/v2/requests/detail/movie/949", 200, Self.requestedByOther(following: true))
+        stub.reply(path: "/api/v2/requests/mine", 200, #"{"items":[],"page":{"has_more":false}}"#)
+        await model.toggleFollow()
+        XCTAssertEqual(stub.requests.map(\.method), ["PUT", "GET", "GET", "GET", "GET"])
+        XCTAssertTrue(model.isFollowing)
+        XCTAssertNil(model.actionErrorMessage)
+        XCTAssertEqual(RequestsEventBus.shared.lastTitleState?.request.following, true)
+
+        stub.reply(path: "/api/v2/requests/follows/movie/949", 204, "")
+        await model.toggleFollow()
+        XCTAssertEqual(stub.requests.last?.method, "DELETE")
+        XCTAssertFalse(model.isFollowing)
     }
 
     @MainActor
