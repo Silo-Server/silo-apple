@@ -2221,6 +2221,29 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: gap), .requestable)
     }
 
+    func testARejectedUnfollowHidesAnUnverifiedOfferUntilForegroundRetry() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
+        server.followAction = { _ in
+            server.answers["season-1"] = Self.withdrawn(1)
+            server.readsFail = true
+            throw APIv2Error.problem(APIv2Problem(
+                type: "https://silo.example/problems/not_found", title: "Not found", status: 404, detail: "",
+                instance: nil, errors: nil
+            ))
+        }
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+        await store.toggleFollow(gap)
+        XCTAssertNotNil(store.requestError)
+        XCTAssertEqual(store.requestState(for: gap), .none)
+        server.readsFail = false
+        await store.retryDeferredRequests(including: "season-1")
+        XCTAssertEqual(server.reads.count, 3)
+        XCTAssertEqual(store.requestState(for: gap), .none)
+    }
+
     /// A focused Fold card offers neither Request nor Notify me in the
     /// header: like its chip in the rail, it only folds the run back. The
     /// folded run card still does.

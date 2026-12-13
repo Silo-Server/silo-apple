@@ -957,7 +957,7 @@ final class EpisodeGapsStore {
                   !RequestMutationFailure.isOwnerChanged(error) else {
                 requestError = message
                 if case APIv2Error.problem = error {
-                    readGeneration += 1
+                    outdateSeasonAnswers()
                     await readRequestStates()
                 }
                 return
