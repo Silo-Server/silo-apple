@@ -1424,6 +1424,54 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    func testAnUnfollowStartsBeforeThePreviousConfirmationPublishes() async throws {
+        let bus = RequestsEventBus.shared
+        bus.reset()
+        defer { bus.reset() }
+        let cache = RequestDetailCache.shared
+        let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, 1)])
+        cache.seed(RequestMediaResult(
+            mediaType: .series, tmdbId: 42, title: "Series", year: nil, overview: nil,
+            posterPath: nil, backdropPath: nil, releaseDate: nil, voteAverage: nil,
+            availability: .missing, libraryContentId: nil, request: server.followAnswer
+        ))
+        let store = requestsStore(server)
+        await load(store, "season-1")
+        let gap = try gap("s1e2", in: store)
+        server.followAction = { _ in
+            server.readsFail = true
+            throw HTTPError.network(underlying: URLError(.timedOut))
+        }
+        await store.toggleFollow(gap)
+
+        let lookup = Gate()
+        var lookingUp = false
+        server.titleStateLookup = {
+            lookingUp = true
+            await lookup.wait()
+        }
+        server.readsFail = false
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        let retry = Task { await store.retryRequestState(for: "season-1") }
+        await server.waitFor("confirmation lookup", releasing: lookup) { lookingUp }
+        XCTAssertEqual(store.requestState(for: gap), .notifying)
+
+        let response = Gate()
+        server.followAction = { _ in await response.wait() }
+        let unfollow = Task { await store.toggleFollow(gap) }
+        await server.waitFor("unfollow", releasing: response) { server.follows.count == 2 }
+        lookup.open()
+        await retry.value
+        server.answers["season-1"] = Self.requestedBy(viewer: false, 1)
+        response.open()
+        await unfollow.value
+
+        XCTAssertEqual(server.follows.map(\.on), [true, false])
+        XCTAssertEqual(store.requestState(for: gap), .notifyMe)
+        XCTAssertEqual(bus.lastTitleState?.following, false)
+        XCTAssertEqual(cache.requestState(mediaType: .series, tmdbId: 42)?.following, false)
+    }
+
     func testAnUnfollowSupersedesAnOlderSeasonReadConfirmingALostFollow() async throws {
         let bus = RequestsEventBus.shared
         bus.reset()
