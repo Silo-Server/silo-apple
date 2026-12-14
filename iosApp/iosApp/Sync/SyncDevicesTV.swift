@@ -6,6 +6,7 @@ struct SyncTVRemoval: Identifiable {
     let name: String
     let hashes: [String]
     let bindings: [SyncJSON]
+    let deviceIDs: Set<String>
     let servers: [String: Set<String>]
 
     init(_ record: SyncJSON, current: Set<String>) throws {
@@ -17,7 +18,7 @@ struct SyncTVRemoval: Identifiable {
         hashes = (record["reader_token_hashes"] as? [String] ?? []).filter(pending)
         let refs = record["tv_bindings"] as? [SyncJSON] ?? []
         bindings = refs
-        let deviceIDs = record["tv_device_ids"] as? [String] ?? []
+        deviceIDs = Set(record.mergeStrings("tv_device_ids"))
         var todo = [String: Set<String>]()
         for server in record["servers"] as? [String] ?? [] where current.contains(server) {
             var marks = Set(deviceIDs.map { server + "/" + $0 })
@@ -52,6 +53,10 @@ struct SyncTVRemoval: Identifiable {
 }
 
 extension SyncStore {
+    func legacyReviewNeeded(_ id: String) -> Bool {
+        vault?.legacyTVReviews?.contains(id) == true
+    }
+
     var pendingTVRemovals: [SyncTVRemoval] {
         guard let list = try? vault?.list, let removed = list["removed"] as? SyncJSON,
               let records = removed["devices"] as? [SyncJSON] else { return [] }
@@ -86,6 +91,7 @@ extension SyncStore {
         for removal in pendingTVRemovals {
             try Task.checkCancellation()
             var done = Set<String>()
+            var manual = false
             if let remote = vault?.remote {
                 let transport = try SyncTransport(remote.store)
                 for hash in removal.hashes {
@@ -99,12 +105,18 @@ extension SyncStore {
             }
             for (server, marks) in removal.servers {
                 let refs = removal.bindings.filter { $0["server_id"] as? String == server }
-                var complete = true
-                for account in accounts where account.server == server {
+                let members = accounts.filter { $0.server == server }
+                var complete = !members.isEmpty
+                for account in members {
                     let bindings = try removal.fingerprints(account)
-                    if bindings.isEmpty { continue }
                     do {
-                        try await endPairing(account, bindings: bindings)
+                        let (transport, headers) = try await removalSession(account)
+                        let legacy: Set<String>? = bindings.isEmpty ? removal.deviceIDs : nil
+                        let confirmed = try await endPairing(server: transport, headers: headers, bindings: bindings, legacy: legacy)
+                        if !confirmed {
+                            manual = true
+                            complete = false
+                        }
                         done.formUnion(bindings.map { server + "/binding/" + $0 }.filter { marks.contains($0) })
                     } catch { complete = false }
                 }
@@ -118,6 +130,15 @@ extension SyncStore {
                     }
                 }
                 if complete { done.formUnion(marks) }
+            }
+            if var state = vault {
+                var reviews = state.legacyTVReviews ?? []
+                if manual { reviews.insert(removal.id) }
+                else if removal.servers.values.allSatisfy({ $0.isSubset(of: done) }) { reviews.remove(removal.id) }
+                if reviews != (state.legacyTVReviews ?? []) {
+                    state.legacyTVReviews = reviews.isEmpty ? nil : reviews
+                    try save(state)
+                }
             }
             if !done.isEmpty {
                 try await edit(revoking: true) { list, _ in
@@ -139,37 +160,56 @@ extension SyncStore {
         }
     }
 
-    func endPairing(_ account: SyncAccount, bindings: Set<String>) async throws {
-        let (server, headers) = try await removalSession(account)
-        try await endPairing(server: server, headers: headers, bindings: bindings)
+    /// A missing ID means an old pairing cannot be distinguished from a
+    /// manual login. An ID match alone never authorizes a session deletion.
+    func endPairing(server: SyncTransport, headers: [String: String], bindings: Set<String>,
+                    legacy: Set<String>? = nil) async throws -> Bool {
+        try await Self.checkPairing(bindings: bindings, legacy: legacy) { method, path in
+            try await server.request(method, path, headers: headers)
+        }
     }
 
-    func endPairing(server: SyncTransport, headers: [String: String], bindings: Set<String>) async throws {
+    static func checkPairing(bindings: Set<String>, legacy: Set<String>?,
+                             request: (String, String) async throws -> SyncJSON) async throws -> Bool {
         let approvals = "/api/v2/auth/device/preapprovals"
         let sessions = "/api/v2/auth/sessions"
-        func matching(_ path: String) async throws -> Set<String> {
+        func matching(_ path: String) async throws -> (ids: Set<String>, ambiguous: Bool) {
             var cursor = ""
             var visited = Set<String>()
             var ids = Set<String>()
+            var ambiguous = legacy?.isEmpty == true
             repeat {
                 guard visited.insert(cursor).inserted, visited.count <= 1024 else { throw SyncFailure.malformed }
                 let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
                 let url = cursor.isEmpty ? path : path + "?cursor=" + encoded
-                let page = try await server.request("GET", url, headers: headers)
-                ids.formUnion(try SyncTVRemoval.matchingIDs(page.syncObjects("items"), bindings: bindings))
-                cursor = page["next_cursor"] as? String ?? ""
+                let page = try await request("GET", url)
+                let items = try page.syncObjects("items")
+                ids.formUnion(try SyncTVRemoval.matchingIDs(items, bindings: bindings))
+                if path == sessions, let legacy, items.contains(where: {
+                    legacy.contains($0.mergeText("device_id")) && !bindings.contains($0.mergeText("binding"))
+                }) { ambiguous = true }
+                let info = page["page"] as? SyncJSON ?? page
+                cursor = info["next_cursor"] as? String ?? ""
+                if info["has_more"] as? Bool == true && cursor.isEmpty { throw SyncFailure.malformed }
             } while !cursor.isEmpty
-            return ids
+            return (ids, ambiguous)
         }
-        // Withdraw first. A TV that redeemed an approval just before it
-        // disappeared will be found by the subsequent full session read.
-        for path in [approvals, sessions] {
-            for id in try await matching(path) {
-                do { try await server.request("DELETE", path + "/" + id, headers: headers) }
-                catch SyncFailure.server(404) {}
+        // Withdraw before reading sessions, including offers redeemed while
+        // withdrawal ran. Check all pages again after changing a collection.
+        var confirmed = true
+        for path in bindings.isEmpty ? [sessions] : [approvals, sessions] {
+            var result = try await matching(path)
+            if !result.ids.isEmpty {
+                for id in result.ids {
+                    do { _ = try await request("DELETE", path + "/" + id) }
+                    catch SyncFailure.server(404) {}
+                }
+                result = try await matching(path)
+                guard result.ids.isEmpty else { throw SyncFailure.changed }
             }
-            guard try await matching(path).isEmpty else { throw SyncFailure.changed }
+            if path == sessions && result.ambiguous { confirmed = false }
         }
+        return confirmed
     }
 }
 #endif

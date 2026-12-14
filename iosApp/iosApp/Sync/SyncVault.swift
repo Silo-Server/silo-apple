@@ -107,6 +107,7 @@ struct SyncVault: Codable {
     }
 
     var pendingPersonKeys: [String: Data]?
+    var legacyTVReviews: Set<String>?
     var tvOffers: [String: SyncTVOffer]?
     var tvPendingReaders: [String: Data]?
     var tvReservations: [String: Data]?
@@ -169,7 +170,9 @@ struct SyncVault: Codable {
 
     mutating func adopt(_ list: SyncJSON, remote: Remote?) throws {
         try captureDepartures(list)
-        listBytes = try list.syncData
+        var result = list
+        try completePendingNotices(&result)
+        listBytes = try result.syncData
         self.remote = remote
     }
 }

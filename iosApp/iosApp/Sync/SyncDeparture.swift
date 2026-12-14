@@ -5,9 +5,11 @@ import Foundation
 /// manual sign-in or deliberate rejoin must never be signed out by this work.
 struct SyncDeparture: Codable {
     let account: SyncAccount
-    let epoch: UUID
-    let bindings: Set<String>
-    let keys: Set<String>
+    let epoch: UUID?
+    var bindings: Set<String>
+    var keys: Set<String>
+    var scopedTVs: Set<String>?
+    var legacyTVs: [String: Set<String>]?
     let own: String
     // Only stored in the encrypted local vault. The old login must be
     // detached from playback even while the server is unreachable.
@@ -20,10 +22,98 @@ struct SyncDeparture: Codable {
     var removedAt: String?
     var confirmedAt: String?
 
-    var id: String { account.id + "/" + account.join + "/" + epoch.uuidString }
+    var id: String { account.id + "/" + account.join + "/" + (epoch?.uuidString ?? "observer") }
+
+    static func queueNotices(for account: SyncAccount, at time: String, mark: inout SyncJSON,
+                             tvs: [SyncPairedTV]) throws {
+        var notices = mark["tv_notices"] as? [SyncJSON] ?? []
+        for tv in tvs {
+            let inbox = try tv.inbox.syncBytes("id", 32).syncEncoded
+            let scope = [tv.id, inbox, account.server, account.account, account.join]
+            let data = try JSONSerialization.data(withJSONObject: scope, options: [.withoutEscapingSlashes])
+            let id = String(decoding: data, as: UTF8.self)
+            if !notices.contains(where: { $0["id"] as? String == id }) {
+                notices.append(["id": id, "tv_id": tv.id, "inbox_id": inbox, "server_id": account.server,
+                                "account_id": account.account, "join_id": account.join, "issued_at": time])
+            }
+        }
+        if !notices.isEmpty { mark["tv_notices"] = notices }
+    }
+
+    func sameWork(as other: Self) -> Bool {
+        id == other.id && removedAt == other.removedAt && keys == other.keys &&
+            bindings == other.bindings && legacyTVs == other.legacyTVs
+    }
+
+    var legacyIDs: Set<String>? {
+        guard let legacyTVs, !legacyTVs.isEmpty else { return nil }
+        if legacyTVs.values.contains(where: { $0.isEmpty }) { return [] }
+        return Set(legacyTVs.values.flatMap { $0 })
+    }
+
+    /// A conflict can introduce a binding after the membership has gone
+    /// from the local list. Revisit both live and removed device rows on
+    /// every adoption, even when this departure already survived a restart.
+    mutating func learn(_ devices: [SyncJSON], rejoined: Bool) throws {
+        let originalBindings = bindings
+        let originalKeys = keys
+        let originalLegacy = legacyTVs
+        var scoped = scopedTVs ?? []
+        var legacy = legacyTVs ?? [:]
+        for device in devices {
+            let id = device.mergeText("id")
+            let refs = device.mergeRows("tv_bindings").filter {
+                $0.mergeText("server_id") == account.server && $0.mergeText("account_id") == account.account &&
+                    $0.mergeText("join_id") == account.join
+            }
+            if !refs.isEmpty {
+                for ref in refs { bindings.insert(try ref.syncBytes("binding", 32).syncEncoded) }
+                scoped.insert(id)
+                legacy[id] = nil
+            } else if !scoped.contains(id), device.mergeText("kind") == "tv" || device.mergeText("display_kind") == "tv" {
+                // Neither server history nor a binding for a different
+                // membership proves there was no legacy session here.
+                let ids = device.mergeStrings("tv_device_ids").filter { !$0.isEmpty }
+                legacy[id, default: []].formUnion(ids)
+            }
+            for entry in device.mergeRows("keys") + device.mergeRows("past_keys") where
+                entry.mergeText("server_id") == account.server && entry.mergeText("account_id") == account.account {
+                if rejoined {
+                    guard let at = removedAt, let created = entry["added_at"] as? String, created <= at else { continue }
+                }
+                keys.insert(try entry.syncString("kid"))
+            }
+        }
+        scopedTVs = scoped.isEmpty ? nil : scoped
+        legacyTVs = legacy.isEmpty ? nil : legacy
+        if originalBindings != bindings || originalKeys != keys || originalLegacy != legacyTVs {
+            sharedDone = nil
+            confirmedAt = nil
+        }
+    }
 }
 
 extension SyncVault {
+    /// The TV may have been paired on another device while our removal
+    /// was offline. Add its missing notice to the same pending publication.
+    func completePendingNotices(_ list: inout SyncJSON) throws {
+        guard publication == .removal, let departures, !departures.isEmpty else { return }
+        let tvs = list.mergeRows("devices").compactMap(SyncPairedTV.init)
+        guard !tvs.isEmpty else { return }
+        var removed = list.mergeMap("removed")
+        var records = removed.mergeRows("accounts")
+        for work in departures.values {
+            guard let at = work.removedAt, at != SyncMerge.earliest,
+                  let index = records.firstIndex(where: {
+                      $0.mergeText("id") == work.account.id && $0.departureTime == at
+                  }) else { continue }
+            let targets = tvs.filter { work.scopedTVs?.contains($0.id) == true }
+            try SyncDeparture.queueNotices(for: work.account, at: at, mark: &records[index], tvs: targets)
+        }
+        removed["accounts"] = records
+        list["removed"] = removed
+    }
+
     mutating func captureDepartures(_ next: SyncJSON) throws {
         guard let removed = next["removed"] as? SyncJSON else { return }
         let gone = try removed.syncObjects("accounts")
@@ -49,39 +139,38 @@ extension SyncVault {
             keyChecks?[account.id] = nil
             replacements?[account.id] = nil
             let key = keys.removeValue(forKey: account.id)
-            guard let epoch = sessionEpochs?.removeValue(forKey: account.id) else { continue }
-            var bindings = Set<String>()
+            let epoch = sessionEpochs?.removeValue(forKey: account.id)
             let own = (try? key?.point.syncHash.prefix(16).syncEncoded) ?? ""
-            var kids = Set<String>()
-            if !own.isEmpty { kids.insert(own) }
-            // A remote removal may have collected a TV binding after
-            // this phone's last read. Only the old join may contribute it.
-            let previousDevices = try previous.syncObjects("devices")
-            let latestDevices = try next.syncObjects("devices")
-            for device in previousDevices + latestDevices + removed.mergeRows("devices") {
-                for entry in device["tv_bindings"] as? [SyncJSON] ?? [] where
-                    entry["server_id"] as? String == account.server && entry["account_id"] as? String == account.account &&
-                    entry["join_id"] as? String == account.join {
-                    bindings.insert(try entry.syncBytes("binding", 32).syncEncoded)
-                }
-            }
-            for device in previousDevices + previous.mergeMap("removed").mergeRows("devices") {
-                for entry in device.mergeRows("keys") + device.mergeRows("past_keys") where
-                    entry["server_id"] as? String == account.server && entry["account_id"] as? String == account.account {
-                    kids.insert(try entry.syncString("kid"))
-                }
-            }
             if departures == nil { departures = [:] }
             var cleanup = account
             cleanup.person = nil
-            var departure = SyncDeparture(account: cleanup, epoch: epoch, bindings: bindings, keys: kids, own: own)
+            var departure = SyncDeparture(account: cleanup, epoch: epoch, bindings: [],
+                                          keys: own.isEmpty ? [] : [own], own: own)
             departure.removedAt = gone.first { $0.mergeText("id") == account.id }?.departureTime
-            if let local = try AccountStore.shared.accounts().first(where: { $0.epoch == epoch &&
+            try departure.learn(previous.mergeRows("devices") + previous.mergeMap("removed").mergeRows("devices"),
+                                rejoined: false)
+            if let epoch, let local = try AccountStore.shared.accounts().first(where: { $0.epoch == epoch &&
                 $0.serverUserId == account.account && account.contains($0.origin) }) {
                 departure.access = local.accessToken
                 departure.refresh = local.refreshToken
             }
             departures?[departure.id] = departure
+        }
+
+        let devices = next.mergeRows("devices") + removed.mergeRows("devices")
+        for (id, var work) in departures ?? [:] {
+            let mark = gone.first { $0.mergeText("id") == work.account.id }
+            if work.epoch == nil, mark?.departureTime == work.removedAt, mark?["server_signout_at"] != nil {
+                departures?[id] = nil
+                continue
+            }
+            let rejoined = current.contains { $0.id == work.account.id && $0.join != work.account.join }
+            try work.learn(devices, rejoined: rejoined)
+            if work.epoch == nil {
+                work.detached = true
+                work.manual = true
+            }
+            departures?[id] = work
         }
     }
 }
@@ -112,18 +201,8 @@ extension SyncStore {
         ids.formUnion(old["retired_person_key_ids"] as? [String] ?? [])
         if let point = try? old.syncBytes("person_public_key", 65) { ids.insert(point.syncHash.prefix(16).syncEncoded) }
         if !ids.isEmpty { records[i]["person_key_ids"] = ids.sorted() }
-        var notices = records[i]["tv_notices"] as? [SyncJSON] ?? []
-        for tv in try list.syncObjects("devices").compactMap(SyncPairedTV.init) {
-            let inbox = try tv.inbox.syncBytes("id", 32).syncEncoded
-            let scope = [tv.id, inbox, account.server, account.account, account.join]
-            let data = try JSONSerialization.data(withJSONObject: scope, options: [.withoutEscapingSlashes])
-            let id = String(decoding: data, as: UTF8.self)
-            if !notices.contains(where: { $0["id"] as? String == id }) {
-                notices.append(["id": id, "tv_id": tv.id, "inbox_id": inbox, "server_id": account.server,
-                                "account_id": account.account, "join_id": account.join, "issued_at": time])
-            }
-        }
-        if !notices.isEmpty { records[i]["tv_notices"] = notices }
+        try SyncDeparture.queueNotices(for: account, at: time, mark: &records[i],
+                                       tvs: list.mergeRows("devices").compactMap(SyncPairedTV.init))
         removed["accounts"] = records
         list["removed"] = removed
     }
@@ -172,14 +251,17 @@ extension SyncStore {
 
     private func remember(_ departure: SyncDeparture?, scope: String) throws {
         guard var state = vault else { throw SyncFailure.storage }
+        if let departure {
+            guard state.departures?[scope]?.sameWork(as: departure) == true else { throw SyncFailure.changed }
+        }
         state.departures?[scope] = departure
         try save(state)
     }
 
     private func detach(_ work: inout SyncDeparture, scope: String) async throws {
-        if work.detached == true { return }
+        guard work.detached != true, let epoch = work.epoch else { return }
         let local = try AccountStore.shared.accounts().first {
-            $0.epoch == work.epoch && $0.serverUserId == work.account.account && work.account.contains($0.origin)
+            $0.epoch == epoch && $0.serverUserId == work.account.account && work.account.contains($0.origin)
         }
         if let local {
             work.access = local.accessToken
@@ -223,6 +305,26 @@ extension SyncStore {
             return
         }
         guard work.access != nil else {
+            // An observing phone may have an independent login. Only use
+            // it to check this old membership's precise references. Never
+            // detach that login or borrow the authority of a later join.
+            if work.epoch == nil, vault?.publication == nil, !accounts.contains(where: { $0.id == work.account.id }),
+               work.removedAt != SyncMerge.earliest,
+               try AccountStore.shared.accounts().contains(where: { $0.isSignedIn && $0.serverUserId == work.account.account &&
+                   work.account.contains($0.origin) }) {
+                let (server, headers) = try await removalSession(work.account)
+                if !work.bindings.isEmpty || work.legacyIDs != nil {
+                    guard try await endPairing(server: server, headers: headers, bindings: work.bindings,
+                                               legacy: work.legacyIDs) else { return }
+                }
+                try await revokeKeys(work.keys, server: server, headers: headers)
+                guard try await settleDepartingApps(work.account, server: server, headers: headers) else { return }
+                work.confirmedAt = SyncPlatform.now
+                work.manual = nil
+                try remember(work, scope: scope)
+                try await confirmDeparture(work, scope: scope)
+                return
+            }
             if work.manual != true {
                 work.manual = true
                 try remember(work, scope: scope)
@@ -249,8 +351,10 @@ extension SyncStore {
         let headers = ["Authorization": "Bearer " + bearer]
         if work.sharedDone != true {
             do {
-                if !work.bindings.isEmpty {
-                    try await endPairing(server: server, headers: headers, bindings: work.bindings)
+                if !work.bindings.isEmpty || work.legacyIDs != nil {
+                    let confirmed = try await endPairing(server: server, headers: headers, bindings: work.bindings,
+                                                          legacy: work.legacyIDs)
+                    if !confirmed { work.manual = true }
                 }
                 try await revokeKeys(work.keys.subtracting([work.own]), server: server, headers: headers)
                 guard try await settleDepartingApps(work.account, server: server, headers: headers) else { return }
@@ -288,7 +392,10 @@ extension SyncStore {
            list.mergeMap("removed").mergeRows("accounts").contains(where: {
                $0.mergeText("id") == work.account.id && $0.departureTime == at && $0["server_signout_at"] == nil
            }) {
-            try await edit(revoking: true, offline: true) { list, _ in
+            // A conflict may expose further obligations. Recheck them
+            // before every conditional attempt to publish completion.
+            try await edit(revoking: true) { list, state in
+                guard state.departures?[scope]?.sameWork(as: work) == true else { throw SyncFailure.changed }
                 var removed = list.mergeMap("removed")
                 var accounts = removed.mergeRows("accounts")
                 guard let i = accounts.firstIndex(where: {
@@ -300,7 +407,9 @@ extension SyncStore {
                 return [:]
             }
         }
-        try remember(nil, scope: scope)
+        if vault?.departures?[scope]?.sameWork(as: work) == true {
+            try remember(nil, scope: scope)
+        }
     }
 
     func settleDepartures() async throws {

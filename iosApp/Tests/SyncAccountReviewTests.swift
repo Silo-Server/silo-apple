@@ -246,6 +246,108 @@ final class SyncAccountReviewTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testLegacyTVChecksEverySessionPageWithoutDeletingByDeviceID() async throws {
+        let time = "2026-01-01T00:00:00.000Z"
+        let account = try SyncAccount(server: ["server_id": "a", "addresses": [SyncJSON]()],
+                                      account: ["account_id": "user", "added_at": time])
+        let foreign = ["server_id": "b", "account_id": "user", "join_id": time,
+                       "binding": Data(count: 32).syncEncoded]
+        let owned = Data(repeating: 1, count: 32).syncEncoded
+        for refs in [[SyncJSON](), [foreign as SyncJSON]] {
+            var work = SyncDeparture(account: account, epoch: UUID(), bindings: [], keys: [], own: "")
+            let tv: SyncJSON = ["kind": "tv", "id": "screen", "servers": ["b"],
+                                "tv_device_ids": ["legacy"], "tv_bindings": refs]
+            try work.learn([tv], rejoined: false)
+            let restored = try JSONDecoder().decode(SyncDeparture.self, from: JSONEncoder().encode(work))
+            XCTAssertEqual(restored.legacyIDs, ["legacy"])
+            XCTAssertTrue(restored.bindings.isEmpty)
+            var requests = [String]()
+            let done = try await SyncStore.checkPairing(bindings: restored.bindings, legacy: restored.legacyIDs) { method, path in
+                requests.append(method + " " + path)
+                if path.hasSuffix("?cursor=more") {
+                    return ["items": [["id": UUID().uuidString, "device_id": "legacy"]]]
+                }
+                return ["items": [SyncJSON](), "page": ["next_cursor": "more", "has_more": true] as SyncJSON]
+            }
+            XCTAssertFalse(done)
+            XCTAssertEqual(requests, ["GET /api/v2/auth/sessions", "GET /api/v2/auth/sessions?cursor=more"])
+            var record = tv
+            record["servers"] = ["a", "b"]
+            let removal = try SyncTVRemoval(record, current: ["a"])
+            XCTAssertEqual(removal.deviceIDs, restored.legacyIDs)
+            XCTAssertTrue(try removal.fingerprints(account).isEmpty)
+        }
+        let ownedID = UUID().uuidString
+        var deleted = [String]()
+        let done = try await SyncStore.checkPairing(bindings: [owned], legacy: ["legacy"]) { method, path in
+            if method == "DELETE" { deleted.append(path); return [:] }
+            guard path.hasSuffix("/sessions") else { return ["items": [SyncJSON]()] }
+            var sessions = [["id": UUID().uuidString, "device_id": "legacy"]]
+            if deleted.isEmpty { sessions.append(["id": ownedID, "binding": owned]) }
+            return ["items": sessions]
+        }
+        XCTAssertFalse(done)
+        XCTAssertEqual(deleted, ["/api/v2/auth/sessions/" + ownedID])
+        let unknown = try await SyncStore.checkPairing(bindings: [], legacy: []) { _, _ in ["items": [SyncJSON]()] }
+        XCTAssertFalse(unknown)
+    }
+
+    @MainActor
+    func testOfflineDepartureLearnsLaterTVAndKeyWithoutInheritingTheRejoin() throws {
+        let joined = "2026-01-01T00:00:00.000Z"
+        let removal = "2026-01-03T00:00:00.000Z"
+        let rejoined = "2026-01-04T00:00:00.000Z"
+        let oldBinding = Data(repeating: 1, count: 32).syncEncoded
+        let newBinding = Data(repeating: 2, count: 32).syncEncoded
+        let entry: SyncJSON = ["account_id": "a", "added_at": joined]
+        let server: SyncJSON = ["server_id": "s", "added_at": joined, "accounts": [entry], "addresses": [SyncJSON]()]
+        let account = try SyncAccount(server: server, account: entry)
+        for hasEpoch in [true, false] {
+            var state = try SyncVault.fresh()
+            var original = try state.list
+            original["servers"] = [server]
+            try state.adopt(original, remote: nil)
+            if hasEpoch { state.sessionEpochs = [account.id: UUID()] }
+            var offline = original
+            try SyncStore.recordRemoval(account, in: &offline, at: removal)
+            state.publication = .removal
+            try state.adopt(offline, remote: nil)
+            let key = try XCTUnwrap(state.departures?.keys.first)
+            state.departures?[key]?.sharedDone = true
+            state = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+            var later = original
+            let refs = [["server_id": "s", "account_id": "a", "join_id": joined, "binding": oldBinding]]
+            let inbox: SyncJSON = ["id": Data(count: 32).syncEncoded, "key": Data(count: 32).syncEncoded,
+                                   "last_note": 0, "last_entry": 0, "used_fingerprints": [String](), "fingerprints": [String]()]
+            var tv: SyncJSON = ["id": "tv", "kind": "tv", "inbox": inbox, "tv_bindings": refs]
+            let peer: SyncJSON = ["id": "peer", "keys": [["server_id": "s", "account_id": "a",
+                                                          "kid": "old-key", "added_at": joined]]]
+            later["devices"] = [tv, peer]
+            let merged = try SyncMerge.combine(local: state.list, remote: later)
+            try state.adopt(merged, remote: nil)
+            let work = try XCTUnwrap(state.departures?[key])
+            XCTAssertEqual(work.bindings, [oldBinding])
+            XCTAssertEqual(work.keys, ["old-key"])
+            XCTAssertNil(work.sharedDone)
+            XCTAssertEqual(work.epoch != nil, hasEpoch)
+            let notices = try state.list.mergeMap("removed").mergeRows("accounts").first?.mergeRows("tv_notices")
+            XCTAssertEqual(notices?.first?.mergeText("join_id"), joined)
+            var next = try state.list
+            var returned = server
+            returned["accounts"] = [["account_id": "a", "added_at": rejoined]]
+            next["servers"] = [returned]
+            tv["tv_bindings"] = [["server_id": "s", "account_id": "a", "join_id": rejoined, "binding": newBinding]]
+            let fresh: SyncJSON = ["id": "peer", "keys": [["server_id": "s", "account_id": "a",
+                                                           "kid": "new-key", "added_at": rejoined]]]
+            next["devices"] = [tv, fresh]
+            try state.adopt(next, remote: nil)
+            XCTAssertEqual(state.departures?[key]?.bindings, [oldBinding])
+            XCTAssertEqual(state.departures?[key]?.keys, ["old-key"])
+            XCTAssertNil(state.departures?[key]?.legacyIDs)
+        }
+    }
+
     func testScopedConfirmationDoesNotTransferToLaterRemoval() throws {
         let early = "2026-01-02T03:04:05.000Z"
         let late = "2026-01-02T03:05:05.000Z"
