@@ -171,6 +171,7 @@ extension SyncStore {
             _ = try removing?.confirmedDevice(in: list)
             try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: removing?.id, openers: skip, now: SyncPlatform.now)
             list["version"] = try list.syncNumber("version") + 1
+            var alreadyAdopted = false
             if var remote = state.remote {
                 let body = try remote.rotate(&list, adding: addition)
                 let response: SyncJSON
@@ -189,20 +190,35 @@ extension SyncStore {
                 // key checks, pairing bindings or an offline list edit.
                 guard let original = state.remote, let current = vault, current.id == state.id,
                       var live = current.remote, live.record == original.record, live.store == original.store,
-                      live.version == original.version, live.epoch == original.epoch, live.listKey == original.listKey,
                       live.token == original.token, live.wrappingKey == original.wrappingKey else { throw SyncFailure.changed }
                 let edited = current.listBytes != state.listBytes
                 state = current
-                if edited {
-                    let merged = try SyncMerge.combine(local: current.list, remote: list)
-                    state.publication = try merged.syncData == list.syncData ? nil : (current.publication ?? .ordinary)
-                    list = merged
+                if live.version == remote.version + 1 {
+                    // A refresh can open our accepted rotation before POST returns.
+                    // Match the fresh key as well as both counters so a competing
+                    // rotation at the same epoch cannot satisfy this receipt.
+                    guard live.epoch == remote.epoch, live.listKey == remote.listKey else { throw SyncFailure.changed }
+                    if let removing {
+                        let latest = try current.list
+                        guard !latest.mergeRows("devices").contains(where: { $0.mergeText("id") == removing.id }),
+                              latest.mergeMap("removed").mergeRows("devices").contains(where: { $0.mergeText("id") == removing.id })
+                        else { throw SyncFailure.changed }
+                    }
+                    alreadyAdopted = true
                 } else {
-                    state.publication = nil
+                    guard live.version == original.version, live.epoch == original.epoch,
+                          live.listKey == original.listKey else { throw SyncFailure.changed }
+                    if edited {
+                        let merged = try SyncMerge.combine(local: current.list, remote: list)
+                        state.publication = try merged.syncData == list.syncData ? nil : (current.publication ?? .ordinary)
+                        list = merged
+                    } else {
+                        state.publication = nil
+                    }
+                    live.listKey = remote.listKey
+                    live.epoch = remote.epoch
+                    live.version += 1
                 }
-                live.listKey = remote.listKey
-                live.epoch = remote.epoch
-                live.version += 1
                 let outstanding = Set(current.skippedOpeners ?? []).subtracting(skip).union(skipped)
                 state.skippedOpeners = outstanding.isEmpty ? nil : outstanding.sorted()
                 state.remote = live
@@ -210,8 +226,13 @@ extension SyncStore {
                 guard removing != nil, skip.isEmpty, addition == nil else { throw SyncFailure.changed }
                 _ = try SyncListCodec.pad(list.syncData, revoking: true)
             }
-            try state.adopt(list, remote: state.remote)
-            try save(state)
+            if !alreadyAdopted {
+                try state.adopt(list, remote: state.remote)
+                try save(state)
+            } else if state.skippedOpeners != vault?.skippedOpeners {
+                // A refresh sees the list but only the POST receipt names skipped openers.
+                try save(state)
+            }
             if state.skippedOpeners == nil { return }
             removing = nil
             replacing = nil
