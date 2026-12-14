@@ -188,6 +188,7 @@ struct SyncEnrollment: Codable {
     let credentialCommit: Data
     let installed: Bool
     let forgetPrior: Bool
+    var reusesLogin: Bool?
 }
 
 extension SyncStore {
@@ -409,30 +410,33 @@ extension SyncStore {
             patch: patch.syncData, device: device, deviceID: state.id, record: state.remote?.record,
             serverID: local?.serverId ?? ServerRegistry.serverId(for: registeredURL),
             slot: local?.localAccountId, epoch: local?.epoch,
-            credentialCommit: Data(expectedToken.utf8).syncHash, installed: installed, forgetPrior: uncertain)
+            credentialCommit: Data(expectedToken.utf8).syncHash, installed: installed, forgetPrior: uncertain,
+            reusesLogin: local != nil && enrollment == nil)
         let staged = try stageEnrollment(acceptedLogin, scope: scope, snapshot: state)
-        if let local = enrollment {
-            // Enrollment opens a device session. Rotate this account in
-            // place without switching the active server or profile.
-            markActivation("E08")
-            let tokens = TokenStore.shared
-            let rotated: Bool
-            if let expected = await tokens.refreshAccountIdentity(),
-               expected.serverId == local.serverId, expected.localAccountId == local.localAccountId,
-               let captured = await tokens.captureRefreshCredential(expected: expected),
-               captured.refreshToken == local.refreshToken, case .persistentServer = captured.owner {
-                rotated = await tokens.saveRefreshedTokens(credentials.accessToken, credentials.refreshToken,
-                                                          replacing: captured)
-            } else {
-                rotated = await tokens.saveInactiveServerRefresh(accessToken: credentials.accessToken,
-                                                                refreshToken: credentials.refreshToken,
-                                                                replacing: local, for: local.serverId)
+        try await Account.$installingEnrollment.withValue(acceptedLogin.credentialCommit) {
+            if let local = enrollment {
+                // Enrollment opens a device session. Rotate this account in
+                // place without switching the active server or profile.
+                markActivation("E08")
+                let tokens = TokenStore.shared
+                let rotated: Bool
+                if let expected = await tokens.refreshAccountIdentity(),
+                   expected.serverId == local.serverId, expected.localAccountId == local.localAccountId,
+                   let captured = await tokens.captureRefreshCredential(expected: expected),
+                   captured.refreshToken == local.refreshToken, case .persistentServer = captured.owner {
+                    rotated = await tokens.saveRefreshedTokens(credentials.accessToken, credentials.refreshToken,
+                                                              replacing: captured)
+                } else {
+                    rotated = await tokens.saveInactiveServerRefresh(accessToken: credentials.accessToken,
+                                                                    refreshToken: credentials.refreshToken,
+                                                                    replacing: local, for: local.serverId)
+                }
+                guard rotated else { throw SyncFailure.changed }
+                AccountDirectory.shared.reload()
+            } else if local == nil {
+                guard await ReceiverPairingCoordinator.persistServer(credentials) != nil else { throw SyncFailure.storage }
+                AccountDirectory.shared.reload()
             }
-            guard rotated else { throw SyncFailure.changed }
-            AccountDirectory.shared.reload()
-        } else if local == nil {
-            guard await ReceiverPairingCoordinator.persistServer(credentials) != nil else { throw SyncFailure.storage }
-            AccountDirectory.shared.reload()
         }
         guard try promoteEnrollment(staged, scope: scope, saved: AccountStore.shared.accounts()) else {
             throw SyncFailure.changed
@@ -445,7 +449,8 @@ extension SyncStore {
     // Refresh can save key checks while the sign-in awaits the server.
     // Check the selected account against the snapshot, then change only that account.
     private func enrollmentState(_ snapshot: SyncVault, scope: String) throws -> SyncVault {
-        guard let latest = vault, latest.id == snapshot.id, latest.remote?.record == snapshot.remote?.record,
+        guard let latest = vault, latest.uncertainDelete == nil, latest.id == snapshot.id,
+              latest.remote?.record == snapshot.remote?.record,
               latest.listBytes == snapshot.listBytes, latest.pending[scope] == snapshot.pending[scope],
               latest.sessionEpochs?[scope] == snapshot.sessionEpochs?[scope],
               latest.unverified?[scope] == snapshot.unverified?[scope] else { throw SyncFailure.changed }
@@ -460,8 +465,8 @@ extension SyncStore {
         return staged
     }
 
-    // A restart between credential installation and this save can recover from
-    // the exact committed token. An older login on the same slot is insufficient.
+    // An older login on the same slot is insufficient. The receipt survives
+    // refresh, while stages from older builds can still match the exact token.
     func promoteEnrollment(_ staged: Data, scope: String, saved: [Account]) throws -> Bool {
         let work = try JSONDecoder().decode(SyncEnrollment.self, from: staged)
         let patch = try work.patch.syncObject
@@ -477,7 +482,8 @@ extension SyncStore {
                   work.slot == nil || row.localAccountId == work.slot,
                   work.epoch == nil || row.epoch == work.epoch,
                   let token = row.refreshToken else { return false }
-            return Data(token.utf8).syncHash == work.credentialCommit
+            if work.reusesLogin == true, work.slot != nil, work.epoch != nil { return true }
+            return row.enrollmentReceipt == work.credentialCommit || Data(token.utf8).syncHash == work.credentialCommit
         }), let epoch = registered.epoch else { return false }
         // Validate against the current list before changing local ownership.
         var checked = try latest.list

@@ -47,6 +47,53 @@ final class SyncEnrollmentTests: XCTestCase {
         XCTAssertTrue(restarted.vault?.pending.isEmpty == true)
     }
 
+    func testEnrollmentReceiptSurvivesFailedPromotionRestartAndTokenRotation() async throws {
+        let name = "SyncEnrollmentTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { suite.removePersistentDomain(forName: name) }
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let keychain = SharedKeychain(service: name, accessGroup: nil)
+        let accounts = AccountStore(keychain: keychain, defaults: defaults)
+        _ = try accounts.commitMigration([], pendingLegacyCleanup: [])
+        let server = ServerRegistry.serverId(for: origin)
+        defer { _ = try? accounts.removeServer(server) }
+        func signIn(_ token: String) throws -> Account {
+            try accounts.saveSignIn(serverId: server, origin: origin, serverUserId: "a", username: "Sam",
+                                    accessToken: "access", refreshToken: token, replacingOtherAccounts: false).account
+        }
+        let previous = try signIn("previous")
+        let snapshot = try SyncVault.fresh()
+        let accepted = try accepted(snapshot)
+        let work = SyncEnrollment(patch: accepted.patch, device: accepted.device, deviceID: snapshot.id,
+                                  record: nil, serverID: server, slot: previous.localAccountId, epoch: previous.epoch,
+                                  credentialCommit: accepted.credentialCommit, installed: true, forgetPrior: false)
+        var saved = Data()
+        let store = SyncStore(vault: snapshot, persist: { state in
+            if state.keys[self.scope] != nil { throw SyncFailure.storage }
+            saved = try JSONEncoder().encode(state)
+        })
+        let staged = try store.stageEnrollment(work, scope: scope, snapshot: snapshot)
+        let installed = try Account.$installingEnrollment.withValue(work.credentialCommit) {
+            try accounts.rotateTokens(expected: previous.credentials, onServer: server,
+                                      accessToken: "enrolled", refreshToken: "committed")
+        }
+        XCTAssertThrowsError(try store.promoteEnrollment(staged, scope: scope, saved: [installed])) {
+            XCTAssertEqual($0 as? SyncFailure, .storage)
+        }
+        _ = try accounts.rotateTokens(expected: installed.credentials, onServer: server,
+                                      accessToken: "renewed", refreshToken: "rotated")
+        let restarted = SyncStore(vault: try JSONDecoder().decode(SyncVault.self, from: saved), persist: { _ in })
+        let reopened = AccountStore(keychain: keychain, defaults: defaults)
+        try await restarted.flushPending { try reopened.accounts() }
+        XCTAssertEqual(restarted.vault?.sessionEpochs?[scope], previous.epoch)
+        XCTAssertEqual(try restarted.vault?.keys[scope]?.point, try work.device.point)
+        XCTAssertTrue(restarted.vault?.pending.isEmpty == true)
+        let fresh = try Account.$installingEnrollment.withValue(work.credentialCommit) { try signIn("committed") }
+        XCTAssertEqual(fresh.enrollmentReceipt, work.credentialCommit)
+        XCTAssertFalse(try store.promoteEnrollment(staged, scope: scope, saved: [fresh]))
+        XCTAssertNil(try signIn("other").enrollmentReceipt)
+    }
+
     func testSetupOmitsAnUncommittedEnrollmentOnlyWhenCreationSucceeds() async throws {
         let snapshot = try SyncVault.fresh()
         var bytes = Data()

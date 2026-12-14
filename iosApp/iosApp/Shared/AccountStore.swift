@@ -320,6 +320,7 @@ final class AccountStore: @unchecked Sendable {
                     lastUsedAt: now
                 )
             }
+            account.enrollmentReceipt = Account.enrollmentReceipt(for: refreshToken)
             let owner = TVAccountOwnership.installing
             account.tvOwner = owner?.account == serverUserId ? owner : nil
             // Identity transition acquisition may have suspended since the
@@ -377,6 +378,7 @@ final class AccountStore: @unchecked Sendable {
             }
             account.accessToken = accessToken
             account.refreshToken = refreshToken
+            if let receipt = Account.enrollmentReceipt(for: refreshToken) { account.enrollmentReceipt = receipt }
         }
     }
 
@@ -417,6 +419,7 @@ final class AccountStore: @unchecked Sendable {
             account.accessToken = nil
             account.refreshToken = nil
             account.epoch = nil
+            account.enrollmentReceipt = nil
             account.needsSignIn = true
         }
     }
@@ -591,6 +594,7 @@ final class AccountStore: @unchecked Sendable {
                     needsSignIn: account.needsSignIn
                 )
                 moved.tvOwner = account.tvOwner
+                moved.enrollmentReceipt = account.enrollmentReceipt
                 try writeRecord(moved)
                 if let proof = profileToken(for: account.localAccountId, onServer: dropped),
                    profileToken(for: account.localAccountId, onServer: survivor) == nil {

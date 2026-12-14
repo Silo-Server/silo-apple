@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A profile as Silo last saw it in an account, cached so the profile picker
@@ -75,6 +76,17 @@ struct Account: Codable, Equatable, Sendable, Identifiable {
     /// Changes on every sign-in. Durable work and remembered profiles are
     /// bound to it, so they never carry over to a later sign-in.
     var epoch: UUID?
+    // A staged Sync enrollment may survive a failed vault write. Persist its
+    // receipt with the credential pair, then retain it across routine refreshes.
+    @TaskLocal static var installingEnrollment: Data?
+    var enrollmentReceipt: Data?
+
+    static func enrollmentReceipt(for token: String?) -> Data? {
+        guard let expected = installingEnrollment, let token,
+              Data(SHA256.hash(data: Data(token.utf8))) == expected else { return nil }
+        return expected
+    }
+
     var tvOwner: TVAccountOwnership?
     var cachedProfiles: [AccountProfile]
     /// How many profiles the account may have, as the server said with the
