@@ -133,6 +133,7 @@ final class SyncStore {
     }
 
     func enable(at base: String,
+                savedAccounts: () throws -> [Account] = { try AccountStore.shared.accounts() },
                 post: @MainActor (SyncTransport, String, SyncJSON) async throws -> SyncJSON = {
                     try await $0.request("POST", $1, body: $2)
                 }) async throws {
@@ -144,6 +145,20 @@ final class SyncStore {
         // Companion approvals and offline edits can save even while the
         // settings screen is busy. Never replace their newer snapshot.
         let revision = vaultRevision
+        if !state.pending.isEmpty {
+            // A login may have been installed just before a restart. Recover
+            // it first and require review of any change to the chosen list.
+            try await flushPending(savedAccounts: savedAccounts)
+            guard revision == vaultRevision else { throw SyncFailure.changed }
+            // The remaining stages have no matching saved login. The user
+            // confirmed setup without them. Drop them only in the snapshot
+            // committed on success, never on a failed creation attempt.
+            for (scope, data) in state.pending {
+                let work = try JSONDecoder().decode(SyncEnrollment.self, from: data)
+                guard work.record == nil, work.deviceID == state.id else { throw SyncFailure.changed }
+                state.pending[scope] = nil
+            }
+        }
         let options = try await post(transport, "/v1/records/options", [:])
         guard revision == vaultRevision else { throw SyncFailure.changed }
         markActivation("03")
@@ -527,7 +542,7 @@ final class SyncStore {
             list["servers"] = servers
         }
         guard expectedVersion == nil || expectedVersion == remote.version,
-              state.publication == nil, state.pending.isEmpty else { throw SyncFailure.changed }
+              canTurnOffSync else { throw SyncFailure.changed }
         if state.uncertainDelete != nil {
             try await refresh(force: true)
             throw SyncFailure.changed

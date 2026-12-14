@@ -125,6 +125,53 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testDeletionWaitsForConfirmedLogoutReceiptAfterRestart() async throws {
+        var state = try hosted()
+        let time = "2026-01-02T03:04:05.000Z"
+        let member = try SyncAccount(server: ["server_id": "s", "addresses": [SyncJSON]()],
+                                     account: ["account_id": "a", "added_at": time])
+        let work = SyncDeparture(account: member, epoch: UUID(), bindings: [], keys: [], own: "",
+                                 access: "session", detached: true, removedAt: time)
+        var list = try state.list
+        var removed = list.mergeMap("removed")
+        removed["accounts"] = [["id": member.id, "at": time]]
+        list["removed"] = removed
+        try state.adopt(list, remote: state.remote)
+        state.departures = [work.id: work]
+        let confirmed = try XCTUnwrap(state.recordLogout(work).confirmedAt)
+        let restored = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        let store = SyncStore(vault: restored, persist: { _ in })
+        var methods = [String]()
+        store.recordRequest = { _, method, _, _ in
+            methods.append(method)
+            throw URLError(.notConnectedToInternet)
+        }
+        do { try await store.settleDepartures(); XCTFail("Receipt is offline") }
+        catch is URLError {}
+        XCTAssertFalse(store.canTurnOffSync)
+        do { try await store.delete(expectedVersion: 1); XCTFail("Receipt still pending") }
+        catch SyncFailure.changed {}
+        XCTAssertEqual(methods, ["PUT"])
+        XCTAssertNil(store.vault?.uncertainDelete)
+        XCTAssertEqual(store.vault?.departures?[work.id]?.confirmedAt, confirmed)
+
+        store.recordRequest = { _, method, _, _ in
+            methods.append(method)
+            if method == "PUT" { return ["version": 2] }
+            if method == "DELETE" { throw URLError(.networkConnectionLost) }
+            throw SyncFailure.server(404)
+        }
+        try await store.settleDepartures()
+        XCTAssertTrue(store.canTurnOffSync)
+        do { try await store.delete(expectedVersion: 2); XCTFail("Missing deletion reply") }
+        catch is URLError {}
+        XCTAssertEqual(store.vault?.uncertainDelete, 2)
+        try store.turnOffHere()
+        XCTAssertFalse(store.enabled)
+        XCTAssertEqual(methods, ["PUT", "PUT", "DELETE", "GET"])
+    }
+
+    @MainActor
     func testUncertainDeletionCannotDiscardUnpublishedAccountWork() throws {
         var state = try hosted()
         state.uncertainDelete = 1

@@ -47,6 +47,55 @@ final class SyncEnrollmentTests: XCTestCase {
         XCTAssertTrue(restarted.vault?.pending.isEmpty == true)
     }
 
+    func testSetupOmitsAnUncommittedEnrollmentOnlyWhenCreationSucceeds() async throws {
+        let snapshot = try SyncVault.fresh()
+        var bytes = Data()
+        let store = SyncStore(vault: snapshot, persist: { bytes = try JSONEncoder().encode($0) })
+        let staged = try store.stageEnrollment(accepted(snapshot), scope: scope, snapshot: snapshot)
+        let restored = try JSONDecoder().decode(SyncVault.self, from: bytes)
+        let restarted = SyncStore(vault: restored, persist: { bytes = try JSONEncoder().encode($0) })
+        let base = SyncServices.selected.store
+        do {
+            try await restarted.enable(at: base, savedAccounts: { [] }) { _, _, _ in throw URLError(.timedOut) }
+            XCTFail("A failed setup must retain the local stage")
+        } catch is URLError {}
+        XCTAssertEqual(restarted.vault?.pending[scope], staged)
+        XCTAssertEqual(try JSONDecoder().decode(SyncVault.self, from: bytes).pending[scope], staged)
+
+        let record = try Data.syncRandom(16).syncEncoded
+        try await restarted.enable(at: base, savedAccounts: { [] }) { _, path, _ in
+            if path == "/v1/records/options" {
+                return ["record_id": record, "challenge": try Data.syncRandom().syncEncoded]
+            }
+            return ["record_id": record, "version": 1, "key_epoch": 1]
+        }
+        let enabled = try JSONDecoder().decode(SyncVault.self, from: bytes)
+        let reopened = SyncStore(vault: enabled, persist: { _ in })
+        XCTAssertTrue(reopened.enabled)
+        XCTAssertFalse(reopened.hasUnpublishedChanges)
+        try await reopened.flushPending { [self.login("committed")] }
+        XCTAssertTrue(reopened.accounts.isEmpty)
+        XCTAssertNil(reopened.vault?.keys[scope])
+        try reopened.turnOffHere()
+        XCTAssertFalse(reopened.enabled)
+    }
+
+    func testSetupRequiresReviewIfALoginWasInstalledBeforeRestart() async throws {
+        let state = try SyncVault.fresh()
+        let store = SyncStore(vault: state, persist: { _ in })
+        _ = try store.stageEnrollment(accepted(state), scope: scope, snapshot: state)
+        do {
+            try await store.enable(at: SyncServices.selected.store, savedAccounts: { [self.login("committed")] }) { _, _, _ in
+                XCTFail("A recovered account needs a new setup review")
+                throw SyncFailure.identity
+            }
+            XCTFail("The reviewed list changed")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(store.accounts.map(\.id), [scope])
+        XCTAssertFalse(store.enabled)
+        XCTAssertFalse(store.hasUnpublishedChanges)
+    }
+
     func testEnrollmentPreservesRefreshWorkBeforeAndAfterCredentialWrite() async throws {
         let snapshot = try SyncVault.fresh()
         let store = SyncStore(vault: snapshot, persist: { _ in })

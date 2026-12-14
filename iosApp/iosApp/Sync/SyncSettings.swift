@@ -198,9 +198,11 @@ struct SyncSettings: View {
                         Section {
                             Button(.siloSyncTurnOff) { turningOff = true }
                             Button(.siloSyncStop) { stopping = true }
+                                .disabled(store.vault?.uncertainDelete != nil)
                             Button(.siloSyncDelete, role: .destructive) { deletionVersion = store.vault?.remote?.version }
-                                .disabled(store.hasUnpublishedChanges || store.vault?.uncertainDelete != nil)
+                                .disabled(store.vault?.uncertainDelete != nil)
                         }
+                        .disabled(!store.canTurnOffSync)
                     }
                 }
                 .disabled(store.busy)

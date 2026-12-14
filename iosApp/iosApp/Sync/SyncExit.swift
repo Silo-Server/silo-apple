@@ -9,10 +9,17 @@ struct SyncExitReview {
 }
 
 extension SyncStore {
+    // A confirmed logout can still owe its receipt to this record.
+    // Finish it before either deleting the record or leaving it locally.
+    var canTurnOffSync: Bool {
+        guard let state = vault, state.remote != nil, !hasUnpublishedChanges else { return false }
+        return state.departures?.values.allSatisfy {
+            $0.manual == true && $0.access == nil && $0.confirmedAt == nil
+        } != false
+    }
+
     func turnOffHere() throws {
-        guard var state = vault, let remote = state.remote, !hasUnpublishedChanges,
-              state.departures?.values.allSatisfy({ $0.manual == true && $0.access == nil }) != false
-        else { throw SyncFailure.changed }
+        guard canTurnOffSync, var state = vault, let remote = state.remote else { throw SyncFailure.changed }
         var list = try state.list
         var own = try list.syncObjects("devices").filter { $0["id"] as? String == state.id }
         if !own.isEmpty {
