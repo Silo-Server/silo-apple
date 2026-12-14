@@ -23,7 +23,10 @@ final class SyncStore {
     init(vault: SyncVault? = nil, persist: @escaping (SyncVault) throws -> Void = { try $0.save() }) {
         usesKeychain = vault == nil
         self.vault = vault
-        self.persist = persist
+        self.persist = { state in
+            do { try persist(state) }
+            catch is CocoaError { throw SyncFailure.storage }
+        }
     }
 
     var canReviewAccount = false
@@ -258,6 +261,7 @@ final class SyncStore {
             try Task.checkCancellation()
             do { try await action() }
             catch is CancellationError { throw CancellationError() }
+            catch SyncFailure.storage { failure = SyncFailure.storage }
             catch { failure = failure ?? error }
         }
         try await attempt { try await detachDepartures() }
