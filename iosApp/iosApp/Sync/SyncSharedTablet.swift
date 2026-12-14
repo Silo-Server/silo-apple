@@ -134,12 +134,13 @@ struct SyncTabletReceiver: View {
         case .signedIn: Label(.siloSyncAccountAdded, systemImage: "checkmark")
         case .completed(let names):
             ForEach(Array(names.enumerated()), id: \.offset) { _, name in Text(verbatim: name) }
-            Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle")
+            Label(coordinator.inboxPending ? LocalizedStringResource.siloSyncAccountAdded : .siloSyncDeviceAdded,
+                  systemImage: "checkmark.circle")
             if coordinator.registrationPending {
                 Text(.siloSyncStorageError)
                 Button(.commonTryAgain) { coordinator.retryRegistration() }
             }
-            if coordinator.inboxPending { Text(.siloSyncTvInboxPending) }
+            if coordinator.inboxPending { Label(.siloSyncError, systemImage: "exclamationmark.triangle") }
             Button(.commonDone) {
                 if let renewalRouter { renewalRouter.showProfileSelection() } else { dismiss() }
             }

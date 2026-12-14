@@ -94,7 +94,8 @@ struct TVPairingReceiverView: View {
             // No Cancel here: this server's sign-in is already committed, so a
             // cancel button would promise an undo that doesn't exist.
         case let .completed(serverNames):
-            headline(Text(.companionCompletedHeadline))
+            let pending = coordinator.registrationPending || coordinator.inboxPending
+            headline(Text(pending ? LocalizedStringResource.tvPairingSignedIn : .companionCompletedHeadline))
             MarqueeTVBody(completedSummary(serverNames))
                 .padding(.top, 28)
             if coordinator.registrationPending { MarqueeTVBody(AppLanguage.string(.siloSyncStorageError)) }
@@ -274,6 +275,7 @@ struct TVPairingReceiverView: View {
     private func completedSummary(_ names: [String]) -> String {
         var seen = Set<String>()
         let servers = names.filter { seen.insert($0).inserted }
+        if coordinator.registrationPending || coordinator.inboxPending { return servers.joined(separator: ", ") }
         return servers.isEmpty
             ? AppLanguage.string(.tvPairingCompletedNone)
             : AppLanguage.string(.tvPairingCompletedNamed(servers.joined(separator: ", ")))
