@@ -90,22 +90,81 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertTrue(WatchPartyVisibilityChange(id: "episode", personal: false, hidden: false).matches(picker))
     }
 
-    func testChangeTitleRequiresSameSelectionInTheNextHostLobby() {
-        let change = WatchPartyTitleChange(transitionId: "one", revision: 4, contentId: "movie:123")
+    private func titleChangeRooms() -> (WatchPartyRoom, WatchPartyRoom) {
+        var preparing = room(revision: 4)
+        preparing.selfCanManageRoom = true
+        preparing.upNext = .init(transitionId: "one", startsAt: now, readyCount: 1, participantCount: 2)
         var lobby = room(revision: 5, phase: .lobby)
         lobby.selfCanManageRoom = true
-        XCTAssertTrue(change.matches(lobby))
-        lobby.preparationPending = true
-        XCTAssertFalse(change.matches(lobby))
-        lobby.preparationPending = false
-        lobby.selectionRevision = 7
-        XCTAssertFalse(change.matches(lobby))
-        lobby.selectionRevision = 5
-        lobby.selfCanManageRoom = false
-        XCTAssertFalse(change.matches(lobby))
-        lobby.selfCanManageRoom = true
-        lobby.selectedContentId = "different"
-        XCTAssertFalse(change.matches(lobby))
+        return (preparing, lobby)
+    }
+
+    @MainActor
+    func testWrittenChangeTitleSurvivesReceiptTimeoutUntilLateLobby() async {
+        let (preparing, lobby) = titleChangeRooms()
+        let receipt = WatchPartyControlReceipt(action: "advance_action")
+        var change = WatchPartyTitleChange(requestId: receipt.id, roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        receipt.didWrite(true)
+        let timeout = await receipt.outcome(timeout: .zero)
+        XCTAssertEqual(timeout, .unconfirmed)
+        change.update(preparing, outcome: timeout)
+        change.update(preparing)
+        XCTAssertEqual(change.state, .awaitingLobby)
+        change.update(lobby)
+        XCTAssertEqual(change.state, .ready)
+    }
+
+    func testChangeTitleWaitsForBothWriteAndLobbyInEitherOrder() {
+        let (preparing, lobby) = titleChangeRooms()
+        var change = WatchPartyTitleChange(requestId: "request", roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        var earlyReceipt = change
+        earlyReceipt.update(preparing, outcome: .accepted)
+        XCTAssertEqual(earlyReceipt.state, .awaitingLobby)
+        earlyReceipt.update(lobby)
+        XCTAssertEqual(earlyReceipt.state, .ready)
+
+        change.update(lobby)
+        XCTAssertEqual(change.state, .awaitingResult)
+        var denied = change
+        denied.update(lobby, outcome: .rejected)
+        XCTAssertEqual(denied.state, .cancelled)
+        change.update(lobby, outcome: .unconfirmed)
+        XCTAssertEqual(change.state, .ready)
+    }
+
+    func testChangeTitleCannotSurviveDenialOrInterveningRoomChanges() {
+        let (preparing, lobby) = titleChangeRooms()
+        var change = WatchPartyTitleChange(requestId: "request", roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        change.update(preparing, outcome: .unconfirmed)
+        for failed in [WatchPartyControlReceipt.Outcome.dropped, .rejected] {
+            var pending = change
+            pending.update(preparing, outcome: failed)
+            pending.update(lobby)
+            XCTAssertEqual(pending.state, .cancelled)
+        }
+        var replacement = preparing
+        replacement.upNext = .init(transitionId: "two", startsAt: now, readyCount: 0, participantCount: 2)
+        var started = preparing
+        started.upNext = nil
+        var placeholder = lobby
+        placeholder.preparationPending = true
+        var newer = lobby
+        newer.selectionRevision = 7
+        var demoted = preparing
+        demoted.selfCanManageRoom = false
+        var other = lobby
+        other.selectedContentId = "another-episode"
+        var otherRoom = lobby
+        otherRoom.roomId = "another-room"
+        for incoming in [replacement, started, placeholder, newer, demoted, other, otherRoom] {
+            var pending = change
+            pending.update(incoming)
+            pending.update(lobby, outcome: .accepted)
+            XCTAssertEqual(pending.state, .cancelled)
+        }
     }
 
     func testResumePickerAcceptsMovieAndEpisodeAliasesButExcludesOtherMedia() {

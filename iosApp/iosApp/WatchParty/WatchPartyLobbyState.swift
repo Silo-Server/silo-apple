@@ -217,15 +217,37 @@ struct WatchPartyVisibilityChange: Equatable {
     }
 }
 
-/// A successful cancellation stages the same selection one revision later.
+/// A written cancellation and the next staged lobby can arrive in either
+/// order. A receipt timeout says nothing about when the lobby will arrive.
 struct WatchPartyTitleChange {
+    enum State { case awaitingResult, awaitingLobby, ready, cancelled }
+
+    let requestId: String
+    let roomId: String
     let transitionId: String
     let revision: Int64
     let contentId: String
+    private(set) var state = State.awaitingResult
 
-    func matches(_ room: WatchPartyRoom) -> Bool {
-        room.phase == .lobby && !room.preparationPending && room.selectionMode == .hostPick &&
-        room.selfCanManageRoom && room.selectedContentId == contentId && room.selectionRevision - 1 == revision
+    mutating func update(_ room: WatchPartyRoom, outcome: WatchPartyControlReceipt.Outcome? = nil) {
+        guard state != .cancelled, room.roomId == roomId, room.selfCanManageRoom,
+              room.selectionMode == .hostPick, room.selectedContentId == contentId else {
+            state = .cancelled
+            return
+        }
+        switch outcome {
+        case .dropped, .rejected:
+            state = .cancelled
+            return
+        case .accepted, .unconfirmed:
+            state = .awaitingLobby
+        case nil: break
+        }
+        if room.phase == .lobby, !room.preparationPending, room.selectionRevision - 1 == revision {
+            if state == .awaitingLobby { state = .ready }
+        } else if room.phase != .playing || room.selectionRevision != revision || room.upNext?.transitionId != transitionId {
+            state = .cancelled
+        }
     }
 }
 

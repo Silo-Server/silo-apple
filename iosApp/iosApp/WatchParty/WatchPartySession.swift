@@ -28,8 +28,8 @@ final class WatchPartySession {
     private(set) var playbackContext: WatchPartyPlaybackContext?
     private(set) var activity: WatchPartyActivity?
     private(set) var countdown: WatchPartyUpNext?
-    private(set) var wantsTitlePicker = false
-    @ObservationIgnored private var confirmedTitleChange: WatchPartyTitleChange?
+    private var pendingTitleChange: WatchPartyTitleChange?
+    var wantsTitlePicker: Bool { pendingTitleChange?.state == .ready }
     @ObservationIgnored private var pendingControls: [String: WatchPartyControlReceipt] = [:]
     @ObservationIgnored private var seenActivity: [String] = []
     @ObservationIgnored private var activityTask: Task<Void, Never>?
@@ -419,8 +419,6 @@ final class WatchPartySession {
         seenActivity = []
         activity = nil
         countdown = nil
-        wantsTitlePicker = false
-        confirmedTitleChange = nil
         closePendingControls()
         startNotice = WatchPartyStartNotice()
         connectionID = UUID()
@@ -555,7 +553,13 @@ final class WatchPartySession {
 
     private func receive(_ message: WatchPartyServerMessage) {
         switch message {
-        case .controlResult(let result): pendingControls[result.requestId]?.receive(result)
+        case .controlResult(let result):
+            pendingControls[result.requestId]?.receive(result)
+            // A rejection can arrive after the receipt timer has elapsed.
+            if !result.ok, result.action == "advance_action", result.requestId == pendingTitleChange?.requestId {
+                pendingTitleChange = nil
+                errorMessage = AppLanguage.string(.shellErrorGeneric)
+            }
         case .snapshot(let room): accept(room)
         case .activity(let event):
             guard room?.isPlaying == true, !event.eventId.isEmpty, !seenActivity.contains(event.eventId) else { return }
@@ -621,11 +625,8 @@ final class WatchPartySession {
             refreshSelectedItem(incoming)
         }
         let newEpoch = old?.selectionRevision != incoming.selectionRevision || old?.phase != incoming.phase
+        updateTitleChange(incoming)
         if newEpoch {
-            // The receipt may precede the lobby snapshot.
-            wantsTitlePicker = confirmedTitleChange?.transitionId == countdown?.transitionId
-                && confirmedTitleChange?.matches(incoming) == true
-            confirmedTitleChange = nil
             activityTask?.cancel()
             activity = nil
             countdown = incoming.upNext
@@ -969,7 +970,10 @@ final class WatchPartySession {
             if message.type == "transport_request" {
                 guard message.action == "seek" ? self.room?.permitsSeeking == true : self.room?.permitsPlayPause == true else { return }
             }
-            if let id = message.requestId, self.pendingControls[id] == nil { return }
+            if let id = message.requestId {
+                guard self.pendingControls[id] != nil else { return }
+                if message.type == "advance_action", self.pendingTitleChange?.requestId != id { return }
+            }
             if message.type == "advance_action" || message.type == "party_start" || message.type == "party_options" {
                 guard self.room?.selfCanManageRoom == true else { return }
             }
@@ -984,13 +988,15 @@ final class WatchPartySession {
     }
 
     private func closePendingControls() {
+        pendingTitleChange = nil
         for receipt in pendingControls.values { receipt.close() }
         pendingControls.removeAll()
     }
 
-    private func sendControl(_ message: WatchPartyClientMessage) async -> WatchPartyControlReceipt.Outcome {
+    private func sendControl(_ message: WatchPartyClientMessage,
+                             using existing: WatchPartyControlReceipt? = nil) async -> WatchPartyControlReceipt.Outcome {
         guard connection == .connected, isEngaged else { return .dropped }
-        let receipt = WatchPartyControlReceipt(action: message.type)
+        let receipt = existing ?? WatchPartyControlReceipt(action: message.type)
         var request = message
         request.requestId = receipt.id
         pendingControls[receipt.id] = receipt
@@ -1015,36 +1021,34 @@ final class WatchPartySession {
               room?.upNext?.transitionId == transition.transitionId else { return }
         let message = WatchPartyClientMessage(type: "advance_action", action: playNow ? "play_now" : "cancel",
                                               transitionId: transition.transitionId)
-        confirmedTitleChange = nil
+        pendingTitleChange = nil
         guard changeTitle, !playNow, let room, let contentId = room.selectedContentId else {
             send(message)
             return
         }
-        let change = WatchPartyTitleChange(transitionId: transition.transitionId, revision: room.selectionRevision, contentId: contentId)
-        let owner = engagement
-        let socketID = connectionID
+        let receipt = WatchPartyControlReceipt(action: message.type)
+        pendingTitleChange = WatchPartyTitleChange(requestId: receipt.id, roomId: room.roomId,
+            transitionId: transition.transitionId, revision: room.selectionRevision, contentId: contentId)
         Task { [weak self] in
-            guard let self, owner == self.engagement, socketID == self.connectionID,
-                  self.room?.upNext?.transitionId == change.transitionId else { return }
-            let result = await self.sendControl(message)
-            guard owner == self.engagement, socketID == self.connectionID, self.isEngaged, let current = self.room else { return }
-            switch result {
-            case .accepted where current.upNext?.transitionId == change.transitionId:
-                self.confirmedTitleChange = change
-            case .accepted, .unconfirmed:
-                // Older servers have no receipts. Only a written cancellation
-                // followed by the matching return on this socket can open it.
-                self.wantsTitlePicker = change.matches(current)
-            case .rejected, .dropped:
+            guard let self, self.pendingTitleChange?.requestId == receipt.id else { return }
+            let outcome = await self.sendControl(message, using: receipt)
+            guard self.pendingTitleChange?.requestId == receipt.id, let current = self.room else { return }
+            self.updateTitleChange(current, outcome: outcome)
+            if outcome == .dropped || outcome == .rejected {
                 self.errorMessage = AppLanguage.string(.shellErrorGeneric)
             }
         }
     }
 
+    private func updateTitleChange(_ room: WatchPartyRoom, outcome: WatchPartyControlReceipt.Outcome? = nil) {
+        guard var change = pendingTitleChange else { return }
+        change.update(room, outcome: outcome)
+        pendingTitleChange = change.state == .cancelled ? nil : change
+    }
+
     func takeTitlePickerRequest() -> Bool {
-        guard wantsTitlePicker, room?.phase == .lobby, room?.selectionMode == .hostPick,
-              room?.selfCanManageRoom == true else { return false }
-        wantsTitlePicker = false
+        guard wantsTitlePicker else { return false }
+        pendingTitleChange = nil
         return true
     }
 
