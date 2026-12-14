@@ -97,6 +97,31 @@ struct SyncTransport {
         }
     }
 
+    static func serverFailure(path: String, status: Int, bytes: Data) -> SyncFailure {
+        guard path.hasPrefix("/api/v2/"), let problem = try? JSONDecoder().decode(APIv2Problem.self, from: bytes),
+              problem.status == status else { return .server(status) }
+        // A session can be refused before the server evaluates any PIN.
+        if status == 403 {
+            switch problem.identifier {
+            case "profile_verification_required": return .profilePINRequired
+            case "main_profile_required": return .primaryRequired
+            case "permission_denied" where path == "/api/v2/auth/keys/enroll": return .sessionCannotManageKeys
+            case "origin_mismatch": return .identity
+            default: break
+            }
+        }
+        guard path.hasPrefix("/api/v2/auth/") else { return .server(status) }
+        switch problem.identifier {
+        case "signature_invalid": return .signatureInvalid
+        case "provider_unavailable": return .providerUnavailable
+        case "provider_sign_in_required": return .providerRenewal
+        case "local_login_disabled": return .renewSignIn
+        case "not_permitted": return .providerDenied
+        case "key_denied": return .approvalDenied
+        default: return .server(status)
+        }
+    }
+
     @discardableResult
     func request(_ method: String, _ path: String, headers: [String: String] = [:],
                  body: SyncJSON? = nil) async throws -> SyncJSON {
@@ -125,19 +150,7 @@ struct SyncTransport {
                (try? bytes.syncObject["error"] as? SyncJSON)?["code"] as? String == "app_check_failed" {
                 throw SyncFailure.appCheckRequired
             }
-            if path.hasPrefix("/api/v2/auth/"), let problem = try? JSONDecoder().decode(APIv2Problem.self, from: bytes),
-               problem.status == http.statusCode {
-                switch problem.identifier {
-                case "signature_invalid": throw SyncFailure.signatureInvalid
-                case "provider_unavailable": throw SyncFailure.providerUnavailable
-                case "provider_sign_in_required": throw SyncFailure.providerRenewal
-                case "local_login_disabled": throw SyncFailure.renewSignIn
-                case "not_permitted": throw SyncFailure.providerDenied
-                case "key_denied": throw SyncFailure.approvalDenied
-                default: break
-                }
-            }
-            throw SyncFailure.server(http.statusCode)
+            throw Self.serverFailure(path: path, status: http.statusCode, bytes: bytes)
         }
         guard bytes.count <= 1_048_576 else { throw SyncFailure.tooLarge }
         return try bytes.isEmpty ? [:] : bytes.syncObject

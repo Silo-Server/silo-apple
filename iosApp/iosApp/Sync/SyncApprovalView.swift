@@ -48,7 +48,7 @@ extension SyncStore {
         var headers = session
         if approve {
             guard let main = try await mainProfileHeaders(server: server, session: session, pin: pin)
-            else { throw SyncFailure.server(403) }
+            else { throw SyncFailure.profilePINRequired }
             headers = main
         }
         try Task.checkCancellation()
@@ -107,9 +107,9 @@ struct SyncApprovalView: View {
             needsPIN = nil
             do {
                 requests = try await store.pendingSignIns(account, deciding: request, approve: approve, pin: proof)
-            } catch SyncFailure.server(403) where approve {
+            } catch SyncFailure.profilePINRequired where approve {
                 needsPIN = request
-                throw SyncFailure.server(403)
+                throw SyncFailure.profilePINRequired
             } catch {
                 requests = nil
                 throw error

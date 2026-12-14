@@ -194,7 +194,7 @@ extension SyncStore {
                 enrollment = current
                 let auth = await Self.sessionHeaders(current, token: token)
                 guard let main = try await mainProfileHeaders(server: transport, session: auth, pin: pin)
-                else { throw SyncFailure.server(403) }
+                else { throw SyncFailure.profilePINRequired }
                 headers = main
             }
         } else if link != nil {

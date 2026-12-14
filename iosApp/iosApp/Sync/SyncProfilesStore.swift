@@ -61,10 +61,10 @@ struct SyncProfilesAPI {
 
     static func verify(_ id: String, pin: String, transport: SyncTransport, headers: [String: String]) async throws -> String {
         guard !id.isEmpty, id.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) != nil, SyncProfiles.validPIN(pin)
-        else { throw SyncFailure.server(403) }
+        else { throw SyncFailure.profilePINRequired }
         let result = try await transport.request("POST", "/api/v2/profiles/\(id)/verify-pin",
                                                  headers: headers, body: ["pin": pin])
-        guard result["valid"] as? Bool == true else { throw SyncFailure.server(403) }
+        guard result["valid"] as? Bool == true else { throw SyncFailure.profilePINRequired }
         return try result.syncString("profile_token")
     }
 

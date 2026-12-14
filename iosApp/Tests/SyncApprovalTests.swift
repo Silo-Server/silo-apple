@@ -3,6 +3,20 @@ import XCTest
 @testable import Silo
 
 final class SyncApprovalTests: XCTestCase {
+    func testEnrollmentDistinguishesSessionDenialFromProfileVerification() {
+        func failure(_ identifier: String, path: String = "/api/v2/auth/keys/enroll") -> SyncFailure {
+            let body = #"{"type":"/problems/\#(identifier)","status":403,"title":"Refused","detail":"Test"}"#
+            return SyncTransport.serverFailure(path: path, status: 403, bytes: Data(body.utf8))
+        }
+        XCTAssertEqual(failure("permission_denied"), .sessionCannotManageKeys)
+        XCTAssertEqual(failure("profile_verification_required"), .profilePINRequired)
+        XCTAssertEqual(failure("main_profile_required"), .primaryRequired)
+        XCTAssertEqual(failure("origin_mismatch"), .identity)
+        XCTAssertEqual(failure("not_permitted"), .providerDenied)
+        XCTAssertEqual(failure("permission_denied", path: "/api/v2/profiles"), .server(403))
+        XCTAssertEqual(SyncTransport.serverFailure(path: "/api/v2/auth/keys/enroll", status: 403, bytes: Data()), .server(403))
+    }
+
     func testPendingDeviceIsBoundToRequestAndKey() throws {
         var row: SyncJSON = [
             "id": UUID().uuidString, "kid": Data(repeating: 1, count: 16).syncEncoded,

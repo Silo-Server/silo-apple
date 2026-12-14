@@ -266,7 +266,7 @@ struct SyncProfiles {
             } else if (items[i]["pin"] as? SyncJSON)?["clear"] as? Bool == true,
                       locals.contains(where: { $0.localID == matches[id] && $0["has_pin"] as? Bool == true }) {
                 // A preexisting local PIN needs a separate clear decision.
-                throw SyncFailure.server(403)
+                throw SyncFailure.profilePINRequired
             }
         }
         guard items.count <= 64, selection.contains(main), Set(items.map(\.sharedID)).count == items.count,

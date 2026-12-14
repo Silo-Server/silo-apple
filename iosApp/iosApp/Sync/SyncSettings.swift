@@ -57,6 +57,7 @@ struct SyncSettings: View {
     @State private var unlocked = false
     @State private var saved = [Account]()
     @State private var verifying: Account?
+    @State private var renewAccount: Account?
     @State private var mainPIN = ""
     @State private var profileChoice: SyncAccount?
     @State private var removing: SyncAccount?
@@ -135,7 +136,17 @@ struct SyncSettings: View {
                 Button(.commonCancel, role: .cancel) {}
             } message: { Text(.siloSyncReplaceWarning) }
             .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
-                Button(.commonDone) { store.failure = nil }
+                if let local = renewAccount, store.failure == .sessionCannotManageKeys || store.failure == .renewSignIn {
+                    Button(.accountSignInAgain) {
+                        store.failure = nil
+                        renewAccount = nil
+                        dismiss()
+                        router.beginSignIn(onServer: local.serverId, renewing: local.localAccountId)
+                    }
+                    Button(.commonCancel, role: .cancel) { renewAccount = nil; store.failure = nil }
+                } else {
+                    Button(.commonDone) { store.failure = nil }
+                }
             } message: {
                 #if DEBUG
                 if let code = store.activationDiagnostic {
@@ -386,11 +397,15 @@ struct SyncSettings: View {
                             let pin = verifying?.id == local.id ? mainPIN : ""
                             mainPIN = ""
                             verifying = nil
+                            renewAccount = nil
                             do {
                                 try await store.newSession(local: local, pin: pin)
-                            } catch SyncFailure.server(403) {
+                            } catch let failure as SyncFailure where failure == .sessionCannotManageKeys || failure == .renewSignIn {
+                                renewAccount = local
+                                throw failure
+                            } catch SyncFailure.profilePINRequired {
                                 verifying = local
-                                throw SyncFailure.server(403)
+                                throw SyncFailure.profilePINRequired
                             }
                             profileChoice = store.accounts.first {
                                 $0.account == local.serverUserId && $0.contains(local.origin) && $0.consent == nil
@@ -457,7 +472,10 @@ struct SyncSettings: View {
         switch failure {
         case .identity, .changed: .siloSyncIdentityError
         case .malformed, .server(401), .server(404): .siloSyncInvalid
-        case .server(403): .siloSyncRequestPIN
+        case .sessionCannotManageKeys: .settingsSignInSessionCannotChange
+        case .primaryRequired: .menuSwitchProfile
+        case .profilePINRequired: .siloSyncRequestPIN
+        case .server(403): .errorPermissionDenied
         case .tooLarge: .siloSyncFull
         case .storage: .siloSyncStorageError
         case .pairExpired: .siloSyncPairExpired
