@@ -345,7 +345,7 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertEqual(info.links.openapi, "/api/v2/openapi.json")
         XCTAssertEqual(info.links.capabilities, "/api/v2/capabilities")
         XCTAssertFalse(info.contractDigest.isEmpty)
-        XCTAssertEqual(try entry("get_system_info_ok").responseHeaders["Cache-Control"], "no-cache")
+        XCTAssertEqual(try entry("get_system_info_ok").responseHeaders["Cache-Control"], "private, no-cache")
     }
 
     // MARK: getCatalogSearchCapabilities
