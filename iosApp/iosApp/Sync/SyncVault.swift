@@ -103,6 +103,7 @@ struct SyncVault: Codable {
     var sessionEpochs: [String: UUID]?
     var unverified: [String: String]?
     var replacements: [String: SyncReplacement]?
+    var revocationChecks: [String: String]?
     var keyChecks: [String: String]?
     mutating func requireKeyCheck(_ scope: String, join: String) {
         if keyChecks == nil { keyChecks = [:] }

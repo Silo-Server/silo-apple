@@ -314,6 +314,47 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testSettledHistoryStaysIdleUntilKeyReadOrLocalRecheck() throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let time = "2026-01-01T00:00:00.000Z"
+        let person = P256.Signing.PrivateKey()
+        let member = ["account_id": "a", "added_at": time, "person_key": person.rawRepresentation.syncEncoded,
+                      "person_public_key": person.publicKey.x963Representation.syncEncoded]
+        let server: SyncJSON = ["server_id": "s", "accounts": [member], "addresses": [SyncJSON]()]
+        list["servers"] = [server]
+        let account = try SyncAccount(server: server, account: member)
+        var removed = list.mergeMap("removed")
+        let key = ["server_id": "s", "account_id": "a", "kid": "lost"]
+        let device: SyncJSON = ["id": "old", "at": time, "keys": [key], "settled": ["lost": time]]
+        let grant = ["id": "player", "server_id": "s", "account_id": "a", "issued_at": time, "settled_at": time]
+        removed["devices"] = [device]
+        removed["apps"] = [["id": "player", "at": time, "revocations": [grant]] as SyncJSON]
+        list["removed"] = removed
+        try state.adopt(list, remote: nil)
+        let work = try SyncDeviceWork(account, list: list)
+        let store = SyncStore(vault: state, persist: { _ in })
+        XCTAssertFalse(work.needsSettlement(in: state))
+        XCTAssertFalse(store.hasRetryableRemovalWork)
+        state.requireKeyCheck(account.id, join: account.join)
+        XCTAssertTrue(work.needsSettlement(in: state))
+        let restored: SyncJSON = ["devices": [["kid": "lost", "status": "pending"], ["kid": "player", "status": "active"],
+                                                ["kid": "unrelated", "status": "active"]]]
+        let live = try Set(work.liveRevocations(in: restored).map { try $0.syncString("kid") })
+        XCTAssertEqual(live, ["lost", "player"])
+        try store.rememberRevocations(work, pending: true)
+        XCTAssertTrue(try work.updateMarks(in: &list, ids: live, done: false))
+        XCTAssertTrue(try SyncDeviceWork(account, list: list).hasPending)
+        // The store still holds the settled copy, as after a merge with a faster clock.
+        let saved = try JSONEncoder().encode(XCTUnwrap(store.vault))
+        let restart = try JSONDecoder().decode(SyncVault.self, from: saved)
+        let retry = SyncStore(vault: restart, persist: { _ in })
+        XCTAssertTrue(retry.hasRetryableRemovalWork)
+        try retry.rememberRevocations(work, pending: false)
+        XCTAssertFalse(retry.hasRetryableRemovalWork)
+    }
+
+    @MainActor
     func testConcurrentDepartureSharesSessionThroughRotationAndReleasesFailure() async throws {
         let store = SyncStore(vault: try SyncVault.fresh(), persist: { _ in })
         var runs = [String]()
