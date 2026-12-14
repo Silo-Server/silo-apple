@@ -358,6 +358,15 @@ final class AppleSyncTests: XCTestCase {
         let primary = try SyncStore(vault: .fresh(), persist: { _ in })
         let secondary = try SyncStore(vault: .fresh(), persist: { _ in })
         try await primary.enable(at: "https://syncstore.dev.siloserver.org")
+        let created = try XCTUnwrap(primary.vault?.remote)
+        @MainActor func deleteTestRecord(checkRemoval: Bool) async throws {
+            // Recovery and the second device's final refresh can advance the record.
+            try await primary.refresh(force: true)
+            guard let current = primary.vault?.remote, current.store == created.store,
+                  current.record == created.record else { throw SyncFailure.changed }
+            if checkRemoval { XCTAssertTrue(primary.accounts.isEmpty) }
+            try await primary.delete(expectedVersion: current.version)
+        }
         do {
             try await primary.newSession(link: join)
             let first = try XCTUnwrap(primary.accounts.first)
@@ -410,10 +419,10 @@ final class AppleSyncTests: XCTestCase {
             let left = try AccountStore.shared.account(local.localAccountId, onServer: local.serverId)
             XCTAssertFalse(left?.isSignedIn == true)
         } catch {
-            try await primary.delete()
+            try await deleteTestRecord(checkRemoval: false)
             throw error
         }
-        try await primary.delete()
+        try await deleteTestRecord(checkRemoval: true)
     }
     #endif
 
