@@ -85,6 +85,21 @@ struct SyncTVFace: Identifiable, Sendable {
     struct Selection: Sendable {
         let link: Link
         let proof: String?
+
+        @MainActor
+        func open(
+            attempt: PairedProfileAttempt,
+            activate: @MainActor (Self, PairedProfileAttempt) async throws -> Void,
+            onCurrent: @MainActor () -> Void = {}
+        ) async throws -> UserProfile {
+            try Task.checkCancellation()
+            guard attempt.isCurrent else { throw SyncFailure.changed }
+            try await activate(self, attempt)
+            // TokenStore fences the write against lock. Once activation succeeds,
+            // a lock during cleanup only prevents publishing the old visit's proofs.
+            if attempt.isCurrent { onCurrent() }
+            return link.profile
+        }
     }
 
     var accountLabel: String {
@@ -257,21 +272,14 @@ final class SyncTVProfiles {
         guard await TokenStore.shared.refreshAccountIdentity() == initial, attempt.isCurrent else { throw SyncFailure.changed }
         // A rejected primary cannot be unlocked by a second server with an older PIN.
         guard let choice = accepted[first.member.account] else { throw SyncFailure.changed }
-        try await activate(choice, attempt: attempt)
-        guard attempt.isCurrent else { throw SyncFailure.changed }
-        selected = accepted
-        return choice.link.profile
-    }
-
-    private func activate(_ selection: Selection, attempt: PairedProfileAttempt) async throws {
-        let target = selection.link.member
+        let target = choice.link.member
         guard try SyncTVInboxes.shared.profileMembers().contains(target) else { throw SyncFailure.changed }
         try await AccountSessions.switchTo(account: target.account, onServer: target.server)
-        guard attempt.isCurrent, !Task.isCancelled,
-              try SyncTVInboxes.shared.profileMembers().contains(target) else { throw SyncFailure.changed }
-        try await AuthService.shared.activatePairedProfile(selection, attempt: attempt)
-        guard attempt.isCurrent else { throw SyncFailure.changed }
-        MarqueeScene.shared.showActiveServer()
+        guard try SyncTVInboxes.shared.profileMembers().contains(target) else { throw SyncFailure.changed }
+        return try await choice.open(attempt: attempt, activate: AuthService.shared.activatePairedProfile) {
+            selected = accepted
+            MarqueeScene.shared.showActiveServer()
+        }
     }
 
     func prepareToSwitch() {
@@ -295,8 +303,8 @@ final class SyncTVProfiles {
             return false
         }
         do {
-            try await AuthService.shared.activatePairedProfile(held, attempt: attempt)
-            return attempt.isCurrent
+            _ = try await held.open(attempt: attempt, activate: AuthService.shared.activatePairedProfile)
+            return true
         } catch {
             if attempt.isCurrent { selected[account] = nil }
             return false

@@ -51,6 +51,50 @@ final class SyncTVProfilesTests: XCTestCase {
     }
 
     @MainActor
+    func testLockAfterProfileCommitKeepsSuccessWithoutRestoringTheOldVisit() async throws {
+        let selection = SyncTVFace.Selection(link: try link("a"), proof: "first")
+        let attempt = PairedProfileAttempt()
+        var installed: String?
+        var remembered: String?
+        let opened = try await selection.open(attempt: attempt) { choice, owner in
+            XCTAssertTrue(owner.commit {
+                installed = choice.link.profile.id
+                return true
+            })
+            // The TV locks and another visit opens the same profile while cleanup awaits.
+            owner.invalidate()
+            let later = SyncTVFace.Selection(link: choice.link, proof: "later")
+            _ = try await later.open(attempt: PairedProfileAttempt()) { newer, next in
+                XCTAssertTrue(next.commit {
+                    installed = newer.link.profile.id
+                    return true
+                })
+            } onCurrent: {
+                remembered = later.proof
+            }
+        } onCurrent: {
+            remembered = selection.proof
+        }
+        XCTAssertEqual(opened.id, installed)
+        XCTAssertEqual(remembered, "later")
+    }
+
+    @MainActor
+    func testProfileActivationFailureCannotPublishProofs() async throws {
+        let selection = SyncTVFace.Selection(link: try link("a"), proof: "first")
+        let attempt = PairedProfileAttempt()
+        do {
+            _ = try await selection.open(attempt: attempt) { _, owner in
+                owner.invalidate()
+                guard owner.commit({ true }) else { throw SyncFailure.changed }
+            } onCurrent: {
+                XCTFail("A rejected selection must not publish proofs.")
+            }
+            XCTFail("The selection was invalidated before the write.")
+        } catch SyncFailure.changed {}
+    }
+
+    @MainActor
     func testOneAttemptPerServerAndNoProofForOfflineRejectedOrChangedProfile() async throws {
         let face = try XCTUnwrap(SyncTVFace.grouped([link("a"), link("b"), link("c"), link("d")]).first)
         var calls = [String: Int]()
