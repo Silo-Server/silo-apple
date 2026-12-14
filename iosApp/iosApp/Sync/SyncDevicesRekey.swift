@@ -193,15 +193,15 @@ extension SyncStore {
                       live.token == original.token, live.wrappingKey == original.wrappingKey else { throw SyncFailure.changed }
                 let edited = current.listBytes != state.listBytes
                 state = current
-                if live.version == remote.version + 1 {
-                    // A refresh can open our accepted rotation before POST returns.
-                    // Match the fresh key as well as both counters so a competing
-                    // rotation at the same epoch cannot satisfy this receipt.
+                if live.version >= remote.version + 1 {
+                    // A refresh may already include ordinary writes after our
+                    // rotation. Only the generated key in this epoch identifies
+                    // the accepted rotation. Keep the newer list in place.
                     guard live.epoch == remote.epoch, live.listKey == remote.listKey else { throw SyncFailure.changed }
+                    list = try current.list
                     if let removing {
-                        let latest = try current.list
-                        guard !latest.mergeRows("devices").contains(where: { $0.mergeText("id") == removing.id }),
-                              latest.mergeMap("removed").mergeRows("devices").contains(where: { $0.mergeText("id") == removing.id })
+                        guard !list.mergeRows("devices").contains(where: { $0.mergeText("id") == removing.id }),
+                              list.mergeMap("removed").mergeRows("devices").contains(where: { $0.mergeText("id") == removing.id })
                         else { throw SyncFailure.changed }
                     }
                     alreadyAdopted = true
@@ -219,7 +219,10 @@ extension SyncStore {
                     live.epoch = remote.epoch
                     live.version += 1
                 }
-                let outstanding = Set(current.skippedOpeners ?? []).subtracting(skip).union(skipped)
+                // A later write may already have retired a skipped opener.
+                let retained = try Set(list.syncObjects("openers").map(SyncDeviceRemoval.openerID))
+                guard retained.isDisjoint(with: skip) else { throw SyncFailure.changed }
+                let outstanding = Set(current.skippedOpeners ?? []).subtracting(skip).union(skipped).intersection(retained)
                 state.skippedOpeners = outstanding.isEmpty ? nil : outstanding.sorted()
                 state.remote = live
             } else {
