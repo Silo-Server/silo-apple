@@ -132,7 +132,8 @@ extension SyncStore {
         var reservations = snapshot.tvReservations ?? [:]
         let reservation: SyncJSON = ["tv": tv.id, "inbox": id.syncEncoded, "account": account.id, "join": account.join,
                                       "record": remote.record.syncEncoded, "store": remote.store]
-        reservations[fingerprint] = try reservation.syncData
+        let pending = try reservation.syncData
+        reservations[fingerprint] = pending
         snapshot.tvReservations = reservations
         try save(snapshot)
         let result = try await server.request("POST", "/api/v2/auth/device/preapprove", headers: main, body: [
@@ -142,7 +143,9 @@ extension SyncStore {
         let text = try result.syncString("expires_at")
         let expiry = try formatter.date(from: text) ?? SyncTVSlot.parseTime(text)
         let approval = try result.syncString("id")
-        guard UUID(uuidString: approval) != nil, var state = vault else { throw SyncFailure.malformed }
+        guard UUID(uuidString: approval) != nil else { throw SyncFailure.malformed }
+        guard var state = vault, state.remote?.record == remote.record, state.tvReservations?[fingerprint] == pending
+        else { throw SyncFailure.changed }
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let now = Date()
         let deadline = min(now.addingTimeInterval(2_592_000), expiry)
@@ -152,8 +155,16 @@ extension SyncStore {
                               "expiresAt": formatter.string(from: deadline), "fingerprint": fingerprint,
                               "deviceCode": try result.syncString("device_code"),
                               "endpoints": [endpoint]]
-        let offer = try SyncTVOffer(tv: tv.id, inboxID: id.syncEncoded, server: account.server, account: account.account,
-                                    address: server.destination, approval: approval, expiry: deadline, body: Self.fitTVOffer(body))
+        let payload: Data
+        do { payload = try Self.fitTVOffer(body) }
+        catch SyncFailure.tooLarge {
+            // The exact approved endpoint must fit. A failed withdrawal keeps
+            // the reservation for a later retry, including across a restart.
+            try await resolveReservation(fingerprint, data: pending)
+            throw SyncFailure.tooLarge
+        }
+        let offer = SyncTVOffer(tv: tv.id, inboxID: id.syncEncoded, server: account.server, account: account.account,
+                                address: server.destination, approval: approval, expiry: deadline, body: payload)
         var offers = state.tvOffers ?? [:]
         offers[approval] = offer
         state.tvOffers = offers
@@ -244,7 +255,8 @@ extension SyncStore {
         }) {
             try await requestNewSecrets(tv: tv, replacing: [fingerprint])
         }
-        guard var state = vault else { throw SyncFailure.storage }
+        guard var state = vault, state.remote?.record == remote.record, state.tvReservations?[fingerprint] == data
+        else { throw SyncFailure.changed }
         state.tvReservations?[fingerprint] = nil
         try save(state)
     }
