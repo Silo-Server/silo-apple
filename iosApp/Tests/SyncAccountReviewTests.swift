@@ -495,6 +495,77 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testUnresolvedRevocationsBlockReplacementAndSerializeThroughReadback() async throws {
+        var state = try SyncVault.fresh()
+        let time = "2026-01-01T00:00:00.000Z"
+        let entry = ["account_id": "a", "added_at": time]
+        let server: SyncJSON = ["server_id": "s", "accounts": [entry], "addresses": [SyncJSON]()]
+        let member = try SyncAccount(server: server, account: entry)
+        var list = try state.list
+        list["servers"] = [server]
+        var removed = list.mergeMap("removed")
+        let key = ["server_id": "s", "account_id": "a", "kid": "lost"]
+        removed["devices"] = [["id": "old", "at": time, "keys": [key], "reopened": ["lost": time]] as SyncJSON]
+        list["removed"] = removed
+        try state.adopt(list, remote: nil)
+        state.revocationChecks = [member.id: member.join]
+        let store = SyncStore(vault: state, persist: { _ in })
+        let row = ["id": UUID().uuidString, "kid": "lost", "kind": "device", "status": "active"]
+        let live: SyncJSON = ["devices": [row]]
+        let absent: SyncJSON = ["devices": [SyncJSON]()]
+        var overlapped = false
+        func conflictingRead() async throws {
+            do {
+                _ = try await store.readCheckedKeys(member) { _, _ in
+                    overlapped = true
+                    return live
+                }
+                XCTFail("Each caller needs a fresh read")
+            } catch SyncFailure.changed {}
+        }
+        do {
+            _ = try await store.readCheckedKeys(member) { method, _ in
+                if method == "GET" { return live }
+                XCTAssertEqual(method, "DELETE")
+                throw SyncFailure.server(503)
+            }
+            XCTFail("A failed deletion cannot authorize replacement")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(store.vault?.listBytes, state.listBytes)
+        XCTAssertEqual(store.vault?.revocationChecks, state.revocationChecks)
+        var methods = [String]()
+        do {
+            _ = try await store.readCheckedKeys(member, settling: true) { method, _ in
+                methods.append(method)
+                try await conflictingRead()
+                return live
+            }
+            XCTFail("The restored key is still active on readback")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(methods, ["GET", "DELETE", "GET"])
+        XCTAssertTrue(store.hasRetryableRemovalWork)
+        _ = try await store.readCheckedKeys(member, settling: true) { method, _ in
+            XCTAssertEqual(method, "GET")
+            try await conflictingRead()
+            return absent
+        }
+        XCTAssertFalse(overlapped)
+        XCTAssertFalse(store.hasRetryableRemovalWork)
+        // After the prior write, a new observation can reopen the paid job.
+        do {
+            _ = try await store.readCheckedKeys(member) { method, _ in
+                if method == "GET" { return live }
+                throw SyncFailure.server(503)
+            }
+            XCTFail("The restored key must be checked again")
+        } catch SyncFailure.changed {}
+        XCTAssertTrue(store.hasRetryableRemovalWork)
+        XCTAssertEqual(store.vault?.revocationChecks?[member.id], member.join)
+        _ = try await store.readCheckedKeys(member) { _, _ in absent }
+        XCTAssertTrue(store.hasRetryableRemovalWork)
+    }
+
+    @MainActor
     func testSettledHistoryStaysIdleUntilKeyReadOrLocalRecheck() throws {
         var state = try SyncVault.fresh()
         var list = try state.list
