@@ -525,7 +525,9 @@ final class AppRouter {
         choice.play(self)
     }
 
-    @ObservationIgnored private var watchPartySheetPresented = false
+    // The sheet binding clears before the full-screen dismissal finishes.
+    // The lobby restores focus after the native presenter hands it back.
+    private(set) var watchPartySheetPresented = false
     @ObservationIgnored private var pendingWatchPartyPresentation: WatchPartyPlaybackContext?
 
     func watchPartySheetWillPresent() { watchPartySheetPresented = true }

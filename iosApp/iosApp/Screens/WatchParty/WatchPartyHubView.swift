@@ -500,7 +500,7 @@ struct WatchPartyLobbyView: View {
     }
 
     private var lobbyEntryRevision: Int64? {
-        guard onReturnToPlayback == nil, router.presentedPlayer == nil, sheet == nil,
+        guard onReturnToPlayback == nil, router.presentedPlayer == nil, sheet == nil, !router.watchPartySheetPresented,
               session.room?.phase == .lobby, session.room?.selfCanManageRoom == true,
               session.room?.selectionMode == .hostPick, !session.locksControls, isConnected else { return nil }
         return session.room?.selectionRevision
