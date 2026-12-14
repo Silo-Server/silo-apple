@@ -6,13 +6,20 @@ import Foundation
 @MainActor
 final class SyncLANReceiver: PairingChannel {
     private let relay: SyncRelay
-    private let nonce: Data
+    private let nonce: Data?
     private var reader: Task<Void, Never>?
     private let messages = AsyncThrowingStream<PairingMessage, Error>.makeStream()
 
     init(relay: SyncRelay, nonce: Data) {
         self.relay = relay
         self.nonce = nonce
+    }
+
+    init(relay: SyncRelay, greeting: PairingMessage) {
+        self.relay = relay
+        nonce = nil
+        messages.continuation.yield(greeting)
+        startReading()
     }
 
     var stream: AsyncThrowingStream<PairingMessage, Error> { messages.stream }
@@ -22,6 +29,7 @@ final class SyncLANReceiver: PairingChannel {
         var object = try JSONEncoder().encode(message).syncObject
         object["seq"] = nil
         if case .hello = body {
+            guard let nonce else { throw SyncFailure.malformed }
             object["intent"] = "tv"
             #if os(iOS)
             object["tvPlatform"] = "ios"
@@ -29,19 +37,24 @@ final class SyncLANReceiver: PairingChannel {
             object["selectNonce"] = nonce.syncEncoded
         }
         try await relay.send(object.syncString("type"), object)
-        if case .hello = body {
-            reader = Task { [relay, messages] in
-                do {
-                    while !Task.isCancelled {
-                        var fields = try await relay.next()
-                        fields["seq"] = relay.received
-                        let inbound = try JSONDecoder().decode(PairingMessage.self, from: fields.syncData)
-                        messages.continuation.yield(inbound)
-                        if fields["type"] as? String == "done" { break }
+        if case .hello = body { startReading() }
+    }
+
+    private func startReading() {
+        reader = Task { [relay, messages] in
+            do {
+                while !Task.isCancelled {
+                    var fields = try await relay.next()
+                    fields["seq"] = relay.received
+                    let inbound = try JSONDecoder().decode(PairingMessage.self, from: fields.syncData)
+                    messages.continuation.yield(inbound)
+                    if fields["type"] as? String == "done" {
+                        if relay.sender { try? await relay.close() }
+                        break
                     }
-                    messages.continuation.finish()
-                } catch { messages.continuation.finish(throwing: error) }
-            }
+                }
+                messages.continuation.finish()
+            } catch { messages.continuation.finish(throwing: error) }
         }
     }
 

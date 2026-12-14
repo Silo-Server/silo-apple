@@ -64,6 +64,10 @@ struct SyncFrame {
     }
 }
 
+enum SyncPairIntent: String {
+    case tv, device, page
+}
+
 @MainActor
 final class SyncRelay {
     static let prefix = "https://siloserver.org/pair#v2."
@@ -284,16 +288,26 @@ final class SyncRelay {
         }
     }
 
-    private func handshake(_ intent: String) async throws -> SyncJSON {
+    static func validateHello(_ hello: SyncJSON, nonce: String, expected: String?) throws {
+        let intent = try hello.syncString("intent")
+        // App grants require their own signed request and explicit app route.
+        guard hello["selectNonce"] as? String == nonce,
+              try hello.syncNumber("ack") == 1,
+              (hello["supportedVersions"] as? [Int])?.contains(2) == true,
+              expected.map({ $0 == intent }) ?? (SyncPairIntent(rawValue: intent) != nil)
+        else { throw SyncFailure.identity }
+    }
+
+    private func handshake(_ intent: String?) async throws -> SyncJSON {
         let nonce = try Data.syncRandom(16).syncEncoded
         try await send("select", ["version": 2, "route": direct == nil ? "relay" : "qr", "nonce": nonce])
         let hello = try await next("hello")
-        guard hello["selectNonce"] as? String == nonce, hello["intent"] as? String == intent,
-              try hello.syncNumber("ack") == 1 else { throw SyncFailure.identity }
+        try Self.validateHello(hello, nonce: nonce, expected: intent)
         return hello
     }
 
-    func select(_ intent: String) async throws -> SyncJSON {
+    func select(_ intent: String?) async throws -> SyncJSON {
+        guard sender, sent == 0, received == 0 else { throw SyncFailure.changed }
         if let address, let port = NWEndpoint.Port(rawValue: address.port) {
             let socket = SyncLANSocket(NWConnection(host: NWEndpoint.Host(address.host), port: port, using: .tcp))
             do {
@@ -315,10 +329,10 @@ final class SyncRelay {
             }
         }
         do { return try await handshake(intent) }
-        catch SyncFailure.server(404), SyncFailure.server(410) { throw SyncFailure.pairExpired }
+        catch SyncFailure.server(let status) where status == 404 || status == 410 { throw SyncFailure.pairExpired }
     }
 
-    private func close() async throws {
+    func close() async throws {
         if let direct { direct.connection.cancel(); return }
         try await transport.request("POST", "/v1/close", headers: headers, body: [:])
     }

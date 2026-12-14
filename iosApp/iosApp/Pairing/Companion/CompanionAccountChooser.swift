@@ -93,13 +93,11 @@ struct CompanionAccountChooser: Equatable, Sendable {
         }
     }
 
-    /// Only the account the phone uses on its active server, when it can
-    /// approve (decision D2). Nobody signs a shared TV in as a housemate
-    /// without ticking them.
-    static func defaultSelection(_ sections: [CompanionServerSection], activeServerId: String?) -> Set<CompanionAccountChoice> {
-        guard let active = sections.first(where: { $0.server.id == activeServerId })?
-            .accounts.first(where: { $0.isInUse && !$0.needsSignIn }) else { return [] }
-        return [active.id]
+    static func onlyEligible(in sections: [CompanionServerSection]) -> (server: ServerEntry, account: CompanionAccountOption)? {
+        let eligible = sections.flatMap { section in
+            section.accounts.filter { !$0.needsSignIn }.map { (section.server, $0) }
+        }
+        return eligible.count == 1 ? eligible.first : nil
     }
 
     /// The chosen accounts in sending order: the phone's account on its

@@ -71,12 +71,16 @@ struct SyncDeviceOffer {
         let relay = try SyncRelay(scanned: code)
         do {
             _ = try await relay.select("device")
-            let info = try await relay.next("deviceInfo")
-            return try Self(relay: relay, peer: SyncDevicePeer(info), expires: Date().addingTimeInterval(90))
+            return try await readPeer(on: relay)
         } catch {
             try? await relay.send("cancel", ["reason": "protocol_error"])
             throw error
         }
+    }
+
+    static func readPeer(on relay: SyncRelay) async throws -> Self {
+        let info = try await relay.next("deviceInfo")
+        return try Self(relay: relay, peer: SyncDevicePeer(info), expires: Date().addingTimeInterval(90))
     }
 
     func send(from store: SyncStore) async throws {

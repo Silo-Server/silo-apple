@@ -70,6 +70,7 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     /// The binding each lookup reports, in order; `lookupBinding` after.
     var lookupBindings: [String?] = []
     var lookupBinding: String?
+    var lookupStatus: String?
     private(set) var lookupBearers: [String] = []
     private(set) var approveBearers: [String] = []
 
@@ -105,7 +106,7 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
         if let lookupError { throw lookupError }
         lookupBearers.append(bearer)
         let binding = lookupBindings.isEmpty ? lookupBinding : lookupBindings.removeFirst()
-        return DeviceLookupResponse(matchCode: lookupMatchCode, deviceName: nil, devicePlatform: nil, status: nil,
+        return DeviceLookupResponse(matchCode: lookupMatchCode, deviceName: nil, devicePlatform: nil, status: lookupStatus,
                                     binding: binding)
     }
 
@@ -1771,13 +1772,12 @@ final class CompanionAccountChooserTests: XCTestCase {
         CompanionAccountChoice(serverId: server.id, localAccountId: id)
     }
 
-    /// Only the account in use on the active server starts ticked; none when
-    /// that account must sign in again.
-    func testDefaultSelectionIsTheAccountInUseOnTheActiveServer() {
-        XCTAssertEqual(CompanionAccountChooser.defaultSelection(sections, activeServerId: "a"), [choice(home, "alex")])
-        XCTAssertEqual(CompanionAccountChooser.defaultSelection(sections, activeServerId: "b"), [choice(lake, "alex-2")])
-        XCTAssertEqual(CompanionAccountChooser.defaultSelection(sections, activeServerId: "c"), [])
-        XCTAssertEqual(CompanionAccountChooser.defaultSelection(sections, activeServerId: nil), [])
+    func testSingleActionRequiresExactlyOneEligibleAccountAcrossServers() {
+        XCTAssertNil(CompanionAccountChooser.onlyEligible(in: sections))
+        XCTAssertNil(CompanionAccountChooser.onlyEligible(in: [sections[0]]))
+        XCTAssertNil(CompanionAccountChooser.onlyEligible(in: [sections[2]]))
+        let only = CompanionAccountChooser.onlyEligible(in: [sections[1], sections[2]])
+        XCTAssertEqual(only?.account.id, choice(lake, "alex-2"))
     }
 
     /// `acct=1` takes any accounts; without it one per server; an older Roku
@@ -1910,6 +1910,54 @@ final class CompanionMultiAccountTests: XCTestCase {
         }
     }
 
+    func testScannedTVContinuesSelectedSessionAndRequiresComparisonWithoutSync() async throws {
+        var server = home
+        server.verifiedServerId = "deployment"
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.lookupStatus = "pending"
+        let binding = Data(repeating: 7, count: 32).syncEncoded
+        api.lookupBinding = binding
+        let store = try SyncStore(vault: .fresh(), persist: { _ in })
+        let login = option(server, "sam", "sam")
+        let saved = Account(localAccountId: "sam", serverId: server.id, origin: server.url,
+                            serverUserId: "account-1", username: "sam", accessToken: "bearer-sam",
+                            refreshToken: nil, epoch: UUID())
+        let coordinator = CompanionPairingCoordinator(
+            channel: channel, stream: channel.stream, acceptsSeveralAccounts: true,
+            sealedPlatform: "tvos", store: store, savedLogin: { _, _ in saved },
+            api: api, availableServers: { [server] },
+            serverEndpoints: { _, _ in nil }, accountName: { _, _ in "sam" },
+            accounts: { _ in [login] }, accountAccessToken: { _, id in .token("bearer-" + id) })
+        coordinator.start()
+        await openChooser(channel, coordinator, versions: [2])
+        XCTAssertTrue(channel.sent.isEmpty)
+        await coordinator.pushSelected([login.id])
+        XCTAssertEqual(channel.sent.count, 1)
+        guard case let .found(header, .pushServer(_, _, _, _, name)) = channel.sent.first else {
+            return XCTFail("Expected a push on the existing conversation")
+        }
+        XCTAssertEqual(header.seq, 2)
+        XCTAssertEqual(header.ack, 1)
+        XCTAssertNil(header.storeURL)
+        XCTAssertEqual(header.accountId, "account-1")
+        XCTAssertEqual(header.joinId, SyncMerge.earliest)
+        XCTAssertEqual(name, "sam")
+        channel.deliver(.found(.init(seq: 2, ack: 2, binding: binding),
+                               .deviceStarted(serverURL: server.url, userCode: "1234-5678", matchCode: "ABCD")))
+        await waitForConfirm(coordinator)
+        XCTAssertTrue(api.approvedCodes.isEmpty)
+        await coordinator.confirmMatch()
+        XCTAssertEqual(api.approveBearers, ["bearer-sam"])
+        channel.deliver(.found(.init(seq: 3, ack: 2), .serverResult(serverURL: server.url, status: .signedIn, error: nil)))
+        await expectEventually("done without inbox") { channel.lastSent == .found(.init(seq: 3, ack: 3), .done) }
+        channel.deliver(.found(.init(seq: 4, ack: 3), .done))
+        await expectEventually("closed") { channel.closeCount == 1 }
+        XCTAssertFalse(store.enabled)
+        XCTAssertTrue(store.pairedTVs.isEmpty)
+    }
+
     func testV2LookupFailureReportsEverySelectedAccount() async {
         var server = home
         server.verifiedServerId = "deployment"
@@ -1981,8 +2029,9 @@ final class CompanionMultiAccountTests: XCTestCase {
         let coordinator = makeCoordinator(channel: channel, api: api, servers: [home],
             accounts: ["a": [option(home, "alex", "alex", inUse: true), option(home, "sam", "sam")]])
         await openChooser(channel, coordinator)
-        XCTAssertEqual(coordinator.defaultSelection, [CompanionAccountChoice(serverId: "a", localAccountId: "alex")],
-                       "only the account in use starts ticked")
+        XCTAssertTrue(channel.sent.isEmpty)
+        await coordinator.pushSelected([])
+        XCTAssertTrue(channel.sent.isEmpty)
 
         await coordinator.pushSelected([CompanionAccountChoice(serverId: "a", localAccountId: "sam"),
                                         CompanionAccountChoice(serverId: "a", localAccountId: "alex")])

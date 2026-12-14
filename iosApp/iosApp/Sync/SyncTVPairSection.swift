@@ -1,89 +1,222 @@
-#if os(iOS)
+#if !os(tvOS)
 import SwiftUI
+#if os(iOS)
+import VisionKit
+#endif
 
-struct SyncTVPairSection: View {
+struct SyncPairingView: View {
     let store: SyncStore
-    @Binding var pairing: String
-    @State private var selected = Set<String>()
-    @State private var showingApproval = false
-    @State private var approval: SyncTVApproval?
-    @State private var continuation: CheckedContinuation<Bool, Never>?
-    @State private var task: Task<Void, Never>?
-    @State private var results = [String: Bool]()
-    @State private var missingInbox = false
+    let expected: SyncPairIntent?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @State private var input: String
+    @State private var draft = ""
+    @State private var scanning = false
+    @State private var step: Step = .connecting
+    @State private var pending: SyncRelay?
+    @State private var sending: Task<Void, Never>?
+
+    private enum Step {
+        case connecting, pageReview(SyncRelay), page(SyncRelay), device(SyncDeviceOffer), sent, failed(SyncFailure)
+        #if os(iOS)
+        case tv(String, CompanionPairingCoordinator)
+        #endif
+    }
+
+    init(store: SyncStore, code: String, expected: SyncPairIntent? = nil) {
+        self.store = store
+        self.expected = expected
+        _input = State(initialValue: code)
+        #if os(iOS)
+        _scanning = State(initialValue: code.isEmpty && DataScannerViewController.isSupported &&
+                         DataScannerViewController.isAvailable)
+        #endif
+    }
 
     var body: some View {
-        Section(.siloSyncPairTV) {
-            TextField(AppLanguage.string(.siloSyncPairCode), text: $pairing)
-                .autocorrectionDisabled().textInputAutocapitalization(.never).privacySensitive()
-                .disabled(task != nil)
-            ForEach(store.verifiedAccounts) { account in
-                Button {
-                    if !selected.insert(account.id).inserted { selected.remove(account.id) }
-                } label: {
-                    HStack {
-                        Image(systemName: selected.contains(account.id) ? "checkmark.circle.fill" : "circle")
-                        Text(verbatim: account.displayLabel)
-                        Spacer()
-                        if let success = results[account.id] {
-                            Image(systemName: success ? "checkmark" : "exclamationmark.triangle")
-                                .accessibilityLabel(Text(success ? LocalizedStringResource.siloSyncPairDone : .siloSyncError))
+        Group {
+            switch step {
+            case .page(let channel):
+                SyncPageSession(store: store, channel: channel)
+            default:
+                review
+            }
+        }
+        .interactiveDismissDisabled(sending != nil)
+        .task(id: input) {
+            guard !input.isEmpty, case .connecting = step else { return }
+            await connect()
+        }
+        .onChange(of: phase) { _, phase in if phase == .background { dismiss() } }
+        .onDisappear {
+            sending?.cancel()
+            if let pending {
+                Task { try? await pending.send("cancel", ["reason": "user_cancelled"]) }
+            }
+        }
+    }
+
+    @ViewBuilder private var review: some View {
+        #if os(iOS)
+        if case let .tv(name, coordinator) = step {
+            CompanionPairingCard(name: name, coordinator: coordinator) { dismiss() }
+        } else {
+            navigation
+        }
+        #else
+        navigation
+        #endif
+    }
+
+    private var navigation: some View {
+        NavigationStack {
+            content
+                .navigationTitle(title)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        if case .sent = step {
+                            Button(.commonDone) { dismiss() }
+                        } else {
+                            Button(.commonCancel) { dismiss() }.disabled(sending != nil)
                         }
                     }
                 }
-                .disabled(task != nil)
-                .accessibilityAddTraits(selected.contains(account.id) ? .isSelected : [])
+        }
+    }
+
+    private var title: LocalizedStringResource {
+        switch step {
+        case .pageReview: return .siloSyncPage
+        case .device, .sent: return .siloSyncPersonalDevice
+        default:
+            switch expected {
+            case .tv: return .siloSyncPairTV
+            case .device: return .siloSyncPersonalDevice
+            case .page: return .siloSyncPage
+            case nil: return .siloSyncTitle
             }
-            if task != nil {
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        #if os(iOS)
+        if scanning {
+            SyncScanner { value in
+                scanning = false
+                input = value
+            }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(.siloSyncManualCode) { scanning = false }
+                }
+            }
+        } else {
+            form
+        }
+        #else
+        form
+        #endif
+    }
+
+    private var form: some View {
+        Form {
+            switch step {
+            case .connecting where input.isEmpty:
+                #if os(iOS)
+                if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
+                    Button(.siloSyncScan, systemImage: "qrcode.viewfinder") { scanning = true }
+                }
+                #endif
+                SecureField(AppLanguage.string(.siloSyncPairCode), text: $draft)
+                    .autocorrectionDisabled()
+                Button(.siloSyncConnect) {
+                    input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    draft = ""
+                }.disabled(draft.isEmpty || store.busy)
+            case .pageReview(let channel):
+                Label { Text(verbatim: SyncServices.selected.page) } icon: { Image(systemName: "safari") }
+                Text(.siloSyncReviewPage)
+                Button(.siloSyncConnect) {
+                    pending = nil
+                    step = .page(channel)
+                }.disabled(store.busy)
+            case .device(let offer):
+                Label { Text(verbatim: offer.peer.name) } icon: { Image(systemName: "person.badge.key") }
+                Text(.siloSyncTransferPrompt)
+                if sending != nil { ProgressView() }
+                Button(.siloSyncPersonalDevice) { send(offer) }.disabled(store.busy || sending != nil)
+            case .sent:
+                Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle")
+            case .failed(let failure):
+                Text(SyncSettings.error(failure))
+            default:
                 ProgressView()
-                Button(.commonCancel, role: .cancel) { stop() }
-            } else {
-                Button(.siloSyncPairTV) { start() }
-                    .disabled(store.busy || pairing.isEmpty || selected.isEmpty)
             }
-            if missingInbox { Text(.siloSyncTvInboxPending) }
         }
-        .alert(.siloSyncPairTV, isPresented: $showingApproval,
-               presenting: approval) { _ in
-            Button(.companionConfirmYes) { answer(true) }
-            Button(.companionConfirmDoesntMatch, role: .cancel) { answer(false) }
-        } message: { review in
-            Text(.siloSyncTvCompare) + Text(verbatim: "\n\(review.name) · \(review.platform)\n\(review.tvID)\n\(review.account)\n\(review.code)")
+    }
+
+    private func connect() async {
+        do {
+            let channel = try SyncRelay(scanned: input)
+            pending = channel
+            let hello = try await channel.select(expected?.rawValue)
+            try Task.checkCancellation()
+            guard let intent = SyncPairIntent(rawValue: try hello.syncString("intent")) else { throw SyncFailure.unsupported }
+            switch intent {
+            case .tv:
+                #if os(iOS)
+                let sender = try SyncTVSender(hello)
+                pending = nil
+                step = .tv(sender.name, sender.start(on: channel, store: store))
+                #else
+                throw SyncFailure.unsupported
+                #endif
+            case .device:
+                guard store.enabled || !store.accounts.isEmpty else { throw SyncFailure.unavailable }
+                let offer = try await SyncDeviceOffer.readPeer(on: channel)
+                try Task.checkCancellation()
+                step = .device(offer)
+            case .page:
+                step = .pageReview(channel)
+            }
+        } catch {
+            if Task.isCancelled { return }
+            step = .failed(error as? SyncFailure ?? .unavailable)
+            if let channel = pending {
+                pending = nil
+                try? await channel.send("cancel", ["reason": "protocol_error"])
+            }
         }
-        .onDisappear { stop() }
     }
 
-    private func answer(_ confirmed: Bool) {
-        let current = continuation
-        continuation = nil
-        showingApproval = false
-        approval = nil
-        current?.resume(returning: confirmed)
-    }
-
-    private func stop() {
-        task?.cancel()
-        answer(false)
-    }
-
-    private func start() {
-        let choices = store.verifiedAccounts.filter { selected.contains($0.id) }
-        results = [:]
-        missingInbox = false
-        task = Task {
-            defer { task = nil }
+    private func send(_ offer: SyncDeviceOffer) {
+        guard sending == nil, !store.busy else { return }
+        sending = Task {
+            defer { sending = nil }
             await store.run {
-                let ready = try await store.setupTV(link: pairing, accounts: choices) { review in
-                    guard !Task.isCancelled else { return false }
-                    return await withCheckedContinuation {
-                        continuation = $0
-                        approval = review
-                        showingApproval = true
-                    }
-                } result: { account, success in results[account.id] = success }
-                missingInbox = !ready
-                pairing = ""
+                try await offer.send(from: store)
+                pending = nil
+                step = .sent
             }
+            if pending != nil { step = .failed(store.failure ?? .unavailable) }
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+struct SyncTVPairSection: View {
+    let store: SyncStore
+    @Binding var pairing: String
+    @State private var presenting = false
+
+    var body: some View {
+        Section {
+            Button(.siloSyncPairTV, systemImage: "tv") { presenting = true }
+                .disabled(store.busy)
+        }
+        .sheet(isPresented: $presenting, onDismiss: { pairing = "" }) {
+            SyncPairingView(store: store, code: pairing, expected: .tv)
         }
     }
 }

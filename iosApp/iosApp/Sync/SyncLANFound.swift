@@ -42,6 +42,12 @@ final class SyncLANFound: PairingChannel {
         }
     }
 
+    /// On QR the sender already wrote select before it received the greeting.
+    func resumeSender() throws {
+        guard selected, v2, !offeredLegacy, received == 1, sent == 0 else { throw SyncFailure.malformed }
+        sent = 1
+    }
+
     // The greeting is shared by both protocols. Never change versions
     // after sending select or for a sealed QR conversation.
     func chooseLegacy() throws {

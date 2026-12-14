@@ -160,6 +160,12 @@ final class CompanionPairingCoordinator {
 
     private let api: any PairingDeviceAuthorizing
     private let channel: SyncLANFound
+    private let sealedPlatform: String?
+    private let savedLogin: @MainActor (String, String) throws -> Account?
+    private var selectedLogin: Account?
+    private let store: SyncStore
+    private var scopedSession: SyncTVSession?
+    private(set) var missingInbox = false
     private var supportsLegacy = false
     private var waitingForDone = false
     private var receivedStart = false
@@ -224,6 +230,11 @@ final class CompanionPairingCoordinator {
         isRoku: Bool = false,
         acceptsSeveralAccounts: Bool = false,
         accountLimit: Int? = nil,
+        sealedPlatform: String? = nil,
+        store: SyncStore? = nil,
+        savedLogin: @escaping @MainActor (String, String) throws -> Account? = {
+            try AccountStore.shared.account($0, onServer: $1)
+        },
         api: any PairingDeviceAuthorizing = PairingDeviceAPI(),
         deviceModel: String? = nil,
         availableServers: @escaping @MainActor () async -> [ServerEntry] = { ServerRegistry.shared.sortedEntries },
@@ -241,6 +252,9 @@ final class CompanionPairingCoordinator {
         activeServerId: @escaping @MainActor () -> String? = { ServerRegistry.shared.activeServerId }
     ) {
         self.channel = SyncLANFound(channel)
+        self.sealedPlatform = sealedPlatform
+        self.store = store ?? .shared
+        self.savedLogin = savedLogin
         self.stream = stream
         self.tvName = tvName
         self.fixedServer = fixedServer
@@ -314,7 +328,8 @@ final class CompanionPairingCoordinator {
             tvName = name
             if channel.v2 {
                 do {
-                    owner = try SyncLANOwner(tvID: tvID, name: name, platform: isRoku ? "roku" : "tv")
+                    if sealedPlatform != nil { try channel.resumeSender() }
+                    owner = try SyncLANOwner(tvID: tvID, name: name, platform: sealedPlatform ?? (isRoku ? "roku" : "tv"))
                     supportsLegacy = supported.contains(PairingProtocol.version)
                 }
                 catch { await conclude(.error(AppLanguage.string(.pairingErrorConnectionLostShort(tvName))), goodbye: nil); return }
@@ -385,7 +400,7 @@ final class CompanionPairingCoordinator {
             guard let inbox = fingerprintsPending, let owner else { await protocolError(); return }
             fingerprintsPending = nil
             do {
-                try await owner.save(in: .shared, inbox: inbox, values: values)
+                try await owner.save(in: store, inbox: inbox, values: values)
                 try await sendDone()
             } catch { await protocolError() }
         case .pushServer, .select, .found, .tvInbox:
@@ -406,7 +421,12 @@ final class CompanionPairingCoordinator {
             return
         }
         do {
-            let lookup = try await api.lookup(serverURL: server.url, bearer: token, userCode: userCode)
+            let lookup: DeviceLookupResponse
+            if let scopedSession {
+                lookup = try await scopedSession.lookup(code: userCode)
+            } else {
+                lookup = try await api.lookup(serverURL: server.url, bearer: token, userCode: userCode)
+            }
             guard let serverCode = lookup.matchCode, !serverCode.isEmpty else {
                 // A request without its match code can't be bound to the
                 // channel; a hard failure, never an unchecked approval.
@@ -428,7 +448,8 @@ final class CompanionPairingCoordinator {
             }
             pendingUserCode = userCode
             if channel.v2 {
-                guard let value = channel.incoming?.binding, (try? Data(syncEncoded: value, length: 32)) != nil,
+                guard DeviceUserCode.isComplete(userCode), lookup.status == "pending",
+                      let value = channel.incoming?.binding, (try? Data(syncEncoded: value, length: 32)) != nil,
                       lookup.binding == value, lookup.temporary != true,
                       (lookup.clientPurpose ?? "device_login") == "device_login",
                       lookup.serverId == nil || lookup.serverId == server.verifiedServerId
@@ -452,7 +473,9 @@ final class CompanionPairingCoordinator {
                 // advertise their sign-in screen.
                 pendingTrust = trust
                 let shown = ServerIdentity.usable(lookup.userCode) ?? userCode
-                let account = await accountName(server, token) ?? target.username
+                let account: String?
+                if let scopedSession { account = scopedSession.username }
+                else { account = await accountName(server, token) ?? target.username }
                 guard !concluded, queue.first == target else { return }
                 state = .confirmMatch(
                     tvName: tvName,
@@ -470,12 +493,6 @@ final class CompanionPairingCoordinator {
     }
 
     // MARK: - User actions
-
-    /// The chooser's starting selection: the account in use on the active
-    /// server.
-    var defaultSelection: Set<CompanionAccountChoice> {
-        CompanionAccountChooser.defaultSelection(sections, activeServerId: activeServerId())
-    }
 
     /// User chose accounts to send. They go in sending order (the active
     /// account first, then list order), trimmed to what the TV takes.
@@ -504,7 +521,14 @@ final class CompanionPairingCoordinator {
 
     private func bearer(for target: PairingTarget) async -> ApproverBearer {
         guard let localAccountId = target.localAccountId else { return await accessToken(target.server.id) }
-        return await accountAccessToken(target.server.id, localAccountId)
+        let result = await accountAccessToken(target.server.id, localAccountId)
+        if let selectedLogin {
+            guard let current = try? savedLogin(localAccountId, target.server.id), current.isSignedIn,
+                  current.epoch == selectedLogin.epoch, current.serverUserId == selectedLogin.serverUserId,
+                  current.origin == target.server.url, current.tvOwner == nil, current.accessToken == result.token
+            else { return .rejected }
+        }
+        return result
     }
 
     /// User confirmed the displayed match code matches the TV.
@@ -563,7 +587,7 @@ final class CompanionPairingCoordinator {
                 break
             }
         }
-        guard legacy, (try? SyncStore.shared.load()) != nil, let vault = SyncStore.shared.vault,
+        guard legacy, (try? store.load()) != nil, let vault = store.vault,
               let members = try? SyncAccount.all(vault.list.syncObjects("servers")) else { return false }
         return !queue.contains { target in
             members.contains { $0.server == target.server.verifiedServerId || $0.contains(target.server.url) }
@@ -577,28 +601,89 @@ final class CompanionPairingCoordinator {
                 ? LocalizedStringResource.companionProgressAllowSignIn(tvName, deviceModel)
                 : .companionProgressAllowSetup(tvName, deviceModel)))
             do {
+                if sealedPlatform != nil {
+                    try store.load()
+                    try await store.refreshIfAvailable()
+                }
                 let legacy = await needsLegacySetup()
                 guard !concluded, !Task.isCancelled else { return }
                 if legacy { try channel.chooseLegacy() }
-                else { try await channel.send(.select) }
+                else if sealedPlatform == nil { try await channel.send(.select) }
             } catch { await protocolError(); return }
         }
         guard !concluded else { return }
         // The v2 receiver requires a deployment identity. Keep other
         // selected accounts eligible when one saved address lacks it.
-        while channel.v2, let target = queue.first, ServerIdentity.usable(target.server.verifiedServerId) == nil {
-            recordResult(target, signedInOK: false, code: .identityMismatch)
+        while channel.v2, let target = queue.first {
+            selectedLogin = nil
+            scopedSession = nil
+            syncAccount = nil
+            if sealedPlatform != nil, target.server.verifiedServerId == nil,
+               case let .identity(identity) = await ServerIdentityResolver().probeIdentity(serverURL: target.server.url) {
+                guard !concluded, queue.first == target else { return }
+                var verified = target.server
+                verified.verifiedServerId = identity
+                queue[0] = PairingTarget(server: verified, localAccountId: target.localAccountId, username: target.username)
+                continue
+            }
+            guard let identity = ServerIdentity.usable(target.server.verifiedServerId) else {
+                recordResult(target, signedInOK: false, code: .identityMismatch)
+                continue
+            }
+            do {
+                try store.load()
+                var accountID: String?
+                if let localID = target.localAccountId,
+                   let local = try savedLogin(localID, target.server.id) {
+                    guard local.isSignedIn, local.origin == target.server.url, local.tvOwner == nil else {
+                        throw SyncFailure.changed
+                    }
+                    selectedLogin = local
+                    accountID = local.serverUserId
+                    syncAccount = store.accounts.first { $0.server == identity && $0.account == accountID }
+                    if let syncAccount {
+                        scopedSession = try await SyncTVSession(store: store, member: syncAccount, local: local)
+                    }
+                }
+                if sealedPlatform != nil, scopedSession == nil {
+                    guard PairingSessionBinding.applies(to: target.server.url, supportsBinding: true) else {
+                        recordResult(target, signedInOK: false, code: .updateRequired)
+                        continue
+                    }
+                    guard let capability = try? await api.capability(serverURL: target.server.url) else {
+                        recordResult(target, signedInOK: false, code: .unreachable)
+                        continue
+                    }
+                    guard capability.offersDeviceSignIn, capability.supportsSessionBinding else {
+                        recordResult(target, signedInOK: false, code: .updateRequired)
+                        continue
+                    }
+                }
+                if let accountID {
+                    channel.scope(account: accountID, join: syncAccount?.join, storeURL: store.vault?.remote?.store)
+                }
+                break
+            } catch SyncFailure.unsupported {
+                recordResult(target, signedInOK: false, code: .updateRequired)
+            } catch {
+                recordResult(target, signedInOK: false, code: .authFailed)
+            }
         }
+        guard !concluded, !Task.isCancelled else { return }
         guard let target = queue.first else {
             if channel.v2 {
                 do {
-                    if scopedSuccess, let owner, let inbox = try await owner.open(in: .shared) {
+                    if scopedSuccess, let owner, let inbox = try await owner.open(in: store) {
                         fingerprintsPending = inbox
                         armWatchdog(Timeouts.serverResult, stage: "tvInbox", AppLanguage.string(.pairingErrorConnectionLostShort(tvName)))
                         try await channel.send(.tvInbox(inbox))
                     } else {
+                        missingInbox = scopedSuccess && store.enabled
                         try await sendDone()
                     }
+                } catch where SyncStore.storeUnavailable(error) && fingerprintsPending == nil && !waitingForDone {
+                    missingInbox = true
+                    do { try await sendDone() } catch { await protocolError() }
                 } catch { await protocolError() }
             } else {
                 await conclude(.finished(signedIn: Self.summaryLines(signedIn), failed: failed), goodbye: .done)
@@ -618,7 +703,11 @@ final class CompanionPairingCoordinator {
         // A sign-in TV already reaches its server and ignores alternate
         // addresses, so they aren't sent to it.
         var endpoints: [ServerEndpoint]?
-        if !isSignIn, server.verifiedServerId != nil,
+        if !isSignIn, let syncAccount {
+            endpoints = syncAccount.routes?.filter { $0.url.hasPrefix("https://") }.map {
+                ServerEndpoint(url: $0.url, kind: ServerEndpoint.Kind(rawValue: $0.kind) ?? .public)
+            }
+        } else if !isSignIn, server.verifiedServerId != nil,
            let token = await bearer(for: target).token {
             endpoints = await serverEndpoints(server, token)
         }
@@ -640,15 +729,6 @@ final class CompanionPairingCoordinator {
         do {
             receivedStart = false
             approvedStart = false
-            syncAccount = nil
-            if channel.v2, let localID = target.localAccountId,
-               let local = try AccountStore.shared.account(localID, onServer: server.id), local.isSignedIn,
-               let account = local.serverUserId, let identity = server.verifiedServerId {
-                try SyncStore.shared.load()
-                syncAccount = SyncStore.shared.accounts.first { $0.server == identity && $0.account == account }
-                channel.scope(account: account, join: syncAccount?.join,
-                              storeURL: SyncStore.shared.vault?.remote?.store)
-            }
             try await channel.send(.pushServer(
                 serverURL: server.url,
                 serverName: server.displayName,
@@ -687,12 +767,16 @@ final class CompanionPairingCoordinator {
         do {
             if channel.v2 {
                 if let syncAccount, let owner, let binding = channel.incoming?.binding {
-                    try await owner.record(in: .shared, account: syncAccount, binding: binding)
+                    try await owner.record(in: store, account: syncAccount, binding: binding)
                     guard !concluded, queue.first == target else { return }
                 }
                 approvedStart = true
             }
-            try await api.approve(serverURL: server.url, bearer: token, userCode: pendingUserCode ?? "")
+            if let scopedSession {
+                try await scopedSession.approve(code: pendingUserCode ?? "")
+            } else {
+                try await api.approve(serverURL: server.url, bearer: token, userCode: pendingUserCode ?? "")
+            }
         } catch {
             // The approval is never re-sent, even when its answer was lost.
             disarmWatchdog()
@@ -848,9 +932,7 @@ final class CompanionPairingCoordinator {
     static func serversWithTokens() async -> [ServerEntry] {
         var result: [ServerEntry] = []
         for entry in ServerRegistry.shared.sortedEntries {
-            if let token = await TokenStore.shared.getAccessToken(for: entry.id), !token.isEmpty {
-                result.append(entry)
-            }
+            if await accountOptions(on: entry).contains(where: { !$0.needsSignIn }) { result.append(entry) }
         }
         return result
     }
@@ -860,12 +942,14 @@ final class CompanionPairingCoordinator {
     /// must sign in again on this phone marked. A server with a session but
     /// no saved account record lists its account in use, unnamed.
     static func accountOptions(on server: ServerEntry) async -> [CompanionAccountOption] {
-        let saved = ((try? AccountStore.shared.accounts(onServer: server.id)) ?? [])
+        guard let records = try? AccountStore.shared.accounts(onServer: server.id) else { return [] }
+        let saved = records.filter { $0.tvOwner == nil }
             .map(SavedAccountSummary.init)
             .sorted { $0.lastUsedAt > $1.lastUsedAt }
         let inUse = await TokenStore.shared.requestAccountId(onServer: server.id)
         let ordered = saved.filter { $0.localAccountId == inUse } + saved.filter { $0.localAccountId != inUse }
         guard !ordered.isEmpty else {
+            guard records.isEmpty else { return [] }
             let token = await TokenStore.shared.getAccessToken(for: server.id)
             return (token ?? "").isEmpty ? [] : [.inUse(on: server)]
         }

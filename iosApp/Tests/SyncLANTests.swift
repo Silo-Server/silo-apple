@@ -1,3 +1,4 @@
+import CryptoKit
 import Network
 import XCTest
 @testable import Silo
@@ -23,6 +24,25 @@ final class SyncLANTests: XCTestCase {
         XCTAssertEqual(try SyncRelay.selection(frame, codec: codec, route: "qr"), nonce)
         XCTAssertThrowsError(try SyncRelay.selection(frame, codec: codec, route: "relay"))
         XCTAssertThrowsError(try SyncRelay.selection(codec.seal(fields, number: 2), codec: codec, route: "qr"))
+    }
+
+    @MainActor func testGenericScanOnlyAcceptsKnownPurposesAndSpecificScansStayRestricted() throws {
+        let nonce = try Data.syncRandom(16).syncEncoded
+        for purpose in ["tv", "page", "device", "app", "unknown"] {
+            var hello: SyncJSON = ["selectNonce": nonce, "ack": 1, "intent": purpose, "supportedVersions": [2]]
+            if ["tv", "page", "device"].contains(purpose) {
+                try SyncRelay.validateHello(hello, nonce: nonce, expected: nil)
+                try SyncRelay.validateHello(hello, nonce: nonce, expected: purpose)
+            } else {
+                XCTAssertThrowsError(try SyncRelay.validateHello(hello, nonce: nonce, expected: nil))
+            }
+            for expected in ["tv", "page", "device"] where expected != purpose {
+                XCTAssertThrowsError(try SyncRelay.validateHello(hello, nonce: nonce, expected: expected))
+            }
+            XCTAssertThrowsError(try SyncRelay.validateHello(hello, nonce: "different", expected: nil))
+            hello["supportedVersions"] = [1]
+            XCTAssertThrowsError(try SyncRelay.validateHello(hello, nonce: nonce, expected: nil))
+        }
     }
 
     func testFoundWire() throws {
@@ -145,16 +165,33 @@ extension SyncLANTests {
                 let fields: SyncJSON = ["v": 2, "type": "hello", "selectNonce": nonce.syncEncoded,
                                         "ack": 1, "intent": "device", "supportedVersions": [2]]
                 try await socket.send(toPhone.seal(fields, number: 1))
+                #if !os(tvOS)
+                let info: SyncJSON = ["v": 2, "type": "deviceInfo", "ack": 1, "kind": "tablet",
+                                      "name": "Test tablet", "tokenHash": key.syncHash.syncEncoded,
+                                      "wrapKey": P256.KeyAgreement.PrivateKey().publicKey.x963Representation.syncEncoded]
+                try await socket.send(toPhone.seal(info, number: 2))
+                #endif
                 let (seq, done) = try fromPhone.open(await socket.receive())
                 XCTAssertEqual(seq, 2)
                 XCTAssertEqual(done["type"] as? String, "done")
                 XCTAssertNil(done["seq"])
-                XCTAssertEqual(try done.syncNumber("ack"), 1)
-                try await socket.send(toPhone.seal(["type": "done", "v": 2, "ack": 2], number: 2))
+                #if os(tvOS)
+                let received = 1
+                #else
+                let received = 2
+                #endif
+                XCTAssertEqual(try done.syncNumber("ack"), received)
+                try await socket.send(toPhone.seal(["type": "done", "v": 2, "ack": 2], number: received + 1))
             }
             return true
         }
-        _ = try await phone.select("device")
+        let hello = try await phone.select(nil)
+        XCTAssertEqual(hello["intent"] as? String, "device")
+        #if !os(tvOS)
+        let offer = try await SyncDeviceOffer.readPeer(on: phone)
+        XCTAssertTrue(offer.relay === phone)
+        XCTAssertEqual(offer.peer.name, "Test tablet")
+        #endif
         try await phone.finish()
         let reply = try XCTUnwrap(receiver)
         try await reply.value

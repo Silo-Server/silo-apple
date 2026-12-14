@@ -509,10 +509,33 @@ extension AppleSyncTests {
             let receiving = Task { try await self.receiveTV(tv, account: account) }
             defer { receiving.cancel() }
             phase = "approve"
-            let ready = try await primary.setupTV(link: link, accounts: [account], confirm: {
-                $0.name == "Development TV" && !$0.code.isEmpty
-            }, result: { _, success in XCTAssertTrue(success) })
-            XCTAssertTrue(ready)
+            let channel = try SyncRelay(scanned: link)
+            let sender = try SyncTVSender(await channel.select(nil))
+            let coordinator = sender.start(on: channel, store: primary)
+            defer { Task { await coordinator.cancel() } }
+            try await waitUntil("TV account chooser") {
+                if case .pickAccounts = coordinator.state { return true }
+                return false
+            }
+            guard case let .pickAccounts(name, sections) = coordinator.state, name == "Development TV",
+                  let section = sections.first(where: { $0.server.verifiedServerId == account.server }),
+                  let local = try AccountStore.shared.accounts(onServer: section.server.id).first(where: {
+                      $0.serverUserId == account.account
+                  }) else { throw SyncFailure.identity }
+            await coordinator.pushSelected([.init(serverId: section.id, localAccountId: local.localAccountId)])
+            try await waitUntil("TV code comparison", timeout: .seconds(30)) {
+                if case .confirmMatch = coordinator.state { return true }
+                return false
+            }
+            guard case let .confirmMatch(_, _, _, _, value, _, _) = coordinator.state,
+                  !value.isEmpty else { throw SyncFailure.identity }
+            await coordinator.confirmMatch()
+            try await waitUntil("TV setup", timeout: .seconds(45)) {
+                if case .finished = coordinator.state { return true }
+                return false
+            }
+            guard case let .finished(signedIn, failed) = coordinator.state, signedIn.count == 1,
+                  failed.isEmpty, !coordinator.missingInbox else { throw SyncFailure.unavailable }
             phase = "check session"
             let (slot, tvToken) = try await receiving.value
             let server = try SyncTransport(address)

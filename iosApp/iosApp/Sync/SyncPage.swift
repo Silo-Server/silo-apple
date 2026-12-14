@@ -165,7 +165,7 @@ struct SyncPageLink: Identifiable {
 
 struct SyncPageSession: View {
     let store: SyncStore
-    let code: String
+    let channel: SyncRelay
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var relay: SyncRelay?
@@ -222,9 +222,7 @@ struct SyncPageSession: View {
         store.busy = true
         defer { store.busy = false }
         do {
-            let channel = try SyncRelay(scanned: code)
             relay = channel
-            _ = try await channel.select("page")
             try await store.refresh()
             connected = true
             var seen = Set<String>()

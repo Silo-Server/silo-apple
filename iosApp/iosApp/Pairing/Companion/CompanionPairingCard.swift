@@ -7,7 +7,24 @@ import SwiftUI
 /// header. Pure presentation: the coordinator owns the transport
 /// (`CompanionPairingCoordinator.connect(to:)`).
 struct CompanionPairingCard: View {
-    let tv: DiscoveredTV
+    private let nearby: DiscoveredTV?
+    private let name: String
+
+    init(tv: DiscoveredTV, server: ServerEntry? = nil, onDismiss: @escaping () -> Void, offerWithdrawn: Bool = false) {
+        nearby = tv
+        name = tv.name
+        self.server = server
+        self.onDismiss = onDismiss
+        self.offerWithdrawn = offerWithdrawn
+    }
+
+    init(name: String, coordinator: CompanionPairingCoordinator, onDismiss: @escaping () -> Void) {
+        nearby = nil
+        self.name = name
+        self.onDismiss = onDismiss
+        _coordinator = State(initialValue: coordinator)
+        _started = State(initialValue: true)
+    }
     /// A sign-in TV's own server; nil for a setup TV (the user chooses).
     var server: ServerEntry? = nil
     /// Any exit — Not Now, Cancel mid-flow, Done, Close. The modifier records
@@ -23,7 +40,6 @@ struct CompanionPairingCard: View {
     @State private var coordinator: CompanionPairingCoordinator?
     @State private var startupTask: Task<Void, Never>?
     @State private var selection: Set<CompanionAccountChoice> = []
-    @State private var didPreselect = false
     /// A sign-in TV: the signed-in accounts on its server, and the one to
     /// sign it in as (decision D3: one).
     @State private var signInAccounts: [CompanionAccountOption] = []
@@ -112,10 +128,9 @@ struct CompanionPairingCard: View {
         } else {
             switch coordinator?.state ?? .connecting {
             case .connecting:
-                progressStep(title: .companionConnecting, subtitle: tv.name)
+                progressStep(title: .companionConnecting, subtitle: name)
             case let .pickAccounts(_, sections):
                 accountPicker(sections, listScrolls: !scrollsWhole)
-                    .onAppear { preselect() }
             case let .confirmMatch(_, serverName, serverHost, accountName, code, _, step):
                 confirm(serverName: serverName, serverHost: serverHost, accountName: accountName,
                         code: code, step: step)
@@ -135,27 +150,29 @@ struct CompanionPairingCard: View {
         VStack(spacing: 0) {
             heroGlyph.padding(.bottom, 16)
             if let server {
-                Text(.companionOfferSigninTitle(tv.name, server.displayName))
+                Text(.companionOfferSigninTitle(name, server.displayName))
                     .font(.siloTitle)
                     .multilineTextAlignment(.center)
                 // Unauthenticated Bonjour: the name and state are the TV's
                 // claim, checked against its code on the next step.
-                Text(.companionOfferSigninBody(tv.name))
+                Text(.companionOfferSigninBody(name))
                     .font(.siloCaption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
-                if signInAccounts.count > 1 {
+                if !signInAccounts.isEmpty {
                     signInAccountChoice(server)
                 }
-                primaryButton(.commonSignIn) { setUp() }.padding(.top, 22)
+                primaryButton(.commonSignIn) { setUp() }
+                    .disabled(signInChoice == nil)
+                    .padding(.top, 22)
             } else {
-                Text(.companionSetUpTitle(tv.name))
+                Text(.companionSetUpTitle(name))
                     .font(.siloTitle)
                     .multilineTextAlignment(.center)
-                Text(tv.isRoku
-                     ? LocalizedStringResource.companionSetUpBodyRoku(tv.name, UIDevice.current.model)
-                     : .companionSetUpBody(tv.name, UIDevice.current.model))
+                Text(nearby?.isRoku == true
+                     ? LocalizedStringResource.companionSetUpBodyRoku(name, UIDevice.current.model)
+                     : .companionSetUpBody(name, UIDevice.current.model))
                     .font(.siloCaption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -167,11 +184,10 @@ struct CompanionPairingCard: View {
         .task(id: server?.id) { await loadSignInAccounts() }
     }
 
-    /// "Sign in Living Room to Home as" with one row per signed-in account,
-    /// the one in use first and chosen.
+    /// A single eligible account is named directly. Multiple logins require a choice.
     private func signInAccountChoice(_ server: ServerEntry) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(.companionSignInAsLead(tv.name, server.displayName))
+            Text(.companionSignInAsLead(name, server.displayName))
                 .font(.siloCaption)
                 .foregroundStyle(.secondary)
                 // Long TV and server names wrap instead of truncating.
@@ -187,8 +203,8 @@ struct CompanionPairingCard: View {
         .padding(.top, 18)
     }
 
-    private func accountPicker(_ sections: [CompanionServerSection], listScrolls: Bool) -> some View {
-        let chooser = coordinator?.chooser ?? CompanionAccountChooser(isRoku: tv.isRoku, acceptsSeveralAccounts: tv.acceptsSeveralAccounts)
+    @ViewBuilder private func accountPicker(_ sections: [CompanionServerSection], listScrolls: Bool) -> some View {
+        let chooser = coordinator?.chooser ?? CompanionAccountChooser(isRoku: nearby?.isRoku == true, acceptsSeveralAccounts: nearby?.acceptsSeveralAccounts == true)
         let activeServerId = ServerRegistry.shared.activeServerId
         let count = chooser.sendingOrder(selection, in: sections, activeServerId: activeServerId).count
         let limitReached = sections.contains { section in
@@ -197,36 +213,49 @@ struct CompanionPairingCard: View {
                 return false
             }
         }
-        return VStack(spacing: 0) {
-            compactHeader(title: chooser.mode == .several ? LocalizedStringResource.companionChooseAccountsTitle : .companionChooseAccountTitle,
-                          subtitle: .companionChooseServersBody(tv.name))
-            let list = VStack(alignment: .leading, spacing: 14) {
-                ForEach(sections) { section in
-                    serverSection(section, chooser: chooser, activeServerId: activeServerId)
+        if let only = CompanionAccountChooser.onlyEligible(in: sections) {
+            VStack(spacing: 0) {
+                compactHeader(title: .companionSetUpTitle(name),
+                              subtitle: .companionSignInAsLead(name, only.server.displayName))
+                Text(verbatim: only.account.username ?? AppLanguage.string(.companionAccountUnnamed))
+                    .font(.siloHeadline)
+                primaryButton(.commonSignIn) {
+                    Task { await coordinator?.pushSelected([only.account.id]) }
+                }.padding(.top, 18)
+                cancelButton().padding(.top, 4)
+            }
+        } else {
+            VStack(spacing: 0) {
+                compactHeader(title: chooser.mode == .several ? LocalizedStringResource.companionChooseAccountsTitle : .companionChooseAccountTitle,
+                              subtitle: .companionChooseServersBody(name))
+                let list = VStack(alignment: .leading, spacing: 14) {
+                    ForEach(sections) { section in
+                        serverSection(section, chooser: chooser, activeServerId: activeServerId)
+                    }
                 }
+                if listScrolls {
+                    ScrollView { list }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .frame(maxHeight: 420)
+                } else {
+                    list
+                }
+                if let note = Self.chooserNote(chooser, tvName: name, limitReached: limitReached) {
+                    Text(note)
+                        .font(.siloCaption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.top, 10)
+                }
+                primaryButton(Self.continueTitleResource(count: count)) {
+                    let chosen = selection
+                    Task { await coordinator?.pushSelected(chosen) }
+                }
+                .disabled(count == 0)
+                .opacity(count == 0 ? 0.5 : 1)
+                .padding(.top, 18)
+                cancelButton().padding(.top, 4)
             }
-            if listScrolls {
-                ScrollView { list }
-                    .scrollBounceBehavior(.basedOnSize)
-                    .frame(maxHeight: 420)
-            } else {
-                list
-            }
-            if let note = Self.chooserNote(chooser, tvName: tv.name, limitReached: limitReached) {
-                Text(note)
-                    .font(.siloCaption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 10)
-            }
-            primaryButton(Self.continueTitleResource(count: count)) {
-                let chosen = selection
-                Task { await coordinator?.pushSelected(chosen) }
-            }
-            .disabled(count == 0)
-            .opacity(count == 0 ? 0.5 : 1)
-            .padding(.top, 18)
-            cancelButton().padding(.top, 4)
         }
     }
 
@@ -340,7 +369,7 @@ struct CompanionPairingCard: View {
                     .foregroundStyle(.tertiary)
                     .padding(.bottom, 4)
             }
-            Text(.companionConfirmCheck(tv.name))
+            Text(.companionConfirmCheck(name))
                 .font(.siloCaption)
                 .foregroundStyle(.secondary)
             Text(DeviceUserCode.display(code))
@@ -383,8 +412,8 @@ struct CompanionPairingCard: View {
             Text(signedIn.isEmpty
                 ? (server == nil ? LocalizedStringResource.companionFailedHeadlineSetup : .companionFailedHeadline)
                 : (server == nil
-                    ? (failed.isEmpty ? .companionSetUpDone(tv.name) : .companionSetUpDonePartial(tv.name))
-                    : .companionSigninDoneTitle(tv.name)))
+                    ? (failed.isEmpty ? .companionSetUpDone(name) : .companionSetUpDonePartial(name))
+                    : .companionSigninDoneTitle(name)))
                 .font(.siloHeadline)
                 .multilineTextAlignment(.center)
             // One line per server: "Home — alex, sam".
@@ -402,8 +431,11 @@ struct CompanionPairingCard: View {
                     .multilineTextAlignment(.center)
                     .padding(.top, 4)
             }
+            if coordinator?.missingInbox == true {
+                Text(.siloSyncTvInboxPending).font(.siloCaption).padding(.top, 8)
+            }
             if signedIn.isEmpty {
-                primaryButton(.companionTryAgain) { retry() }.padding(.top, 22)
+                if nearby != nil { primaryButton(.companionTryAgain) { retry() }.padding(.top, 22) }
                 tertiaryButton(.companionClose) { dismiss() }.padding(.top, 4)
             } else {
                 primaryButton(.commonDone) { dismiss() }.padding(.top, 22)
@@ -420,7 +452,7 @@ struct CompanionPairingCard: View {
             Text(message)
                 .font(.siloBody)
                 .multilineTextAlignment(.center)
-            primaryButton(.companionTryAgain) { retry() }.padding(.top, 22)
+            if nearby != nil { primaryButton(.companionTryAgain) { retry() }.padding(.top, 22) }
             tertiaryButton(.companionClose) { dismiss() }.padding(.top, 4)
         }
     }
@@ -485,6 +517,7 @@ struct CompanionPairingCard: View {
     // MARK: - Actions
 
     private func setUp() {
+        guard let tv = nearby else { return }
         started = true
         startupTask?.cancel()
         startupTask = Task {
@@ -517,23 +550,14 @@ struct CompanionPairingCard: View {
         }
     }
 
-    /// The chooser starts with the account this device uses on its active
-    /// server; the user can add or remove others. Kept across Try Again.
-    private func preselect() {
-        guard !didPreselect, let coordinator else { return }
-        didPreselect = true
-        if selection.isEmpty { selection = coordinator.defaultSelection }
-    }
-
-    /// A sign-in TV's server: the accounts that can approve, the one in use
-    /// chosen.
+    /// Only the accounts that can approve on the requested server.
     private func loadSignInAccounts() async {
         guard let server else { return }
         let options = await CompanionPairingCoordinator.accountOptions(on: server).filter { !$0.needsSignIn }
         guard !Task.isCancelled else { return }
         signInAccounts = options
         if signInChoice == nil || !options.contains(where: { $0.id == signInChoice }) {
-            signInChoice = (options.first(where: \.isInUse) ?? options.first)?.id
+            signInChoice = options.count == 1 ? options.first?.id : nil
         }
     }
 }
