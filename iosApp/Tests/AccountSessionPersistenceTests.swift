@@ -308,6 +308,64 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(access, "setup")
     }
 
+    /// Seed the stored JSON directly, without a secondary pairing index or a completed enrollment.
+    private func pairedRecord() async throws -> (SharedKeychain, SharedDefaults, String, String) {
+        let (store, keys, defaults, accounts) = try await harness()
+        try await store.installAccountSession(accessToken: "one", refreshToken: "original", accountID: "12")
+        let id = try XCTUnwrap(accounts.accounts(onServer: "server").first?.localAccountId)
+        let key = SharedStorage.accountRecordAccount(serverID: "server", localAccountID: id)
+        let shared = keys.withAudience(AccountStore.audience)
+        let raw = try XCTUnwrap(shared.getChecked(key))
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        record["tvOwner"] = ["pairing": "pair", "server": "remote", "account": "12", "join": "join"]
+        // SHA256 of the original refresh token.
+        record["enrollmentReceipt"] = "BoLF8gdvCZw0z90VqeBjhJ7UN6SWd+b8xbQZjHZXW+U="
+        let data = try JSONSerialization.data(withJSONObject: record)
+        XCTAssertTrue(shared.set(String(decoding: data, as: UTF8.self), for: key))
+        return (keys, defaults, id, key)
+    }
+
+    func testPairingAndEnrollmentSurviveRotationAndProfileWriteAcrossRestart() async throws {
+        let (keys, defaults, id, _) = try await pairedRecord()
+        let accounts = AccountStore(keychain: keys, defaults: defaults)
+        let original = try XCTUnwrap(accounts.account(id, onServer: "server"))
+        _ = try accounts.rotateTokens(expected: original.credentials, onServer: "server",
+            accessToken: "two", refreshToken: "rotated")
+        try accounts.updateCachedProfiles([], maxProfiles: 2, for: id, onServer: "server")
+
+        let restarted = AccountStore(keychain: keys, defaults: defaults)
+        let saved = try XCTUnwrap(restarted.account(id, onServer: "server"))
+        XCTAssertEqual(saved.refreshToken, "rotated")
+        XCTAssertEqual(saved.maxProfiles, 2)
+        XCTAssertEqual(saved.tvOwner, TVAccountOwnership(pairing: "pair", server: "remote", account: "12", join: "join"))
+        XCTAssertEqual(saved.enrollmentReceipt, Data(base64Encoded: "BoLF8gdvCZw0z90VqeBjhJ7UN6SWd+b8xbQZjHZXW+U="))
+
+        try restarted.markNeedsSignIn(expected: saved.credentials, onServer: "server")
+        let expired = try XCTUnwrap(restarted.account(id, onServer: "server"))
+        XCTAssertEqual(expired.tvOwner, saved.tvOwner)
+        XCTAssertNil(expired.enrollmentReceipt)
+    }
+
+    func testManualReplacementDiscardsPairingAndEnrollment() async throws {
+        let (keys, defaults, id, _) = try await pairedRecord()
+        let accounts = AccountStore(keychain: keys, defaults: defaults)
+        _ = try accounts.saveSignIn(serverId: "server", origin: "https://session.example",
+            serverUserId: "12", username: nil, accessToken: "manual", refreshToken: "new",
+            replacingOtherAccounts: false)
+        let restarted = AccountStore(keychain: keys, defaults: defaults)
+        let saved = try XCTUnwrap(restarted.account(id, onServer: "server"))
+        XCTAssertEqual(saved.accessToken, "manual")
+        XCTAssertNil(saved.tvOwner)
+        XCTAssertNil(saved.enrollmentReceipt)
+    }
+
+    func testSignOutRemovesPairedRecord() async throws {
+        let (keys, defaults, id, key) = try await pairedRecord()
+        let accounts = AccountStore(keychain: keys, defaults: defaults)
+        try accounts.signOut(id, onServer: "server")
+        XCTAssertNil(try keys.withAudience(AccountStore.audience).getChecked(key))
+    }
+
     /// The profile limit read with a profile list is kept with the account,
     /// so the profile menu knows it after a restart, before any list is
     /// read again.
