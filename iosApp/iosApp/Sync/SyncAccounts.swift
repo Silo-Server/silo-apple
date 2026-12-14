@@ -273,8 +273,7 @@ extension SyncStore {
                 guard let main = try await mainProfileHeaders(server: transport, session: auth, pin: pin)
                 else { throw SyncFailure.profilePINRequired }
                 guard let epoch = current.epoch, let scopeID else { throw SyncFailure.changed }
-                let listing = try await transport.request("GET", "/api/v2/auth/keys", headers: main)
-                try await checkRestoredKeys(existing, listed: listing, server: transport, headers: main)
+                let listing = try await readCheckedKeys(existing, server: transport, headers: main)
                 let held = try (listing["person_key"] as? SyncJSON)?.syncString("kid")
                 if let held, held != personID {
                     let review = SyncReplacement.Review(scope: scopeID, epoch: epoch, join: existing?.join, serverKey: held)
@@ -292,8 +291,7 @@ extension SyncStore {
                     if state.replacements == nil { state.replacements = [:] }
                     state.replacements?[scopeID] = SyncReplacement(review: review, key: person.rawRepresentation)
                     try save(state)
-                    let checked = try await transport.request("GET", "/api/v2/auth/keys", headers: main)
-                    try await checkRestoredKeys(existing, listed: checked, server: transport, headers: main)
+                    let checked = try await readCheckedKeys(existing, server: transport, headers: main)
                     guard checked.mergeMap("person_key").mergeText("kid") == held else { throw SyncFailure.changed }
                     let result = try await transport.request("PUT", "/api/v2/auth/keys/person", headers: main,
                         body: ["person_key": person.publicKey.x963Representation.syncEncoded])
@@ -571,8 +569,7 @@ extension SyncStore {
         state.requireKeyCheck(scope, join: prior.join)
         try save(state)
         let (server, auth) = try await removalSession(prior)
-        let listed = try await server.request("GET", "/api/v2/auth/keys", headers: auth)
-        try await checkRestoredKeys(prior, listed: listed, server: server, headers: auth)
+        let listed = try await readCheckedKeys(prior, server: server, headers: auth)
         return try Self.verifiedReplacement(patch, prior: prior, held: listed.mergeMap("person_key")["kid"] as? String)
     }
 
