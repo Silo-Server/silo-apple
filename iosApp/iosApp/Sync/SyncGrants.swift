@@ -28,7 +28,7 @@ struct SyncGrantRequest: Identifiable {
         guard url.hasPrefix(prefix), url.utf8.count <= 16_384 else { throw SyncFailure.malformed }
         let request = try Data(syncEncoded: String(url.dropFirst(prefix.count))).syncObject
         name = try request.syncString("name")
-        guard name.unicodeScalars.count <= 128, request["keys"] == nil || request["keys"] is [String],
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.unicodeScalars.count <= 128, request["keys"] == nil || request["keys"] is [String],
               (request["return"] == nil) != (request["relay"] == nil) else { throw SyncFailure.malformed }
         let points = try [request.syncString("key")] + (request["keys"] as? [String] ?? [])
         guard points.count <= 32, Set(points).count == points.count else { throw SyncFailure.malformed }
@@ -104,6 +104,92 @@ struct SyncGrantTarget: Identifiable {
 }
 
 extension SyncStore {
+    // Reserve room for the pairing frame header, authentication tag and request ID.
+    nonisolated static func validateGrantSize(_ results: [SyncJSON]) throws {
+        guard try (["servers": results] as SyncJSON).syncData.count <= 16_384 - 256 else { throw SyncFailure.tooLarge }
+    }
+
+    static func recordAppRevocations(_ account: SyncAccount, in list: inout SyncJSON, at time: String) throws {
+        let apps = try list.syncObjects("apps").filter {
+            $0["account_id"] as? String == account.account && $0["servers"] as? [String] == [account.server]
+        }
+        guard !apps.isEmpty else { return }
+        let members = try SyncAccount.all(list.syncObjects("servers"))
+        for app in apps {
+            let entry = try SyncAccessEntry(app, accounts: members, app: true)
+            try entry.disconnect(in: &list, now: max(time, app["added_at"] as? String ?? ""))
+        }
+    }
+
+    /// A membership removed from the list can only use the retained departure session.
+    func settleDepartingApps(_ account: SyncAccount, server: SyncTransport, headers: [String: String]) async throws -> Bool {
+        guard let list = try vault?.list else { throw SyncFailure.storage }
+        let pending = try Self.departingApps(account, in: list)
+        guard !pending.isEmpty else { return true }
+        let path = "/api/v2/auth/keys"
+        func active() async throws -> [SyncJSON] {
+            let response = try await server.request("GET", path, headers: headers)
+            return try response.syncObjects("devices").filter { $0["status"] as? String != "revoked" }
+        }
+        let before = try await active()
+        var completed = Set<String>()
+        var revoked = Set<String>()
+        for (kid, issued) in pending {
+            let matches = before.filter { $0["kid"] as? String == kid }
+            guard let key = matches.first else {
+                if let time = SyncDeviceWork.formatter.date(from: issued), Date().timeIntervalSince(time) >= 360 {
+                    completed.insert(kid)
+                }
+                continue
+            }
+            guard matches.count == 1, key["kind"] as? String == "app", key["enrolled_by"] as? String == "grant",
+                  let id = key["id"] as? String, UUID(uuidString: id) != nil else { continue }
+            try await server.request("DELETE", path + "/devices/" + id, headers: headers)
+            revoked.insert(kid)
+        }
+        if !revoked.isEmpty {
+            let stillActive = try await active().map { try $0.syncString("kid") }
+            completed.formUnion(revoked.subtracting(stillActive))
+        }
+        if !completed.isEmpty {
+            try await edit(revoking: true) { list, _ in
+                guard var removed = list["removed"] as? SyncJSON else { throw SyncFailure.malformed }
+                var apps = try removed.syncObjects("apps")
+                for i in apps.indices {
+                    guard let appID = apps[i]["id"] as? String, completed.contains(appID) else { continue }
+                    var jobs = apps[i]["revocations"] as? [SyncJSON] ?? []
+                    for j in jobs.indices {
+                        let item = jobs[j]
+                        guard item["server_id"] as? String == account.server, item["account_id"] as? String == account.account,
+                              let id = item["id"] as? String, completed.contains(id), pending[id] == item["issued_at"] as? String,
+                              !SyncDeviceWork.settled(item) else { continue }
+                        jobs[j]["settled_at"] = try SyncDeviceWork.stamp(after: item["reopened_at"] as? String)
+                    }
+                    apps[i]["revocations"] = jobs
+                }
+                removed["apps"] = apps
+                list["removed"] = removed
+                return [:]
+            }
+        }
+        guard let current = try vault?.list else { throw SyncFailure.storage }
+        return try Self.departingApps(account, in: current).isEmpty
+    }
+
+    static func departingApps(_ account: SyncAccount, in list: SyncJSON) throws -> [String: String] {
+        guard let removed = list["removed"] as? SyncJSON else { throw SyncFailure.malformed }
+        var pending = [String: String]()
+        for app in try removed.syncObjects("apps") {
+            let id = try app.syncString("id")
+            for row in app["revocations"] as? [SyncJSON] ?? [] where !SyncDeviceWork.settled(row) {
+                guard row["server_id"] as? String == account.server && row["account_id"] as? String == account.account else { continue }
+                guard try row.syncString("id") == id else { throw SyncFailure.identity }
+                pending[id] = try row.syncString("issued_at")
+            }
+        }
+        return pending
+    }
+
     func grant(_ request: SyncGrantRequest, targets: [SyncGrantTarget]) async throws -> URL? {
         guard !targets.isEmpty, targets.compactMap(\.key).count <= request.keys.count else { throw SyncFailure.malformed }
         let relay = try request.relay.map { try SyncRelay(scanned: $0) }
@@ -153,6 +239,7 @@ extension SyncStore {
                 }
                 result.append(item)
             }
+            try Self.validateGrantSize(result)
             list["apps"] = apps
             return [:]
         }
@@ -174,7 +261,10 @@ struct SyncGrantView: View {
                 Section {
                     Text(verbatim: request.name)
                     Label(.siloSyncThirdParty, systemImage: "app.badge")
-                    Text(.siloSyncAppWarning)
+                    Text(.siloSyncAppAccessSummary)
+                    if choices.contains(where: { selected.contains($0.id) && $0.key != nil }) {
+                        Text(.siloSyncAppPermissions)
+                    }
                     if let url = request.callback { Text(verbatim: url.absoluteString).font(.caption) }
                 }
                 ForEach(choices) { choice in
@@ -188,6 +278,9 @@ struct SyncGrantView: View {
                             ForEach(choice.addresses, id: \.self) { address in Text(verbatim: address).font(.caption) }
                         }
                     }
+                }
+                if choices.filter({ selected.contains($0.id) && $0.key != nil }).count > request.keys.count {
+                    Text(.siloSyncAppKeyLimit).foregroundStyle(.secondary)
                 }
                 Button(.siloSyncAllowApp) {
                     let targets = choices.filter { selected.contains($0.id) }

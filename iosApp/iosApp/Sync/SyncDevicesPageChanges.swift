@@ -136,7 +136,8 @@ extension SyncStore {
             }
             try await syncProfiles()
         case .delete:
-            try await delete()
+            guard let version = displayed.remote?.version, version == vault?.remote?.version else { throw SyncFailure.changed }
+            try await delete(expectedVersion: version)
         }
     }
 }
