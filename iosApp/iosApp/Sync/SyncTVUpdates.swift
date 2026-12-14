@@ -49,6 +49,22 @@ struct SyncTVOffer: Codable, Equatable {
         return ["url": url, "kind": kind]
     }
 
+    // An inbox carries a URL, not the phone's deployment key. Check a
+    // pin-authenticated destination with the TV's normal HTTPS policy
+    // before spending a fingerprint or asking for an approval.
+    static func checkTVTrust(_ destination: String, serverID: String, proof: SyncAddress.Proof?,
+                             identify: (SyncTransport) async throws -> String = {
+                                 try await $0.request("GET", ServerIdentity.identityPath).syncString("server_id")
+                             }) async throws {
+        switch proof {
+        case .validated: return
+        case .matched:
+            let tv = try SyncTransport(destination)
+            guard try await identify(tv) == serverID else { throw SyncFailure.identity }
+        default: throw SyncFailure.identity
+        }
+    }
+
     var matchesApproval: Bool {
         guard let entry = try? body.syncObject, entry["type"] as? String == "addServer",
               entry["serverId"] as? String == server, entry["accountId"] as? String == account else { return false }
@@ -79,6 +95,7 @@ extension SyncStore {
               let remote = vault?.remote else { throw SyncFailure.changed }
         let (server, auth) = try await removalSession(account)
         let endpoint = try SyncTVOffer.endpoint(for: server, account: account)
+        try await SyncTVOffer.checkTVTrust(server.destination, serverID: account.server, proof: server.proof)
         let capability = try await server.request("GET", "/api/v2/auth/device/capability")
         guard capability["preapprove"] as? Bool == true else { throw SyncFailure.unsupported }
         guard let main = try await mainProfileHeaders(server: server, session: auth, pin: pin)

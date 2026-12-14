@@ -24,6 +24,30 @@ final class SyncServerRouteTests: XCTestCase {
         }
     }
 
+    func testTVInvitationChecksTheUpgradedRouteWithoutThePhonesPin() async throws {
+        let route = try SyncTransport(serverAddress: "http://media.example/silo", pin: first, reached: true, upgrade: true)
+        let target = route.destination
+        try await SyncTVOffer.checkTVTrust(target, serverID: "server", proof: .matched) { tv in
+            XCTAssertEqual(tv.base, "https://media.example:80/silo")
+            XCTAssertTrue(tv.avatarSession(for: try XCTUnwrap(URL(string: target))) === SyncTransport.session)
+            return "server"
+        }
+        do {
+            try await SyncTVOffer.checkTVTrust(target, serverID: "server", proof: .matched) { _ in
+                throw URLError(.serverCertificateUntrusted)
+            }
+            XCTFail("A deployment key alone cannot authorize an inbox route")
+        } catch let error as URLError { XCTAssertEqual(error.code, .serverCertificateUntrusted) }
+        do {
+            try await SyncTVOffer.checkTVTrust(target, serverID: "server", proof: .matched) { _ in "other" }
+            XCTFail("The TV reached a different server")
+        } catch { XCTAssertEqual(error as? SyncFailure, .identity) }
+        try await SyncTVOffer.checkTVTrust(base, serverID: "server", proof: .validated) { _ in
+            XCTFail("The session already verified this HTTPS route")
+            return "server"
+        }
+    }
+
     func testProfileRouteSurvivesTokenRotationOnlyForTheSameLogin() {
         let local = Account(serverId: "server", origin: base, serverUserId: "user",
                             accessToken: "first", refreshToken: "refresh", epoch: UUID())
