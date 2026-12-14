@@ -281,7 +281,7 @@ struct SyncProfilesForm: View {
                 }
                 if member == nil && i != 0 {
                     Picker(.siloSyncProfileMatch, selection: Binding(get: { draft.matches[id] ?? "" },
-                                                                      set: { draft.matches[id] = $0.isEmpty ? nil : $0 })) {
+                                                                      set: { draft.changeMatch(id, to: $0.isEmpty ? nil : $0) })) {
                         Text(.siloSyncProfileNew).tag("")
                         ForEach(draft.locals.filter { $0["is_primary"] as? Bool == false }, id: \.localID) { local in
                             Text(verbatim: local.profileName).tag(local.localID)

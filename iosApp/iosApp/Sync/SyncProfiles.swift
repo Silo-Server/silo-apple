@@ -333,6 +333,15 @@ struct SyncProfiles {
         items[index] = item
     }
 
+    mutating func changeMatch(_ id: String, to local: String?) {
+        guard matches[id] != local else { return }
+        matches[id] = local
+        clearPIN.remove(id)
+        newPIN[id] = nil
+        verifiedRecovery[id] = nil
+        approvedLocalClears[id] = nil
+    }
+
     mutating func prepareChoice() throws {
         guard !disconnect, pending.isEmpty, !bringing.contains(where: { id in
             matches.contains(where: { selection.contains($0.key) && $0.value == id })

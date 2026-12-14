@@ -298,7 +298,9 @@ final class SyncProfilesTests: XCTestCase {
         draft.clearPIN.insert(main)
         try draft.prepareChoice()
         XCTAssertNoThrow(try draft.body())
-        draft.approvedLocalClears = [:]
+        draft.changeMatch(main, to: nil)
+        draft.changeMatch(main, to: "9")
+        XCTAssertFalse(draft.clearPIN.contains(main))
         XCTAssertThrowsError(try draft.body())
     }
 
