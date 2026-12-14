@@ -219,6 +219,28 @@ struct SyncTVSlot: Codable, Identifiable, Equatable {
 import SwiftUI
 import os
 
+/// All writers serialize with the account record and index commit. A second
+/// reader instance must also compare its snapshot before replacing the keychain item.
+struct SyncTVReaderStorage: Sendable {
+    let keychain: SharedKeychain
+    private let key = "silo.sync.tv.inboxes"
+
+    init(keychain: SharedKeychain) { self.keychain = keychain }
+
+    func read() throws -> [SyncTVSlot] {
+        try keychain.getChecked(key).map {
+            try JSONDecoder().decode([SyncTVSlot].self, from: Data(syncEncoded: $0))
+        } ?? []
+    }
+
+    func replace(_ expected: [SyncTVSlot], with updated: [SyncTVSlot]) throws {
+        try AccountStore.withCredentialLock {
+            guard try read() == expected else { throw SyncFailure.changed }
+            guard try keychain.set(JSONEncoder().encode(updated).syncEncoded, for: key) else { throw SyncFailure.storage }
+        }
+    }
+}
+
 @MainActor @Observable
 final class SyncTVInboxes {
     static let shared = SyncTVInboxes()
@@ -234,11 +256,12 @@ final class SyncTVInboxes {
              try await transport.request(method, path, headers: headers, body: body)
          }) {
         self.keychain = keychain
+        self.storage = SyncTVReaderStorage(keychain: keychain)
         self.persist = persist
         self.request = request
     }
 
-    private let storage = "silo.sync.tv.inboxes"
+    private let storage: SyncTVReaderStorage
     private(set) var slots = [SyncTVSlot]()
     private var processing = Set<String>()
     var working: Bool { !processing.isEmpty }
@@ -255,10 +278,15 @@ final class SyncTVInboxes {
     }
 
     private func load() throws {
-        var loaded = try keychain.getChecked(storage).map {
-            try JSONDecoder().decode([SyncTVSlot].self, from: Data(syncEncoded: $0))
-        } ?? []
-        guard loaded != slots else { return }
+        try AccountStore.withCredentialLock {
+            let saved = try storage.read()
+            guard saved != slots else { return }
+            try loadLocked(saved)
+        }
+    }
+
+    private func loadLocked(_ saved: [SyncTVSlot]) throws {
+        var loaded = saved
         var retired = false
         for index in loaded.indices {
             for offer in loaded[index].offers where !offer.isSingleHTTPSRoute {
@@ -267,7 +295,7 @@ final class SyncTVInboxes {
             }
         }
         if retired {
-            guard try keychain.set(JSONEncoder().encode(loaded).syncEncoded, for: storage) else { throw SyncFailure.storage }
+            try storage.replace(saved, with: loaded)
             offerEnded = true
         }
         let readerIDs = Set(loaded.map(\.id))
@@ -354,10 +382,11 @@ final class SyncTVInboxes {
     private func put(_ slot: SyncTVSlot) throws {
         var updated = slots.filter { $0.id != slot.id }
         updated.append(slot)
-        guard try keychain.set(JSONEncoder().encode(updated).syncEncoded, for: storage)
-        else { throw SyncFailure.storage }
-        slots = updated
-        generations.withLock { $0[slot.id] = UUID() }
+        try AccountStore.withCredentialLock {
+            try storage.replace(slots, with: updated)
+            generations.withLock { $0[slot.id] = UUID() }
+            slots = updated
+        }
     }
 
     func register(_ message: SyncJSON, id: String, sessions: [SyncTVSlot.Saved], approvedStore: String?) throws -> [String] {
@@ -544,17 +573,20 @@ final class SyncTVInboxes {
             if accept {
                 offerEnded = false
                 guard let before = generation(id) else { return }
-                let isCurrent: @Sendable () -> Bool = { [generations] in
-                    generations.withLock { $0[id] == before }
+                let isCurrent: @Sendable () -> Bool = { [generations, storage, expected = slot] in
+                    // saveSignIn holds the credential lock through both writes.
+                    // Check durable state too, even if this instance has not reloaded.
+                    guard generations.withLock({ $0[id] == before }) else { return false }
+                    return (try? storage.read().first { $0.id == id }) == expected
                 }
                 do {
                     let saved = try await TVPairingWriteExpectation.$isCurrent.withValue(isCurrent) {
                         try await redeem(offer, slot: slot, secret: secret)
                     }
-                    guard isCurrent() else { return }
+                    guard isCurrent() else { try load(); return }
                     slot.sessions.append(saved)
                 } catch {
-                    guard isCurrent() else { return }
+                    guard isCurrent() else { try load(); return }
                     guard case OfferFailure.ended = error else { throw error }
                     offerEnded = true
                 }

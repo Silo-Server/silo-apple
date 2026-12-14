@@ -117,6 +117,14 @@ final class AccountStore: @unchecked Sendable {
     /// the index must see the others' commits.
     private static let lock = NSRecursiveLock()
 
+    /// Reader replacement and account writes use the same transaction boundary.
+    /// Keep the work synchronous. No calls back into an actor while holding it.
+    static func withCredentialLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
     private let readItem: @Sendable (String) throws -> String?
     private let writeItem: @Sendable (String, String) -> Bool
     private let removeItem: @Sendable (String) -> Bool
@@ -748,9 +756,7 @@ final class AccountStore: @unchecked Sendable {
     // MARK: - Private
 
     private func locked<T>(_ body: () throws -> T) rethrows -> T {
-        Self.lock.lock()
-        defer { Self.lock.unlock() }
-        return try body()
+        try Self.withCredentialLock(body)
     }
 
     /// Applies `change` to the stored record, under the lock, and writes it

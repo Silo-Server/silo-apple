@@ -438,7 +438,55 @@ extension SyncTVReliabilityTests {
         XCTAssertFalse(inboxes.hasPendingWork)
     }
 
+    func testReaderReplacementWaitsForTheAccountCommit() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keychain = SharedKeychain(service: suite, accessGroup: nil)
+        let accounts = AccountStore(keychain: keychain, defaults: SharedDefaults(suite: defaults, standard: defaults))
+        defer { _ = keychain.delete("silo.sync.tv.inboxes"); _ = try? accounts.removeServer("server") }
+        let storage = SyncTVReaderStorage(keychain: keychain)
+        let reader = try slot()
+        let replacement = try slot()
+        try storage.replace([], with: [reader])
+        let started = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let check: @Sendable () -> Bool = {
+            let current = (try? storage.read()) == [reader]
+            // Start a second writer after checking the reader, before writeRecord.
+            DispatchQueue.global().async {
+                defer { finished.signal() }
+                started.signal()
+                do { try storage.replace([reader], with: [replacement]) }
+                catch { XCTFail("Reader replacement failed: \(error)") }
+            }
+            XCTAssertEqual(started.wait(timeout: .now() + 5), .success)
+            XCTAssertEqual(finished.wait(timeout: .now() + 0.2), .timedOut)
+            return current
+        }
+        let saved = try TVPairingWriteExpectation.$isCurrent.withValue(check) {
+            try accounts.saveSignIn(serverId: "server", origin: "https://media.example", serverUserId: "a",
+                                    username: "Sam", accessToken: "synthetic", refreshToken: nil,
+                                    replacingOtherAccounts: false).account
+        }
+        XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(try accounts.accounts().first?.epoch, saved.epoch)
+        XCTAssertEqual(try storage.read(), [replacement])
+        XCTAssertThrowsError(try storage.replace([reader], with: [])) {
+            XCTAssertEqual($0 as? SyncFailure, .changed)
+        }
+        XCTAssertEqual(try storage.read(), [replacement])
+    }
+
+    @MainActor func testPersistedReaderReplacementRejectsApprovalWithoutReload() async throws {
+        try await assertReplacedReaderCannotSave(reload: false)
+    }
+
     @MainActor func testApprovedOfferCannotSaveAfterReaderReplacement() async throws {
+        try await assertReplacedReaderCannotSave(reload: true)
+    }
+
+    @MainActor private func assertReplacedReaderCannotSave(reload: Bool) async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -457,7 +505,7 @@ extension SyncTVReliabilityTests {
             attempted = true
             XCTAssertEqual(TVPairingWriteExpectation.isCurrent?(), true)
             XCTAssertTrue(keychain.set(changed, for: storage))
-            await current?.refresh()
+            if reload { await current?.refresh() }
             XCTAssertEqual(TVPairingWriteExpectation.isCurrent?(), false)
             do {
                 _ = try accounts.saveSignIn(serverId: "server", origin: pairing.url, serverUserId: pairing.accountID,
