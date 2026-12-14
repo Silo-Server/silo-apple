@@ -24,7 +24,8 @@ struct SyncProfilesFace: Identifiable {
                 let shared = row.sharedID.isEmpty ? nil : row.sharedID
                 if let shared {
                     guard draft.selection.contains(shared), !draft.hidden.contains(shared),
-                          draft.items.contains(where: { $0.sharedID == shared }),
+                          let sharedItem = draft.items.first(where: { $0.sharedID == shared }),
+                          !sharedItem.requiresPINRecovery || row["has_pin"] as? Bool == true,
                           draft.matches[shared] == nil || draft.matches[shared] == row.localID else { continue }
                 }
                 let id = shared ?? "local/\(draft.account.id)/\(row.localID)"
@@ -48,6 +49,7 @@ struct SyncProfilesPicker: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var showing = false
+    @State private var libraries: SyncAccount?
     @State private var faces = [SyncProfilesFace]()
     @State private var unavailable = [String]()
     @State private var selected: SyncProfilesFace?
@@ -55,6 +57,17 @@ struct SyncProfilesPicker: View {
     @State private var error: LocalizedStringResource?
 
     var body: some View {
+        let waiting = store.verifiedAccounts.filter { $0.consent == true && SyncLibraryReminders.shared.contains($0) }
+        if !waiting.isEmpty {
+            Section {
+                ForEach(waiting) { target in
+                    Button { libraries = target } label: {
+                        Label { Text(verbatim: target.displayLabel) } icon: { Image(systemName: "books.vertical") }
+                    }
+                }
+            } header: { Text(.siloSyncProfileLibraries) } footer: { Text(.siloSyncProfileWaitingLibraries) }
+            .sheet(item: $libraries) { target in SyncProfilesLibraries(store: store, account: target) }
+        }
         if let router, store.verifiedAccounts.contains(where: { $0.consent == true }) {
             Button(.accountProfiles) { showing = true }
                 .sheet(isPresented: $showing, onDismiss: { pin = ""; selected = nil; faces = [] }) {
@@ -125,7 +138,7 @@ struct SyncProfilesPicker: View {
         error = nil
         await store.run {
             do {
-                try await store.refresh()
+                try await store.refreshIfAvailable()
                 let list = try store.profileList()
                 var drafts = [SyncProfiles]()
                 for target in store.verifiedAccounts where target.consent == true {
@@ -144,7 +157,7 @@ struct SyncProfilesPicker: View {
         pin = ""
         await store.run {
             do {
-                try await store.refresh()
+                try await store.refreshIfAvailable()
                 let list = try store.profileList()
                 guard let account = try AccountStore.shared.accounts().first(where: {
                     $0.isSignedIn && link.target.contains($0.origin) && $0.serverUserId == link.target.account
@@ -193,9 +206,7 @@ extension SyncStore {
         let before = vault?.listBytes
         await run {
             do {
-                try await refresh()
-                guard !Task.isCancelled else { throw CancellationError() }
-                try await syncProfiles()
+                try await reconcile()
             } catch { throw CancellationError() }
         }
         return before != vault?.listBytes

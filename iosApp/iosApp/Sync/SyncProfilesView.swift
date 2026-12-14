@@ -140,6 +140,8 @@ struct SyncProfilesView: View {
                     case .changed, .server(409), .server(412): failure = .siloSyncProfileConflict
                     case .server(422): failure = .siloSyncProfileLimit
                     case .unavailable: failure = .siloSyncProfilePending
+                    case .profilePINRequired where review?.items.contains(where: { $0.requiresPINRecovery }) == true:
+                        failure = .siloSyncProfileRecoverPIN
                     default: failure = SyncSettings.error(error as? SyncFailure)
                     }
                     review = nil
@@ -191,7 +193,7 @@ private extension Dictionary where Key == String, Value == Any {
     }
 }
 
-private struct SyncProfilesForm: View {
+struct SyncProfilesForm: View {
     @Binding var draft: SyncProfiles
     let erase: (String) -> Void
 
@@ -204,7 +206,9 @@ private struct SyncProfilesForm: View {
 
     private var valid: Bool {
         var copy = draft
-        do { try copy.prepareChoice(); return true } catch { return false }
+        do { try copy.prepareChoice(); return true }
+        catch SyncFailure.profilePINRequired { return true }
+        catch { return false }
     }
 
     var body: some View {
@@ -268,7 +272,7 @@ private struct SyncProfilesForm: View {
                     DisclosureGroup(.siloSyncProfileOwner) {
                         ForEach(draft.ownerValues(id), id: \.profileField) { row in
                             Toggle(isOn: toggle(\.adoptOverrides, id + "/" + row.profileField)) {
-                                Text(.siloSyncProfileApply)
+                                Text(.siloSyncProfileAdopt)
                                 Text(verbatim: row.profileField + " · " + row.displayProfileValue)
                                     .foregroundStyle(.secondary)
                             }
@@ -288,10 +292,17 @@ private struct SyncProfilesForm: View {
                 }
                 TextField(AppLanguage.string(.newProfileName), text: Binding(get: { name },
                     set: { draft.items[i].markProfile("name", $0) }))
-                SecureField(AppLanguage.string(.siloSyncProfileNewPIN), text: Binding(
-                    get: { draft.newPIN[id] ?? "" }, set: { draft.newPIN[id] = $0 }))
-                    .disabled(draft.clearPIN.contains(id))
-                Toggle(.siloSyncProfileClearPIN, isOn: toggle(\.clearPIN, id))
+                let recovery = draft.items[i].requiresPINRecovery
+                let source = draft.recoverySource(id)
+                if recovery { Text(.siloSyncProfileRecoverPIN).foregroundStyle(.secondary) }
+                if !recovery || (source != nil && i > 0) {
+                    SecureField(AppLanguage.string(recovery ? .siloSyncProfileCurrentPIN : .siloSyncProfileNewPIN),
+                                text: Binding(get: { draft.newPIN[id] ?? "" }, set: { draft.newPIN[id] = $0 }))
+                        .disabled(draft.clearPIN.contains(id))
+                }
+                if !recovery || source != nil || member?.profileChanges.contains("pin") == true {
+                    Toggle(.siloSyncProfileClearPIN, isOn: toggle(\.clearPIN, id))
+                }
                 if i > 0 {
                     Toggle(.newProfileChild, isOn: Binding(get: { draft.items[i]["is_child"] as? Bool == true },
                                                             set: { draft.items[i].markProfile("is_child", $0) }))

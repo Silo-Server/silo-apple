@@ -2,39 +2,9 @@
 import Foundation
 
 extension SyncProfilesAPI {
-    /// The set summary omits local restrictions. Read them before suggesting an
-    /// import so that a child cannot become an unrestricted profile by default.
-    func localProfiles(_ locals: [SyncJSON]) async throws -> [SyncJSON] {
-        let result = try await transport.request("GET", "/api/v2/profiles", headers: headers)
-        let rows = try result.syncObjects("items")
-        var enriched = [SyncJSON]()
-        for var local in locals {
-            guard let row = rows.first(where: { $0.localID == local.localID && $0.sharedID.isEmpty }),
-                  row.profileName == local.profileName,
-                  row["is_primary"] as? Bool == local["is_primary"] as? Bool,
-                  row["has_pin"] as? Bool == local["has_pin"] as? Bool,
-                  let allowed = row["requests_allowed"] as? Bool else { throw SyncFailure.changed }
-            for field in ["is_child", "max_content_rating", "max_advisory_age", "require_advisory_age"] {
-                guard let value = row[field] else { throw SyncFailure.malformed }
-                local[field] = value
-            }
-            local["requests_blocked"] = !allowed
-            switch row["avatar_source"] as? String {
-            case "upload":
-                let data = try await picture(row)
-                local["picture"] = "sha256:" + data.syncHash.map { String(format: "%02x", $0) }.joined()
-            case "preset": local["picture"] = try row.syncString("avatar")
-            case "none": local["picture"] = ""
-            default: throw SyncFailure.malformed
-            }
-            enriched.append(local)
-        }
-        return enriched
-    }
-
     func avatarURL(_ row: SyncJSON) throws -> URL {
         let path = try row.syncString("avatar_url")
-        let address = path.hasPrefix("/") ? transport.base + path : path
+        let address = path.hasPrefix("/") ? transport.destination + path : path
         guard let url = URL(string: address), url.scheme == "https", url.host != nil,
               url.user == nil, url.password == nil, url.fragment == nil else { throw SyncFailure.malformed }
         return url
@@ -53,7 +23,7 @@ extension SyncProfilesAPI {
     func upload(_ data: Data, hash: String, local: String, auth: [String: String]) async throws {
         guard hash.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil,
               local.range(of: #"^[a-zA-Z0-9_-]+$"#, options: .regularExpression) != nil,
-              let url = URL(string: transport.base + "/api/v2/profiles/\(local)/avatar")
+              let url = URL(string: transport.destination + "/api/v2/profiles/\(local)/avatar")
         else { throw SyncFailure.malformed }
         let boundary = UUID().uuidString
         var request = URLRequest(url: url)
@@ -65,7 +35,7 @@ extension SyncProfilesAPI {
         body.append(data)
         body.append(Data("\r\n--\(boundary)--\r\n".utf8))
         request.httpBody = body
-        let (_, response) = try await SyncTransport.session.data(for: request)
+        let (_, response) = try await transport.send(request)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode), http.url == url
         else { throw SyncFailure.unavailable }
     }
@@ -100,9 +70,13 @@ extension SyncStore {
                     guard checked.members.contains(where: {
                         $0.sharedID == id && $0.localID == member.localID && $0["picture"] as? String == picture
                     }) else { continue }
-                    try await refresh()
+                    try await refreshIfAvailable()
                     guard try profileList().syncNumber("version") == list.syncNumber("version") else { throw SyncFailure.changed }
                     try await api.upload(bytes, hash: String(picture.dropFirst(7)), local: destination.localID, auth: auth)
+                    let delivered = try await api.read(list)
+                    guard delivered.members.contains(where: {
+                        $0.sharedID == id && $0.localID == destination.localID && $0["picture"] as? String == picture
+                    }) else { throw SyncFailure.changed }
                     copied = true
                     break
                 } catch is CancellationError { throw CancellationError() }

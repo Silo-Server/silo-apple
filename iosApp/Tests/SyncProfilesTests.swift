@@ -194,5 +194,151 @@ final class SyncProfilesTests: XCTestCase {
         try draft.prepareChoice()
         XCTAssertEqual((draft.items[0]["settings"] as? [String: String])?["quality"], "7")
     }
+
+    private func recovered(_ id: String, local: String, name: String, protected: Bool = false) -> SyncJSON {
+        ["sync_id": id, "id": local, "name": name, "is_primary": id == main, "has_pin": protected,
+         "picture": "", "requests_blocked": true, "is_child": id != main, "max_content_rating": "PG",
+         "max_advisory_age": 9, "require_advisory_age": true, "settings": ["quality": 3]]
+    }
+
+    func testRebuiltPINRequiresProofBeforeUnprotectedJoinEvenForLegacyKeep() throws {
+        let (account, initial, _) = try fixture()
+        var list = initial
+        list["profiles"] = ["version": 0, "items": [SyncJSON]()] as SyncJSON
+        let origin = recovered(main, local: "9", name: "Sam", protected: true)
+        var held: SyncJSON = ["version": 3, "participating": true, "max_profiles": 4, "edits_token": "",
+                              "items": [origin], "local_only": [SyncJSON](), "deleted_here": [SyncJSON]()]
+        var review = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+        try review.prepareChoice()
+        XCTAssertEqual(review.items.first?["pin_recovery_required"] as? Bool, true)
+        XCTAssertEqual(review.items.first?.stamp("pin"), review.items.first?.stamp("pin_recovery_required"))
+        try review.commit(to: &list)
+        held["participating"] = false
+        held["items"] = [SyncJSON]()
+        held["local_only"] = [["id": "12", "is_primary": true, "name": "Local", "has_pin": false] as SyncJSON]
+        var join = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+        XCTAssertThrowsError(try join.prepareChoice())
+        XCTAssertThrowsError(try join.recordVerifiedPIN("1234", for: main))
+        join.newPIN[main] = "1234"
+        XCTAssertThrowsError(try join.prepareChoice())
+        join.newPIN = [:]
+        join.items[0]["pin_recovery_required"] = nil
+        XCTAssertThrowsError(try join.body())
+        join.clearPIN.insert(main)
+        XCTAssertThrowsError(try join.prepareChoice())
+
+        try review.recordVerifiedPIN("0142", for: main)
+        try review.prepareChoice()
+        XCTAssertEqual(review.items[0]["pin_recovery_required"] as? Bool, false)
+        try review.commit(to: &list)
+        var allowed = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+        try allowed.prepareChoice()
+        let row = try XCTUnwrap(allowed.body().mergeMap("set").mergeRows("selected").first)
+        XCTAssertEqual(row.mergeMap("pin")["set"] as? String, "0142")
+        XCTAssertNil(row["pin_recovery_required"])
+        XCTAssertNil(row["recovered_version"])
+    }
+
+    func testRecoveryPrefersNewerSourceRegardlessOfListVersionAndImportOrder() throws {
+        let (account, initial, _) = try fixture()
+        for order in [[3, 9], [9, 3]] {
+            var list = initial
+            list["profiles"] = ["version": 0, "items": [SyncJSON]()] as SyncJSON
+            for version in order {
+                var source = recovered(main, local: "9", name: "Name \(version)")
+                source["settings"] = ["quality": version, "local": 9]
+                source["max_content_rating"] = version == 3 ? "PG" : "R"
+                var held: SyncJSON = ["version": version, "participating": true, "max_profiles": 4, "edits_token": "",
+                                      "items": [source], "local_only": [SyncJSON](), "deleted_here": [SyncJSON]()]
+                if version == 9 && order.first == 3 {
+                    held["overrides"] = [["sync_id": main, "field": "max_content_rating", "value": "R"]]
+                }
+                var draft = try SyncProfiles(account: account, list: list, held: held, excluded: ["local"], review: true)
+                try draft.prepareChoice()
+                try draft.commit(to: &list)
+                var set = list.mergeMap("profiles")
+                set["version"] = 100
+                list["profiles"] = set
+            }
+            let item = try XCTUnwrap(list.mergeMap("profiles").mergeRows("items").first)
+            XCTAssertEqual(item.profileName, "Name 9")
+            XCTAssertEqual(item["recovered_version"] as? Int, 9)
+            XCTAssertEqual(item["max_content_rating"] as? String, order.first == 3 ? "PG" : "R")
+            XCTAssertEqual(item["settings"] as? [String: String], ["quality": "9"])
+        }
+    }
+
+    func testBringingChildRequiresSourceDigestAndRetainsLimitsAndPortableSettings() throws {
+        let (account, list, held) = try fixture(active: true)
+        var draft = try SyncProfiles(account: account, list: list, held: held, excluded: ["local"], review: true)
+        var source = recovered(kids, local: "11", name: "Guest", protected: true)
+        source["sync_id"] = nil
+        source["picture"] = nil
+        XCTAssertThrowsError(try draft.add(source))
+        let original = "sha256:" + String(repeating: "a", count: 64)
+        source["picture"] = original
+        source["settings"] = ["quality": 3, "local": 77]
+        source["_setting_texts"] = ["quality": "3.0e0", "local": "77"]
+        try draft.add(source)
+        let imported = try XCTUnwrap(draft.items.last)
+        XCTAssertEqual(imported["picture"] as? String, original)
+        XCTAssertEqual(imported["is_child"] as? Bool, true)
+        XCTAssertEqual(imported["max_advisory_age"] as? Int, 9)
+        XCTAssertEqual(imported["requests_blocked"] as? Bool, true)
+        XCTAssertEqual(imported["settings"] as? [String: String], ["quality": "3.0e0"])
+        XCTAssertTrue(imported.requiresPINRecovery)
+        XCTAssertEqual(draft.matches[imported.sharedID], "11")
+    }
+
+    func testProtectedMatchClearCannotBeReplayedAgainstAnotherLocalProfile() throws {
+        let (account, list, held) = try fixture()
+        var draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+        draft.items[0].setSharedPIN(["clear": true])
+        XCTAssertThrowsError(try draft.prepareChoice())
+        draft.clearPIN.insert(main)
+        try draft.prepareChoice()
+        XCTAssertNoThrow(try draft.body())
+        draft.approvedLocalClears = [:]
+        XCTAssertThrowsError(try draft.body())
+    }
+
+    func testChildLibraryChoiceIsExplicitAndAppliesOnlyToTheVerifiedChild() throws {
+        let (account, list, held) = try fixture(active: true)
+        var draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+        var row = recovered(kids, local: "10", name: "Kids")
+        row["library_restrictions_enabled"] = true
+        row["allowed_library_ids"] = [String]()
+        let waiting = SyncLibraryChoice.waiting(in: [row], draft: draft)
+        XCTAssertEqual(waiting.map(\.local), ["10"])
+        XCTAssertThrowsError(try SyncLibraryChoice.body([], available: ["1"]))
+        XCTAssertThrowsError(try SyncLibraryChoice.body(["2"], available: ["1"]))
+        let patch = try SyncLibraryChoice.body(["1"], available: ["1", "2"])
+        XCTAssertEqual(patch["allowed_library_ids"] as? [String], ["1"])
+        XCTAssertEqual(patch["library_restrictions_enabled"] as? Bool, true)
+        row["allowed_library_ids"] = ["1"]
+        XCTAssertTrue(SyncLibraryChoice.waiting(in: [row], draft: draft).isEmpty)
+        row["allowed_library_ids"] = [String]()
+        draft.selection.remove(kids)
+        XCTAssertTrue(SyncLibraryChoice.waiting(in: [row], draft: draft).isEmpty)
+        draft.selection.insert(kids)
+        row["id"] = "11"
+        XCTAssertTrue(SyncLibraryChoice.waiting(in: [row], draft: draft).isEmpty)
+    }
+
+    func testRawLocalAndOwnerValuesKeepDistinctJSONTextWhenAdopted() throws {
+        let bytes = Data(#"{"items":[],"local_only":[{"settings":{"k":1.00}}],"overrides":[{"field":"settings.quality","value":3e0}]}"#.utf8)
+        let held = try SyncProfilesTexts.decode(bytes)
+        XCTAssertEqual(held.mergeRows("local_only").first?.mergeMap("_setting_texts")["k"] as? String, "1.00")
+        XCTAssertEqual(held.mergeRows("overrides").first?["_value_text"] as? String, "3e0")
+        let (account, list, initial) = try fixture(active: true)
+        var state = initial
+        var row = try XCTUnwrap(held.mergeRows("overrides").first)
+        row["sync_id"] = main
+        state["overrides"] = [row]
+        var draft = try SyncProfiles(account: account, list: list, held: state, excluded: [], review: true)
+        draft.adoptOverrides.insert(main + "/settings.quality")
+        try draft.prepareChoice()
+        XCTAssertEqual(draft.items[0].mergeMap("settings")["quality"] as? String, "3e0")
+    }
 }
 #endif

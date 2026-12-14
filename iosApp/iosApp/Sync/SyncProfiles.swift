@@ -14,6 +14,20 @@ extension Dictionary where Key == String, Value == Any {
         }
     }
 
+    var requiresPINRecovery: Bool {
+        let action = self["pin"] as? SyncJSON
+        return self["pin_recovery_required"] as? Bool == true ||
+            (action?["keep"] as? Bool == true && self["pin_recovery_required"] == nil)
+    }
+
+    mutating func setSharedPIN(_ action: SyncJSON) {
+        markProfile("pin", action)
+        self["pin_recovery_required"] = action["keep"] as? Bool == true
+        var stamps = self["changed"] as? [String: String] ?? [:]
+        stamps["pin_recovery_required"] = stamps["pin"]
+        self["changed"] = stamps
+    }
+
     mutating func markProfile(_ field: String, _ value: Any?) {
         self[field] = value
         var stamps = self["changed"] as? [String: String] ?? [:]
@@ -80,6 +94,8 @@ struct SyncProfiles {
     var bringing = Set<String>()
     var newPIN = [String: String]()
     var clearPIN = Set<String>()
+    private(set) var verifiedRecovery = [String: String]()
+    var approvedLocalClears = [String: String]()
     var main: String { items.first?.sharedID ?? "" }
     var pending: [String: String] { entry["profile_deletions"] as? [String: String] ?? [:] }
     var disconnect: Bool { entry["profile_detach"] as? Bool == true }
@@ -129,9 +145,19 @@ struct SyncProfiles {
         matches = entry["profile_matches"] as? [String: String] ?? [:]
         guard original.isEmpty || (main == set["main"] as? String && selection.contains(main)) else { throw SyncFailure.changed }
         if review && !disconnect {
-            for member in members where !items.contains(where: { $0.sharedID == member.sharedID }) {
-                guard !tombstones.contains(member.sharedID) else { continue }
-                try add(member)
+            let listVersion = try set.syncNumber("version")
+            for member in members where !tombstones.contains(member.sharedID) {
+                if let i = items.firstIndex(where: { $0.sharedID == member.sharedID }) {
+                    // A review of a newly recovered account compares the versions
+                    // the servers accepted, independent of local list edits.
+                    let source = items[i]["recovered_version"] as? Int ?? listVersion
+                    if selection.contains(member.sharedID), !hidden.contains(member.sharedID),
+                       (account.consent != true || base > listVersion), base > source {
+                        try recover(member, at: i)
+                    }
+                } else {
+                    try add(member)
+                }
             }
             if items.isEmpty, let local = primary.first { try add(local) }
             settleNames()
@@ -146,22 +172,77 @@ struct SyncProfiles {
         }
     }
 
+    private func blockedFields(_ source: SyncJSON) -> Set<String> {
+        let owner = held.mergeRows("overrides").filter { $0.sharedID == source.sharedID }
+        let changes = source.mergeRows("changed_here").filter { $0["by"] as? String == "owner" }
+        return Set((owner + changes).compactMap { $0["field"] as? String })
+    }
+
+    private static func validateSource(_ source: SyncJSON) throws {
+        // An older summary cannot distinguish an uploaded picture from an
+        // empty one or preserve a child's limits. Wait for a full projection.
+        guard let picture = source["picture"] as? String,
+              picture.isEmpty || (picture.hasPrefix("preset:") && picture.count > 7) ||
+                picture.range(of: #"^sha256:[0-9a-f]{64}$"#, options: .regularExpression) != nil,
+              source["max_content_rating"] is String,
+              source["max_advisory_age"] is NSNull || (try? source.syncNumber("max_advisory_age")) != nil,
+              source["settings"] is SyncJSON,
+              ["has_pin", "is_child", "requests_blocked", "require_advisory_age"].allSatisfy({
+                  ["true", "false"].contains(SyncMerge.canonical(source[$0]))
+              }) else { throw SyncFailure.unsupported }
+    }
+
     mutating func add(_ source: SyncJSON) throws {
+        try Self.validateSource(source)
         let id = source.sharedID.isEmpty ? UUID().uuidString.lowercased() : source.sharedID
-        let overrides = Set(ownerValues(id).compactMap { $0["field"] as? String })
-        let defaults: SyncJSON = ["picture": "", "is_child": false, "max_content_rating": "", "max_advisory_age": NSNull(),
-                                  "require_advisory_age": false, "requests_blocked": false]
+        let overrides = blockedFields(source)
+        guard overrides.allSatisfy({ $0.hasPrefix("settings.") }),
+              !source.profileChanges.contains(where: { $0 == "pin" || profileFields.dropFirst(2).contains($0) })
+        else { throw SyncFailure.changed }
         var item: SyncJSON = ["sync_id": id, "added_at": SyncPlatform.now]
-        for field in profileFields {
-            let value = overrides.contains(field) ? defaults[field] : source[field] ?? defaults[field]
-            if let value { item.markProfile(field, value) }
-        }
-        item.markProfile("pin", source["has_pin"] as? Bool == true ? ["keep": true] : ["clear": true])
+        for field in profileFields { item.markProfile(field, source[field]) }
+        item.setSharedPIN(source["has_pin"] as? Bool == true ? ["keep": true] : ["clear": true])
+        if !source.sharedID.isEmpty { item.markProfile("recovered_version", base) }
         let values = (source["settings"] as? SyncJSON ?? [:]).filter { !overrides.contains("settings." + $0.key) }
         try foldSettings(into: &item, from: values, keys: Array(values.keys), raw: source["_setting_texts"] as? [String: String])
         items.append(item)
         selection.insert(id)
         if source.sharedID.isEmpty { matches[id] = source.localID }
+    }
+
+    private mutating func recover(_ member: SyncJSON, at index: Int) throws {
+        var item = items[index]
+        try Self.validateSource(member)
+        let heldBack = blockedFields(member).union(member.profileChanges)
+        for field in profileFields where !heldBack.contains(field) {
+            guard let value = member[field] else { throw SyncFailure.malformed }
+            item.markProfile(field, value)
+        }
+        if !heldBack.contains("pin"), member["has_pin"] as? Bool == true,
+           !item.requiresPINRecovery, item.mergeMap("pin")["set"] == nil {
+            item.setSharedPIN(["keep": true])
+        }
+        let values = member["settings"] as? SyncJSON ?? [:]
+        let keys = values.keys.filter { !heldBack.contains("settings." + $0) }
+        try foldSettings(into: &item, from: values, keys: keys, raw: member["_setting_texts"] as? [String: String])
+        item.markProfile("recovered_version", base)
+        items[index] = item
+    }
+
+    func recoverySource(_ id: String) -> SyncJSON? {
+        if let member = members.first(where: { $0.sharedID == id && $0["has_pin"] as? Bool == true }) {
+            return member
+        }
+        // Only a local row being imported for the first time can attest its
+        // PIN. A suggested match on a different server is not a source.
+        guard !profiles.mergeRows("items").contains(where: { $0.sharedID == id }) else { return nil }
+        return locals.first { $0.localID == matches[id] && $0["has_pin"] as? Bool == true }
+    }
+
+    mutating func recordVerifiedPIN(_ digits: String, for id: String) throws {
+        guard Self.validPIN(digits), recoverySource(id) != nil else { throw SyncFailure.profilePINRequired }
+        verifiedRecovery[id] = digits
+        newPIN[id] = digits
     }
 
     private func foldSettings(into item: inout SyncJSON, from values: SyncJSON, keys: [String], raw: [String: String]?) throws {
@@ -245,7 +326,8 @@ struct SyncProfiles {
                 let key = String(field.dropFirst(9))
                 var values = SyncJSON()
                 values[key] = row["value"]
-                try foldSettings(into: &item, from: values, keys: [key], raw: nil)
+                let raw = (row["_value_text"] as? String).map { [key: $0] }
+                try foldSettings(into: &item, from: values, keys: [key], raw: raw)
             } else { item.markProfile(field, row["value"]) }
         }
         items[index] = item
@@ -259,10 +341,18 @@ struct SyncProfiles {
         for i in items.indices where selection.contains(items[i].sharedID) {
             try applyOwnerValues(i)
             let id = items[i].sharedID
-            if clearPIN.contains(id) { items[i].markProfile("pin", ["clear": true]) }
-            else if let digits = newPIN[id], !digits.isEmpty {
+            if clearPIN.contains(id) {
+                guard !items[i].requiresPINRecovery || recoverySource(id) != nil ||
+                    members.contains(where: { $0.sharedID == id && $0.profileChanges.contains("pin") })
+                else { throw SyncFailure.profilePINRequired }
+                items[i].setSharedPIN(["clear": true])
+                if let local = locals.first(where: { $0.localID == matches[id] && $0["has_pin"] as? Bool == true }) {
+                    approvedLocalClears[id] = clearApproval(item: items[i], local: local)
+                }
+            } else if let digits = newPIN[id], !digits.isEmpty {
                 guard Self.validPIN(digits) else { throw SyncFailure.malformed }
-                items[i].markProfile("pin", ["set": digits])
+                guard !items[i].requiresPINRecovery || verifiedRecovery[id] == digits else { throw SyncFailure.profilePINRequired }
+                items[i].setSharedPIN(["set": digits])
             } else if (items[i]["pin"] as? SyncJSON)?["clear"] as? Bool == true,
                       locals.contains(where: { $0.localID == matches[id] && $0["has_pin"] as? Bool == true }) {
                 // A preexisting local PIN needs a separate clear decision.
@@ -324,7 +414,22 @@ struct SyncProfiles {
         }
     }
 
+    private func clearApproval(item: SyncJSON, local: SyncJSON) -> String {
+        let scope = [account.id, account.join, item.sharedID, item.stamp("pin"), local.localID, String(base)]
+        return Data(SyncMerge.canonical(scope).utf8).syncHash.syncEncoded
+    }
+
+    func requireProtectedDestinations() throws {
+        guard !disconnect else { return }
+        for item in items where item.requiresPINRecovery && selection.contains(item.sharedID) && !hidden.contains(item.sharedID) {
+            let id = item.sharedID
+            let destination = members.first { $0.sharedID == id } ?? locals.first { $0.localID == matches[id] }
+            guard destination?["has_pin"] as? Bool == true else { throw SyncFailure.profilePINRequired }
+        }
+    }
+
     func body() throws -> SyncJSON {
+        try requireProtectedDestinations()
         if !disconnect {
             guard members.allSatisfy({ member in
                 items.contains { $0.sharedID == member.sharedID } || tombstones.contains(member.sharedID)
@@ -360,8 +465,12 @@ struct SyncProfiles {
             if let local {
                 guard used.insert(local).inserted, matches[id] == nil || matches[id] == local else { throw SyncFailure.changed }
                 if member == nil {
-                    guard locals.contains(where: { $0.localID == local && $0["is_primary"] as? Bool == (id == main) })
+                    guard let row = locals.first(where: { $0.localID == local && $0["is_primary"] as? Bool == (id == main) })
                     else { throw SyncFailure.changed }
+                    if row["has_pin"] as? Bool == true, item.mergeMap("pin")["clear"] as? Bool == true,
+                       approvedLocalClears[id] != clearApproval(item: item, local: row) {
+                        throw SyncFailure.profilePINRequired
+                    }
                     if id != main { pairs.append(["sync_id": id, "local_id": local]) }
                 }
             } else {

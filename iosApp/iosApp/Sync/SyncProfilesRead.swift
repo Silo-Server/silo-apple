@@ -8,7 +8,7 @@ actor SyncProfilesRead {
     private var last = [String: (etag: String, data: Data)]()
 
     func read(_ api: SyncProfilesAPI) async throws -> Data {
-        guard let url = URL(string: api.transport.base + "/api/v2/profiles/set") else { throw SyncFailure.malformed }
+        guard let url = URL(string: api.transport.destination + "/api/v2/profiles/set") else { throw SyncFailure.malformed }
         let key = Data([api.target.id, api.target.join, api.transport.base, api.headers["Authorization"] ?? ""]
             .joined(separator: "\n").utf8).syncHash.syncEncoded
         let previous = last[key]
@@ -16,7 +16,7 @@ actor SyncProfilesRead {
         request.allHTTPHeaderFields = api.headers
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(previous?.etag, forHTTPHeaderField: "If-None-Match")
-        let (data, response) = try await SyncTransport.session.data(for: request)
+        let (data, response) = try await api.transport.send(request)
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncFailure.identity }
         if http.statusCode == 304, let previous { return previous.data }
         guard http.statusCode == 200 else { throw SyncFailure.server(http.statusCode) }
@@ -35,21 +35,27 @@ actor SyncProfilesRead {
 struct SyncProfilesTexts {
     private let bytes: [UInt8]
     private var cursor = 0
-    private var texts = [Int: [String: String]]()
+    private var texts = [String: [String: String]]()
 
     static func decode(_ data: Data) throws -> SyncJSON {
         var result = try data.syncObject
-        var items = try result.syncObjects("items")
         var reader = Self(bytes: Array(data))
         try reader.value(path: [])
-        for i in items.indices {
-            let raw = reader.texts[i] ?? [:]
-            guard let values = items[i]["settings"] as? SyncJSON, Set(values.keys) == Set(raw.keys) else {
-                throw SyncFailure.malformed
+        for field in ["items", "local_only", "overrides"] where result[field] != nil {
+            var rows = try result.syncObjects(field)
+            for i in rows.indices {
+                let raw = reader.texts["\(field)/\(i)"] ?? [:]
+                if field == "overrides" {
+                    rows[i]["_value_text"] = raw["value"]
+                } else if field == "items" || rows[i]["settings"] != nil {
+                    guard let values = rows[i]["settings"] as? SyncJSON, Set(values.keys) == Set(raw.keys) else {
+                        throw SyncFailure.malformed
+                    }
+                    rows[i]["_setting_texts"] = raw
+                }
             }
-            items[i]["_setting_texts"] = raw
+            result[field] = rows
         }
-        result["items"] = items
         return result
     }
 
@@ -94,9 +100,11 @@ struct SyncProfilesTexts {
             skipWhitespace()
             let start = cursor
             try value(path: path + [key])
-            if path.count == 3 && path[0] == "items" && path[2] == "settings", let i = Int(path[1]) {
-                guard texts[i]?[key] == nil else { throw SyncFailure.malformed }
-                texts[i, default: [:]][key] = String(decoding: bytes[start..<cursor], as: UTF8.self)
+            if (path.count == 3 && ["items", "local_only"].contains(path[0]) && path[2] == "settings") ||
+                (path.count == 2 && path[0] == "overrides" && key == "value") {
+                let row = path[0] + "/" + path[1]
+                guard texts[row]?[key] == nil else { throw SyncFailure.malformed }
+                texts[row, default: [:]][key] = String(decoding: bytes[start..<cursor], as: UTF8.self)
             }
             index += 1
             skipWhitespace()

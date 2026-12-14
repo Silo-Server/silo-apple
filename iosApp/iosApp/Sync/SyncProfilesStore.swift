@@ -35,7 +35,7 @@ struct SyncProfilesAPI {
         return Self(target: target, transport: transport, headers: headers, signed: signed)
     }
 
-    func read(_ list: SyncJSON, review: Bool = false, checkLocals: Bool = false) async throws -> SyncProfiles {
+    func read(_ list: SyncJSON, review: Bool = false) async throws -> SyncProfiles {
         let manifest = try await transport.request("GET", "/api/v2/settings/contract", headers: headers)
         var excluded = Set<String>()
         for definition in try manifest.syncObjects("definitions") {
@@ -45,12 +45,14 @@ struct SyncProfilesAPI {
                 if value.boolValue { excluded.insert(key) }
             }
         }
-        var held = try await SyncProfilesTexts.decode(SyncProfilesRead.shared.read(self))
-        let locals = try held.syncObjects("local_only")
-        if (review || checkLocals) && !locals.isEmpty {
-            held["local_only"] = try await localProfiles(locals)
-        }
+        let held = try await SyncProfilesTexts.decode(SyncProfilesRead.shared.read(self))
         var draft = try SyncProfiles(account: target, list: list, held: held, excluded: excluded, review: review)
+        if target.consent == true, draft.active, draft.members.allSatisfy({ $0["awaiting_libraries"] is Bool }) {
+            let waiting = draft.members.contains {
+                draft.selection.contains($0.sharedID) && $0["awaiting_libraries"] as? Bool == true
+            }
+            await SyncLibraryReminders.shared.set(target, waiting: waiting)
+        }
         draft.skippedSettings = Set(UserDefaults.standard.stringArray(forKey: skippedKey) ?? [])
         return draft
     }
@@ -113,7 +115,7 @@ extension SyncStore {
     }
 
     func profileReview(_ target: SyncAccount) async throws -> SyncProfiles {
-        try await refresh()
+        try await refreshIfAvailable()
         guard let current = accounts.first(where: { $0.id == target.id && $0.join == target.join })
         else { throw SyncFailure.changed }
         let api = try await SyncProfilesAPI.connect(current)
@@ -148,7 +150,7 @@ extension SyncStore {
     }
 
     func retryProfiles(_ target: SyncAccount, pin: String) async throws {
-        try await refresh()
+        try await refreshIfAvailable()
         guard let account = accounts.first(where: { $0.id == target.id && $0.join == target.join })
         else { throw SyncFailure.changed }
         let list = try profileList()
@@ -161,13 +163,18 @@ extension SyncStore {
     }
 
     func applyProfiles(_ review: SyncProfiles, pin: String, accept: Bool) async throws {
+        try await refreshIfAvailable()
         var draft = review
+        guard verifiedAccounts.contains(where: {
+            $0.id == draft.account.id && $0.join == draft.account.join && $0.person == draft.account.person
+        }) else { throw SyncFailure.changed }
         let api = try await SyncProfilesAPI.connect(draft.account)
-        let read = try await api.read(profileList(), checkLocals: true)
+        let read = try await api.read(profileList())
         guard try read.held.syncData == draft.held.syncData, read.excluded == draft.excluded,
               read.revision == draft.revision else { throw SyncFailure.changed }
         let mainWasEdited = read.members.first?.profileChanges.contains("pin") == true
-        let currentPIN = accept && mainWasEdited && pin.isEmpty ? draft.newPIN[draft.main] ?? "" : pin
+        let recoveringMain = draft.items.first?.requiresPINRecovery == true && draft.recoverySource(draft.main) != nil
+        let currentPIN = ((accept && mainWasEdited) || recoveringMain) && pin.isEmpty ? draft.newPIN[draft.main] ?? "" : pin
         let verified = try await api.verifyMain(read, pin: currentPIN)
         try Task.checkCancellation()
         if !accept && draft.sensitive {
@@ -188,27 +195,32 @@ extension SyncStore {
                 } else if !draft.clearPIN.contains(member.sharedID) { throw SyncFailure.changed }
             }
         }
-        let recovered = draft.members.filter { member in
-            member["has_pin"] as? Bool == true && !member.profileChanges.contains("pin") &&
-                draft.selection.contains(member.sharedID) && draft.newPIN[member.sharedID]?.isEmpty == false &&
-                draft.items.contains { $0.sharedID == member.sharedID && ($0["pin"] as? SyncJSON)?["keep"] as? Bool == true }
-        }
-        for member in recovered {
-            _ = try await api.verify(member.localID, pin: draft.newPIN[member.sharedID] ?? "")
+        for item in draft.items where item.requiresPINRecovery && draft.selection.contains(item.sharedID) {
+            let id = item.sharedID
+            guard !draft.clearPIN.contains(id), let source = draft.recoverySource(id) else { continue }
+            if !accept && source.profileChanges.contains("pin") { continue }
+            let digits = id == draft.main ? currentPIN : draft.newPIN[id] ?? ""
+            guard !digits.isEmpty else { continue }
+            if id != draft.main && !source.profileChanges.contains("pin") {
+                _ = try await api.verify(source.localID, pin: digits)
+            }
+            try draft.recordVerifiedPIN(digits, for: id)
         }
         try draft.fold(accept: accept)
         try draft.prepareChoice()
-        try await edit { list, _ in
+        try await edit(offline: true) { list, _ in
             try draft.commit(to: &list)
             return [:]
         }
-        try await syncProfiles(verifiedFor: draft.account.id, verified: verified, approved: draft.edits)
+        try await syncProfiles(verifiedFor: draft.account.id, verified: verified, approved: draft.edits,
+                               localClears: draft.approvedLocalClears)
     }
 
     /// Fold ordinary edits on every participating source before the first upload.
     /// A new edits token or a stale base always requires a fresh read.
-    func syncProfiles(verifiedFor id: String? = nil, verified: [String: String]? = nil, approved: String? = nil) async throws {
-        try await refresh()
+    func syncProfiles(verifiedFor id: String? = nil, verified: [String: String]? = nil, approved: String? = nil,
+                      localClears: [String: String] = [:]) async throws {
+        try await refreshIfAvailable()
         var ready = [(SyncProfilesAPI, SyncProfiles)]()
         var failed: Error?
         for target in accounts {
@@ -225,7 +237,7 @@ extension SyncStore {
                     guard draft.base <= (try draft.profiles.syncNumber("version")) else { throw SyncFailure.changed }
                     try draft.fold(accept: false)
                     try Task.checkCancellation()
-                    try await edit { list, _ in
+                    try await edit(offline: true) { list, _ in
                         try draft.commit(to: &list)
                         return [:]
                     }
@@ -236,11 +248,12 @@ extension SyncStore {
         for (api, read) in ready {
             do {
                 try Task.checkCancellation()
-                try await refresh()
+                try await refreshIfAvailable()
                 let list = try profileList()
                 guard try list.profileAccount(read.account).syncData == read.entry.syncData else { throw SyncFailure.changed }
                 var draft = try SyncProfiles(account: read.account, list: list, held: read.held, excluded: read.excluded, review: false)
                 draft.skippedSettings = read.skippedSettings
+                if read.account.id == id { draft.approvedLocalClears = localClears }
                 try await deliver(api, draft, verified: read.account.id == id ? verified : nil)
             } catch { failed = error }
         }
@@ -248,7 +261,12 @@ extension SyncStore {
     }
 
     private func deliver(_ api: SyncProfilesAPI, _ draft: SyncProfiles, verified: [String: String]?) async throws {
+        guard verifiedAccounts.contains(where: {
+            $0.id == draft.account.id && $0.join == draft.account.join && $0.person == draft.account.person &&
+                ($0.consent == true || draft.disconnect)
+        }) else { throw SyncFailure.changed }
         let version = try draft.profiles.syncNumber("version")
+        try draft.requireProtectedDestinations()
         if !draft.disconnect && draft.active && draft.base == version && draft.edits.isEmpty && draft.pending.isEmpty {
             let missing = draft.items.filter { item in
                 guard let ref = item["picture"] as? String, ref.hasPrefix("sha256:") else { return false }
@@ -289,6 +307,8 @@ extension SyncStore {
                 var matched = [String: String]()
                 for row in try result.syncObjects("profiles") { matched[try row.syncString("sync_id")] = try row.syncString("id") }
                 if draft.matches != matched { entry.markProfile("profile_matches", matched) }
+                let children = Set(result["awaiting_libraries"] as? [String] ?? [])
+                SyncLibraryReminders.shared.set(draft.account, waiting: !children.isDisjoint(with: draft.selection))
                 pictures = result["awaiting_pictures"] as? [String] ?? []
                 let skipped = try draft.skipped(result["skipped_settings"] as? [SyncJSON] ?? [])
                 let outstanding = Set(draft.items.flatMap { item in
@@ -303,12 +323,13 @@ extension SyncStore {
         }
         if draft.disconnect {
             entry.markProfile("profile_detach", false)
+            SyncLibraryReminders.shared.set(draft.account, waiting: false)
             UserDefaults.standard.removeObject(forKey: api.skippedKey)
         }
         if !draft.pending.isEmpty { entry.markProfile("profile_deletions", [String: String]()) }
         if try entry.syncData != draft.entry.syncData {
             entry.markProfile("uses_profiles", !draft.disconnect)
-            try await edit { list, _ in
+            try await edit(offline: true) { list, _ in
                 guard try list.profileAccount(draft.account).syncData == draft.entry.syncData else { throw SyncFailure.changed }
                 try list.replaceProfileAccount(draft.account, entry)
                 return [:]
