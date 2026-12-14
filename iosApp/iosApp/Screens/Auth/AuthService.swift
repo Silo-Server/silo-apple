@@ -791,19 +791,19 @@ final class AuthService: @unchecked Sendable {
     }
 
     #if os(tvOS)
-    func activatePairedProfile(_ selection: SyncTVProfiles.Selection) async throws {
+    func activatePairedProfile(_ selection: SyncTVProfiles.Selection, attempt: PairedProfileAttempt) async throws {
         let target = selection.link.member
         let profile = selection.link.profile
         guard !profile.hasPin || selection.proof?.isEmpty == false,
               let identity = await tokenStore.refreshAccountIdentity(),
               identity.localAccountId == target.account, identity.serverId == target.server,
               identity.serverURL == target.origin,
-              await tokenStore.getOrCreateAccountEpoch() == target.epoch.uuidString else {
+              await tokenStore.getOrCreateAccountEpoch() == target.epoch.uuidString, attempt.isCurrent else {
             throw ProfileTransitionError.identityChanged
         }
         try await activateProfile(profileID: profile.id, profileToken: selection.proof,
                                   requiresPIN: profile.hasPin, rememberSelection: true,
-                                  expectedAccount: identity, requiringNoOpenProfile: true)
+                                  expectedAccount: identity, requiringNoOpenProfile: true, pairedAttempt: attempt)
         refreshProfileCapabilities()
     }
     #endif
@@ -814,7 +814,8 @@ final class AuthService: @unchecked Sendable {
         requiresPIN: Bool,
         rememberSelection: Bool,
         expectedAccount: RefreshAccountIdentity,
-        requiringNoOpenProfile: Bool = false
+        requiringNoOpenProfile: Bool = false,
+        pairedAttempt: PairedProfileAttempt? = nil
     ) async throws {
         guard serverRegistry.activeServerId != nil else {
             throw ProfileTransitionError.noActiveServer
@@ -835,7 +836,8 @@ final class AuthService: @unchecked Sendable {
                 profileID: profileID,
                 profileToken: profileToken,
                 expectedAccount: expectedAccount,
-                requiringNoOpenProfile: requiringNoOpenProfile
+                requiringNoOpenProfile: requiringNoOpenProfile,
+                pairedAttempt: pairedAttempt
               ) else {
             await HTTPClient.shared.endIdentityTransition(transitionLease)
             #if os(iOS) || os(tvOS)

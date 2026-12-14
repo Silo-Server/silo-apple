@@ -6,26 +6,27 @@ final class SyncTVProfilesTests: XCTestCase {
     private let now = Date()
 
     private func link(_ account: String, owner: String = "first", local: Bool = false,
-                      pin: Bool = true) throws -> SyncTVFace.Link {
+                      pin: Bool = true, sharedID: UUID? = nil) throws -> SyncTVFace.Link {
         let scope = try SyncTVSlot.Scope(["serverId": "deployment", "accountId": account,
                                           "joinId": "2026-12-01T00:00:00.000Z"])
         let member = SyncTVMember(owner: owner, server: "server", account: account, epoch: UUID(),
                                   origin: "https://example.org", username: account, scope: scope)
         let profile = UserProfile(id: "local-" + account, name: "Taylor", avatarEmoji: nil, hasPin: pin, isChild: true)
-        return SyncTVFace.Link(member: member, profile: profile, syncID: local ? nil : shared, updated: now)
+        return SyncTVFace.Link(member: member, profile: profile, syncID: local ? nil : (sharedID ?? shared), updated: now)
     }
 
     func testOneFacePerPairingAndSharedIDOnly() throws {
         let rows = try [link("a", pin: false), link("b"), link("c"), link("d", owner: "second"),
-                        link("e", local: true), link("f", local: true)]
+                        link("e", local: true), link("f", local: true), link("g", sharedID: UUID())]
         let faces = SyncTVFace.grouped(rows)
-        XCTAssertEqual(faces.count, 4)
+        XCTAssertEqual(faces.count, 5)
+        XCTAssertEqual(faces.last?.links.map(\.member.account), ["g"])
         XCTAssertEqual(faces[0].links.map(\.profile.id), ["local-a", "local-b", "local-c"])
         XCTAssertTrue(faces[0].tile.hasPin)
         XCTAssertEqual(faces[0].tile.name, "Taylor")
         XCTAssertEqual(faces[0].accountLabel, "a")
         XCTAssertEqual(faces[2].accountLabel, "e · example.org")
-        XCTAssertEqual(Set(faces.map(\.id)).count, 4)
+        XCTAssertEqual(Set(faces.map(\.id)).count, 5)
         let remaining = SyncTVFace.grouped(Array(rows.dropFirst()))
         XCTAssertEqual(remaining.first?.id, faces[0].id)
         XCTAssertEqual(remaining.first?.links.count, 2)

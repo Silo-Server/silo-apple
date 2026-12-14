@@ -567,7 +567,7 @@ final class AccountStore: @unchecked Sendable {
             // dropping the server would orphan.
             guard var index = try loadIndex(), index.legacySessionsMigrated else { throw AccountStoreError.notFound }
             for account in merge.moved {
-                try writeRecord(Account(
+                var moved = Account(
                     localAccountId: account.localAccountId,
                     serverId: survivor,
                     origin: origin,
@@ -581,7 +581,9 @@ final class AccountStore: @unchecked Sendable {
                     addedAt: account.addedAt,
                     lastUsedAt: account.lastUsedAt,
                     needsSignIn: account.needsSignIn
-                ))
+                )
+                moved.tvOwner = account.tvOwner
+                try writeRecord(moved)
                 if let proof = profileToken(for: account.localAccountId, onServer: dropped),
                    profileToken(for: account.localAccountId, onServer: survivor) == nil {
                     setProfileToken(proof, for: account.localAccountId, onServer: survivor)

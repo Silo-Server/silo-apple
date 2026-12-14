@@ -1,6 +1,22 @@
 import Foundation
 import Synchronization
 
+/// Serializes a paired profile's final credential write with TV lock.
+/// The account switch and all other asynchronous work happen outside it.
+final class PairedProfileAttempt: Sendable {
+    private let valid = Mutex(true)
+
+    var isCurrent: Bool { valid.withLock { $0 } }
+
+    func invalidate() {
+        valid.withLock { $0 = false }
+    }
+
+    func commit(_ write: () -> Bool) -> Bool {
+        valid.withLock { current in current && write() }
+    }
+}
+
 struct RefreshAccountIdentity: Hashable, Sendable {
     let serverId: String
     let serverURL: String
@@ -1668,7 +1684,8 @@ actor TokenStore {
         profileID: String,
         profileToken: String?,
         expectedAccount: RefreshAccountIdentity,
-        requiringNoOpenProfile: Bool = false
+        requiringNoOpenProfile: Bool = false,
+        pairedAttempt: PairedProfileAttempt? = nil
     ) -> Bool {
         guard temporaryScope == nil,
               refreshAccountIdentity() == expectedAccount,
@@ -1676,6 +1693,13 @@ actor TokenStore {
               !requiringNoOpenProfile || defaults.string(forKey: profileIdDefaultsKey) == nil else {
             return false
         }
+        if let pairedAttempt {
+            return pairedAttempt.commit { commitProfile(profileID, proof: profileToken) }
+        }
+        return commitProfile(profileID, proof: profileToken)
+    }
+
+    private func commitProfile(_ profileID: String, proof profileToken: String?) -> Bool {
         ensureLoaded()
         guard let account = activeAccount,
               accounts.setProfileToken(profileToken, for: account.localAccountId, onServer: activeServerId) else {

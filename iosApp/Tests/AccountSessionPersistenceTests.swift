@@ -16,6 +16,54 @@ final class AccountSessionPersistenceTests: XCTestCase {
         await store.setServerUrl("https://session.example")
         return (store, keychain, defaults, accounts)
     }
+    func testServerMergePreservesVerifiedPairingOwnerThroughExpiry() async throws {
+        let (_, keys, defaults, accounts) = try await harness()
+        _ = try accounts.commitMigration([], pendingLegacyCleanup: [])
+        defer { _ = try? accounts.removeServer("survivor") }
+        let owner = TVAccountOwnership(pairing: "pair", server: "deployment", account: "a", join: "2026-12-01T00:00:00.000Z")
+        func save(_ id: String) throws -> Account {
+            try accounts.saveSignIn(serverId: "server", origin: "https://session.example", serverUserId: id,
+                                    username: id, accessToken: "synthetic", refreshToken: nil,
+                                    replacingOtherAccounts: false).account
+        }
+        let paired = try TVAccountOwnership.$installing.withValue(owner) { try save("a") }
+        let manual = try save("b")
+        let merge = try accounts.planServerMerge(dropping: "server", into: "survivor")
+        try accounts.commitServerMerge(merge, origin: "https://survivor.example")
+        accounts.finishServerMergeCleanup()
+        let restored = AccountStore(keychain: keys, defaults: defaults)
+        let moved = try XCTUnwrap(restored.account(paired.id, onServer: "survivor"))
+        XCTAssertEqual(moved.epoch, paired.epoch)
+        XCTAssertEqual(moved.tvOwner, owner)
+        XCTAssertNil(try restored.account(manual.id, onServer: "survivor")?.tvOwner)
+        try restored.markNeedsSignIn(expected: moved.credentials, onServer: "survivor")
+        let expired = try XCTUnwrap(restored.account(paired.id, onServer: "survivor"))
+        let renewal = try XCTUnwrap(AccountSignInRequest.renewal(SavedAccountSummary(expired)).pairedRenewal)
+        XCTAssertEqual(renewal.serverId, "survivor")
+        XCTAssertEqual(renewal.owner.server, "deployment")
+    }
+
+    func testPairedChoiceInvalidatedDuringSwitchCannotCommitAfterward() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server") }
+        let attempt = PairedProfileAttempt()
+        try await store.installAccountSession(accessToken: "synthetic", refreshToken: "refresh", accountID: "12")
+        let identity = await store.refreshAccountIdentity()
+        let target = try XCTUnwrap(identity)
+        attempt.invalidate()
+        let stale = await store.activateProfile(profileID: "child", profileToken: "old-proof", expectedAccount: target,
+                                                requiringNoOpenProfile: true, pairedAttempt: attempt)
+        XCTAssertFalse(stale)
+        let current = await store.getProfileId()
+        XCTAssertNil(current)
+        let account = try XCTUnwrap(target.localAccountId)
+        XCTAssertNil(try accounts.checkedProfileToken(for: account, onServer: "server"))
+        let fresh = await store.activateProfile(profileID: "child", profileToken: "new-proof", expectedAccount: target,
+                                                requiringNoOpenProfile: true, pairedAttempt: PairedProfileAttempt())
+        XCTAssertTrue(fresh)
+        XCTAssertEqual(try accounts.checkedProfileToken(for: account, onServer: "server"), "new-proof")
+    }
+
     private func restarted(_ keychain: SharedKeychain, _ defaults: SharedDefaults) async -> TokenStore {
         let store = TokenStore(keychain: keychain, defaults: defaults)
         await store.switchActiveServer(serverId: "server")
