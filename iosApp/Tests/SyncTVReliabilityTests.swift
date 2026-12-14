@@ -363,6 +363,74 @@ extension SyncTVReliabilityTests {
         XCTAssertFalse(inboxes.hasPendingWork)
     }
 
+    func testQueuedRemovalCannotClearReplacementLoginOnActiveOrInactiveServer() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let shared = SharedDefaults(suite: defaults, standard: defaults)
+        let keychain = SharedKeychain(service: suite, accessGroup: nil)
+        let accounts = AccountStore(keychain: keychain, defaults: shared)
+        defer { _ = try? accounts.removeServer("server") }
+        let store = TokenStore(keychain: keychain, defaults: shared, accounts: accounts)
+        await store.switchActiveServer(serverId: "server")
+        await store.setServerUrl("https://server.example")
+        let old = try await store.installAccountSession(accessToken: "old", refreshToken: "one", accountID: "a").account
+        let current = try await store.installAccountSession(accessToken: "new", refreshToken: "two", accountID: "a").account
+        XCTAssertEqual(old.localAccountId, current.localAccountId)
+        XCTAssertNotEqual(old.epoch, current.epoch)
+        await store.setProfileId("viewer")
+        _ = await store.setProfileToken("proof")
+        let active = await store.signOutActiveAccount(expected: old)
+        XCTAssertFalse(active.durable)
+        XCTAssertNil(active.localAccountId)
+        let proof = await store.getProfileToken()
+        let auth = await store.captureDurableAccountAuth()
+        XCTAssertEqual(proof, "proof")
+        XCTAssertEqual(auth?.request.accessToken, "new")
+        XCTAssertEqual(auth?.accountEpoch, current.epoch)
+
+        // A store write can also outrun the token actor's cached login.
+        let latest = try accounts.saveSignIn(serverId: "server", origin: current.origin, serverUserId: "a",
+                                             username: nil, accessToken: "latest", refreshToken: "three",
+                                             replacingOtherAccounts: false).account
+        XCTAssertEqual(current.localAccountId, latest.localAccountId)
+        let stale = await store.signOutActiveAccount(expected: current)
+        XCTAssertFalse(stale.durable)
+        await store.switchActiveServer(serverId: "other")
+        let id = latest.localAccountId
+        let inactive = await store.signOutInactiveAccount(id, onServer: "server", expected: current)
+        XCTAssertFalse(inactive.durable)
+        XCTAssertEqual(try accounts.account(id, onServer: "server")?.epoch, latest.epoch)
+        let removed = await store.signOutInactiveAccount(id, onServer: "server", expected: latest)
+        XCTAssertTrue(removed.durable)
+        XCTAssertNil(try accounts.account(id, onServer: "server"))
+
+        await store.switchActiveServer(serverId: "server")
+        await store.setServerUrl("https://server.example")
+        let next = try await store.installAccountSession(accessToken: "next", refreshToken: "four", accountID: "a").account
+        XCTAssertNotEqual(next.localAccountId, id)
+        let signedOut = await store.signOutActiveAccount(expected: next)
+        XCTAssertTrue(signedOut.durable)
+        XCTAssertEqual(signedOut.localAccountId, next.localAccountId)
+        XCTAssertNil(try accounts.account(next.localAccountId, onServer: "server"))
+    }
+
+    #if os(iOS)
+    func testRemovedLoginCleansOwnedLegacyDownloadsAndPreservesAnotherAccount() async throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: root) }
+        let store = DownloadStore(rootDirectory: { root }, legacyOwner: { _ in nil })
+        let legacy = DownloadFilePaths.serverPath(serverId: "server", root: root).appendingPathComponent("default")
+        try files.createDirectory(at: legacy, withIntermediateDirectories: true)
+        let other = DownloadFilePaths.scopeDirectory(serverId: "server", localAccountId: "other",
+                                                     profileId: "viewer", root: root)
+        _ = await store.removeAccount(serverId: "server", localAccountId: "removed", ownedLegacyData: true)
+        XCTAssertFalse(files.fileExists(atPath: legacy.path))
+        XCTAssertTrue(files.fileExists(atPath: other.path))
+    }
+    #endif
+
     @MainActor func testOverdueReaderDoesNotHideNextExpiry() async throws {
         let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
         let storage = "silo.sync.tv.inboxes"

@@ -516,8 +516,13 @@ final class SyncTVInboxes {
                     try put(slot)
                 }
                 let before = generation(slot.id)
-                let result = await AccountSessions.signOut(account: session.account, onServer: session.server)
-                guard before == generation(slot.id), result != .refused, result != .localOnly else { throw SyncFailure.storage }
+                let result = await AccountSessions.signOut(account: session.account, onServer: session.server,
+                                                           pairedLogin: saved)
+                guard before == generation(slot.id) else { throw SyncFailure.changed }
+                if result == .refused || result == .localOnly,
+                   try AccountStore.shared.account(session.account, onServer: session.server)?.epoch == session.epoch {
+                    throw SyncFailure.storage
+                }
             }
             slot.sessions.removeAll { $0.epoch == session.epoch }
             try put(slot)

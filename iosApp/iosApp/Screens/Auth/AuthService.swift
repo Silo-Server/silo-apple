@@ -1071,10 +1071,21 @@ final class AuthService: @unchecked Sendable {
     /// Signs out of the active server's account and reports which account
     /// it removed. The server stays saved. With `expectedAccountId`, the
     /// sign-out is refused unless that account is the one requests use.
-    func signOut(expecting expectedAccountId: String? = nil) async -> SignOutResult {
+    /// A TV removal also names the exact login and owns its durable revocation job.
+    func signOut(expecting expectedAccountId: String? = nil, pairedLogin: Account? = nil) async -> SignOutResult {
         let refused = SignOutResult(outcome: .refused, localAccountId: nil)
         let serverID = serverRegistry.activeServerId
-        let capturedAuth = await tokenStore.captureOrdinaryRequestAuth()
+        let capturedAuth: CapturedOrdinaryRequestAuth?
+        if let pairedLogin {
+            guard let current = await tokenStore.captureDurableAccountAuth(),
+                  current.accountEpoch == pairedLogin.epoch, current.accountID == pairedLogin.serverUserId,
+                  current.localAccountId == pairedLogin.localAccountId, serverID == pairedLogin.serverId else {
+                return refused
+            }
+            capturedAuth = current.request
+        } else {
+            capturedAuth = await tokenStore.captureOrdinaryRequestAuth()
+        }
         guard case .allowed(let account) = Self.signOutAuthorization(
             activeServerId: serverID, capturedAuth: capturedAuth
         ) else { return refused }
@@ -1101,7 +1112,15 @@ final class AuthService: @unchecked Sendable {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        let signedOut = await tokenStore.signOutActiveAccount()
+        let signedOut = await tokenStore.signOutActiveAccount(expected: pairedLogin)
+        if pairedLogin != nil, !signedOut.durable || signedOut.localAccountId == nil {
+            await httpClient.endIdentityTransition(lease)
+            #if os(iOS) || os(tvOS)
+            DiagnosticsCoordinator.activeProfileDidChange()
+            #endif
+            if let serverID { await restorePush(serverID) }
+            return refused
+        }
         var diagnosticsRemoved = true
         if let localAccountID = signedOut.localAccountId {
             launchPreferences.clearRememberedProfile(forAccount: localAccountID)
@@ -1111,7 +1130,7 @@ final class AuthService: @unchecked Sendable {
         }
         await clearAllCaches()
         await httpClient.endIdentityTransition(lease)
-        if let capturedAuth {
+        if pairedLogin == nil, let capturedAuth {
             Task { await httpClient.revokeSession(capturedAuth) }
         }
         let outcome: SignOutOutcome
