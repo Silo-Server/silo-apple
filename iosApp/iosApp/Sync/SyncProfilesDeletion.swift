@@ -25,6 +25,27 @@ struct SyncProfilesDeletion: Identifiable {
         !name.isEmpty && typed.utf8.elementsEqual(name.utf8)
     }
 
+    @MainActor
+    static func destination(for id: String, target: SyncAccount, entry: SyncJSON,
+                            read: () async throws -> SyncProfiles) async throws -> Destination? {
+        let cached = (entry["profile_matches"] as? [String: String])?[id]
+        let draft: SyncProfiles?
+        do { draft = try await read() }
+        catch let error as URLError where error.code != .cancelled { draft = nil }
+        // SyncAccount.connect reports exhausted routes as unavailable.
+        catch SyncFailure.unavailable, SyncFailure.identity { draft = nil }
+        try Task.checkCancellation()
+        guard draft != nil || cached?.isEmpty == false else { throw SyncFailure.changed }
+        if draft?.active == false || draft?.hidden.contains(id) == true { return nil }
+        let local = draft == nil ? cached : draft?.members.first(where: { $0.sharedID == id })?.localID
+        let removed = draft?.deleted.contains(id) == true
+        if local == nil && !removed { return nil }
+        if let local, let cached, local != cached { throw SyncFailure.changed }
+        return Destination(id: target.id, label: target.displayLabel, server: target.server,
+                           join: target.join, local: local, offline: draft == nil, removed: removed,
+                           version: draft?.base, token: draft?.edits)
+    }
+
     func record(in list: inout SyncJSON) throws {
         guard try list.syncNumber("version") == revision, var set = list["profiles"] as? SyncJSON,
               set["main"] as? String != id, var removed = list["removed"] as? SyncJSON,
@@ -71,29 +92,18 @@ extension SyncStore {
         for target in accounts where target.consent == true {
             let entry = try list.profileAccount(target)
             if entry["profile_detach"] as? Bool == true || (entry["profile_selection"] as? [String])?.contains(id) == false { continue }
-            let cached = (entry["profile_matches"] as? [String: String])?[id]
-            let draft: SyncProfiles?
-            do {
+            let destination = try await SyncProfilesDeletion.destination(for: id, target: target, entry: entry) {
                 let api = try await SyncProfilesAPI.connect(target)
                 let current = try await api.read(list)
-                draft = current
                 if avatarURL == nil, let member = current.members.first(where: {
                     $0.sharedID == id && $0["picture"] as? String == item["picture"] as? String
                 }), let rows = try? await api.transport.request("GET", "/api/v2/profiles", headers: api.headers),
                    let row = (rows["items"] as? [SyncJSON])?.first(where: { $0.sharedID == id && $0.localID == member.localID }) {
                     avatarURL = try? api.avatarURL(row).absoluteString
                 }
-            } catch is URLError { draft = nil }
-            catch SyncFailure.identity { draft = nil }
-            guard draft != nil || cached != nil else { throw SyncFailure.changed }
-            if draft?.active == false || draft?.hidden.contains(id) == true { continue }
-            let local = draft == nil ? cached : draft?.members.first(where: { $0.sharedID == id })?.localID
-            let removed = draft?.deleted.contains(id) == true
-            if local == nil && !removed { continue }
-            if let local, let cached, local != cached { throw SyncFailure.changed }
-            destinations.append(.init(id: target.id, label: target.displayLabel, server: target.server,
-                                      join: target.join, local: local, offline: draft == nil, removed: removed,
-                                      version: draft?.base, token: draft?.edits))
+                return current
+            }
+            if let destination { destinations.append(destination) }
         }
         return try SyncProfilesDeletion(id: id, name: item.syncString("name"), picture: item["picture"] as? String ?? "",
                                         revision: list.syncNumber("version"), destinations: destinations, avatarURL: avatarURL)

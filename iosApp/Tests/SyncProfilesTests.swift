@@ -62,6 +62,72 @@ final class SyncProfilesTests: XCTestCase {
         XCTAssertNil(body["pairs"])
     }
 
+    @MainActor func testDeletionReviewUsesCachedSecondaryWhenRoutesAreExhausted() async throws {
+        let (account, initial, held) = try fixture(active: true)
+        var list = initial
+        var secondary = try list.profileAccount(account)
+        secondary["profile_matches"] = [kids: "27"]
+        let server: SyncJSON = ["server_id": "backup", "accounts": [secondary], "addresses": [SyncJSON]()]
+        list["servers"] = try list.syncObjects("servers") + [server]
+        let backup = try SyncAccount(server: server, account: secondary)
+        let draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: false)
+        let fresh = try await SyncProfilesDeletion.destination(for: kids, target: account, entry: list.profileAccount(account)) {
+            draft
+        }
+        let origin = try XCTUnwrap(fresh)
+        XCTAssertFalse(origin.offline)
+        XCTAssertEqual(origin.local, "10")
+        XCTAssertEqual(origin.version, draft.base)
+        XCTAssertEqual(origin.token, draft.edits)
+
+        let cached = try await SyncProfilesDeletion.destination(for: kids, target: backup, entry: secondary) {
+            // An empty candidate list follows the same exhaustion path as the last failed URL.
+            _ = try await backup.connect(key: false)
+            XCTFail("Unexpected route for the secondary account")
+            return draft
+        }
+        let offline = try XCTUnwrap(cached)
+        XCTAssertTrue(offline.offline)
+        XCTAssertEqual(offline.local, "27")
+        XCTAssertNil(offline.version)
+        XCTAssertNil(offline.token)
+        let review = SyncProfilesDeletion(id: kids, name: "Kids", picture: "", revision: 4, destinations: [origin, offline])
+        try review.record(in: &list)
+        let pending = try list.profileAccount(backup)["profile_deletions"] as? [String: String]
+        XCTAssertEqual(pending?[kids], "27")
+    }
+
+    @MainActor func testDeletionReviewBlocksUncertainDestinationsAndHardFailures() async throws {
+        let (account, list, held) = try fixture(active: true)
+        let entry = try list.profileAccount(account)
+        var cached = entry
+        cached["profile_matches"] = [kids: "99"]
+        do {
+            _ = try await SyncProfilesDeletion.destination(for: kids, target: account, entry: entry) {
+                throw SyncFailure.unavailable
+            }
+            XCTFail("An offline account requires a cached match")
+        } catch SyncFailure.changed {}
+        do {
+            _ = try await SyncProfilesDeletion.destination(for: kids, target: account, entry: cached) {
+                try SyncProfiles(account: account, list: list, held: held, excluded: [], review: false)
+            }
+            XCTFail("A fresh local ID must agree with the cached match")
+        } catch SyncFailure.changed {}
+        for failure in [SyncFailure.serverKeyChanged, .renewSignIn, .unsupported, .malformed, .changed, .server(403)] {
+            do {
+                _ = try await SyncProfilesDeletion.destination(for: kids, target: account, entry: cached) { throw failure }
+                XCTFail("A cached match cannot override a failed server check")
+            } catch let error as SyncFailure { XCTAssertEqual(error, failure) }
+        }
+        do {
+            _ = try await SyncProfilesDeletion.destination(for: kids, target: account, entry: cached) {
+                throw URLError(.cancelled)
+            }
+            XCTFail("Cancellation cannot authorize an offline review")
+        } catch let error as URLError { XCTAssertEqual(error.code, .cancelled) }
+    }
+
     func testDeletionTombstoneAndMembershipGuard() throws {
         let (account, initial, held) = try fixture(active: true)
         var list = initial
