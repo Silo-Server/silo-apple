@@ -24,11 +24,11 @@ extension SyncMerge {
             before($0.stamp("main") + " " + $0.mergeText("main"), $1.stamp("main") + " " + $1.mergeText("main"))
         }) {
             out["main"] = main["main"]
-            if !main.stamp("main").isEmpty {
-                var changed = out.mergeMap("changed")
-                changed["main"] = main.stamp("main")
-                out["changed"] = changed
-            }
+            // The winning selection owns its stamp, including an absent one.
+            // Inheriting the loser's time changes the next three-way choice.
+            var changed = out.mergeMap("changed")
+            changed["main"] = main.mergeMap("changed")["main"]
+            out.putMarks("changed", changed)
         }
         let merged = entries(live, by: { $0.mergeText("sync_id") }) { x, y in
             let left = x.mergeText("added_at"), right = y.mergeText("added_at")

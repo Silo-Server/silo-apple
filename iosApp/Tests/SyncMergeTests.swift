@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 import zlib
 @testable import Silo
@@ -213,5 +214,122 @@ extension SyncMergeTests {
         }
         XCTAssertEqual(outcomes.count, 4960)
         XCTAssertTrue(outcomes == expected)
+    }
+}
+
+extension SyncMergeTests {
+    private func mergeCopy() -> SyncJSON {
+        let removed = Dictionary(uniqueKeysWithValues: SyncMerge.kinds.map { ($0, [SyncJSON]()) })
+        return [
+            "format": 1, "version": 1, "wrap_secret": Data(repeating: 0, count: 32).syncEncoded,
+            "profiles": ["version": 1, "items": [SyncJSON]()] as SyncJSON,
+            "servers": [SyncJSON](), "devices": [SyncJSON](), "apps": [SyncJSON](), "openers": [SyncJSON](),
+            "removed": removed
+        ]
+    }
+
+    private func instant(_ second: Int) -> String { "2026-12-14T00:00:0\(second).000Z" }
+
+    func testUnstampedMainDoesNotInheritTheLosingSelectionTime() throws {
+        func copy(_ id: String, _ time: String?) -> SyncJSON {
+            var list = mergeCopy()
+            var profiles = list.mergeMap("profiles")
+            profiles["items"] = ["P", "Q", "R"].map { ["sync_id": $0] }
+            profiles["main"] = id
+            if let time { profiles["changed"] = ["main": time] }
+            list["profiles"] = profiles
+            return list
+        }
+        let a = copy("P", nil), b = copy("Q", instant(2)), c = copy("R", instant(1))
+        let merge = SyncMerge.combine
+        for (x, y, z) in [(a, b, c), (b, c, a), (c, a, b)] {
+            for result in try [merge(merge(x, y), z), merge(z, merge(y, x))] {
+                let profiles = result.mergeMap("profiles")
+                XCTAssertEqual(profiles.mergeText("main"), "P")
+                XCTAssertNil(profiles["changed"])
+                XCTAssertEqual(profiles.mergeRows("items").first?.mergeText("sync_id"), "P")
+            }
+        }
+        var ordered = b
+        var profiles = b.mergeMap("profiles")
+        profiles["order"] = ["R", "Q"]
+        profiles["changed"] = ["main": instant(2), "order": instant(3)]
+        ordered["profiles"] = profiles
+        let retained = try merge(a, ordered).mergeMap("profiles")
+        XCTAssertEqual(retained["changed"] as? [String: String], ["order": instant(3)])
+    }
+
+    func testAddressSetsConvergeWithoutBorrowingFromADifferentPin() throws {
+        func copy(_ join: Int, pin: UInt8) -> SyncJSON {
+            var list = mergeCopy()
+            let address = ["url": "https://s\(join).example", "source": "reached", "seen_at": instant(join)]
+            let server: SyncJSON = [
+                "server_id": "s", "added_at": instant(join), "tls_pin": Data(repeating: pin, count: 32).syncEncoded,
+                "accounts": [["account_id": "a", "added_at": instant(join)]], "addresses": [address],
+                "changed": ["tls_pin": instant(join)]
+            ]
+            list["servers"] = [server]
+            return list
+        }
+        func urls(_ list: SyncJSON) throws -> [String] {
+            let server = try XCTUnwrap(list.mergeRows("servers").first)
+            XCTAssertEqual(server.mergeText("tls_pin"), Data(repeating: 1, count: 32).syncEncoded)
+            return server.mergeRows("addresses").map { $0.mergeText("url") }
+        }
+        let merge = SyncMerge.combine
+        let a = copy(1, pin: 1), b = copy(2, pin: 2), c = copy(3, pin: 1)
+        let left = try merge(merge(a, b), c)
+        let right = try merge(a, merge(b, c))
+        let matching = ["https://s1.example", "https://s3.example"]
+        for branch in [left, right] {
+            XCTAssertFalse(try urls(branch).contains("https://s2.example"))
+            XCTAssertTrue(try urls(branch).contains("https://s3.example"))
+        }
+        XCTAssertEqual(try urls(merge(left, right)), matching)
+        XCTAssertEqual(try urls(merge(right, left)), matching)
+        XCTAssertEqual(try urls(merge(merge(a, copy(2, pin: 1)), c)),
+                       ["https://s1.example", "https://s2.example", "https://s3.example"])
+    }
+
+    func testRotationRetiresEarlierKeyAndPreservesRecordedRemovalDebt() throws {
+        func copy(_ at: Int) -> (SyncJSON, String) {
+            var list = mergeCopy()
+            let key = P256.Signing.PrivateKey()
+            let point = key.publicKey.x963Representation
+            let account: SyncJSON = [
+                "account_id": "a", "added_at": instant(0), "person_key": key.rawRepresentation.syncEncoded,
+                "person_public_key": point.syncEncoded, "changed": ["person_key": instant(at)]
+            ]
+            list["servers"] = [["server_id": "s", "added_at": instant(0), "addresses": [SyncJSON](),
+                                "accounts": [account]] as SyncJSON]
+            return (list, point.syncHash.prefix(16).syncEncoded)
+        }
+        func debts(_ list: SyncJSON) throws -> [String] {
+            let removal = try XCTUnwrap(list.mergeMap("removed").mergeRows("devices").first)
+            return removal.mergeStrings("person_key_ids")
+        }
+        var a = mergeCopy()
+        var removed = a.mergeMap("removed")
+        removed["devices"] = [["id": "gone", "at": instant(2)]]
+        a["removed"] = removed
+        let (b, oldID) = copy(1), (c, newID) = copy(3)
+        let merge = SyncMerge.combine
+        let left = try merge(merge(a, b), c)
+        let right = try merge(a, merge(b, c))
+        for branch in [left, right] {
+            let account = try XCTUnwrap(branch.mergeRows("servers").first?.mergeRows("accounts").first)
+            XCTAssertEqual(SyncMerge.personID(account), newID)
+            XCTAssertEqual(account.mergeStrings("retired_person_key_ids"), [oldID])
+            XCTAssertFalse(try debts(branch).contains(newID))
+        }
+        XCTAssertEqual(try debts(left), [oldID])
+        XCTAssertEqual(try debts(merge(left, right)), [oldID])
+        XCTAssertEqual(try debts(merge(right, left)), [oldID])
+
+        // A copy still listing the device supplies all keys it could read,
+        // including a replacement stamped after the removal.
+        var listed = try merge(b, c)
+        listed["devices"] = [["id": "gone", "kind": "phone"]]
+        XCTAssertEqual(try debts(merge(a, listed)), [oldID, newID].sorted())
     }
 }
