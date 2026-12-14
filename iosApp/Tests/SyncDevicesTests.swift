@@ -210,6 +210,55 @@ final class SyncDevicesTests: XCTestCase {
     }
 
     @MainActor
+    func testRejectedCallbackLeavesApprovalAvailableForDisconnectAndFreshRequest() async throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let person = P256.Signing.PrivateKey()
+        let account: SyncJSON = ["account_id": "one", "role": "user", "added_at": time,
+                                 "person_key": person.rawRepresentation.syncEncoded,
+                                 "person_public_key": person.publicKey.x963Representation.syncEncoded]
+        let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": [account],
+                                "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
+        list["servers"] = [server]
+        state.listBytes = try list.syncData
+        let store = SyncStore(vault: state, persist: { _ in })
+        let targets = try SyncGrantTarget.choices([server])
+        func player() throws -> SyncGrantRequest {
+            let payload: SyncJSON = ["name": "Example", "return": "example://player",
+                                     "key": P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded]
+            return try SyncGrantRequest(SyncServices.defaults.page + "/allow#v1." + payload.syncData.syncEncoded,
+                                        services: .defaults)
+        }
+        let request = try player()
+        var opened = false
+        do {
+            try await store.grant(request, targets: targets) { url in
+                opened = true
+                XCTAssertTrue(url.fragment?.hasPrefix("grants=") == true)
+                return false
+            }
+            XCTFail("The player declined the callback")
+        } catch SyncFailure.unavailable {}
+        XCTAssertTrue(opened)
+        let app = try XCTUnwrap(store.connectedApps.first)
+        XCTAssertEqual(app.id, request.keys[0].syncHash.prefix(16).syncEncoded)
+        try await store.edit(revoking: true, offline: true) { list, _ in
+            try app.disconnect(in: &list, now: SyncPlatform.now)
+            return [:]
+        }
+        XCTAssertTrue(store.connectedApps.isEmpty)
+        let current = try XCTUnwrap(store.vault)
+        XCTAssertNotNil(try SyncDeviceWork(XCTUnwrap(store.accounts.first), list: current.list).grants[app.id])
+        do {
+            try await store.grant(request, targets: targets) { _ in XCTFail("Key reused"); return true }
+            XCTFail("A revoked key requires replacement")
+        } catch SyncFailure.changed {}
+        try await store.grant(player(), targets: targets) { _ in true }
+        XCTAssertEqual(store.connectedApps.count, 1)
+        XCTAssertNotEqual(store.connectedApps.first?.id, app.id)
+    }
+
+    @MainActor
     func testUnansweredGrantDeliveryRepeatsOneSealedFrameAndOneApproval() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list

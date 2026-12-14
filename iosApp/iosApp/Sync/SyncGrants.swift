@@ -211,7 +211,8 @@ extension SyncStore {
         return pending
     }
 
-    func grant(_ request: SyncGrantRequest, targets: [SyncGrantTarget]) async throws -> URL? {
+    func grant(_ request: SyncGrantRequest, targets: [SyncGrantTarget],
+               open: @MainActor (URL) async -> Bool) async throws {
         guard !targets.isEmpty, targets.compactMap(\.key).count <= request.keys.count else { throw SyncFailure.malformed }
         let relay = try request.relay.map { try SyncRelay(scanned: $0) }
         if let relay {
@@ -222,12 +223,12 @@ extension SyncStore {
         if let callback = request.callback {
             guard let url = try URL(string: callback.absoluteString + "#grants=" + answer.syncData.syncEncoded)
             else { throw SyncFailure.malformed }
-            return url
+            guard await open(url) else { throw SyncFailure.unavailable }
+            return
         }
         guard let relay else { throw SyncFailure.malformed }
         try await relay.send("grants", answer)
         try await relay.finish()
-        return nil
     }
 
     func grantList(_ request: SyncGrantRequest, targets: [SyncGrantTarget]) async throws -> [SyncJSON] {
@@ -275,6 +276,13 @@ struct SyncGrantView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var choices = [SyncGrantTarget]()
     @State private var selected = Set<String>()
+    @State private var failure: SyncFailure?
+
+    private var recordedApproval: Bool {
+        guard failure != nil, let key = request.keys.first else { return false }
+        let id = key.syncHash.prefix(16).syncEncoded
+        return store.connectedApps.contains { $0.id == id }
+    }
 
     var body: some View {
         NavigationStack {
@@ -303,17 +311,28 @@ struct SyncGrantView: View {
                 if choices.filter({ selected.contains($0.id) && $0.key != nil }).count > request.keys.count {
                     Text(.siloSyncAppKeyLimit).foregroundStyle(.secondary)
                 }
+                if let failure {
+                    Text(SyncSettings.error(failure)).foregroundStyle(.secondary)
+                    if recordedApproval {
+                        LabeledContent(.siloSyncConnectedApps) { Text(.siloSyncDisconnectApp) }
+                    }
+                }
                 Button(.siloSyncAllowApp) {
                     let targets = choices.filter { selected.contains($0.id) }
                     Task {
                         await store.run {
-                            let url = try await store.grant(request, targets: targets)
+                            failure = nil
+                            try await store.grant(request, targets: targets) { url in
+                                await withCheckedContinuation { continuation in
+                                    openURL(url) { accepted in continuation.resume(returning: accepted) }
+                                }
+                            }
                             dismiss()
-                            if let url { openURL(url) }
                         }
+                        failure = store.failure
                     }
                 }
-                .disabled(selected.isEmpty || choices.filter { selected.contains($0.id) && $0.key != nil }.count > request.keys.count)
+                .disabled(recordedApproval || selected.isEmpty || choices.filter { selected.contains($0.id) && $0.key != nil }.count > request.keys.count)
             }
             .disabled(store.busy)
             .navigationTitle(.siloSyncAllowApp)

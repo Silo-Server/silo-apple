@@ -74,6 +74,13 @@ struct SyncAccessEntry: Identifiable {
     }
 }
 
+extension SyncStore {
+    var connectedApps: [SyncAccessEntry] {
+        let items = (try? vault?.list.syncObjects("apps")) ?? []
+        return items.compactMap { try? SyncAccessEntry($0, accounts: accounts, app: true) }
+    }
+}
+
 struct SyncDevicesSection: View {
     let store: SyncStore
     let base: String
@@ -87,11 +94,6 @@ struct SyncDevicesSection: View {
 
     private var devices: [SyncAccessEntry] {
         store.devices.compactMap { try? SyncAccessEntry($0, accounts: store.accounts, app: false) }
-    }
-
-    private var apps: [SyncAccessEntry] {
-        let items = (try? store.vault?.list.syncObjects("apps")) ?? []
-        return items.compactMap { try? SyncAccessEntry($0, accounts: store.accounts, app: true) }
     }
 
     private var pendingApps: [String] {
@@ -195,6 +197,7 @@ struct SyncDevicesSection: View {
             Text(verbatim: ([entry.name] + entry.affected).joined(separator: "\n"))
             Text(entry.prompt)
         }
+        let apps = store.connectedApps
         let pending = pendingApps
         if !apps.isEmpty || !pending.isEmpty {
             Section(.siloSyncConnectedApps) {
