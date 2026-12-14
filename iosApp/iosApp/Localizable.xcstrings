@@ -940381,6 +940381,246 @@
         }
       }
     },
+    "siloSync.connectServer" : {
+      "comment" : "Open discovery, invitation and manual server setup.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاتصال بخادم"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Свързване със сървър"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecta’t a un servidor"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Připojit se k serveru"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opret forbindelse til en server"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit einem Server verbinden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σύνδεση σε διακομιστή"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect to a server"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectarse a un servidor"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ühenda serveriga"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yhdistä palvelimeen"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se connecter à un serveur"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "התחברות לשרת"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "किसी सर्वर से कनेक्ट करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poveži se s poslužiteljem"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Csatlakozás szerverhez"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hubungkan ke server"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connettiti a un server"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "サーバーに接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "서버에 연결"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prisijungti prie serverio"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izveidot savienojumu ar serveri"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sambung ke pelayan"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koble til en server"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbinden met een server"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połącz z serwerem"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectar a um servidor"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ligar a um servidor"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectați-vă la un server"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключиться к серверу"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pripojiť sa k serveru"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poveži se s strežnikom"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anslut till en server"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เชื่อมต่อกับเซิร์ฟเวอร์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucuya bağlan"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під’єднатися до сервера"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối với máy chủ"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接到服务器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線至伺服器"
+          }
+        }
+      }
+    },
     "siloSync.connectedApps" : {
       "comment" : "Connected app management in Silo Sync settings on iPhone, iPad and Mac. connectedApps.",
       "extractionState" : "manual",
@@ -940617,6 +940857,486 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已連結的 App"
+          }
+        }
+      }
+    },
+    "siloSync.continueFace" : {
+      "comment" : "Open a transferred list using device authentication.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المتابعة باستخدام Face ID"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продължаване с Face ID"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua amb Face ID"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokračovat s Face ID"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsæt med Face ID"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Face ID fortfahren"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνέχεια με Face ID"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Face ID"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar con Face ID"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jätka Face ID-ga"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jatka Face ID:llä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuer avec Face ID"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "המשך עם Face ID"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID से जारी रखें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nastavi uz Face ID"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folytatás Face ID-val"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lanjutkan dengan Face ID"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua con Face ID"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face IDで続行"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID로 계속"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tęsti naudojant Face ID"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turpināt ar Face ID"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teruskan dengan Face ID"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsett med Face ID"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doorgaan met Face ID"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontynuuj z Face ID"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar com Face ID"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar com Face ID"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuați cu Face ID"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжить с Face ID"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokračovať s Face ID"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadaljuj s Face ID"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsätt med Face ID"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ดำเนินการต่อด้วย Face ID"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID ile devam et"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продовжити з Face ID"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiếp tục bằng Face ID"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用Face ID继续"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Face ID 繼續"
+          }
+        }
+      }
+    },
+    "siloSync.continueTouch" : {
+      "comment" : "Open a transferred list using device authentication.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المتابعة باستخدام Touch ID"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продължаване с Touch ID"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua amb Touch ID"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokračovat s Touch ID"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsæt med Touch ID"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mit Touch ID fortfahren"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συνέχεια με Touch ID"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Touch ID"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar con Touch ID"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jätka Touch ID-ga"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jatka Touch ID:llä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuer avec Touch ID"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "המשך עם Touch ID"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID से जारी रखें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nastavi uz Touch ID"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folytatás Touch ID-val"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lanjutkan dengan Touch ID"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua con Touch ID"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch IDで続行"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID로 계속"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tęsti naudojant Touch ID"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turpināt ar Touch ID"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teruskan dengan Touch ID"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsett med Touch ID"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doorgaan met Touch ID"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontynuuj z Touch ID"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar com Touch ID"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar com Touch ID"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuați cu Touch ID"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжить с Touch ID"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokračovať s Touch ID"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadaljuj s Touch ID"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsätt med Touch ID"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ดำเนินการต่อด้วย Touch ID"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID ile devam et"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продовжити з Touch ID"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiếp tục bằng Touch ID"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用Touch ID继续"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 Touch ID 繼續"
           }
         }
       }
@@ -942777,6 +943497,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的裝置"
+          }
+        }
+      }
+    },
+    "siloSync.devicesTitle" : {
+      "comment" : "Manage personal and shared devices.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الأجهزة"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Устройства"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositius"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zařízení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enheder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geräte"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Συσκευές"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devices"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositivos"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seadmed"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laitteet"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appareils"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "מכשירים"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "डिवाइस"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uređaji"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eszközök"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perangkat"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositivi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Įrenginiai"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ierīces"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peranti"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enheter"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apparaten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Urządzenia"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositivos"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispositivos"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dispozitive"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Устройства"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zariadenia"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naprave"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enheter"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อุปกรณ์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cihazlar"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пристрої"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置"
           }
         }
       }
@@ -948061,6 +949021,246 @@
         }
       }
     },
+    "siloSync.moreOptions" : {
+      "comment" : "Open passkey, recovery and service settings.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المزيد من خيارات تسجيل الدخول"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Още опции за вход"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Més opcions d’inici de sessió"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Další možnosti přihlášení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flere loginmuligheder"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weitere Anmeldeoptionen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Περισσότερες επιλογές σύνδεσης"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More sign-in options"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Más opciones de inicio de sesión"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rohkem sisselogimisvalikuid"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muut kirjautumistavat"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plus d’options de connexion"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אפשרויות התחברות נוספות"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "साइन इन के और विकल्प"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Više opcija prijave"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "További bejelentkezési lehetőségek"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opsi masuk lainnya"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altre opzioni di accesso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その他のサインインオプション"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 로그인 옵션"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daugiau prisijungimo būdų"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Citas pierakstīšanās opcijas"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pilihan log masuk lain"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flere påloggingsalternativer"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meer inlogopties"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Więcej opcji logowania"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mais opções de login"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mais opções de início de sessão"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mai multe opțiuni de conectare"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другие способы входа"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ďalšie možnosti prihlásenia"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Več možnosti prijave"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fler inloggningsalternativ"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ตัวเลือกการลงชื่อเข้าใช้เพิ่มเติม"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diğer oturum açma seçenekleri"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Інші способи входу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tùy chọn đăng nhập khác"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多登录选项"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更多登入選項"
+          }
+        }
+      }
+    },
     "siloSync.newRecovery" : {
       "comment" : "Replace an existing recovery code with a new one on the Silo Sync settings screen.",
       "extractionState" : "manual",
@@ -949748,235 +950948,235 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "استخدم Silo Sync على هاتفك لمسح هذا الرمز ضوئيًا. اختر الحساب الذي تريده على هذا التلفزيون."
+            "value" : "امسح الرمز ضوئيًا بهاتفك واختر الحسابات التي تريد إضافتها إلى هذا التلفزيون."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Използвайте Silo Sync на телефона си, за да сканирате този код. Изберете акаунта, който искате да използвате на този телевизор."
+            "value" : "Сканирайте с телефона си и изберете кои акаунти да се добавят към този телевизор."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Utilitza Silo Sync al telèfon per escanejar aquest codi. Tria el compte que vols en aquesta TV."
+            "value" : "Escaneja amb el telèfon i tria quins comptes vols afegir a aquesta TV."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Naskenujte tento kód pomocí Silo Sync v telefonu. Vyberte účet, který chcete na této televizi používat."
+            "value" : "Naskenujte kód telefonem a vyberte, které účty chcete přidat na tuto televizi."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Brug Silo Sync på din telefon til at scanne denne kode. Vælg den konto, du vil bruge på dette tv."
+            "value" : "Scan med din telefon, og vælg, hvilke konti der skal tilføjes til dette tv."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scanne diesen Code mit Silo Sync auf deinem Smartphone. Wähle das Konto, das du auf diesem Fernseher verwenden möchtest."
+            "value" : "Scanne mit deinem Smartphone und wähle, welche Konten du zu diesem Fernseher hinzufügen möchtest."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Χρησιμοποιήστε το Silo Sync στο τηλέφωνό σας για να σαρώσετε αυτόν τον κωδικό. Επιλέξτε τον λογαριασμό που θέλετε σε αυτή την τηλεόραση."
+            "value" : "Σαρώστε τον κωδικό με το τηλέφωνό σας και επιλέξτε ποιους λογαριασμούς θα προσθέσετε σε αυτή την τηλεόραση."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use Silo Sync on your phone to scan this code. Choose the account you want on this TV."
+            "value" : "Scan with your phone and choose which accounts to add to this TV."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usa Silo Sync en tu teléfono para escanear este código. Elige la cuenta que quieres en esta TV."
+            "value" : "Escanea con tu teléfono y elige qué cuentas añadir a esta TV."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skannige see kood telefonis rakendusega Silo Sync. Valige konto, mida soovite selles teleris kasutada."
+            "value" : "Skannige oma telefoniga ja valige, millised kontod sellesse telerisse lisada."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skannaa tämä koodi puhelimesi Silo Sync -sovelluksella. Valitse tili, jota haluat käyttää tässä tv:ssä."
+            "value" : "Skannaa puhelimellasi ja valitse, mitkä tilit lisätään tähän tv:hen."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Utilisez Silo Sync sur votre téléphone pour scanner ce code. Choisissez le compte à utiliser sur cette TV."
+            "value" : "Scannez avec votre téléphone et choisissez les comptes à ajouter à cette TV."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "יש לסרוק את הקוד הזה עם Silo Sync בטלפון שלך, ולבחור את החשבון הרצוי בטלוויזיה הזו."
+            "value" : "יש לסרוק עם הטלפון שלך ולבחור אילו חשבונות להוסיף לטלוויזיה הזו."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह कोड स्कैन करने के लिए अपने फ़ोन पर Silo Sync इस्तेमाल करें। इस टीवी के लिए खाता चुनें।"
+            "value" : "अपने फ़ोन से स्कैन करें और चुनें कि इस टीवी में कौन-से खाते जोड़ने हैं।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skenirajte ovaj kod aplikacijom Silo Sync na telefonu. Odaberite račun koji želite na ovom TV-u."
+            "value" : "Skenirajte telefonom i odaberite koje račune želite dodati na ovaj TV."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A kód beolvasásához használja a Silo Syncet a telefonján. Válassza ki a fiókot, amelyet ezen a TV-n szeretne használni."
+            "value" : "Olvassa be a telefonjával, és válassza ki, mely fiókokat szeretné hozzáadni ehhez a TV-hez."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gunakan Silo Sync di ponsel Anda untuk memindai kode ini. Pilih akun yang Anda inginkan di TV ini."
+            "value" : "Pindai dengan ponsel Anda dan pilih akun yang akan ditambahkan ke TV ini."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usa Silo Sync sul telefono per scansionare questo codice. Scegli l’account che vuoi su questa TV."
+            "value" : "Scansiona con il telefono e scegli quali account aggiungere a questa TV."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "スマートフォンのSilo Syncでこのコードをスキャンし、このテレビで使うアカウントを選択してください。"
+            "value" : "スマートフォンでスキャンし、このテレビに追加するアカウントを選択してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "휴대폰의 Silo Sync로 이 코드를 스캔하세요. 이 TV에서 사용할 계정을 선택하세요."
+            "value" : "휴대폰으로 스캔하고 이 TV에 추가할 계정을 선택하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nuskaitykite šį kodą programa „Silo Sync“ savo telefone. Pasirinkite paskyrą, kurią norite naudoti šiame televizoriuje."
+            "value" : "Nuskaitykite telefonu ir pasirinkite, kurias paskyras pridėti į šį televizorių."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lai skenētu šo kodu, izmantojiet Silo Sync savā tālrunī. Izvēlieties kontu, ko vēlaties izmantot šajā televizorā."
+            "value" : "Skenējiet ar tālruni un izvēlieties, kurus kontus pievienot šim televizoram."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gunakan Silo Sync pada telefon anda untuk mengimbas kod ini. Pilih akaun yang anda mahu pada TV ini."
+            "value" : "Imbas dengan telefon anda dan pilih akaun yang hendak ditambah ke TV ini."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bruk Silo Sync på telefonen for å skanne denne koden. Velg kontoen du vil ha på denne TV-en."
+            "value" : "Skann med telefonen, og velg hvilke kontoer du vil legge til på denne TV-en."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scan deze code met Silo Sync op je telefoon. Kies het account dat je op deze tv wilt gebruiken."
+            "value" : "Scan met je telefoon en kies welke accounts je aan deze tv wilt toevoegen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zeskanuj ten kod w Silo Sync na telefonie. Wybierz konto, którego chcesz używać na tym telewizorze."
+            "value" : "Zeskanuj kod telefonem i wybierz konta, które chcesz dodać do tego telewizora."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use o Silo Sync no seu celular para escanear este código. Escolha a conta que você quer usar nesta TV."
+            "value" : "Escaneie com seu celular e escolha quais contas adicionar a esta TV."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use o Silo Sync no seu telemóvel para digitalizar este código. Escolha a conta que pretende nesta TV."
+            "value" : "Digitalize com o seu telemóvel e escolha as contas a adicionar a esta TV."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Folosiți Silo Sync pe telefon pentru a scana acest cod. Alegeți contul pe care îl doriți pe acest televizor."
+            "value" : "Scanați cu telefonul și alegeți conturile pe care să le adăugați pe acest televizor."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отсканируйте этот код в Silo Sync на телефоне. Выберите аккаунт для этого телевизора."
+            "value" : "Отсканируйте код телефоном и выберите, какие аккаунты добавить на этот телевизор."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Naskenujte tento kód v aplikácii Silo Sync v telefóne. Vyberte účet, ktorý chcete používať na tomto televízore."
+            "value" : "Naskenujte kód telefónom a vyberte, ktoré účty chcete pridať do tohto televízora."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To kodo skenirajte z aplikacijo Silo Sync v telefonu. Izberite račun, ki ga želite uporabljati na tem televizorju."
+            "value" : "Kodo skenirajte s telefonom in izberite, katere račune želite dodati na ta televizor."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Skanna den här koden med Silo Sync på din telefon. Välj det konto du vill använda på den här tv:n."
+            "value" : "Skanna med din telefon och välj vilka konton du vill lägga till på den här tv:n."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ใช้ Silo Sync ในโทรศัพท์เพื่อสแกนรหัสนี้ แล้วเลือกบัญชีที่ต้องการใช้บนทีวีนี้"
+            "value" : "สแกนด้วยโทรศัพท์ แล้วเลือกบัญชีที่จะเพิ่มลงในทีวีนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu kodu taramak için telefonunuzda Silo Sync’i kullanın. Bu TV’de kullanmak istediğiniz hesabı seçin."
+            "value" : "Telefonunuzla tarayın ve bu TV’ye hangi hesapların ekleneceğini seçin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Відскануйте цей код за допомогою Silo Sync на телефоні. Виберіть обліковий запис, який потрібен на цьому телевізорі."
+            "value" : "Відскануйте код телефоном і виберіть облікові записи, які потрібно додати на цей телевізор."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dùng Silo Sync trên điện thoại để quét mã này. Chọn tài khoản bạn muốn dùng trên TV này."
+            "value" : "Quét bằng điện thoại của bạn và chọn những tài khoản sẽ thêm vào TV này."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在手机上使用Silo Sync扫描此代码，然后选择要在这台电视上使用的账户。"
+            "value" : "用手机扫描，然后选择要添加到这台电视的账户。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在手機上使用 Silo Sync 掃描此代碼，然後選擇要在這台電視上使用的帳號。"
+            "value" : "使用手機掃描，然後選擇要新增至這台電視的帳號。"
           }
         }
       }
@@ -950468,235 +951668,235 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لا يمكن لمفتاح المرور أو الخدمة هذه فتح المزامنة هنا. استخدم «إضافة جهاز» أو رمز الاسترداد."
+            "value" : "لا يمكن لمفتاح المرور هذا فتح المزامنة هنا. استخدم جهازًا آخر أو رمز الاسترداد."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Този ключ за достъп или тази услуга не могат да отворят Sync тук. Изберете „Добавяне на устройство“ или използвайте кода си за възстановяване."
+            "value" : "Този ключ за достъп не може да отвори Sync тук. Използвайте друго устройство или кода си за възстановяване."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aquesta clau d’accés o aquest servei no poden obrir Sync aquí. Utilitza Afegeix un dispositiu o el codi de recuperació."
+            "value" : "Aquesta clau d’accés no pot obrir Sync aquí. Utilitza un altre dispositiu o el codi de recuperació."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tímto přístupovým klíčem nebo službou zde Sync otevřít nelze. Použijte možnost Přidat zařízení nebo kód pro obnovení."
+            "value" : "Tímto přístupovým klíčem zde Sync otevřít nelze. Použijte jiné zařízení nebo kód pro obnovení."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Denne adgangsnøgle eller tjeneste kan ikke åbne Sync her. Brug Tilføj en enhed eller din gendannelseskode."
+            "value" : "Denne adgangsnøgle kan ikke åbne Sync her. Brug en anden enhed eller din gendannelseskode."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mit diesem Passkey oder Dienst lässt sich Sync hier nicht öffnen. Verwende „Gerät hinzufügen“ oder deinen Wiederherstellungscode."
+            "value" : "Mit diesem Passkey lässt sich Sync hier nicht öffnen. Verwende ein anderes Gerät oder deinen Wiederherstellungscode."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Αυτό το κλειδί πρόσβασης ή αυτή η υπηρεσία δεν μπορεί να ανοίξει το Sync εδώ. Χρησιμοποιήστε την επιλογή «Προσθήκη συσκευής» ή τον κωδικό ανάκτησής σας."
+            "value" : "Αυτό το κλειδί πρόσβασης δεν μπορεί να ανοίξει το Sync εδώ. Χρησιμοποιήστε άλλη συσκευή ή τον κωδικό ανάκτησής σας."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This passkey or service can’t open Sync here. Use Add a Device or your recovery code."
+            "value" : "This passkey can’t open Sync here. Use another device or your recovery code."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta llave de acceso o este servicio no puede abrir Sync aquí. Usa Añadir un dispositivo o tu código de recuperación."
+            "value" : "Esta llave de acceso no puede abrir Sync aquí. Usa otro dispositivo o tu código de recuperación."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Selle pääsuvõtme või teenusega ei saa siin Synci avada. Kasutage valikut „Lisa seade“ või oma taastekoodi."
+            "value" : "Selle pääsuvõtmega ei saa siin Synci avada. Kasutage teist seadet või oma taastekoodi."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tämä pääsyavain tai palvelu ei voi avata Syncia tässä laitteessa. Valitse Lisää laite tai käytä palautuskoodiasi."
+            "value" : "Tällä pääsyavaimella ei voi avata Syncia tässä. Käytä toista laitetta tai palautuskoodiasi."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cette clé d’accès ou ce service ne peut pas ouvrir Sync ici. Utilisez Ajouter un appareil ou votre code de récupération."
+            "value" : "Cette clé d’accès ne peut pas ouvrir Sync ici. Utilisez un autre appareil ou votre code de récupération."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "מפתח הגישה או השירות הזה לא יכולים לפתוח את Sync כאן. יש להשתמש באפשרות ”הוספת מכשיר” או בקוד השחזור שלך."
+            "value" : "מפתח הגישה הזה לא יכול לפתוח את Sync כאן. יש להשתמש במכשיר אחר או בקוד השחזור שלך."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह पासकी या सेवा यहाँ Sync नहीं खोल सकती। “डिवाइस जोड़ें” या अपने रिकवरी कोड का इस्तेमाल करें।"
+            "value" : "यह पासकी यहाँ Sync नहीं खोल सकती। कोई दूसरा डिवाइस या अपना रिकवरी कोड इस्तेमाल करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ovaj pristupni ključ ili usluga ne može ovdje otvoriti Sync. Upotrijebite „Dodaj uređaj“ ili svoj kod za oporavak."
+            "value" : "Ovaj pristupni ključ ovdje ne može otvoriti Sync. Upotrijebite drugi uređaj ili svoj kod za oporavak."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ez a jelkulcs vagy szolgáltatás itt nem tudja megnyitni a Syncet. Használja az Eszköz hozzáadása lehetőséget vagy a helyreállítási kódot."
+            "value" : "Ez a jelkulcs itt nem tudja megnyitni a Syncet. Használjon másik eszközt vagy a helyreállítási kódot."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Passkey atau layanan ini tidak dapat membuka Sync di sini. Gunakan Tambahkan perangkat atau kode pemulihan Anda."
+            "value" : "Passkey ini tidak dapat membuka Sync di sini. Gunakan perangkat lain atau kode pemulihan Anda."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Questa passkey o questo servizio non può aprire Sync qui. Usa Aggiungi un dispositivo o il codice di recupero."
+            "value" : "Questa passkey non può aprire Sync qui. Usa un altro dispositivo o il codice di recupero."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このパスキーまたはサービスでは、ここでSyncを開けません。「デバイスを追加」または復旧コードを使用してください。"
+            "value" : "このパスキーでは、ここでSyncを開けません。別のデバイスまたは復旧コードを使用してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 패스키나 서비스로는 이 기기에서 Sync를 열 수 없어요. 기기 추가나 복구 코드를 사용하세요."
+            "value" : "이 패스키로는 여기에서 Sync를 열 수 없어요. 다른 기기나 복구 코드를 사용하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Naudojant šį prieigos raktą ar paslaugą čia negalima atidaryti „Sync“. Naudokite „Pridėti įrenginį“ arba atkūrimo kodą."
+            "value" : "Šiuo prieigos raktu čia negalima atidaryti „Sync“. Naudokite kitą įrenginį arba atkūrimo kodą."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ar šo piekļuves atslēgu vai pakalpojumu šeit nevar atvērt Sync. Izmantojiet „Pievienot ierīci” vai savu atkopšanas kodu."
+            "value" : "Ar šo piekļuves atslēgu šeit nevar atvērt Sync. Izmantojiet citu ierīci vai savu atkopšanas kodu."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kunci laluan atau perkhidmatan ini tidak dapat membuka Sync di sini. Gunakan Tambah peranti atau kod pemulihan anda."
+            "value" : "Kunci laluan ini tidak dapat membuka Sync di sini. Gunakan peranti lain atau kod pemulihan anda."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Denne tilgangsnøkkelen eller tjenesten kan ikke åpne Sync her. Bruk Legg til en enhet eller gjenopprettingskoden din."
+            "value" : "Denne tilgangsnøkkelen kan ikke åpne Sync her. Bruk en annen enhet eller gjenopprettingskoden din."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Met deze passkey of service kan Sync hier niet worden geopend. Gebruik Apparaat toevoegen of je herstelcode."
+            "value" : "Met deze passkey kan Sync hier niet worden geopend. Gebruik een ander apparaat of je herstelcode."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ten klucz dostępu lub usługa nie mogą tu otworzyć Sync. Użyj opcji „Dodaj urządzenie” lub kodu odzyskiwania."
+            "value" : "Ten klucz dostępu nie może tu otworzyć Sync. Użyj innego urządzenia lub kodu odzyskiwania."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta chave de acesso ou serviço não consegue abrir o Sync aqui. Use “Adicionar um dispositivo” ou seu código de recuperação."
+            "value" : "Esta chave de acesso não consegue abrir o Sync aqui. Use outro dispositivo ou seu código de recuperação."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta chave de acesso ou serviço não consegue abrir o Sync aqui. Use Adicionar um dispositivo ou o seu código de recuperação."
+            "value" : "Esta chave de acesso não consegue abrir o Sync aqui. Use outro dispositivo ou o seu código de recuperação."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Această cheie de acces sau acest serviciu nu poate deschide Sync aici. Folosiți „Adăugați un dispozitiv” sau codul de recuperare."
+            "value" : "Această cheie de acces nu poate deschide Sync aici. Folosiți alt dispozitiv sau codul de recuperare."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Этот ключ доступа или сервис не может открыть Sync здесь. Используйте «Добавить устройство» или код восстановления."
+            "value" : "Этот ключ доступа не может открыть Sync здесь. Используйте другое устройство или код восстановления."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pomocou tohto prístupového kľúča alebo služby sa tu Sync nedá otvoriť. Použite možnosť Pridať zariadenie alebo kód na obnovenie."
+            "value" : "Pomocou tohto prístupového kľúča sa tu služba Sync nedá otvoriť. Použite iné zariadenie alebo kód na obnovenie."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "S tem ključem za dostop ali storitvijo tukaj ni mogoče odpreti storitve Sync. Uporabite „Dodaj napravo“ ali svojo obnovitveno kodo."
+            "value" : "S tem ključem za dostop tukaj ni mogoče odpreti storitve Sync. Uporabite drugo napravo ali svojo obnovitveno kodo."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Den här lösennyckeln eller tjänsten kan inte öppna Sync här. Använd Lägg till en enhet eller din återställningskod."
+            "value" : "Den här lösennyckeln kan inte öppna Sync här. Använd en annan enhet eller din återställningskod."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "พาสคีย์หรือบริการนี้เปิด Sync ในอุปกรณ์นี้ไม่ได้ โปรดใช้ “เพิ่มอุปกรณ์” หรือรหัสกู้คืน"
+            "value" : "พาสคีย์นี้เปิด Sync ที่นี่ไม่ได้ โปรดใช้อุปกรณ์อื่นหรือรหัสกู้คืน"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bu geçiş anahtarı veya hizmet Sync’i burada açamıyor. “Cihaz ekle” seçeneğini veya kurtarma kodunuzu kullanın."
+            "value" : "Bu geçiş anahtarı Sync’i burada açamıyor. Başka bir cihaz veya kurtarma kodunuzu kullanın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Цей ключ доступу або служба не можуть відкрити Sync тут. Виберіть «Додати пристрій» або скористайтеся кодом відновлення."
+            "value" : "Цей ключ доступу не може відкрити Sync тут. Скористайтеся іншим пристроєм або кодом відновлення."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không thể dùng khóa truy cập hoặc dịch vụ này để mở Sync ở đây. Dùng Thêm thiết bị hoặc mã khôi phục của bạn."
+            "value" : "Không thể dùng khóa truy cập này để mở Sync ở đây. Dùng thiết bị khác hoặc mã khôi phục của bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此通行密钥或服务无法在此处打开Sync。请使用添加设备或你的恢复代码。"
+            "value" : "此通行密钥无法在此处打开Sync。请使用其他设备或你的恢复代码。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "此通行密鑰或服務無法在此開啟 Sync。請使用「新增裝置」或你的復原代碼。"
+            "value" : "此通行密鑰無法在此開啟 Sync。請使用其他裝置或你的復原代碼。"
           }
         }
       }
@@ -951657,6 +952857,486 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "電視更新等待傳送中"
+          }
+        }
+      }
+    },
+    "siloSync.personalAccess" : {
+      "comment" : "Explain the scope of personal transfer before approval.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن للجهاز الشخصي الوصول إلى جميع الحسابات في قائمتك المشفّرة."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Едно лично устройство има достъп до всички акаунти в шифрования ви списък."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un dispositiu personal pot accedir a tots els comptes de la llista xifrada."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osobní zařízení má přístup ke všem účtům ve vašem šifrovaném seznamu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En personlig enhed kan få adgang til alle konti på din krypterede liste."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein persönliches Gerät hat Zugriff auf alle Konten in deiner verschlüsselten Liste."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Μια προσωπική συσκευή έχει πρόσβαση σε όλους τους λογαριασμούς της κρυπτογραφημένης λίστας σας."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A personal device can access all the accounts in your encrypted list."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un dispositivo personal puede acceder a todas las cuentas de tu lista cifrada."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isiklik seade pääseb juurde kõigile teie krüptitud loendi kontodele."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oma laite voi käyttää kaikkia salatun luettelosi tilejä."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un appareil personnel peut accéder à tous les comptes de votre liste chiffrée."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "למכשיר אישי יש גישה לכל החשבונות שברשימה המוצפנת שלך."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "निजी डिवाइस आपकी एन्क्रिप्ट की गई सूची के सभी खाते ऐक्सेस कर सकता है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osobni uređaj može pristupiti svim računima na vašem šifriranom popisu."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Egy személyes eszköz a titkosított lista összes fiókjához hozzáférhet."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perangkat pribadi dapat mengakses semua akun di daftar terenkripsi Anda."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un dispositivo personale può accedere a tutti gli account del tuo elenco crittografato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "個人用デバイスは、暗号化されたリスト内のすべてのアカウントにアクセスできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인 기기는 암호화된 목록의 모든 계정에 접근할 수 있어요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asmeninis įrenginys gali pasiekti visas jūsų šifruoto sąrašo paskyras."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personiska ierīce var piekļūt visiem kontiem jūsu šifrētajā sarakstā."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Peranti peribadi boleh mengakses semua akaun dalam senarai tersulit anda."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En personlig enhet har tilgang til alle kontoene i den krypterte listen din."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een persoonlijk apparaat heeft toegang tot alle accounts in je versleutelde lijst."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Urządzenie osobiste ma dostęp do wszystkich kont na twojej zaszyfrowanej liście."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um dispositivo pessoal pode acessar todas as contas da sua lista criptografada."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um dispositivo pessoal pode aceder a todas as contas da sua lista encriptada."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un dispozitiv personal poate accesa toate conturile din lista dvs. criptată."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Личному устройству доступны все аккаунты в вашем зашифрованном списке."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osobné zariadenie má prístup ku všetkým účtom vo vašom šifrovanom zozname."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Osebna naprava lahko dostopa do vseh računov na vašem šifriranem seznamu."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En personlig enhet har åtkomst till alla konton i din krypterade lista."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อุปกรณ์ส่วนตัวเข้าถึงบัญชีทั้งหมดในรายการที่เข้ารหัสของคุณได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kişisel bir cihaz, şifrelenmiş listenizdeki tüm hesaplara erişebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Особистий пристрій має доступ до всіх облікових записів у вашому зашифрованому списку."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thiết bị cá nhân có thể truy cập tất cả tài khoản trong danh sách đã mã hóa của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "个人设备可以访问你的加密列表中的所有账户。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "個人裝置可以存取你加密清單中的所有帳號。"
+          }
+        }
+      }
+    },
+    "siloSync.personalDevice" : {
+      "comment" : "Approve another personal device for access to the saved list.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إضافة جهاز شخصي"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавяне на лично устройство"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afegeix un dispositiu personal"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat osobní zařízení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tilføj en personlig enhed"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Persönliches Gerät hinzufügen"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Προσθήκη προσωπικής συσκευής"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add a personal device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir un dispositivo personal"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lisa isiklik seade"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lisää oma laite"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ajouter un appareil personnel"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הוספת מכשיר אישי"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कोई निजी डिवाइस जोड़ें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj osobni uređaj"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Személyes eszköz hozzáadása"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tambahkan perangkat pribadi"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiungi un dispositivo personale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "個人用デバイスを追加"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "개인 기기 추가"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pridėti asmeninį įrenginį"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pievienot personisku ierīci"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tambah peranti peribadi"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legg til en personlig enhet"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Persoonlijk apparaat toevoegen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj urządzenie osobiste"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar um dispositivo pessoal"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adicionar um dispositivo pessoal"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adăugați un dispozitiv personal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавить личное устройство"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pridať osobné zariadenie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dodaj osebno napravo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lägg till en personlig enhet"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เพิ่มอุปกรณ์ส่วนตัว"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kişisel cihaz ekle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Додати особистий пристрій"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thêm thiết bị cá nhân"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加个人设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增個人裝置"
           }
         }
       }
@@ -960788,235 +962468,235 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "على هاتف موثوق، افتح Silo Sync واختر «إضافة جهاز» لمسح هذا الرمز ضوئيًا."
+            "value" : "على هاتفك الآخر، افتح «الأجهزة» في Silo واختر «إضافة جهاز شخصي». امسح هذا الرمز ضوئيًا بذلك الهاتف."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На доверен телефон отворете Silo Sync и изберете „Добавяне на устройство“, за да сканирате този код."
+            "value" : "На другия си телефон отворете „Устройства“ в Silo и изберете „Добавяне на лично устройство“. Сканирайте този код с него."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En un telèfon de confiança, obre Silo Sync i tria Afegeix un dispositiu per escanejar aquest codi."
+            "value" : "A l’altre telèfon, obre Dispositius a Silo i tria Afegeix un dispositiu personal. Escaneja aquest codi amb aquell telèfon."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V důvěryhodném telefonu otevřete Silo Sync, vyberte Přidat zařízení a naskenujte tento kód."
+            "value" : "Na druhém telefonu otevřete v aplikaci Silo sekci Zařízení a vyberte Přidat osobní zařízení. Tímto telefonem naskenujte tento kód."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Åbn Silo Sync på en betroet telefon, og vælg Tilføj en enhed for at scanne denne kode."
+            "value" : "Åbn Enheder i Silo på din anden telefon, og vælg Tilføj en personlig enhed. Scan denne kode med den telefon."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffne auf einem vertrauenswürdigen Smartphone Silo Sync und wähle „Gerät hinzufügen“, um diesen Code zu scannen."
+            "value" : "Öffne auf deinem anderen Smartphone in Silo „Geräte“ und wähle „Persönliches Gerät hinzufügen“. Scanne damit diesen Code."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Σε ένα αξιόπιστο τηλέφωνο, ανοίξτε το Silo Sync και επιλέξτε «Προσθήκη συσκευής» για να σαρώσετε αυτόν τον κωδικό."
+            "value" : "Στο άλλο σας τηλέφωνο, ανοίξτε την ενότητα «Συσκευές» στο Silo και επιλέξτε «Προσθήκη προσωπικής συσκευής». Σαρώστε αυτόν τον κωδικό με εκείνο το τηλέφωνο."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On a trusted phone, open Silo Sync and choose Add a Device to scan this code."
+            "value" : "On your other phone, open Devices in Silo and choose Add a personal device. Scan this code with that phone."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En un teléfono de confianza, abre Silo Sync y elige Añadir un dispositivo para escanear este código."
+            "value" : "En tu otro teléfono, abre Dispositivos en Silo y elige Añadir un dispositivo personal. Escanea este código con ese teléfono."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avage usaldusväärses telefonis Silo Sync ja valige „Lisa seade“, et seda koodi skannida."
+            "value" : "Avage oma teises telefonis Silos jaotis „Seadmed“ ja valige „Lisa isiklik seade“. Skannige see kood selle telefoniga."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avaa Silo Sync luotetulla puhelimella ja skannaa tämä koodi valitsemalla Lisää laite."
+            "value" : "Avaa toisella puhelimellasi Silossa Laitteet ja valitse Lisää oma laite. Skannaa tämä koodi sillä puhelimella."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sur un téléphone de confiance, ouvrez Silo Sync et choisissez Ajouter un appareil pour scanner ce code."
+            "value" : "Sur votre autre téléphone, ouvrez « Appareils » dans Silo et choisissez « Ajouter un appareil personnel ». Scannez ce code avec ce téléphone."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "בטלפון מהימן, יש לפתוח את Silo Sync ולבחור באפשרות ”הוספת מכשיר” כדי לסרוק את הקוד הזה."
+            "value" : "בטלפון השני שלך, יש לפתוח את ”מכשירים” ב-Silo ולבחור באפשרות ”הוספת מכשיר אישי”. יש לסרוק את הקוד הזה עם הטלפון ההוא."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "किसी भरोसेमंद फ़ोन पर Silo Sync खोलें और यह कोड स्कैन करने के लिए “डिवाइस जोड़ें” चुनें।"
+            "value" : "अपने दूसरे फ़ोन पर Silo में डिवाइस खोलें और “कोई निजी डिवाइस जोड़ें” चुनें। उस फ़ोन से यह कोड स्कैन करें।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Na pouzdanom telefonu otvorite Silo Sync i odaberite „Dodaj uređaj“ da biste skenirali ovaj kod."
+            "value" : "Na drugom telefonu otvorite „Uređaji“ u aplikaciji Silo i odaberite „Dodaj osobni uređaj“. Skenirajte ovaj kod tim telefonom."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Egy megbízható telefonon nyissa meg a Silo Syncet, és a kód beolvasásához válassza az Eszköz hozzáadása lehetőséget."
+            "value" : "A másik telefonján nyissa meg a Silóban az Eszközök részt, és válassza a Személyes eszköz hozzáadása lehetőséget. Olvassa be ezt a kódot azzal a telefonnal."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Di ponsel tepercaya, buka Silo Sync dan pilih Tambahkan perangkat untuk memindai kode ini."
+            "value" : "Di ponsel Anda yang lain, buka “Perangkat” di Silo dan pilih “Tambahkan perangkat pribadi”. Pindai kode ini dengan ponsel itu."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Su un telefono attendibile, apri Silo Sync e scegli Aggiungi un dispositivo per scansionare questo codice."
+            "value" : "Sull’altro telefono, apri Dispositivi in Silo e scegli Aggiungi un dispositivo personale. Scansiona questo codice con quel telefono."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "信頼できるスマートフォンでSilo Syncを開き、「デバイスを追加」を選択してこのコードをスキャンしてください。"
+            "value" : "もう一方のスマートフォンでSiloの「デバイス」を開き、「個人用デバイスを追加」を選択してください。そのスマートフォンでこのコードをスキャンしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "신뢰하는 휴대폰에서 Silo Sync를 열고 기기 추가를 선택해 이 코드를 스캔하세요."
+            "value" : "다른 휴대폰의 Silo에서 기기를 열고 개인 기기 추가를 선택하세요. 그 휴대폰으로 이 코드를 스캔하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Patikimame telefone atidarykite „Silo Sync“ ir pasirinkite „Pridėti įrenginį“, kad nuskaitytumėte šį kodą."
+            "value" : "Kitame telefone atidarykite „Silo“ skiltį „Įrenginiai“ ir pasirinkite „Pridėti asmeninį įrenginį“. Nuskaitykite šį kodą tuo telefonu."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uzticamā tālrunī atveriet Silo Sync un izvēlieties „Pievienot ierīci”, lai skenētu šo kodu."
+            "value" : "Otrā tālrunī Silo lietotnē atveriet sadaļu „Ierīces” un izvēlieties „Pievienot personisku ierīci”. Skenējiet šo kodu ar to tālruni."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pada telefon yang dipercayai, buka Silo Sync dan pilih Tambah peranti untuk mengimbas kod ini."
+            "value" : "Pada telefon anda yang lain, buka Peranti dalam Silo dan pilih Tambah peranti peribadi. Imbas kod ini dengan telefon itu."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Åpne Silo Sync på en klarert telefon og velg Legg til en enhet for å skanne denne koden."
+            "value" : "Åpne Enheter i Silo på den andre telefonen din, og velg Legg til en personlig enhet. Skann denne koden med den telefonen."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open Silo Sync op een vertrouwde telefoon en kies Apparaat toevoegen om deze code te scannen."
+            "value" : "Open op je andere telefoon Apparaten in Silo en kies Persoonlijk apparaat toevoegen. Scan deze code met die telefoon."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Na zaufanym telefonie otwórz Silo Sync i wybierz „Dodaj urządzenie”, aby zeskanować ten kod."
+            "value" : "Na drugim telefonie otwórz „Urządzenia” w aplikacji Silo i wybierz „Dodaj urządzenie osobiste”. Zeskanuj ten kod tamtym telefonem."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Em um celular confiável, abra o Silo Sync e escolha “Adicionar um dispositivo” para escanear este código."
+            "value" : "No seu outro celular, abra “Dispositivos” no Silo e escolha “Adicionar um dispositivo pessoal”. Escaneie este código com esse celular."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Num telemóvel de confiança, abra o Silo Sync e escolha Adicionar um dispositivo para digitalizar este código."
+            "value" : "No seu outro telemóvel, abra Dispositivos no Silo e escolha Adicionar um dispositivo pessoal. Digitalize este código com esse telemóvel."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pe un telefon de încredere, deschideți Silo Sync și alegeți „Adăugați un dispozitiv” pentru a scana acest cod."
+            "value" : "Pe celălalt telefon, deschideți „Dispozitive” în Silo și alegeți „Adăugați un dispozitiv personal”. Scanați acest cod cu telefonul respectiv."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На доверенном телефоне откройте Silo Sync и выберите «Добавить устройство», чтобы отсканировать этот код."
+            "value" : "На другом телефоне откройте раздел «Устройства» в Silo и выберите «Добавить личное устройство». Отсканируйте этот код тем телефоном."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Na dôveryhodnom telefóne otvorte aplikáciu Silo Sync a výberom položky Pridať zariadenie naskenujte tento kód."
+            "value" : "Na druhom telefóne otvorte v aplikácii Silo sekciu Zariadenia a vyberte možnosť Pridať osobné zariadenie. Týmto telefónom potom naskenujte tento kód."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "V zaupanja vrednem telefonu odprite Silo Sync in izberite „Dodaj napravo“, da skenirate to kodo."
+            "value" : "V drugem telefonu odprite „Naprave“ v aplikaciji Silo in izberite „Dodaj osebno napravo“. Nato s tistim telefonom skenirajte to kodo."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öppna Silo Sync på en betrodd telefon och välj Lägg till en enhet för att skanna den här koden."
+            "value" : "Öppna Enheter i Silo på din andra telefon och välj Lägg till en personlig enhet. Skanna den här koden med den telefonen."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "เปิด Silo Sync ในโทรศัพท์ที่เชื่อถือได้ แล้วเลือก “เพิ่มอุปกรณ์” เพื่อสแกนรหัสนี้"
+            "value" : "ในโทรศัพท์อีกเครื่อง เปิด “อุปกรณ์” ใน Silo แล้วเลือก “เพิ่มอุปกรณ์ส่วนตัว” จากนั้นสแกนรหัสนี้ด้วยโทรศัพท์เครื่องนั้น"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Güvenilir bir telefonda Silo Sync’i açın ve bu kodu taramak için “Cihaz ekle” seçeneğini belirleyin."
+            "value" : "Diğer telefonunuzda Silo’da “Cihazlar” kısmını açın ve “Kişisel cihaz ekle” seçeneğini seçin. Bu kodu o telefonla tarayın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На довіреному телефоні відкрийте Silo Sync і виберіть «Додати пристрій», щоб відсканувати цей код."
+            "value" : "На іншому телефоні відкрийте «Пристрої» в Silo і виберіть «Додати особистий пристрій». Відскануйте цей код тим телефоном."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trên một điện thoại tin cậy, mở Silo Sync và chọn Thêm thiết bị để quét mã này."
+            "value" : "Trên điện thoại kia của bạn, mở Thiết bị trong Silo và chọn Thêm thiết bị cá nhân. Quét mã này bằng điện thoại đó."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在受信任的手机上打开Silo Sync，选择添加设备来扫描此代码。"
+            "value" : "在你的另一台手机上，打开Silo中的设备，然后选择“添加个人设备”。用那台手机扫描此代码。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在信任的手機上開啟 Silo Sync，然後選擇「新增裝置」來掃描此代碼。"
+            "value" : "在你的另一支手機上開啟 Silo 中的「裝置」，然後選擇「新增個人裝置」，再用那支手機掃描此代碼。"
           }
         }
       }
@@ -968217,6 +969897,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已儲存的清單已變更。請先檢視後再重新確認。"
+          }
+        }
+      }
+    },
+    "siloSync.reviewPage" : {
+      "comment" : "Ask before sending the redacted Sync list to a connected browser.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد عرض خوادمك وملفاتك الشخصية المحفوظة في المتصفح الذي عرض هذا الرمز؟ ستراجع التغييرات هنا."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Да се покажат ли запазените ви сървъри и профили в браузъра, който показа този код? Промените ще прегледате тук."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vols mostrar els servidors i perfils desats al navegador que ha mostrat aquest codi? Revisaràs els canvis aquí."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazit vaše uložené servery a profily v prohlížeči, který zobrazil tento kód? Změny zkontrolujete zde."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vil du vise dine gemte servere og profiler i den browser, der viste denne kode? Du gennemgår ændringerne her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine gespeicherten Server und Profile in dem Browser anzeigen, der diesen Code angezeigt hat? Die Änderungen prüfst du hier."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Εμφάνιση των αποθηκευμένων διακομιστών και προφίλ σας στο πρόγραμμα περιήγησης που εμφάνισε αυτόν τον κωδικό; Θα ελέγξετε τις αλλαγές εδώ."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show your saved servers and profiles in the browser that displayed this code? You’ll review changes here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Mostrar tus servidores y perfiles guardados en el navegador que mostró este código? Revisarás los cambios aquí."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kas näidata teie salvestatud servereid ja profiile brauseris, mis selle koodi kuvas? Muudatused vaatate üle siin."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Näytetäänkö tallennetut palvelimesi ja profiilisi selaimessa, joka näytti tämän koodin? Tarkistat muutokset täällä."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afficher vos serveurs et profils enregistrés dans le navigateur où ce code est apparu ? Vous examinerez les modifications ici."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "להציג את השרתים והפרופילים השמורים שלך בדפדפן שהציג את הקוד הזה? סקירת השינויים תתבצע כאן."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अपने सेव किए गए सर्वर और प्रोफ़ाइलें उस ब्राउज़र में दिखाएँ जिसमें यह कोड दिखाया गया था? बदलावों की समीक्षा यहीं की जाएगी।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Želite li prikazati spremljene poslužitelje i profile u pregledniku koji je prikazao ovaj kod? Promjene ćete pregledati ovdje."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Megjeleníti a mentett szervereket és profilokat abban a böngészőben, amely ezt a kódot megjelenítette? A módosításokat itt tekintheti át."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tampilkan server dan profil yang Anda simpan di browser yang menampilkan kode ini? Anda akan meninjau perubahan di sini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrare i server e i profili salvati nel browser che ha visualizzato questo codice? Controllerai le modifiche qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このコードを表示したブラウザに、保存済みのサーバーとプロフィールを表示しますか？変更はここで確認します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 코드를 표시한 브라우저에 저장된 서버와 프로필을 표시할까요? 변경 사항은 여기에서 검토해요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rodyti išsaugotus serverius ir profilius naršyklėje, kurioje rodomas šis kodas? Pakeitimus peržiūrėsite čia."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vai rādīt saglabātos serverus un profilus pārlūkprogrammā, kurā tika parādīts šis kods? Izmaiņas pārskatīsiet šeit."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tunjukkan pelayan dan profil yang disimpan dalam pelayar yang memaparkan kod ini? Anda akan menyemak perubahan di sini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vil du vise de lagrede serverne og profilene dine i nettleseren som viste denne koden? Du går gjennom endringene her."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je opgeslagen servers en profielen tonen in de browser die deze code weergaf? Je controleert de wijzigingen hier."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pokazać zapisane serwery i profile w przeglądarce, która wyświetliła ten kod? Zmiany przejrzysz tutaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar seus servidores e perfis salvos no navegador que exibiu este código? Você revisará as alterações aqui."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar os seus servidores e perfis guardados no navegador que apresentou este código? Vai rever as alterações aqui."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afișați serverele și profilurile salvate în browserul care a afișat acest cod? Veți examina modificările aici."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать сохранённые серверы и профили в браузере, в котором отображается этот код? Изменения вы проверите здесь."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobraziť uložené servery a profily v prehliadači, ktorý zobrazil tento kód? Zmeny skontrolujete tu."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Želite prikazati shranjene strežnike in profile v brskalniku, ki je prikazal to kodo? Spremembe boste pregledali tukaj."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vill du visa dina sparade servrar och profiler i webbläsaren som visade den här koden? Du granskar ändringarna här."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "แสดงเซิร์ฟเวอร์และโปรไฟล์ที่บันทึกไว้ในเบราว์เซอร์ที่แสดงรหัสนี้ไหม คุณจะตรวจสอบการเปลี่ยนแปลงที่นี่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kayıtlı sunucularınız ve profilleriniz, bu kodu gösteren tarayıcıda gösterilsin mi? Değişiklikleri burada inceleyeceksiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показати ваші збережені сервери й профілі в браузері, який відобразив цей код? Зміни ви переглянете тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiển thị máy chủ và hồ sơ đã lưu của bạn trong trình duyệt đã hiển thị mã này? Bạn sẽ xem lại thay đổi tại đây."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要在显示此代码的浏览器中显示你保存的服务器和个人资料吗？你将在这里查看更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要在顯示此代碼的瀏覽器中顯示你已儲存的伺服器和個人檔案嗎？你將在這裡檢視變更。"
           }
         }
       }
@@ -976628,235 +978548,475 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "النقل بين الأجهزة غير متاح. احفظ مجموعة استرداد أو استخدم «إضافة جهاز»."
+            "value" : "النقل بين الأجهزة غير متاح. احفظ مجموعة استرداد أو أضف جهازًا آخر من «الأجهزة»."
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Прехвърлянето между устройства не е достъпно. Запазете комплект за възстановяване или изберете „Добавяне на устройство“."
+            "value" : "Прехвърлянето между устройства не е достъпно. Запазете комплект за възстановяване или добавете друго устройство от екрана „Устройства“."
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La transferència entre dispositius no està disponible. Desa un kit de recuperació o utilitza Afegeix un dispositiu."
+            "value" : "La transferència entre dispositius no està disponible. Desa un kit de recuperació o afegeix un altre dispositiu des de Dispositius."
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Přenos do zařízení není k dispozici. Uložte si sadu pro obnovení nebo použijte možnost Přidat zařízení."
+            "value" : "Přenos do zařízení není k dispozici. Uložte si sadu pro obnovení nebo přidejte další zařízení v sekci Zařízení."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Overførsel mellem enheder er ikke tilgængelig. Gem et gendannelsessæt, eller brug Tilføj en enhed."
+            "value" : "Overførsel mellem enheder er ikke tilgængelig. Gem et gendannelsessæt, eller tilføj en anden enhed fra Enheder."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Die Übertragung auf ein Gerät ist nicht verfügbar. Speichere ein Wiederherstellungskit oder verwende „Gerät hinzufügen“."
+            "value" : "Die Übertragung auf ein Gerät ist nicht verfügbar. Speichere ein Wiederherstellungskit oder füge unter „Geräte“ ein weiteres Gerät hinzu."
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Η μεταφορά συσκευής δεν είναι διαθέσιμη. Αποθηκεύστε ένα κιτ ανάκτησης ή χρησιμοποιήστε την επιλογή «Προσθήκη συσκευής»."
+            "value" : "Η μεταφορά συσκευής δεν είναι διαθέσιμη. Αποθηκεύστε ένα κιτ ανάκτησης ή προσθέστε άλλη συσκευή από την ενότητα «Συσκευές»."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Device transfer is unavailable. Save a recovery kit or use Add a Device."
+            "value" : "Device transfer is unavailable. Save a recovery kit or add another device from Devices."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La transferencia entre dispositivos no está disponible. Guarda un kit de recuperación o usa Añadir un dispositivo."
+            "value" : "La transferencia entre dispositivos no está disponible. Guarda un kit de recuperación o añade otro dispositivo desde Dispositivos."
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seadme ülekanne pole saadaval. Salvestage taastekomplekt või kasutage valikut „Lisa seade“."
+            "value" : "Seadme ülekanne pole saadaval. Salvestage taastekomplekt või lisage jaotises „Seadmed“ mõni muu seade."
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Laitesiirto ei ole käytettävissä. Tallenna palautuspaketti tai valitse Lisää laite."
+            "value" : "Laitesiirto ei ole käytettävissä. Tallenna palautuspaketti tai lisää toinen laite kohdasta Laitteet."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le transfert entre appareils est indisponible. Enregistrez un kit de récupération ou utilisez Ajouter un appareil."
+            "value" : "Le transfert entre appareils est indisponible. Enregistrez un kit de récupération ou ajoutez un autre appareil depuis « Appareils »."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "העברה בין מכשירים לא זמינה. יש לשמור ערכת שחזור או להשתמש באפשרות ”הוספת מכשיר”."
+            "value" : "העברה בין מכשירים לא זמינה. יש לשמור ערכת שחזור או להוסיף מכשיר אחר מהמסך ”מכשירים”."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "डिवाइस ट्रांसफ़र उपलब्ध नहीं है। कोई रिकवरी किट सेव करें या “डिवाइस जोड़ें” का इस्तेमाल करें।"
+            "value" : "डिवाइस ट्रांसफ़र उपलब्ध नहीं है। कोई रिकवरी किट सेव करें या डिवाइस में जाकर कोई दूसरा डिवाइस जोड़ें।"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prijenos na uređaj nije dostupan. Spremite komplet za oporavak ili upotrijebite „Dodaj uređaj“."
+            "value" : "Prijenos s uređaja nije dostupan. Spremite komplet za oporavak ili dodajte drugi uređaj u odjeljku „Uređaji“."
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Az eszközátvitel nem érhető el. Mentsen helyreállítási csomagot, vagy használja az Eszköz hozzáadása lehetőséget."
+            "value" : "Az eszközátvitel nem érhető el. Mentsen helyreállítási csomagot, vagy adjon hozzá másik eszközt az Eszközök részben."
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Transfer perangkat tidak tersedia. Simpan kit pemulihan atau gunakan Tambahkan perangkat."
+            "value" : "Transfer perangkat tidak tersedia. Simpan kit pemulihan atau tambahkan perangkat lain dari “Perangkat”."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il trasferimento tra dispositivi non è disponibile. Salva un kit di recupero o usa Aggiungi un dispositivo."
+            "value" : "Il trasferimento tra dispositivi non è disponibile. Salva un kit di recupero o aggiungi un altro dispositivo da Dispositivi."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デバイスの転送は利用できません。復旧キットを保存するか、「デバイスを追加」を使用してください。"
+            "value" : "デバイスの転送は利用できません。復旧キットを保存するか、「デバイス」から別のデバイスを追加してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "기기 전송을 사용할 수 없어요. 복구 키트를 저장하거나 기기 추가를 사용하세요."
+            "value" : "기기 전송을 사용할 수 없어요. 복구 키트를 저장하거나 기기 화면에서 다른 기기를 추가하세요."
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Perkėlimas į įrenginį negalimas. Išsaugokite atkūrimo rinkinį arba naudokite „Pridėti įrenginį“."
+            "value" : "Perkėlimas iš įrenginio nepasiekiamas. Išsaugokite atkūrimo rinkinį arba pridėkite kitą įrenginį skiltyje „Įrenginiai“."
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pārsūtīšana uz ierīci nav pieejama. Saglabājiet atkopšanas komplektu vai izmantojiet „Pievienot ierīci”."
+            "value" : "Pārsūtīšana uz ierīci nav pieejama. Saglabājiet atkopšanas komplektu vai pievienojiet citu ierīci sadaļā „Ierīces”."
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pemindahan peranti tidak tersedia. Simpan kit pemulihan atau gunakan Tambah peranti."
+            "value" : "Pemindahan peranti tidak tersedia. Simpan kit pemulihan atau tambah peranti lain melalui Peranti."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enhetsoverføring er utilgjengelig. Lagre et gjenopprettingssett eller bruk Legg til en enhet."
+            "value" : "Enhetsoverføring er utilgjengelig. Lagre et gjenopprettingssett, eller legg til en annen enhet fra Enheter."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Overzetten van apparaat is niet beschikbaar. Sla een herstelkit op of gebruik Apparaat toevoegen."
+            "value" : "Overzetten van apparaat is niet beschikbaar. Sla een herstelkit op of voeg een ander apparaat toe via Apparaten."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Przeniesienie na inne urządzenie jest niedostępne. Zapisz zestaw odzyskiwania lub użyj opcji „Dodaj urządzenie”."
+            "value" : "Przeniesienie z urządzenia jest niedostępne. Zapisz zestaw odzyskiwania lub dodaj inne urządzenie w sekcji „Urządzenia”."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A transferência entre dispositivos não está disponível. Salve um kit de recuperação ou use “Adicionar um dispositivo”."
+            "value" : "A transferência entre dispositivos não está disponível. Salve um kit de recuperação ou adicione outro dispositivo em “Dispositivos”."
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A transferência entre dispositivos não está disponível. Guarde um kit de recuperação ou use Adicionar um dispositivo."
+            "value" : "A transferência entre dispositivos não está disponível. Guarde um kit de recuperação ou adicione outro dispositivo a partir de Dispositivos."
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Transferul între dispozitive nu este disponibil. Salvați un kit de recuperare sau folosiți „Adăugați un dispozitiv”."
+            "value" : "Transferul între dispozitive nu este disponibil. Salvați un kit de recuperare sau adăugați alt dispozitiv din „Dispozitive”."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Перенос с устройства недоступен. Сохраните набор для восстановления или используйте «Добавить устройство»."
+            "value" : "Перенос с устройства недоступен. Сохраните набор для восстановления или добавьте другое устройство в разделе «Устройства»."
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prenos medzi zariadeniami nie je dostupný. Uložte si súpravu na obnovenie alebo použite možnosť Pridať zariadenie."
+            "value" : "Prenos medzi zariadeniami nie je dostupný. Uložte si súpravu na obnovenie alebo pridajte ďalšie zariadenie v sekcii Zariadenia."
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prenos med napravami ni na voljo. Shranite obnovitveni komplet ali uporabite „Dodaj napravo“."
+            "value" : "Prenos med napravami ni na voljo. Shranite obnovitveni komplet ali dodajte drugo napravo v razdelku „Naprave“."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enhetsöverföring är inte tillgänglig. Spara ett återställningspaket eller använd Lägg till en enhet."
+            "value" : "Enhetsöverföring är inte tillgänglig. Spara ett återställningspaket eller lägg till en annan enhet från Enheter."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "การโอนอุปกรณ์ไม่พร้อมใช้งาน โปรดบันทึกชุดกู้คืนหรือใช้ “เพิ่มอุปกรณ์”"
+            "value" : "การโอนอุปกรณ์ไม่พร้อมใช้งาน โปรดบันทึกชุดกู้คืนหรือเพิ่มอุปกรณ์อื่นจาก “อุปกรณ์”"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cihaz aktarımı kullanılamıyor. Bir kurtarma kiti kaydedin veya “Cihaz ekle” seçeneğini kullanın."
+            "value" : "Cihaz aktarımı kullanılamıyor. Bir kurtarma kiti kaydedin veya “Cihazlar” kısmından başka bir cihaz ekleyin."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Перенесення з пристрою недоступне. Збережіть набір для відновлення або виберіть «Додати пристрій»."
+            "value" : "Перенесення з пристрою недоступне. Збережіть набір для відновлення або додайте інший пристрій у розділі «Пристрої»."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không thể chuyển qua thiết bị. Lưu bộ khôi phục hoặc dùng Thêm thiết bị."
+            "value" : "Không thể chuyển qua thiết bị. Lưu bộ khôi phục hoặc thêm thiết bị khác từ Thiết bị."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设备转移不可用。请保存恢复套件或使用添加设备。"
+            "value" : "设备转移不可用。请保存恢复套件，或从设备中添加另一台设备。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無法使用裝置轉移。請儲存復原套件或使用「新增裝置」。"
+            "value" : "無法使用裝置轉移。請儲存復原套件，或從「裝置」新增其他裝置。"
+          }
+        }
+      }
+    },
+    "siloSync.transferredHelp" : {
+      "comment" : "Explain why device authentication is offered after a transfer.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح قفل الخوادم التي نقلتها من جهازك السابق."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отключете сървърите, които прехвърлихте от предишното си устройство."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloqueja els servidors que has portat del dispositiu anterior."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odemkněte servery přenesené z předchozího zařízení."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lås de servere op, du har taget med fra din tidligere enhed."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entsperre die Server, die du von deinem bisherigen Gerät mitgebracht hast."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ξεκλειδώστε τους διακομιστές που μεταφέρατε από την προηγούμενη συσκευή σας."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock the servers you brought over from your previous device."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloquea los servidores que trajiste de tu dispositivo anterior."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avage lukust serverid, mille tõite üle oma eelmisest seadmest."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avaa edellisestä laitteestasi tuomiesi palvelinten lukitus."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déverrouillez les serveurs que vous avez transférés depuis votre ancien appareil."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יש לבטל את הנעילה של השרתים שהעברת מהמכשיר הקודם שלך."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अपने पिछले डिवाइस से लाए गए सर्वर अनलॉक करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otključajte poslužitelje koje ste prenijeli s prethodnog uređaja."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oldja fel az előző eszközéről áthozott szervereket."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buka kunci server yang Anda bawa dari perangkat Anda sebelumnya."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sblocca i server che hai portato dal dispositivo precedente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のデバイスから移行したサーバーのロックを解除します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 기기에서 가져온 서버의 잠금을 해제하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atrakinkite serverius, kuriuos perkėlėte iš ankstesnio įrenginio."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atbloķējiet serverus, ko pārnesāt no iepriekšējās ierīces."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buka kunci pelayan yang anda bawa daripada peranti anda sebelumnya."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lås opp serverne du tok med fra den forrige enheten din."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ontgrendel de servers die je van je vorige apparaat hebt meegenomen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odblokuj serwery przeniesione z poprzedniego urządzenia."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloqueie os servidores que você trouxe do seu dispositivo anterior."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desbloqueie os servidores que trouxe do seu dispositivo anterior."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deblocați serverele aduse de pe dispozitivul anterior."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разблокируйте серверы, перенесённые с предыдущего устройства."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odomknite servery, ktoré ste preniesli z predchádzajúceho zariadenia."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Odklenite strežnike, ki ste jih prenesli iz prejšnje naprave."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lås upp de servrar som du tog med från din tidigare enhet."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ปลดล็อกเซิร์ฟเวอร์ที่คุณนำมาจากอุปกรณ์เครื่องก่อน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki cihazınızdan getirdiğiniz sunucuların kilidini açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Розблокуйте сервери, які ви перенесли з попереднього пристрою."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở khóa các máy chủ bạn đã chuyển sang từ thiết bị trước."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解锁你从之前的设备转移过来的服务器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解鎖你從先前裝置轉移過來的伺服器。"
           }
         }
       }
@@ -977341,6 +979501,246 @@
         }
       }
     },
+    "siloSync.tvCodeUnavailable" : {
+      "comment" : "TV setup when the relay cannot provide a code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الرمز غير متاح. افتح Silo على هاتف متصل بشبكة Wi-Fi نفسها للعثور على هذا التلفزيون."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Кодът не е достъпен. Отворете Silo на телефон в същата Wi-Fi мрежа, за да намерите този телевизор."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El codi no està disponible. Obre Silo en un telèfon connectat a la mateixa Wi-Fi per trobar aquesta TV."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kód není k dispozici. Otevřete Silo na telefonu ve stejné síti Wi-Fi a vyhledejte tuto televizi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koden er ikke tilgængelig. Åbn Silo på en telefon på samme Wi-Fi for at finde dette tv."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Code ist nicht verfügbar. Öffne Silo auf einem Smartphone im selben Wi-Fi, um diesen Fernseher zu finden."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ο κωδικός δεν είναι διαθέσιμος. Ανοίξτε το Silo σε ένα τηλέφωνο στο ίδιο δίκτυο Wi-Fi για να βρείτε αυτή την τηλεόραση."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The code is unavailable. Open Silo on a phone on the same Wi-Fi to find this TV."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El código no está disponible. Abre Silo en un teléfono conectado a la misma red Wi-Fi para encontrar esta TV."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kood pole saadaval. Selle teleri leidmiseks avage Silo telefonis, mis on samas Wi-Fi-võrgus."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koodi ei ole käytettävissä. Löydä tämä tv avaamalla Silo puhelimella, joka on samassa Wi-Fi-verkossa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le code est indisponible. Ouvrez Silo sur un téléphone connecté au même Wi-Fi pour trouver cette TV."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הקוד לא זמין. כדי למצוא את הטלוויזיה הזו, יש לפתוח את Silo בטלפון שמחובר לאותה רשת Wi-Fi."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कोड उपलब्ध नहीं है। यह टीवी ढूँढने के लिए उसी Wi-Fi से जुड़े किसी फ़ोन पर Silo खोलें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod nije dostupan. Otvorite Silo na telefonu na istoj Wi-Fi mreži da biste pronašli ovaj TV."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A kód nem érhető el. A TV megkereséséhez nyissa meg a Silót egy ugyanazon a Wi-Fi-hálózaton lévő telefonon."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kode tidak tersedia. Buka Silo di ponsel yang terhubung ke Wi-Fi yang sama untuk menemukan TV ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il codice non è disponibile. Apri Silo su un telefono connesso alla stessa rete Wi-Fi per trovare questa TV."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードを利用できません。このテレビを見つけるには、同じWi-Fiに接続したスマートフォンでSiloを開いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "코드를 사용할 수 없어요. 같은 Wi-Fi에 연결된 휴대폰에서 Silo를 열어 이 TV를 찾으세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kodas nepasiekiamas. Atidarykite „Silo“ telefone, prijungtame prie to paties Wi-Fi tinklo, kad rastumėte šį televizorių."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kods nav pieejams. Lai atrastu šo televizoru, atveriet Silo lietotni tālrunī, kas savienots ar to pašu Wi-Fi tīklu."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod tidak tersedia. Buka Silo pada telefon yang menggunakan Wi-Fi yang sama untuk mencari TV ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koden er utilgjengelig. Åpne Silo på en telefon på samme Wi-Fi for å finne denne TV-en."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De code is niet beschikbaar. Open Silo op een telefoon op hetzelfde Wi-Fi-netwerk om deze tv te vinden."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod jest niedostępny. Otwórz aplikację Silo na telefonie w tej samej sieci Wi-Fi, aby znaleźć ten telewizor."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O código não está disponível. Abra o Silo em um celular na mesma rede Wi-Fi para encontrar esta TV."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O código não está disponível. Abra o Silo num telemóvel ligado à mesma rede Wi-Fi para encontrar esta TV."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Codul nu este disponibil. Deschideți Silo pe un telefon conectat la aceeași rețea Wi-Fi pentru a găsi acest televizor."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Код недоступен. Откройте Silo на телефоне в той же сети Wi-Fi, чтобы найти этот телевизор."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kód nie je dostupný. Ak chcete nájsť tento televízor, otvorte aplikáciu Silo na telefóne v rovnakej sieti Wi-Fi."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koda ni na voljo. Odprite aplikacijo Silo v telefonu v istem omrežju Wi-Fi, da poiščete ta televizor."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koden är inte tillgänglig. Öppna Silo på en telefon i samma Wi-Fi-nätverk för att hitta den här tv:n."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รหัสไม่พร้อมใช้งาน โปรดเปิด Silo ในโทรศัพท์ที่ใช้ Wi-Fi เดียวกันเพื่อค้นหาทีวีนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kod kullanılamıyor. Bu TV’yi bulmak için aynı Wi-Fi ağındaki bir telefonda Silo’yu açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Код недоступний. Щоб знайти цей телевізор, відкрийте Silo на телефоні в тій самій мережі Wi-Fi."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mã không khả dụng. Mở Silo trên điện thoại dùng cùng mạng Wi-Fi để tìm TV này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代码不可用。请在连接同一Wi-Fi的手机上打开Silo来查找这台电视。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法取得代碼。請在連上同一個 Wi-Fi 的手機上開啟 Silo 來尋找這台電視。"
+          }
+        }
+      }
+    },
     "siloSync.tvCompare" : {
       "comment" : "iPhone QR pairing confirmation.",
       "extractionState" : "manual",
@@ -977821,6 +980221,246 @@
         }
       }
     },
+    "siloSync.tvInvitations" : {
+      "comment" : "Accounts section for pending offers of access on this TV.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "دعوات لهذا التلفزيون"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Покани за този телевизор"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitacions per a aquesta TV"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánky pro tuto televizi"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitationer til dette tv"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einladungen für diesen Fernseher"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Προσκλήσεις για αυτή την τηλεόραση"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitations for this TV"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitaciones para esta TV"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selle teleri kutsed"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tämän tv:n kutsut"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitations pour cette TV"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "הזמנות לטלוויזיה הזו"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस टीवी के लिए आमंत्रण"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozivnice za ovaj TV"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meghívások ehhez a TV-hez"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undangan untuk TV ini"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inviti per questa TV"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このテレビへの招待"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 TV의 초대"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kvietimai šiam televizoriui"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzaicinājumi šim televizoram"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jemputan untuk TV ini"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitasjoner for denne TV-en"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uitnodigingen voor deze tv"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaproszenia dla tego telewizora"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convites para esta TV"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convites para esta TV"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invitații pentru acest televizor"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Приглашения для этого телевизора"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánky pre tento televízor"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Povabila za ta televizor"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inbjudningar för den här tv:n"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "คำเชิญสำหรับทีวีนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu TV için davetler"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запрошення для цього телевізора"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lời mời cho TV này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台电视的邀请"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台電視的邀請"
+          }
+        }
+      }
+    },
     "siloSync.tvInviteRetry" : {
       "comment" : "Shown when the TV can no longer use an offer.",
       "extractionState" : "manual",
@@ -978297,6 +980937,246 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已從這台電視移除"
+          }
+        }
+      }
+    },
+    "siloSync.tvSetupHelp" : {
+      "comment" : "QR and nearby options on the TV welcome screen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "امسح هذا الرمز ضوئيًا بهاتفك، أو افتح Silo على شبكة Wi-Fi نفسها واختر هذا التلفزيون."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сканирайте този код с телефона си или отворете Silo в същата Wi-Fi мрежа и изберете този телевизор."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escaneja aquest codi amb el telèfon o obre Silo a la mateixa Wi-Fi i tria aquesta TV."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naskenujte tento kód telefonem, nebo otevřete Silo ve stejné síti Wi-Fi a vyberte tuto televizi."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scan denne kode med din telefon, eller åbn Silo på samme Wi-Fi, og vælg dette tv."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scanne diesen Code mit deinem Smartphone oder öffne Silo im selben Wi-Fi und wähle diesen Fernseher."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Σαρώστε αυτόν τον κωδικό με το τηλέφωνό σας ή ανοίξτε το Silo στο ίδιο δίκτυο Wi-Fi και επιλέξτε αυτή την τηλεόραση."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scan this code with your phone, or open Silo on the same Wi-Fi and choose this TV."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escanea este código con tu teléfono, o abre Silo en la misma red Wi-Fi y elige esta TV."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skannige see kood oma telefoniga või avage Silo samas Wi-Fi-võrgus ja valige see teler."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skannaa tämä koodi puhelimellasi tai avaa Silo samassa Wi-Fi-verkossa ja valitse tämä tv."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scannez ce code avec votre téléphone, ou ouvrez Silo sur le même Wi-Fi et choisissez cette TV."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "יש לסרוק את הקוד הזה עם הטלפון שלך, או לפתוח את Silo באותה רשת Wi-Fi ולבחור את הטלוויזיה הזו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अपने फ़ोन से यह कोड स्कैन करें, या उसी Wi-Fi पर Silo खोलें और यह टीवी चुनें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skenirajte ovaj kod telefonom ili otvorite Silo na istoj Wi-Fi mreži i odaberite ovaj TV."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Olvassa be ezt a kódot a telefonjával, vagy nyissa meg a Silót ugyanazon a Wi-Fi-hálózaton, és válassza ki ezt a TV-t."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pindai kode ini dengan ponsel Anda, atau buka Silo di jaringan Wi-Fi yang sama dan pilih TV ini."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scansiona questo codice con il telefono, oppure apri Silo sulla stessa rete Wi-Fi e scegli questa TV."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スマートフォンでこのコードをスキャンするか、同じWi-FiでSiloを開いてこのテレビを選択してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴대폰으로 이 코드를 스캔하거나, 같은 Wi-Fi에서 Silo를 열고 이 TV를 선택하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuskaitykite šį kodą telefonu arba atidarykite „Silo“ tame pačiame Wi-Fi tinkle ir pasirinkite šį televizorių."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skenējiet šo kodu ar tālruni vai atveriet Silo lietotni tajā pašā Wi-Fi tīklā un izvēlieties šo televizoru."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imbas kod ini dengan telefon anda, atau buka Silo pada Wi-Fi yang sama dan pilih TV ini."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skann denne koden med telefonen, eller åpne Silo på samme Wi-Fi og velg denne TV-en."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scan deze code met je telefoon, of open Silo op hetzelfde Wi-Fi-netwerk en kies deze tv."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zeskanuj ten kod telefonem lub otwórz aplikację Silo w tej samej sieci Wi-Fi i wybierz ten telewizor."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escaneie este código com seu celular ou abra o Silo na mesma rede Wi-Fi e escolha esta TV."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Digitalize este código com o seu telemóvel ou abra o Silo na mesma rede Wi-Fi e escolha esta TV."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scanați acest cod cu telefonul sau deschideți Silo în aceeași rețea Wi-Fi și alegeți acest televizor."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отсканируйте этот код телефоном или откройте Silo в той же сети Wi-Fi и выберите этот телевизор."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naskenujte tento kód telefónom alebo otvorte aplikáciu Silo v rovnakej sieti Wi-Fi a vyberte tento televízor."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To kodo skenirajte s telefonom ali odprite aplikacijo Silo v istem omrežju Wi-Fi in izberite ta televizor."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skanna den här koden med din telefon, eller öppna Silo i samma Wi-Fi-nätverk och välj den här tv:n."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "สแกนรหัสนี้ด้วยโทรศัพท์ หรือเปิด Silo บน Wi-Fi เดียวกันแล้วเลือกทีวีนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu kodu telefonunuzla tarayın veya aynı Wi-Fi ağında Silo’yu açıp bu TV’yi seçin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відскануйте цей код телефоном або відкрийте Silo в тій самій мережі Wi-Fi і виберіть цей телевізор."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quét mã này bằng điện thoại của bạn, hoặc mở Silo trên cùng mạng Wi-Fi và chọn TV này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用手机扫描此代码，或在同一Wi-Fi下打开Silo并选择这台电视。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用手機掃描此代碼，或在同一個 Wi-Fi 上開啟 Silo 並選擇這台電視。"
           }
         }
       }
@@ -979021,6 +981901,246 @@
         }
       }
     },
+    "siloSync.useAnotherDevice" : {
+      "comment" : "Show a personal setup code for an existing trusted device.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام جهاز آخر"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Използване на друго устройство"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilitza un altre dispositiu"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Použít jiné zařízení"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brug en anden enhed"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anderes Gerät verwenden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Χρήση άλλης συσκευής"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use another device"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar otro dispositivo"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kasuta teist seadet"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Käytä toista laitetta"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser un autre appareil"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "שימוש במכשיר אחר"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कोई दूसरा डिवाइस इस्तेमाल करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koristi drugi uređaj"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Másik eszköz használata"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gunakan perangkat lain"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa un altro dispositivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のデバイスを使用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 기기 사용"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naudoti kitą įrenginį"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izmantot citu ierīci"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gunakan peranti lain"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruk en annen enhet"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ander apparaat gebruiken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Użyj innego urządzenia"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar outro dispositivo"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar outro dispositivo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folosiți alt dispozitiv"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать другое устройство"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Použiť iné zariadenie"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uporabi drugo napravo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Använd en annan enhet"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้อุปกรณ์อื่น"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başka bir cihaz kullan"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використати інший пристрій"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng thiết bị khác"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用其他设备"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用其他裝置"
+          }
+        }
+      }
+    },
     "siloSync.usePasskey" : {
       "comment" : "Button to recover a Silo Sync list through the user's passkey.",
       "extractionState" : "manual",
@@ -979261,6 +982381,246 @@
         }
       }
     },
+    "siloSync.useRemote" : {
+      "comment" : "Show nearby servers and the address form on Apple TV.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام جهاز التحكم عن بُعد"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Използване на дистанционното"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilitza el comandament"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Použít ovladač"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Brug fjernbetjeningen"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fernbedienung verwenden"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Χρήση τηλεχειριστηρίου"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use the remote"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar el control remoto"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kasuta pulti"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Käytä kaukosäädintä"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser la télécommande"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "שימוש בשלט"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "रिमोट इस्तेमाल करें"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Koristi daljinski upravljač"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Távirányító használata"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gunakan remote"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa il telecomando"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモコンを使用"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "리모컨 사용"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naudoti pultą"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Izmantot pulti"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gunakan alat kawalan jauh"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bruk fjernkontrollen"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Afstandsbediening gebruiken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Użyj pilota"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar o controle remoto"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar o comando"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Folosiți telecomanda"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать пульт"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Použiť diaľkový ovládač"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uporabi daljinski upravljalnik"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Använd fjärrkontrollen"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ใช้รีโมต"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kumandayı kullan"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використати пульт"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng điều khiển"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用遥控器"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用遙控器"
+          }
+        }
+      }
+    },
     "siloSync.useTVStore" : {
       "comment" : "TV pairing consent above a custom store URL.",
       "extractionState" : "manual",
@@ -979497,6 +982857,726 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要對此人的邀請使用此 Sync 服務嗎？"
+          }
+        }
+      }
+    },
+    "siloSync.welcomeBack" : {
+      "comment" : "Title when a protected app key was transferred to this personal device.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مرحبًا بعودتك"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добре дошли отново"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Et tornem a donar la benvinguda"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vítejte zpět"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velkommen tilbage"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Willkommen zurück"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Καλώς ήρθατε ξανά"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome back"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hola de nuevo"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tere tulemast tagasi"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tervetuloa takaisin"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bon retour"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "שמחים לראות אותך שוב"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "फिर से स्वागत है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobro došli natrag"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üdvözöljük újra"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selamat datang kembali"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ti diamo il bentornato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "おかえりなさい"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 오신 걸 환영해요"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su sugrįžimu"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laipni lūdzam atpakaļ"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selamat kembali"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velkommen tilbake"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welkom terug"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Witaj ponownie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boas-vindas de volta"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Olá de novo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bine ați revenit"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "С возвращением"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vitajte späť"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobrodošli nazaj"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välkommen tillbaka"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ยินดีต้อนรับกลับมา"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tekrar hoş geldiniz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "З поверненням"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chào mừng bạn trở lại"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎回来"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歡迎回來"
+          }
+        }
+      }
+    },
+    "siloSync.welcomeBody" : {
+      "comment" : "Explain the two ways to start on a new personal device.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقل خوادمك من جهاز آخر أو اتصل بخادم الآن."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прехвърлете сървърите си от друго устройство или се свържете със сървър сега."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Porta els servidors des d’un altre dispositiu o connecta’t a un servidor ara."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přeneste své servery z jiného zařízení, nebo se teď k serveru připojte."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hent dine servere fra en anden enhed, eller opret forbindelse til en nu."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Übertrage deine Server von einem anderen Gerät oder verbinde dich jetzt mit einem Server."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Μεταφέρετε τους διακομιστές σας από άλλη συσκευή ή συνδεθείτε σε έναν διακομιστή τώρα."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bring your servers from another device or connect to one now."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trae tus servidores desde otro dispositivo o conéctate a uno ahora."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tooge oma serverid üle teisest seadmest või ühendage kohe mõne serveriga."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tuo palvelimesi toisesta laitteesta tai yhdistä palvelimeen nyt."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Récupérez vos serveurs depuis un autre appareil ou connectez-vous à un serveur maintenant."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "אפשר להעביר את השרתים שלך ממכשיר אחר או להתחבר לשרת עכשיו."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "किसी दूसरे डिवाइस से अपने सर्वर लाएँ या अभी किसी सर्वर से कनेक्ट करें।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prenesite svoje poslužitelje s drugog uređaja ili se odmah povežite s poslužiteljem."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hozza át a szervereit egy másik eszközről, vagy csatlakozzon most egy szerverhez."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bawa server Anda dari perangkat lain atau hubungkan ke server sekarang."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Porta i tuoi server da un altro dispositivo o connettiti subito a uno."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のデバイスからサーバーを移行するか、今すぐサーバーに接続してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다른 기기에서 서버를 가져오거나 지금 서버에 연결하세요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perkelkite serverius iš kito įrenginio arba prisijunkite prie serverio dabar."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pārnesiet savus serverus no citas ierīces vai izveidojiet savienojumu ar serveri tagad."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bawa pelayan anda daripada peranti lain atau sambung ke pelayan sekarang."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta med serverne dine fra en annen enhet, eller koble til en nå."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haal je servers op van een ander apparaat of maak nu verbinding met een server."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przenieś serwery z innego urządzenia lub połącz się z serwerem teraz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traga seus servidores de outro dispositivo ou conecte-se a um agora."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Traga os seus servidores de outro dispositivo ou ligue-se a um agora."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aduceți serverele de pe alt dispozitiv sau conectați-vă acum la unul."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перенесите серверы с другого устройства или подключитесь к серверу сейчас."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preneste svoje servery z iného zariadenia alebo sa teraz pripojte k serveru."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prenesite svoje strežnike iz druge naprave ali se zdaj povežite s strežnikom."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta med dina servrar från en annan enhet eller anslut till en server nu."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "นำเซิร์ฟเวอร์มาจากอุปกรณ์อื่น หรือเชื่อมต่อกับเซิร์ฟเวอร์ตอนนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sunucularınızı başka bir cihazdan getirin veya şimdi bir sunucuya bağlanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перенесіть свої сервери з іншого пристрою або під’єднайтеся до сервера зараз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mang máy chủ của bạn từ thiết bị khác sang hoặc kết nối với một máy chủ ngay bây giờ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从其他设备转移你的服务器，或立即连接到服务器。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從其他裝置帶入你的伺服器，或立即連線至伺服器。"
+          }
+        }
+      }
+    },
+    "siloSync.welcomeTitle" : {
+      "comment" : "Title on a personal device when there is no transferred key or account.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مرحبًا بك في Silo"
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добре дошли в Silo"
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Et donem la benvinguda a Silo"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vítejte v aplikaci Silo"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velkommen til Silo"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Willkommen bei Silo"
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Καλώς ήρθατε στο Silo"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome to Silo"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te damos la bienvenida a Silo"
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tere tulemast Silosse"
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tervetuloa Siloon"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bienvenue dans Silo"
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ברוכים הבאים ל-Silo"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo में आपका स्वागत है"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobro došli u Silo"
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üdvözöljük a Silóban"
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selamat datang di Silo"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ti diamo il benvenuto in Silo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siloへようこそ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo에 오신 걸 환영해요"
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jus sveikina „Silo“"
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laipni lūdzam Silo lietotnē"
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selamat datang ke Silo"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velkommen til Silo"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welkom bij Silo"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Witaj w aplikacji Silo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boas-vindas ao Silo"
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Boas-vindas ao Silo"
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bine ați venit în Silo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добро пожаловать в Silo"
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vitajte v aplikácii Silo"
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dobrodošli v aplikaciji Silo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Välkommen till Silo"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ยินดีต้อนรับสู่ Silo"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo’ya hoş geldiniz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вітаємо в Silo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chào mừng bạn đến với Silo"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎使用Silo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歡迎使用 Silo"
           }
         }
       }
