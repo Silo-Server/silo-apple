@@ -378,7 +378,6 @@ struct ProfileSelectionView: View {
             ViewThatFits(in: .vertical) {
                 tileRow.fixedSize(horizontal: false, vertical: true)
                 ScrollView { tileRow.padding(.vertical, 36) }
-                    .scrollClipDisabled()
             }
             .padding(.horizontal, 80)
             .frame(maxWidth: .infinity)
