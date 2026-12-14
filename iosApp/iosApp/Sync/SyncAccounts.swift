@@ -31,7 +31,7 @@ struct SyncAccount: Identifiable, Codable {
         name = row["name"] as? String ?? server
         account = try entry.syncString("account_id")
         username = entry["name"] as? String ?? account
-        join = try entry.syncString("added_at")
+        join = entry["added_at"] as? String ?? SyncMerge.earliest
         created = entry["account_created_at"] as? String
         consent = entry["uses_profiles"] as? Bool
         pin = try (row["tls_pin"] as? String).map { try Data(syncEncoded: $0, length: 32) }
@@ -572,13 +572,13 @@ extension SyncStore {
         let j = accounts.firstIndex { $0["account_id"] as? String == accountID } ?? accounts.count
         if j == accounts.count {
             guard patch["prior"] == nil else { throw SyncFailure.changed }
-            var newMember: SyncJSON = ["added_at": now, "server_joined_at": try servers[i].syncString("added_at")]
+            var newMember: SyncJSON = ["added_at": now, "server_joined_at": servers[i]["added_at"] as? String ?? SyncMerge.earliest]
             let marks = removed?.mergeRows("accounts") ?? []
             newMember["retired_person_key_ids"] = marks.first { $0.mergeText("id") == serverID + "/" + accountID }?["person_key_ids"]
             accounts.append(newMember)
         } else {
-            guard let joined = accounts[j]["added_at"] as? String,
-                  joined == patch["prior"] as? String || joined == now else { throw SyncFailure.changed }
+            let joined = accounts[j]["added_at"] as? String ?? SyncMerge.earliest
+            guard joined == patch["prior"] as? String || joined == now else { throw SyncFailure.changed }
             if let previous = accounts[j]["person_key"] as? String, let next = fields["person_key"] as? String,
                previous != next { throw SyncFailure.changed }
         }

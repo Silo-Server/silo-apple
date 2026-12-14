@@ -16,7 +16,7 @@ enum SyncDeviceRemoval {
             let target = devices.remove(at: i)
             var records = try removed.syncObjects("devices")
             guard !records.contains(where: { $0["id"] as? String == id }) else { throw SyncFailure.changed }
-            var record: SyncJSON = ["id": id, "at": max(now, try target.syncString("added_at"))]
+            var record: SyncJSON = ["id": id, "at": max(now, target["added_at"] as? String ?? SyncMerge.earliest)]
             for name in ["kind", "name", "platform"] { record[name] = target[name] }
             var ids = Set<String>()
             for server in try list.syncObjects("servers") {
@@ -43,14 +43,14 @@ enum SyncDeviceRemoval {
                 servers.formUnion(try list.syncObjects("servers").map { try $0.syncString("server_id") })
                 servers.formUnion(try removed.syncObjects("servers").map { try $0.syncString("id") })
                 record["servers"] = servers.sorted()
-                record["tv_bindings"] = target["tv_bindings"]
-                record["tv_device_ids"] = target["tv_device_ids"]
-                var hashes = Set(target["past_reader_token_hashes"] as? [String] ?? [])
-                if let inbox = target["inbox"] as? SyncJSON {
-                    hashes.insert(try inbox.syncBytes("reader_token_hash", 32).syncEncoded)
-                }
-                if !hashes.isEmpty { record["reader_token_hashes"] = hashes.sorted() }
             } else if cleanTV { throw SyncFailure.changed }
+            record["tv_bindings"] = target["tv_bindings"]
+            record["tv_device_ids"] = target["tv_device_ids"]
+            var hashes = Set(target.mergeStrings("past_reader_token_hashes"))
+            if let inbox = target["inbox"] as? SyncJSON, inbox["reader_token_hash"] != nil {
+                hashes.insert(try inbox.syncBytes("reader_token_hash", 32).syncEncoded)
+            }
+            if !hashes.isEmpty { record["reader_token_hashes"] = hashes.sorted() }
             var keys = [[String: String]]()
             var settled = [String: String]()
             var reopened = [String: String]()

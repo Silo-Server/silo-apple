@@ -87,7 +87,7 @@ extension SyncStore {
               var removed = list["removed"] as? SyncJSON else { throw SyncFailure.changed }
         var accounts = try servers[index].syncObjects("accounts")
         guard let j = accounts.firstIndex(where: {
-            $0["account_id"] as? String == account.account && $0["added_at"] as? String == account.join
+            $0["account_id"] as? String == account.account && ($0["added_at"] as? String ?? SyncMerge.earliest) == account.join
         }) else { throw SyncFailure.changed }
         let old = accounts.remove(at: j)
         servers[index]["accounts"] = accounts
