@@ -145,10 +145,15 @@ final class SyncDevicesTests: XCTestCase {
             "accounts": [["account_id": "a", "added_at": time], ["account_id": "b", "added_at": time]]]
         list["servers"] = [server]
         let accounts = try SyncAccount.all([server])
-        let app: SyncJSON = ["id": "one", "servers": ["s"], "account_id": "a"]
+        let app: SyncJSON = ["id": "one", "servers": ["s"], "account_id": "a", "added_at": time]
         list["apps"] = [app, ["id": "other", "servers": ["s"], "account_id": "a"]]
         let target = try SyncAccessEntry(app, accounts: accounts, app: true)
-        try target.disconnect(in: &list, now: time)
+        // Another phone records the removal with its clock behind the signer.
+        try target.disconnect(in: &list, now: "2026-12-13T09:59:30.000Z")
+        let issued = try XCTUnwrap(SyncDeviceWork(accounts[0], list: list).grants["one"])
+        let cutoff = try XCTUnwrap(SyncDeviceWork.formatter.date(from: time)).addingTimeInterval(360)
+        XCTAssertFalse(SyncDeviceWork.confirmsAbsence(issued: issued, readStarted: cutoff.addingTimeInterval(-1)))
+        XCTAssertTrue(SyncDeviceWork.confirmsAbsence(issued: issued, readStarted: cutoff))
         XCTAssertEqual(try list.syncObjects("apps").first?.syncString("id"), "other")
         XCTAssertEqual(try SyncDeviceWork(accounts[0], list: list).grants, ["one": time])
         XCTAssertTrue(try SyncDeviceWork(accounts[1], list: list).grants.isEmpty)

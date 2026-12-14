@@ -132,13 +132,14 @@ extension SyncStore {
             let response = try await server.request("GET", path, headers: headers)
             return try response.syncObjects("devices").filter { $0["status"] as? String != "revoked" }
         }
+        let readStarted = Date()
         let before = try await active()
         var completed = Set<String>()
         var revoked = Set<String>()
         for (kid, issued) in pending {
             let matches = before.filter { $0["kid"] as? String == kid }
             guard let key = matches.first else {
-                if let time = SyncDeviceWork.formatter.date(from: issued), Date().timeIntervalSince(time) >= 360 {
+                if SyncDeviceWork.confirmsAbsence(issued: issued, readStarted: readStarted) {
                     completed.insert(kid)
                 }
                 continue

@@ -59,6 +59,13 @@ struct SyncDeviceWork {
         item["server_id"] as? String == account.server && item["account_id"] as? String == account.account
     }
 
+    // A slow response can arrive after expiry with a snapshot taken before it.
+    // Allow the grant's five minutes and the protocol's minute of clock skew.
+    static func confirmsAbsence(issued: String, readStarted: Date) -> Bool {
+        guard let date = formatter.date(from: issued) else { return false }
+        return readStarted.timeIntervalSince(date) >= 360
+    }
+
     static func settled(_ item: SyncJSON) -> Bool {
         (item["settled_at"] as? String ?? "") > (item["reopened_at"] as? String ?? "")
     }
@@ -188,6 +195,7 @@ extension SyncStore {
         let account = work.account
         let (server, headers) = try await removalSession(account)
         let route = "/api/v2/auth/keys"
+        let readStarted = Date()
         let listed = try await server.request("GET", route, headers: headers)
         let rows = try listed.syncObjects("devices")
         let known = work.keys.union(work.grants.keys)
@@ -195,9 +203,8 @@ extension SyncStore {
         let seen = try Set(active.map { try $0.syncString("kid") })
         try await mark(work, ids: seen, done: false)
         var settled = work.keys.subtracting(seen)
-        let formatter = SyncDeviceWork.formatter
         for (id, issued) in work.grants where !seen.contains(id) {
-            if let date = formatter.date(from: issued), Date().timeIntervalSince(date) >= 360 { settled.insert(id) }
+            if SyncDeviceWork.confirmsAbsence(issued: issued, readStarted: readStarted) { settled.insert(id) }
         }
         let localKid = try vault?.keys[account.id]?.point.syncHash.prefix(16).syncEncoded
         var revoked = Set<String>()
