@@ -10,12 +10,6 @@ struct AccountSignInRequest: Equatable {
     let renewingAccountId: String?
     /// Started from Change Account, so Back returns there.
     var returnsToChangeAccount = false
-    var pairedRenewal: TVPairingRenewal?
-
-    static func renewal(_ account: SavedAccountSummary) -> Self {
-        Self(serverId: account.serverId, username: account.username, renewingAccountId: account.localAccountId,
-             pairedRenewal: account.pairedRenewal)
-    }
 }
 
 enum AccountAlertScene: Equatable {
@@ -134,6 +128,12 @@ enum SignedOutDestination: Equatable {
     /// Nothing else to choose: sign-in, for the account signing in again
     /// when there is one.
     case signIn(renewing: SavedAccountSummary?)
+
+    var renewalRequest: AccountSignInRequest? {
+        guard case .signIn(let account?) = self else { return nil }
+        return AccountSignInRequest(serverId: account.serverId, username: account.username,
+                                    renewingAccountId: account.localAccountId)
+    }
 }
 
 extension AppRouter {
@@ -398,22 +398,8 @@ extension AppRouter {
         isSigningOut = true
         accountActionError = nil
         defer { isSigningOut = false }
-        #if os(tvOS)
-        SyncTVProfiles.shared.prepareToSwitch()
-        #endif
         try await AccountSessions.switchTo(account: localAccountId, onServer: serverId)
         MarqueeScene.shared.showActiveServer()
-        #if os(tvOS)
-        if await SyncTVProfiles.shared.resume(account: localAccountId, server: serverId) {
-            choosesAccountFirst = false
-            skipsSingleProfilePicker = false
-            pickerRequestedByPerson = false
-            resetToHome()
-            StartupContentPrefetcher.prefetchAuthenticatedContent()
-            await PlayerSettings.shared.refreshFromServer()
-            return
-        }
-        #endif
         recordScreenBreadcrumb(target: "profileSelection", action: "changeAccount")
         choosesAccountFirst = false
         skipsSingleProfilePicker = true
@@ -434,17 +420,10 @@ extension AppRouter {
     /// The server becomes the active one first.
     func beginSignIn(onServer serverId: String, renewing localAccountId: String?,
                      returningToChangeAccount: Bool = false) {
-        guard let localAccountId else {
-            beginAddAccount(onServer: serverId, returningToChangeAccount: returningToChangeAccount)
-            return
-        }
-        guard let account = try? AccountStore.shared.account(localAccountId, onServer: serverId) else {
-            accountActionError = AppLanguage.string(.accountErrorSwitchServerFailed)
-            return
-        }
-        var request = AccountSignInRequest.renewal(SavedAccountSummary(account))
-        request.returnsToChangeAccount = returningToChangeAccount
-        startSignIn(request)
+        let renewing = localAccountId.flatMap { AccountDirectory.shared.account($0) }
+        startSignIn(AccountSignInRequest(serverId: serverId, username: renewing?.username,
+                                         renewingAccountId: renewing?.localAccountId,
+                                         returnsToChangeAccount: returningToChangeAccount))
     }
 
     /// "Add an account": signs in to another account on a saved server,
@@ -764,18 +743,16 @@ extension AppRouter {
     /// The active server's account is gone: Change Account when another
     /// account can be chosen, sign-in when it was the last account (spec §4.4).
     func routeWithoutSignedInAccount() {
+        routeSignedOut(to: ServerRegistry.shared.hasActiveServer ? signedOutDestination() : nil)
+    }
+
+    func routeSignedOut(to destination: SignedOutDestination?) {
+        accountSignIn = destination?.renewalRequest
         let state: AuthState
-        if !ServerRegistry.shared.hasActiveServer {
-            state = .needsServerSetup
-        } else {
-            switch signedOutDestination() {
-            case .changeAccount:
-                // With no account open, the profile flow's root is Change Account.
-                state = .needsProfile
-            case .signIn(let renewing):
-                accountSignIn = renewing.map(AccountSignInRequest.renewal)
-                state = .needsLogin
-            }
+        switch destination {
+        case nil: state = .needsServerSetup
+        case .changeAccount: state = .needsProfile
+        case .signIn: state = .needsLogin
         }
         // Signing out from Settings or a pushed Change Account replaces that stack.
         withoutStackCrossfade { resetAfterServerResolution(to: state) }

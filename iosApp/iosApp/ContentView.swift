@@ -513,10 +513,6 @@ struct ContentView: View {
 
     var body: some View {
         sessionTaskContent
-        #if !os(tvOS)
-        .modifier(SyncLinks())
-        .environment(router)
-        #endif
         // The speed scheduler starts out in the background and follows the
         // scene from its first phase, so a launch into the background reads
         // and tests nothing.

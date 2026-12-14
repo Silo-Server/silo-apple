@@ -268,14 +268,7 @@ final class PlaybackProtocolV3Tests: XCTestCase {
 
         // A server without the fields still names each embedded stream on its
         // sidecar URL; external, downloaded and URL-less rows name none.
-        for index in inventory.indices {
-            inventory[index].removeValue(forKey: "stream_index")
-            inventory[index].removeValue(forKey: "container_track_id")
-            inventory[index].removeValue(forKey: "native_selectable")
-        }
-        subtitle["inventory"] = inventory
-        plan["subtitle"] = subtitle
-        let older = try PlaybackV3FixtureTestSupport.v2Plan(plan).subtitle.inventory
+        let older = try PlaybackV3FixtureTestSupport.v2Plan(original).subtitle.inventory
         XCTAssertNil(older[1].streamIndex)
         XCTAssertNil(older[1].containerTrackId)
         XCTAssertNil(older[1].nativeSelectable)
@@ -1313,15 +1306,14 @@ final class PlaybackProtocolV3Tests: XCTestCase {
         XCTAssertEqual(sessionId, "11111111-1111-4111-8111-111111111111")
         XCTAssertFalse(plan.planAttemptKey.isEmpty)
         XCTAssertEqual(plan.source.durationSeconds, 7_200)
-        XCTAssertTrue(plan.availableQualities.isEmpty)
-        XCTAssertEqual(plan.subtitle.inventory.map(\.streamIndex), [nil, 0, 1, 2, nil])
+        XCTAssertEqual(plan.availableQualities.map(\.label), ["original"])
         XCTAssertEqual(plan.subtitle.inventory.map(\.combinedIndex), [0, 1, 2, 3, 4])
         XCTAssertEqual(plan.subtitle.inventory[3].delivery, "burn_in_only")
         XCTAssertNil(plan.subtitle.inventory[3].url)
         let qualityOptions = ApplePlaybackQuality.playbackOptions(
             serverQualities: plan.availableQualities
         )
-        // A plan without quality choices still offers Auto.
+        // The fixture's lone "original" entry is not shown; Auto plays it.
         XCTAssertEqual(qualityOptions.map(\.id), ["auto"])
 
         let session = ApplePlaybackV3PlanAdapter.playbackSession(

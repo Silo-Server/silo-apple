@@ -46,17 +46,6 @@ final class DiagnosticsAttributeRegistryParityTests: XCTestCase {
             "play_method": .string,
             "reason": .string,
             "position_ms": .integer,
-            "first_frame_ms": .integer,
-            "stall_count": .integer,
-            "stall_total_ms": .integer,
-            "rebuffer_count": .integer,
-            "rebuffer_total_ms": .integer,
-            "rebuffer_max_ms": .integer,
-            "bitrate_change_count": .integer,
-            "plan_change_count": .integer,
-            "error_count": .integer,
-            "failure_code": .string,
-            "session_ms": .integer,
         ])
         XCTAssertEqual(canonical[.focus], [
             "target": .string,
@@ -78,7 +67,6 @@ final class DiagnosticsAttributeRegistryParityTests: XCTestCase {
             "outcome": .string,
             "reason": .string,
             "launch_type": .string,
-            "resident_mb": .integer,
         ])
         XCTAssertEqual(canonical[.crash], [
             "fingerprint": .string,
@@ -182,10 +170,12 @@ final class DiagnosticsAttributeRegistryParityTests: XCTestCase {
         ])
     }
 
-    /// The hosted allowlist excludes session details, playback summaries
-    /// and device memory measurements.
+    /// The keys canonical registers but the hosted collector is deliberately not
+    /// given. Two separate reasons, and they fail differently:
     ///
-    /// `network.attempt` collides with the hosted collector's `FORBIDDEN_KEYS`
+    /// - The `playback` keys identify one user's specific viewing session. The
+    ///   hosted collector would accept them; we choose not to send them.
+    /// - `network.attempt` collides with the hosted collector's `FORBIDDEN_KEYS`
     ///   privacy scanner (silo-diagnostics `src/privacy.ts`). Sending it does
     ///   not reject the bundle — the report reaches `ready` but permanently
     ///   fails the `privacy_fields` check and shows as `privacy_flagged`. Since
@@ -208,13 +198,8 @@ final class DiagnosticsAttributeRegistryParityTests: XCTestCase {
         }
 
         XCTAssertEqual(withheld, [
-            .playback: [
-                "session_id", "play_method", "reason", "position_ms", "first_frame_ms", "stall_count",
-                "stall_total_ms", "rebuffer_count", "rebuffer_total_ms", "rebuffer_max_ms",
-                "bitrate_change_count", "plan_change_count", "error_count", "failure_code", "session_ms",
-            ],
+            .playback: ["session_id", "play_method", "reason", "position_ms"],
             .network: ["attempt"],
-            .lifecycle: ["resident_mb"],
         ])
 
         // Called out on its own so the failure names the consequence rather than

@@ -14,7 +14,6 @@ struct ProfileSelectionView: View {
     /// The profile under a finger, then the one being opened; either tints
     /// the backdrop with that profile's color.
     @State private var pressedProfileID: String?
-    @State private var selectingProfileID: String?
     /// The person asked for this picker (Switch Profile), so it shows even
     /// when there is only one profile to choose.
     @State private var requestedByPerson = false
@@ -44,7 +43,6 @@ struct ProfileSelectionView: View {
     @State private var returnFocus: PickerFocus?
     /// Add Profile is opening the primary profile to create one.
     @State private var isPreparingManagement = false
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isStartupSplashVisible) private var isStartupSplashVisible
     #endif
 
@@ -123,12 +121,6 @@ struct ProfileSelectionView: View {
             profileOverlay
         }
         #if os(tvOS)
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { closePINEntry() }
-            if phase == .active, !isVerifyingPIN, !showCreateProfile, selectingProfileID == nil {
-                Task { await viewModel.loadProfiles() }
-            }
-        }
         .fullScreenCover(isPresented: $showCreateProfile, onDismiss: handleCreateProfileDismissed) {
             CreateProfileView {
                 showCreateProfile = false
@@ -260,7 +252,7 @@ struct ProfileSelectionView: View {
     }
 
     private var tintedProfileID: String? {
-        pinEntryContext?.profile.id ?? selectingProfileID ?? pressedProfileID
+        pinEntryContext?.profile.id ?? viewModel.selectingProfileID ?? pressedProfileID
     }
 
     /// Loads the list and opens its only profile when that is due;
@@ -286,11 +278,9 @@ struct ProfileSelectionView: View {
         guard router.skipsSingleProfilePicker, viewModel.error == nil,
               !viewModel.requiresPasswordChange else { return }
         router.skipsSingleProfilePicker = false
-        #if os(tvOS)
-        guard viewModel.offlineServers.isEmpty else { return }
-        #endif
         guard viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
-        await viewModel.selectProfile(only, router: router)
+        guard viewModel.beginSelection(only) else { return }
+        await viewModel.completeSelection(only, router: router)
     }
 
     /// With one profile and no PIN there is nothing to choose: open it
@@ -298,13 +288,11 @@ struct ProfileSelectionView: View {
     /// Selection says, as Android and Roku do. A profile already opened and
     /// waiting on the TV's remember offer isn't opened again.
     private func openOnlyProfileIfNeeded() async {
-        #if os(tvOS)
-        guard viewModel.offlineServers.isEmpty else { return }
-        #endif
         guard viewModel.error == nil, !viewModel.requiresPasswordChange,
               router.authState == .needsProfile, viewModel.rememberOffer == nil,
               viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
-        await viewModel.selectProfile(only, router: router)
+        guard viewModel.beginSelection(only) else { return }
+        await viewModel.completeSelection(only, router: router)
     }
 
     // MARK: - Content
@@ -365,14 +353,6 @@ struct ProfileSelectionView: View {
             header
             accountLine
                 .padding(.top, 14)
-            if !viewModel.offlineServers.isEmpty {
-                HStack {
-                    Text(.siloSyncProfileOffline)
-                    Text(verbatim: viewModel.offlineServers.joined(separator: ", "))
-                }
-                .font(.caption)
-                .lineLimit(1)
-            }
             // Long names and account labels can make even two rows too
             // tall. Keep the footer outside the grid's scroll area.
             ViewThatFits(in: .vertical) {
@@ -525,7 +505,6 @@ struct ProfileSelectionView: View {
     #if os(tvOS)
     private var tileRow: some View {
         let rememberedProfileID = self.rememberedProfileID
-        let labels = Dictionary(uniqueKeysWithValues: viewModel.tvFaces.map { ($0.id, $0.accountLabel) })
         let grid = LazyVGrid(
             columns: gridColumns,
             spacing: rowSpacing
@@ -533,8 +512,7 @@ struct ProfileSelectionView: View {
             ForEach(viewModel.profiles) { profile in
                 ProfileTile(
                     profile: profile,
-                    isRemembered: profile.id == rememberedProfileID,
-                    accountLabel: labels[profile.id]
+                    isRemembered: profile.id == rememberedProfileID
                 ) {
                     handleProfileTap(profile)
                 }
@@ -632,31 +610,25 @@ struct ProfileSelectionView: View {
     /// "Last used": the profile Automatic opens for the open account.
     private var rememberedProfileID: String? {
         let account = ServerRegistry.shared.activeServerId.flatMap { AccountScope.localAccountId(onServer: $0) }
-        let remembered = launchPreferences.rememberedProfile(forAccount: account)?.profileID
-        #if os(tvOS)
-        return viewModel.tileID(for: remembered)
-        #else
-        return remembered
-        #endif
+        return launchPreferences.rememberedProfile(forAccount: account)?.profileID
     }
 
     private func handleProfileTap(_ profile: UserProfile) {
+        guard viewModel.selectingProfileID == nil, viewModel.rememberOffer == nil,
+              !isPINEntryPresented, !isVerifyingPIN, !isCancellingSwitch else { return }
         #if os(tvOS)
-        guard selectingProfileID == nil, !isVerifyingPIN else { return }
         returnFocus = .profile(profile.id)
         #endif
         if profile.hasPin {
             pinEntryContext = PINEntryContext(profile: profile, purpose: .profileSelection)
         } else {
-            selectingProfileID = profile.id
-            Task {
-                await viewModel.selectProfile(profile, router: router)
-                selectingProfileID = nil
-            }
+            guard viewModel.beginSelection(profile) else { return }
+            Task { await viewModel.completeSelection(profile, router: router) }
         }
     }
 
     private func handleAddProfileTap() {
+        guard viewModel.selectingProfileID == nil, viewModel.rememberOffer == nil else { return }
         guard let primaryProfile = viewModel.primaryProfile else {
             viewModel.error = ErrorState(
                 statusCode: nil,
@@ -698,7 +670,7 @@ struct ProfileSelectionView: View {
     /// Ignored while the picker is opening a profile or lending the primary
     /// one to Add Profile: the switch has an owner until that finishes.
     private func cancelSwitch() {
-        guard selectingProfileID == nil, !isVerifyingPIN, !isPreparingManagement,
+        guard viewModel.selectingProfileID == nil, !isVerifyingPIN, !isPreparingManagement,
               viewModel.rememberOffer == nil,
               !viewModel.isUsingTemporaryManagementContext,
               !viewModel.isClearingTemporaryManagementContext else { return }

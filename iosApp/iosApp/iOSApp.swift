@@ -75,13 +75,6 @@ struct SiloApp: App {
                         SystemWebAuthenticationRunner.shared.receiveExternalCallback(url)
                         return
                     }
-                    #if !os(tvOS)
-                    if (try? SyncJoin(url.absoluteString)) != nil || (try? SyncGrantRequest(url.absoluteString)) != nil
-                        || url.absoluteString.hasPrefix(SyncRelay.prefix) {
-                        SyncStore.shared.incomingLink = url.absoluteString
-                        return
-                    }
-                    #endif
                     SiloDeepLinkCoordinator.shared.receive(url)
                 }
                 // Deliver URLs to this window instead of opening a new one.
@@ -105,9 +98,6 @@ struct SiloApp: App {
         #else
         WindowGroup {
             rootContent
-                #if os(tvOS)
-                .modifier(SyncTVInboxLifecycle())
-                #endif
                 .onOpenURL { url in
                     // The browser sign-in's app redirect is never a deep
                     // link: it goes to the flow in progress, or nowhere.
@@ -117,13 +107,6 @@ struct SiloApp: App {
                         #endif
                         return
                     }
-                    #if !os(tvOS)
-                    if (try? SyncJoin(url.absoluteString)) != nil || (try? SyncGrantRequest(url.absoluteString)) != nil
-                        || url.absoluteString.hasPrefix(SyncRelay.prefix) {
-                        SyncStore.shared.incomingLink = url.absoluteString
-                        return
-                    }
-                    #endif
                     SiloDeepLinkCoordinator.shared.receive(url)
                 }
                 #if os(iOS)

@@ -1,19 +1,17 @@
 Source: silo-server docs/design/schemas/client-diagnostics/v1
-Server ref: d2c55267a4
-Server commit: d2c55267a4d4fe6e85b34b7453bdaa8344f5e1b2 (2026-12-14)
+Server ref: 09c4ac176
+Server commit: 09c4ac1766b4a2fc394be9237f2762b9076b7274 (2026-10-05)
 
-Written by scripts/sync-apiv2-fixtures.sh d2c55267a4, which mirrors the server
+Written by scripts/sync-apiv2-fixtures.sh 09c4ac176, which mirrors the server
 directory with git show <commit>:<path>. README.md and this SOURCE are the
 only files not copied from the server. Do not hand-edit the rest.
 
-Vendored from the server, 21 files:
+Vendored from the server, 17 files:
   attr-registry.json
   device.schema.json
   fixtures/invalid/archive-entry-outside-allowlist.json
   fixtures/invalid/bad-schema-version.json
   fixtures/invalid/missing-consent.json
-  fixtures/invalid/occurrence-count-null.json
-  fixtures/invalid/occurrence-count-zero.json
   fixtures/invalid/platform-macos-reserved.json
   fixtures/invalid/stack-excerpt-over-8kib.json
   fixtures/invalid/unknown-report-type.json
@@ -23,8 +21,6 @@ Vendored from the server, 21 files:
   fixtures/valid/device.json
   fixtures/valid/ios-hang-metrickit.json
   fixtures/valid/loglines.jsonl
-  fixtures/valid/roku-manual.json
   fixtures/valid/tvos-abnormal-exit.json
-  fixtures/valid/tvos-hang-watchdog.json
   logline.schema.json
   manifest.schema.json

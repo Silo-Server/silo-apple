@@ -567,9 +567,6 @@ struct RequestStatusCard: View {
                 .foregroundColor(.siloOnSurface.opacity(0.55))
                 .padding(.bottom, 14)
 
-            if let attribution = record?.appAttribution {
-                Text(verbatim: attribution).font(.caption).foregroundStyle(Color.siloSecondaryText).padding(.bottom, 10)
-            }
             ForEach(RequestStep.allCases, id: \.self) { step in
                 stepRow(step, isLast: step == .library)
             }

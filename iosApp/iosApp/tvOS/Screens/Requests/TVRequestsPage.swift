@@ -418,7 +418,6 @@ struct TVRequestsPage: View {
         switch item {
         case .record(let record):
             meta.append(AppLanguage.string(.requestsRequestedOn(record.createdAt.formatted(.dateTime.month(.abbreviated).day().locale(AppLanguage.formattingLocale)))))
-            if let attribution = record.appAttribution { meta.append(attribution) }
             let recordProgress = RequestProgress(record: record)
             progress = recordProgress
             statusText = RequestRowCopy.status(record, progress: recordProgress)

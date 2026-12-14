@@ -117,7 +117,7 @@ final class AccountStore: @unchecked Sendable {
     /// the index must see the others' commits.
     private static let lock = NSRecursiveLock()
 
-    /// Reader replacement and account writes use the same transaction boundary.
+    /// Keep sign-in and rollback under the same lock as individual account writes.
     /// Keep the work synchronous. No calls back into an actor while holding it.
     static func withCredentialLock<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
@@ -306,15 +306,13 @@ final class AccountStore: @unchecked Sendable {
             let match = serverUserId.flatMap { id in
                 existing.first { $0.serverUserId == id && $0.origin == origin }
             }
-            if let renewal = TVPairingRenewal.replacing,
-               !renewal.permits(match, replacement: TVAccountOwnership.installing) {
-                throw AccountStoreError.credentialsChanged
-            }
-            var account: Account
+            let account: Account
             if var refreshed = match {
                 refreshed.accessToken = accessToken
                 refreshed.refreshToken = refreshToken
                 refreshed.epoch = UUID()
+                refreshed.tvOwner = nil
+                refreshed.enrollmentReceipt = nil
                 refreshed.needsSignIn = false
                 refreshed.username = username ?? refreshed.username
                 refreshed.lastUsedAt = now
@@ -331,17 +329,6 @@ final class AccountStore: @unchecked Sendable {
                     addedAt: now,
                     lastUsedAt: now
                 )
-            }
-            account.enrollmentReceipt = Account.enrollmentReceipt(for: refreshToken)
-            let owner = TVAccountOwnership.installing
-            account.tvOwner = owner?.account == serverUserId ? owner : nil
-            // Identity transition acquisition may have suspended since the
-            // viewer approved this pairing. Compare inside the write lock.
-            if let approval = TVPairingWriteExpectation.approved, match?.epoch != approval.replacementEpoch {
-                throw AccountStoreError.credentialsChanged
-            }
-            if let isCurrent = TVPairingWriteExpectation.isCurrent, match?.isSignedIn == true || !isCurrent() {
-                throw AccountStoreError.credentialsChanged
             }
             // A refreshed row is immediately readable under the same local
             // account ID. Invalidate the old proof before publishing its new
@@ -400,7 +387,6 @@ final class AccountStore: @unchecked Sendable {
             }
             account.accessToken = accessToken
             account.refreshToken = refreshToken
-            if let receipt = Account.enrollmentReceipt(for: refreshToken) { account.enrollmentReceipt = receipt }
         }
     }
 
@@ -467,6 +453,13 @@ final class AccountStore: @unchecked Sendable {
     }
 
     // MARK: - Removal
+
+    /// A refresh may rotate tokens while sign-out waits for local cleanup.
+    /// A replacement login changes the epoch, even for the same saved row.
+    func stillOwnsLogin(_ expected: Account) -> Bool {
+        guard let saved = try? account(expected.localAccountId, onServer: expected.serverId) else { return false }
+        return saved.origin == expected.origin && saved.epoch == expected.epoch
+    }
 
     /// Signs out of one account: its record, legacy-data ownership, and this
     /// device user's profile proof are removed. Returns the removed
@@ -752,18 +745,6 @@ final class AccountStore: @unchecked Sendable {
             let key = SharedStorage.accountProfileTokenAccount(serverID: serverId, localAccountID: localAccountId)
             if let token { return profileKeychain.set(token, for: key) }
             return profileKeychain.delete(key)
-        }
-    }
-
-    /// A delayed profile response may only invalidate the exact proof it
-    /// observed. Authentication failures and unreadable records fail closed.
-    func clearProfileToken(for localAccountId: String, onServer serverId: String,
-                           epoch: UUID, matching proof: String?) throws -> Bool {
-        try locked {
-            guard let current = try account(localAccountId, onServer: serverId), current.isSignedIn,
-                  current.epoch == epoch, try checkedProfileToken(for: localAccountId, onServer: serverId) == proof
-            else { return false }
-            return proof == nil || setProfileToken(nil, for: localAccountId, onServer: serverId)
         }
     }
 
