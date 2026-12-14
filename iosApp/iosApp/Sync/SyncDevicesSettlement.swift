@@ -284,6 +284,8 @@ extension SyncStore {
                   vault?.unverified?[account.id] != account.join else { throw SyncFailure.changed }
             guard let verified = try await mainProfileHeaders(server: server, session: headers, pin: "")
             else { throw SyncFailure.profilePINRequired }
+            let check = try await server.request("GET", "/api/v2/auth/keys", headers: verified)
+            guard try (check["person_key"] as? SyncJSON)?.syncString("kid") == held else { throw SyncFailure.changed }
             let result = try await server.request("PUT", "/api/v2/auth/keys/person", headers: verified,
                                                   body: ["person_key": point.syncEncoded])
             guard try result.syncString("person_key_id") == kid else { throw SyncFailure.identity }

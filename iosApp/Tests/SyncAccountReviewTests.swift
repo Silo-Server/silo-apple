@@ -92,6 +92,53 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testLostDeleteReplyAndMissingRecordNeverConfirmOrRepeatDeletion() async throws {
+        var state = try hosted()
+        state.keys["s/a"] = try SyncDeviceKey()
+        var saved = Data()
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        var methods = [String]()
+        store.recordRequest = { _, method, _, _ in
+            methods.append(method)
+            if method == "DELETE" { throw URLError(.networkConnectionLost) }
+            throw SyncFailure.server(404)
+        }
+        do { try await store.delete(stop: true, keepKeys: false, expectedVersion: 1); XCTFail("Missing response") }
+        catch is URLError {}
+        let restored = try JSONDecoder().decode(SyncVault.self, from: saved)
+        XCTAssertNotNil(restored.keys["s/a"])
+        XCTAssertEqual(restored.uncertainDelete, 1)
+        let restarted = SyncStore(vault: restored, persist: { _ in })
+        restarted.recordRequest = store.recordRequest
+        do { try await restarted.delete(expectedVersion: 1); XCTFail("Missing record does not prove deletion") }
+        catch SyncFailure.server(404) {}
+        XCTAssertEqual(methods, ["DELETE", "GET", "GET"])
+    }
+
+    @MainActor
+    func testUnchangedReadStillUploadsAnOfflineChangeAfterRestart() async throws {
+        let store = SyncStore(vault: try hosted(), persist: { _ in })
+        store.recordRequest = { _, _, _, _ in throw URLError(.timedOut) }
+        try await store.edit(offline: true) { list, _ in list["future"] = "retained"; return [:] }
+        let saved = try JSONEncoder().encode(XCTUnwrap(store.vault))
+        let restarted = SyncStore(vault: try JSONDecoder().decode(SyncVault.self, from: saved), persist: { _ in })
+        var methods = [String]()
+        restarted.recordRequest = { _, method, headers, _ in
+            methods.append(method)
+            if method == "GET" {
+                XCTAssertEqual(headers["If-None-Match"], #""1""#)
+                return [:]
+            }
+            XCTAssertEqual(headers["If-Match"], #""1""#)
+            return ["version": 2]
+        }
+        try await restarted.refresh()
+        XCTAssertEqual(methods, ["GET", "PUT"])
+        XCTAssertFalse(restarted.hasUnpublishedChanges)
+        XCTAssertEqual(try restarted.vault?.list.mergeText("future"), "retained")
+    }
+
+    @MainActor
     func testMissedRemovalAndRejoinDetachesOnlyTheEarlierEpoch() throws {
         var state = try SyncVault.fresh()
         let old = "2026-01-02T03:04:05.000Z"

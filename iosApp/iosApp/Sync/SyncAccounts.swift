@@ -12,7 +12,7 @@ struct SyncAccount: Identifiable, Codable {
     let username: String
     let join: String
     let created: String?
-    let person: Data?
+    var person: Data?
     let consent: Bool?
 
     var id: String { "\(server)/\(account)" }
@@ -385,6 +385,7 @@ extension SyncStore {
                                          held: held, address: endpoint, patch: &patch)
         guard vault?.listBytes == state.listBytes else { throw SyncFailure.changed }
         if !installed { state.requireKeyCheck(scope, join: prior?.join ?? now) }
+        else { state.keyChecks?[scope] = nil }
         state.pending[scope] = try patch.syncData
         try save(state)
         if let local = enrollment {

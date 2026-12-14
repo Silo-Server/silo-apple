@@ -51,22 +51,30 @@ extension SyncVault {
             let key = keys.removeValue(forKey: account.id)
             guard let epoch = sessionEpochs?.removeValue(forKey: account.id) else { continue }
             var bindings = Set<String>()
-            let own = try key?.point.syncHash.prefix(16).syncEncoded ?? ""
+            let own = (try? key?.point.syncHash.prefix(16).syncEncoded) ?? ""
             var kids = Set<String>()
             if !own.isEmpty { kids.insert(own) }
-            for device in try previous.syncObjects("devices") {
+            // A remote removal may have collected a TV binding after
+            // this phone's last read. Only the old join may contribute it.
+            let previousDevices = try previous.syncObjects("devices")
+            let latestDevices = try next.syncObjects("devices")
+            for device in previousDevices + latestDevices + removed.mergeRows("devices") {
                 for entry in device["tv_bindings"] as? [SyncJSON] ?? [] where
                     entry["server_id"] as? String == account.server && entry["account_id"] as? String == account.account &&
                     entry["join_id"] as? String == account.join {
                     bindings.insert(try entry.syncBytes("binding", 32).syncEncoded)
                 }
+            }
+            for device in previousDevices + previous.mergeMap("removed").mergeRows("devices") {
                 for entry in device.mergeRows("keys") + device.mergeRows("past_keys") where
                     entry["server_id"] as? String == account.server && entry["account_id"] as? String == account.account {
                     kids.insert(try entry.syncString("kid"))
                 }
             }
             if departures == nil { departures = [:] }
-            var departure = SyncDeparture(account: account, epoch: epoch, bindings: bindings, keys: kids, own: own)
+            var cleanup = account
+            cleanup.person = nil
+            var departure = SyncDeparture(account: cleanup, epoch: epoch, bindings: bindings, keys: kids, own: own)
             departure.removedAt = gone.first { $0.mergeText("id") == account.id }?["at"] as? String
             if let local = try AccountStore.shared.accounts().first(where: { $0.epoch == epoch &&
                 $0.serverUserId == account.account && account.contains($0.origin) }) {
@@ -183,6 +191,13 @@ extension SyncStore {
         }
         work.detached = true
         try remember(work, scope: scope)
+    }
+
+    func detachDepartures() async throws {
+        for (scope, value) in vault?.departures ?? [:] where value.detached != true {
+            var work = value
+            try await detach(&work, scope: scope)
+        }
     }
 
     private func revokeKeys(_ keys: Set<String>, server: SyncTransport, headers: [String: String]) async throws {

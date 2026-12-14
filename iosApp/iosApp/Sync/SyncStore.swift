@@ -32,7 +32,13 @@ final class SyncStore {
         didSet {
             if !busy && cleanupScheduled && self === SyncStore.shared {
                 cleanupScheduled = false
-                Task { await self.run { try await self.reconcile() } }
+                Task {
+                    guard !self.busy else { self.cleanupScheduled = true; return }
+                    self.busy = true
+                    defer { self.busy = false }
+                    // A cleanup pass must not erase a user action's failure.
+                    try? await self.reconcile()
+                }
             }
         }
     }
@@ -104,11 +110,14 @@ final class SyncStore {
 
     func save(_ state: SyncVault) throws {
         try persist(state)
-        if !reconciling, vault?.listBytes != state.listBytes,
-           (state.departures?.isEmpty == false || state.keyChecks?.isEmpty == false || (try? state.list.mergeMap("removed").values.contains {
-               ($0 as? [SyncJSON])?.isEmpty == false
-           }) == true) {
+        if state.departures?.keys.contains(where: { vault?.departures?[$0] == nil }) == true {
             cleanupScheduled = true
+        } else if !reconciling {
+            if vault?.keyChecks != state.keyChecks { cleanupScheduled = true }
+            if vault?.listBytes != state.listBytes, let list = try? state.list,
+               list.mergeMap("removed").values.contains(where: { ($0 as? [SyncJSON])?.isEmpty == false }) {
+                cleanupScheduled = true
+            }
         }
         vault = state
     }
@@ -200,7 +209,12 @@ final class SyncStore {
             catch is CancellationError { throw CancellationError() }
             catch { failure = failure ?? error }
         }
+        try await attempt { try await detachDepartures() }
         try await attempt { try await refresh() }
+        if let failure, !Self.storeUnavailable(failure) {
+            try await settleDepartures()
+            throw failure
+        }
         try await attempt { try await flushPending() }
         try await attempt { try await settleDepartures() }
         if vault?.publication == nil && vault?.uncertainDelete == nil {
@@ -229,6 +243,7 @@ final class SyncStore {
             state.uncertainDelete = nil
             try state.adopt(list, remote: updated)
             try save(state)
+            try await detachDepartures()
         }
         if settle {
             try await rekey()
@@ -274,6 +289,7 @@ final class SyncStore {
             }
             try state.adopt(list, remote: state.remote)
             try save(state)
+            try await detachDepartures()
             do {
                 try await rekey()
                 try await publish()
@@ -430,6 +446,7 @@ final class SyncStore {
             try state.adopt(list, remote: remote)
             try state.queueIntroductions()
             try save(state)
+            try await detachDepartures()
             acceptImport = false
             return
         }
