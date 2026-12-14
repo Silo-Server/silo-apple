@@ -310,8 +310,8 @@ final class SyncTVReliabilityTests: XCTestCase {
 
 #if os(iOS) || os(tvOS)
 extension SyncTVReliabilityTests {
-    private func readerWithOffer(expiringIn seconds: TimeInterval) throws -> SyncTVSlot {
-        var reader = try slot()
+    private func readerWithOffer(expiringIn seconds: TimeInterval, id: String = "pair") throws -> SyncTVSlot {
+        var reader = try slot(id)
         let fingerprint = try XCTUnwrap(reader.secrets.keys.first)
         let scope = try SyncTVSlot.Scope(offer(fingerprint, account: "a"))
         reader.after = 1
@@ -361,6 +361,32 @@ extension SyncTVReliabilityTests {
         XCTAssertEqual(polls, [current.endpoint])
         XCTAssertEqual(inboxes.slots.first?.sessions.first?.epoch, epoch)
         XCTAssertFalse(inboxes.hasPendingWork)
+    }
+
+    @MainActor func testOverdueReaderDoesNotHideNextExpiry() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage) }
+        let overdue = try readerWithOffer(expiringIn: -1)
+        let next = try readerWithOffer(expiringIn: 10, id: "next")
+        let inboxes = SyncTVInboxes(keychain: keychain, request: { _, _, _, _, _ in
+            XCTFail("Waiting should not poll a mailbox")
+            return [:]
+        })
+        for readers in [[overdue, next], [overdue]] {
+            let initial = try JSONEncoder().encode(readers).syncEncoded
+            XCTAssertTrue(keychain.set(initial, for: storage))
+            _ = try inboxes.profileMembers()
+            var delay: TimeInterval?
+            await inboxes.retryPending { delay = $0; throw CancellationError() }
+            let actual = try XCTUnwrap(delay)
+            if readers.count == 2 {
+                XCTAssertGreaterThan(actual, 0)
+                XCTAssertLessThanOrEqual(actual, 10)
+            } else {
+                XCTAssertEqual(actual, 60)
+            }
+        }
     }
 
     @MainActor func testOfferDeadlineRetiresOfflineAndRetriesOnlyUntilAcknowledged() async throws {

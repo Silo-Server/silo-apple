@@ -415,9 +415,11 @@ final class SyncTVInboxes {
     // work schedules a retry while active, waking sooner for an expiring offer.
     func retryPending(wait: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) async {
         while !Task.isCancelled, hasPendingWork {
-            let remaining = slots.flatMap(\.offers).map(\.expiry).min()?.timeIntervalSinceNow ?? 60
-            // If processing or storage failed at the deadline, keep the normal retry cadence.
-            let delay = remaining > 0 ? min(60, remaining) : 60
+            let now = Date()
+            // A reader still processing an overdue offer must not hide another deadline.
+            let remaining = slots.flatMap(\.offers).map { $0.expiry.timeIntervalSince(now) }
+                .filter { $0 > 0 }.min() ?? 60
+            let delay = min(60, remaining)
             do { try await wait(delay) } catch { return }
             guard !Task.isCancelled, hasPendingWork else { return }
             await refresh(pendingOnly: true)
