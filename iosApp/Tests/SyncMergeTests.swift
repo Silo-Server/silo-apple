@@ -259,6 +259,35 @@ extension SyncMergeTests {
         XCTAssertEqual(retained["changed"] as? [String: String], ["order": instant(3)])
     }
 
+    func testConflictingPinRefusesAnAccountEvenWhenTheNewerJoinIsEmpty() throws {
+        func copy(_ join: Int, pin: UInt8, ids: [String]) -> SyncJSON {
+            var list = mergeCopy()
+            let server: SyncJSON = [
+                "server_id": "s", "added_at": instant(join), "addresses": [SyncJSON](),
+                "tls_pin": Data(repeating: pin, count: 32).syncEncoded,
+                "accounts": ids.map { ["account_id": $0, "added_at": instant(join)] }
+            ]
+            list["servers"] = [server]
+            return list
+        }
+        let earlier = copy(1, pin: 1, ids: ["member"])
+        let empty = copy(2, pin: 2, ids: [])
+        var filtered = copy(2, pin: 2, ids: ["departed"])
+        var gone = filtered.mergeMap("removed")
+        gone["accounts"] = [["id": "s/departed", "at": instant(3)]]
+        filtered["removed"] = gone
+        for newer in [empty, filtered] {
+            for (local, remote) in [(earlier, newer), (newer, earlier)] {
+                XCTAssertThrowsError(try SyncMerge.combine(local: local, remote: remote)) {
+                    XCTAssertEqual($0 as? SyncFailure, .identity)
+                }
+            }
+        }
+        let compatible = try SyncMerge.combine(local: earlier, remote: copy(2, pin: 1, ids: []))
+        let retained = try XCTUnwrap(compatible.mergeRows("servers").first?.mergeRows("accounts").first)
+        XCTAssertEqual(retained.mergeText("account_id"), "member")
+    }
+
     func testAddressSetsConvergeWithoutBorrowingFromADifferentPin() throws {
         func copy(_ join: Int, pin: UInt8) -> SyncJSON {
             var list = mergeCopy()

@@ -100,7 +100,9 @@ extension SyncMerge {
         } else {
             let (latest, earlier) = first > second ? (a, b) : (b, a)
             let current = Set(latest.mergeRows("accounts").map { $0.mergeText("account_id") })
-            if pin != nil, other != nil, pin != other, !current.isEmpty,
+            // Even an empty newer join carries its own TLS identity. It cannot
+            // inherit memberships from a differently pinned server.
+            if pin != nil, other != nil, pin != other,
                earlier.mergeRows("accounts").contains(where: { !current.contains($0.mergeText("account_id")) }) {
                 throw SyncFailure.identity
             }
