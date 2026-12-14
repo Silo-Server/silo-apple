@@ -387,21 +387,13 @@ struct SyncProfiles {
                     members.contains(where: { $0.sharedID == id && $0.profileChanges.contains("pin") })
                 else { throw SyncFailure.profilePINRequired }
                 items[i].setSharedPIN(["clear": true])
-                if let local = locals.first(where: { $0.localID == matches[id] && $0["has_pin"] as? Bool == true }) {
-                    approvedLocalClears[id] = clearApproval(item: items[i], local: local)
+                if let row = protectedMatch(id) {
+                    approvedLocalClears[id] = clearApproval(item: items[i], local: row)
                 }
             } else if let digits = newPIN[id], !digits.isEmpty {
                 guard Self.validPIN(digits) else { throw SyncFailure.malformed }
                 guard !items[i].requiresPINRecovery || verifiedRecovery[id] == digits else { throw SyncFailure.profilePINRequired }
                 items[i].setSharedPIN(["set": digits])
-            } else if (items[i]["pin"] as? SyncJSON)?["clear"] as? Bool == true,
-                      locals.contains(where: { $0.localID == matches[id] && $0["has_pin"] as? Bool == true }) ||
-                        (account.consent != true && members.contains {
-                            $0.sharedID == id && $0["has_pin"] as? Bool == true
-                        }) {
-                // A newly recovered account may already be participating on
-                // its server. Clearing its PIN still requires local consent.
-                throw SyncFailure.profilePINRequired
             }
         }
         guard items.count <= 64, selection.contains(main), Set(items.map(\.sharedID)).count == items.count,
@@ -459,6 +451,11 @@ struct SyncProfiles {
         }
     }
 
+    private func protectedMatch(_ id: String) -> SyncJSON? {
+        let current = members.first { $0.sharedID == id } ?? locals.first { $0.localID == matches[id] }
+        return current?["has_pin"] as? Bool == true ? current : nil
+    }
+
     private func clearApproval(item: SyncJSON, local: SyncJSON) -> String {
         let scope = [account.id, account.join, item.sharedID, item.stamp("pin"), local.localID, String(base)]
         return Data(SyncMerge.canonical(scope).utf8).syncHash.syncEncoded
@@ -507,15 +504,18 @@ struct SyncProfiles {
             let id = item.sharedID
             let member = members.first { $0.sharedID == id }
             let local = member?.localID ?? matches[id]
+            // A recovered source can already be participating. Recheck the
+            // exact member and reviewed version at delivery, including retries.
+            if member == nil || entry["profile_base_version"] as? Int == base,
+               item.mergeMap("pin")["clear"] as? Bool == true, let row = protectedMatch(id),
+               approvedLocalClears[id] != clearApproval(item: item, local: row) {
+                throw SyncFailure.profilePINRequired
+            }
             if let local {
                 guard used.insert(local).inserted, matches[id] == nil || matches[id] == local else { throw SyncFailure.changed }
                 if member == nil {
-                    guard let row = locals.first(where: { $0.localID == local && $0["is_primary"] as? Bool == (id == main) })
+                    guard locals.contains(where: { $0.localID == local && $0["is_primary"] as? Bool == (id == main) })
                     else { throw SyncFailure.changed }
-                    if row["has_pin"] as? Bool == true, item.mergeMap("pin")["clear"] as? Bool == true,
-                       approvedLocalClears[id] != clearApproval(item: item, local: row) {
-                        throw SyncFailure.profilePINRequired
-                    }
                     if id != main { pairs.append(["sync_id": id, "local_id": local]) }
                 }
             } else {

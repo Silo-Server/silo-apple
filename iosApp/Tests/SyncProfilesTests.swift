@@ -354,6 +354,11 @@ final class SyncProfilesTests: XCTestCase {
         XCTAssertThrowsError(try draft.prepareChoice())
         draft.clearPIN.insert(main)
         try draft.prepareChoice()
+        try draft.commit(to: &list)
+        var replay = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: false)
+        XCTAssertThrowsError(try replay.body())
+        replay.approvedLocalClears = draft.approvedLocalClears
+        XCTAssertNoThrow(try replay.body())
     }
 
     func testBringingChildRequiresSourceDigestAndRetainsLimitsAndPortableSettings() throws {
