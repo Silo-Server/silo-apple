@@ -124,6 +124,15 @@ final class SettingsViewModel {
         set { PlayerSettings.shared.setNextUpPromptSeconds(newValue) }
     }
 
+    /// Show Next Up offers Off first, where the server stores it.
+    var offersNextUpOff: Bool { PlayerSettings.shared.offersNextUpOff }
+
+    /// The Show Next Up choice: ``offTag`` for Off, otherwise the seconds.
+    var nextUpChoiceTag: String {
+        let settings = PlayerSettings.shared
+        return settings.showsNextUp ? String(settings.nextUpPromptSeconds) : Self.offTag
+    }
+
     var introSkipMode: IntroSkipMode {
         get { PlayerSettings.shared.introSkipMode }
         set { PlayerSettings.shared.setIntroSkipMode(newValue) }
@@ -825,7 +834,7 @@ final class SettingsViewModel {
         case .introSkipMode: return introSkipMode.wireValue
         case .autoSkipCredits: return skipCredits ? Self.onTag : Self.offTag
         case .autoPlayNext: return autoPlayNext ? Self.onTag : Self.offTag
-        case .nextUpPrompt: return String(nextUpPromptSeconds)
+        case .nextUpPrompt: return nextUpChoiceTag
         }
     }
 
@@ -834,7 +843,7 @@ final class SettingsViewModel {
         // Choosing what is already checked changes nothing — in particular a
         // stored "Original language" re-chosen must not fall back to the profile.
         // A device null row from an earlier build also shows as "Original
-        // language", but a server before manifest revision 34 reads it as no
+        // language", but a server before manifest revision 35 reads it as no
         // preference, so choosing the row then stores the sentinel.
         let storesNull = setting == .audioLanguage && !usesProfileSetting(setting) && preferredAudioLanguage.isEmpty
         guard storesNull || tag != playbackSelectionTag(setting) else { return }
@@ -861,7 +870,7 @@ final class SettingsViewModel {
         case .audioLanguage:
             // "Original language" is stored as the contract's sentinel, not
             // as null: a null device row is also "Original language" from
-            // revision 34, but an older server reads it as no preference.
+            // revision 35, but an older server reads it as no preference.
             preferredAudioLanguage = tag
         case .introSkipMode:
             guard let mode = IntroSkipMode(wireValue: tag) else { return }
@@ -871,7 +880,16 @@ final class SettingsViewModel {
         case .autoPlayNext:
             autoPlayNext = tag == Self.onTag
         case .nextUpPrompt:
+            // Off leaves the timing alone. Where the server stores Off, a time
+            // writes both keys, so the row's choice is this device's whole
+            // choice and a later profile Off does not override half of it.
+            let settings = PlayerSettings.shared
+            if tag == Self.offTag {
+                settings.setNextUpEnabled(false)
+                return
+            }
             guard let seconds = Int(tag) else { return }
+            if settings.offersNextUpOff { settings.setNextUpEnabled(true) }
             nextUpPromptSeconds = seconds
         }
     }

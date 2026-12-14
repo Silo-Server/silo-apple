@@ -1387,12 +1387,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
             .init(key: SettingKey.playerHdrEnabled.rawValue, value: .bool(!initialHDR), source: .scope(.profile)),
         ]
 
-        var switchingBatches = [SettingKey.playerReadSettings]
-        #if os(iOS)
-        switchingBatches.append(SettingKey.playerCellularQualitySettings)
-        #endif
-        switchingBatches.append(SettingKey.playerBufferingQualitySettings)
-        switchingBatches.append(SettingKey.playerSubtitleBrightnessSettings)
+        // The player batch, the revision-gated batch, buffering and brightness.
+        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
+        let switchingBatches = [
+            SettingKey.playerReadSettings,
+            cellular + SettingKey.playerNextUpSettings,
+            SettingKey.playerBufferingQualitySettings,
+            SettingKey.playerSubtitleBrightnessSettings,
+        ]
         for batch in switchingBatches {
             scope.value = "scope-a"
             transport.onEffectiveValues = { keys in
@@ -1436,12 +1438,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await settings.flushPendingDeviceSettings()
         try await waitUntil("the change is held") { settings.heldDeviceSettingKeys == [.playerHdrEnabled] }
 
-        var switchingBatches = [SettingKey.playerReadSettings]
-        #if os(iOS)
-        switchingBatches.append(SettingKey.playerCellularQualitySettings)
-        #endif
-        switchingBatches.append(SettingKey.playerBufferingQualitySettings)
-        switchingBatches.append(SettingKey.playerSubtitleBrightnessSettings)
+        // The player batch, the revision-gated batch, buffering and brightness.
+        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
+        let switchingBatches = [
+            SettingKey.playerReadSettings,
+            cellular + SettingKey.playerNextUpSettings,
+            SettingKey.playerBufferingQualitySettings,
+            SettingKey.playerSubtitleBrightnessSettings,
+        ]
         for batch in switchingBatches {
             scope.value = "scope-a"
             transport.onEffectiveValues = { keys in
@@ -2134,13 +2138,14 @@ final class PlayerSettingsFlushTests: XCTestCase {
 
         await harness.settings.refreshFromServer()
 
-        // One batch for the player's keys. iPhone and iPad read the cellular
-        // pair in a second one, and every platform reads the buffering mode
-        // in its own, since a server that predates a newer key would refuse
-        // the whole first batch over it.
+        // One batch for the player's keys, one for the keys gated on the
+        // manifest revision (Show Next Up Off, plus the cellular pair on
+        // iPhone and iPad) and separate buffering and brightness reads. A server that
+        // predates a newer key would refuse the whole first batch over it.
         let calls = harness.transport.effectiveCalls()
-        let cellular = PlayerSettings.offersCellularQuality ? [SettingKey.playerCellularQualitySettings] : []
-        let expectedFollowUps = cellular + [
+        let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
+        let expectedFollowUps = [
+            cellular + SettingKey.playerNextUpSettings,
             SettingKey.playerBufferingQualitySettings,
             SettingKey.playerSubtitleBrightnessSettings,
         ]
@@ -2314,7 +2319,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
         await harness.settings.resetAllDeviceSettings()
 
         // iPhone and iPad also clear the cellular pair this device can hold,
-        // and every platform the buffering mode.
+        // and every platform clears buffering, brightness and Show Next Up Off.
         let cellular = PlayerSettings.offersCellularQuality ? SettingKey.playerCellularQualitySettings : []
         XCTAssertEqual(
             Set(harness.transport.deletes()),
@@ -2323,6 +2328,7 @@ final class PlayerSettingsFlushTests: XCTestCase {
                     + cellular
                     + SettingKey.playerBufferingQualitySettings
                     + SettingKey.playerSubtitleBrightnessSettings
+                    + SettingKey.playerNextUpSettings
             )
         )
     }
@@ -2708,6 +2714,8 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
     /// When set, each `effectiveValues` call waits here first, so a test can
     /// hold a refresh mid-read.
     var effectiveGate: SettingsWriteGate?
+    /// Suspend delivery after taking the snapshot, so an edit can finish first.
+    var nextUpResponseGate: SettingsWriteGate?
 
     private let lock = NSRecursiveLock()
     private var recordedWrites: [Write] = []
@@ -2791,6 +2799,9 @@ final class FakeSettingsTransport: PlayerSettingsTransport, @unchecked Sendable 
             let requested = Set(keys.map(\.rawValue))
             let values = effective.filter { requested.contains($0.key) }
             return (values, effectiveError, revision, alsoDefines)
+        }
+        if keys.contains(.playbackNextUpEnabled) {
+            await nextUpResponseGate?.waitIfBlocked()
         }
         if let error { throw error }
         // Like the server, refuse a batch naming a key it doesn't define.

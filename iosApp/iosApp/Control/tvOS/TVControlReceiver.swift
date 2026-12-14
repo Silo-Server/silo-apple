@@ -185,7 +185,9 @@ final class TVControlReceiver {
         do {
             let listener = try NWListener(using: SiloControlSession.tlsParameters())
             listener.service = NWListener.Service(
-                name: device.name,
+                // Let Bonjour register the system device name when UIKit
+                // only supplies the product name. Keep TXT for older phones.
+                name: device.name == "Apple TV" ? nil : device.name,
                 type: SiloControlProtocol.serviceType,
                 txtRecord: txt
             )

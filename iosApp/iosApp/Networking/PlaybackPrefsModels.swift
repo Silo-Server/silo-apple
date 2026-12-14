@@ -114,7 +114,7 @@ extension SettingPresentationMetadata {
         )
     }
 
-    /// The audio language picker's unset row. From manifest revision 34 an
+    /// The audio language picker's unset row. From manifest revision 35 an
     /// unset audio language plays each title in its original language, so
     /// the row reads "Original language" and stands for `x-silo-original`
     /// too.

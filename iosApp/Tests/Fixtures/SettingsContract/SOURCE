@@ -1,6 +1,6 @@
 repository=https://github.com/Silo-Server/silo-server
 path=contracts/settings/v1
-manifest_revision=34
+manifest_revision=35
 fixture_version=1
 
 Both files are byte-identical copies of the server's canonical settings
@@ -14,19 +14,15 @@ vendored manifest's revision, and the generated SettingKey.revision stop
 agreeing, which is the whole point of carrying the pair rather than the
 fixture alone.
 
-conformance.json commit=380802547d48bd5370d83f53e837b22f9d271dfc
-manifest.json    commit=380802547d48bd5370d83f53e837b22f9d271dfc
-copied from      commit=380802547d48bd5370d83f53e837b22f9d271dfc (Silo-Server/silo-server#6283)
-generated with   commit=380802547d48bd5370d83f53e837b22f9d271dfc (cmd/settingsgen -lang swift)
+conformance.json commit=ed881c6597163a7ba83ae6ba71d013cb6660305c
+manifest.json    commit=ed881c6597163a7ba83ae6ba71d013cb6660305c
+copied from      commit=ed881c6597163a7ba83ae6ba71d013cb6660305c (Silo-Server/silo-server#6283)
+generated with   commit=ed881c6597163a7ba83ae6ba71d013cb6660305c (cmd/settingsgen -lang swift)
 
-This snapshot comes from the open server PR. Before merging, copy both
-files again and regenerate the bindings from the merged commit of
-Silo-Server/silo-server#6283. The current snapshot predates the Next Up
-setting in Silo-Server/silo-server#4503.
-
-Revision 34 makes an unset playback.audio_language mean the item's original
-language, and relabels it from "No preference" to "Original language".
-Revision 32 adds playback.subtitle_brightness (per-dynamic-range SDR, HDR, and
+Revision 35 makes unset playback.audio_language prefer the original language.
+Revision 34 added episode counts for unstarted shows.
+Revision 33 added playback.next_up_enabled for profiles and devices.
+Revision 32 added playback.subtitle_brightness (per-dynamic-range SDR, HDR, and
 Dolby Vision subtitle luminance scaling at profile and profile_device scopes).
 Revision 31 added client-local playback.connection_path. Revision 28 added
 ui.app_language (nullable language_tag, profile and profile_device scopes, null
@@ -48,4 +44,4 @@ contract rather than by a hand-copied table.
 
 Android vendors the same pair at
 shared/src/commonTest/resources/settings/v1/ in silo-android; the two SOURCE
-notes are meant to stay in step. This copy is revision 34.
+notes are meant to stay in step. This copy is revision 35.

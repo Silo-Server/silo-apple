@@ -465,6 +465,7 @@ final class SleepTimerExpiryTests: XCTestCase {
         harness.transport.onWrite = { [weak transport = harness.transport] write in
             guard write.key == .playbackAutoPlayNext else { return }
             transport?.effective = [
+                .init(key: SettingKey.playbackNextUpEnabled.rawValue, value: .bool(true), source: .scope(.profile), scope: .profile),
                 .init(key: write.key.rawValue, value: write.value, source: .scope(.profileDevice), scope: .profileDevice)
             ]
         }
@@ -477,10 +478,32 @@ final class SleepTimerExpiryTests: XCTestCase {
         XCTAssertEqual(model.nextUpEpisode?.contentId, "synthetic-episode-b", "Play Now remains available")
     }
 
+    func testCountdownResumesAfterAnUnchangedSettingsRefresh() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.effective = [.init(
+            key: SettingKey.playbackNextUpEnabled.rawValue, value: .bool(true),
+            source: .scope(.profileDevice), scope: .profileDevice
+        )]
+        let gate = SettingsWriteGate()
+        await gate.block()
+        harness.transport.effectiveGate = gate
+        let model = try startCountdown(settings: harness.settings)
+        defer { model.cleanup() }
+
+        // Hold the startup read across a tick. A hidden countdown cannot advance.
+        await gate.waitUntilEntered()
+        try await waitUntil("countdown suspended during the read") { model.nextUpCountdownSeconds == nil }
+        await gate.release()
+        try await waitUntil("countdown resumes after On is confirmed") {
+            model.nextUpCountdownSeconds != nil
+        }
+    }
+
     private func startCountdown(settings: PlayerSettings) throws -> PlayerViewModel {
         let episode = try HTTPClient.makeJSONDecoder().decode(EpisodeListItem.self, from: Data(
             #"{"content_id":"synthetic-episode-b","season_number":1,"episode_number":2,"title":"Next"}"#.utf8
         ))
+        settings.setNextUpEnabled(true)
         let model = PlayerViewModel(settings: settings)
         model.nextUpEpisode = PlayerNextUpEpisode(episode: episode, seriesId: "synthetic-series", seriesTitle: "Series")
         model.duration = 2_600

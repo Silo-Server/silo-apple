@@ -457,6 +457,199 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertFalse(SiloQualityPresets.resolutionChoices.contains("original"))
     }
 
+    // MARK: - Show Next Up
+
+    /// Off is one more Show Next Up choice. It is offered, read and sent only
+    /// where the server defines `playback.next_up_enabled`, and going back to
+    /// the profile clears it with the timing.
+    func testNextUpOffIsOfferedOnlyWhereTheServerHasIt() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.revision = SettingKey.nextUpEnabledRevision - 1
+        await harness.settings.refreshFromServer()
+        XCTAssertFalse(harness.settings.offersNextUpOff)
+        XCTAssertFalse(harness.transport.effectiveCalls().contains { $0.contains(.playbackNextUpEnabled) })
+        harness.settings.setNextUpEnabled(false)
+        XCTAssertTrue(harness.settings.showsNextUp, "an older server keeps Next Up on")
+
+        harness.transport.revision = SettingKey.nextUpEnabledRevision
+        await harness.settings.refreshFromServer()
+        XCTAssertTrue(harness.settings.offersNextUpOff)
+        harness.settings.setNextUpEnabled(false)
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertFalse(harness.settings.showsNextUp)
+        XCTAssertEqual(harness.transport.writesByKey()[.playbackNextUpEnabled]?.value, .bool(false))
+        XCTAssertTrue(harness.settings.hasDeviceOverride(.nextUpPrompt))
+
+        // Relaunched before any read: the saved Off still applies, stays on
+        // offer, and choosing a time can turn Next Up back on.
+        let relaunched = PlayerSettings(
+            defaults: harness.defaults,
+            flusher: PlayerSettingsFlusher(transport: harness.transport)
+        )
+        XCTAssertFalse(relaunched.showsNextUp)
+        XCTAssertTrue(relaunched.offersNextUpOff)
+        relaunched.setNextUpEnabled(true)
+        XCTAssertTrue(relaunched.showsNextUp)
+
+        await harness.settings.useProfileSetting(.nextUpPrompt)
+        XCTAssertTrue(harness.transport.deletes().contains(.playbackNextUpEnabled))
+        XCTAssertTrue(harness.transport.deletes().contains(.playbackNextUpPromptSeconds))
+    }
+
+    /// Off saved on a server that stores it isn't left behind as this
+    /// device's own value once the server no longer defines the key.
+    func testNextUpOffIsNoDeviceValueWhereTheServerLacksTheKey() async throws {
+        let harness = try PlayerSettingsHarness()
+        harness.transport.revision = SettingKey.nextUpEnabledRevision
+        await harness.settings.refreshFromServer()
+        harness.settings.setNextUpEnabled(false)
+        await harness.settings.flushPendingDeviceSettings()
+        XCTAssertTrue(harness.settings.hasDeviceOverride(.nextUpPrompt))
+
+        harness.transport.revision = SettingKey.nextUpEnabledRevision - 1
+        await harness.settings.refreshFromServer()
+        XCTAssertTrue(harness.settings.showsNextUp)
+        XCTAssertFalse(harness.settings.hasDeviceOverride(.nextUpPrompt))
+
+        let relaunched = PlayerSettings(
+            defaults: harness.defaults,
+            flusher: PlayerSettingsFlusher(transport: harness.transport)
+        )
+        XCTAssertTrue(relaunched.showsNextUp)
+        XCTAssertFalse(relaunched.offersNextUpOff)
+    }
+
+    func testNextUpCannotAutoPlayUntilThePreferenceIsKnown() async throws {
+        let harness = try PlayerSettingsHarness()
+        let settings = harness.settings
+        XCTAssertFalse(settings.nextUpChoiceKnown)
+
+        let transport = harness.transport
+        transport.effective = [.init(
+            key: SettingKey.playbackNextUpEnabled.rawValue,
+            value: .bool(true), source: .scope(.profile), scope: .profile
+        )]
+        await settings.refreshFromServer()
+        XCTAssertTrue(settings.nextUpChoiceKnown)
+
+        transport.onEffectiveValues = { [weak transport] keys in
+            transport?.effectiveError = keys.contains(.playbackNextUpEnabled)
+                ? .transport(description: "offline") : nil
+        }
+        let discarded = await settings.discardHeldDeviceSettingChanges()
+        XCTAssertFalse(discarded)
+        XCTAssertFalse(settings.nextUpChoiceKnown, "discard could not verify the profile choice")
+
+        transport.revision = SettingKey.nextUpEnabledRevision - 1
+        await settings.refreshFromServer()
+        XCTAssertTrue(settings.nextUpChoiceKnown, "older servers keep their original behavior")
+
+        transport.revision = SettingKey.nextUpEnabledRevision
+        await settings.refreshFromServer()
+        let player = PlayerViewModel(settings: settings)
+        defer { player.cleanup() }
+        XCTAssertFalse(player.nextUpOffersAutoPlay, "a cached On cannot authorize the next episode")
+    }
+
+    func testNextUpDowngradeRetiresAnOffWriteRestoredFromTheJournal() async throws {
+        let harness = try PlayerSettingsHarness()
+        let journal = InMemoryWriteJournal()
+        let key = SettingKey.playbackNextUpEnabled
+        let dying = PlayerSettingsFlusher(transport: harness.transport, debounce: .seconds(30), journal: journal)
+        dying.enqueue(key, value: .bool(false))
+
+        let settings = PlayerSettings(
+            defaults: harness.defaults,
+            flusher: PlayerSettingsFlusher(transport: harness.transport, journal: journal)
+        )
+        harness.transport.effectiveError = .transport(description: "offline")
+        await settings.refreshFromServer()
+        XCTAssertNotNil(journal.stored[key], "an unanswered read is not a downgrade")
+
+        harness.transport.effectiveError = nil
+        harness.transport.revision = SettingKey.nextUpEnabledRevision - 1
+        await settings.refreshFromServer()
+        XCTAssertNil(journal.stored[key])
+        XCTAssertFalse(settings.hasDeviceOverride(.nextUpPrompt))
+        XCTAssertTrue(settings.showsNextUp)
+
+        harness.transport.revision = SettingKey.nextUpEnabledRevision
+        await settings.refreshFromServer()
+        XCTAssertNil(harness.transport.writesByKey()[key])
+    }
+
+    func testAcknowledgedOffWinsOverAnEarlierNextUpRead() async throws {
+        for restored in [false, true] {
+            let harness = try PlayerSettingsHarness()
+            let key = SettingKey.playbackNextUpEnabled
+            let transport = harness.transport
+            let journal = InMemoryWriteJournal()
+            if restored {
+                let dying = PlayerSettingsFlusher(transport: transport, debounce: .seconds(30), journal: journal)
+                dying.enqueue(key, value: .bool(false))
+            }
+            let settings = PlayerSettings(
+                defaults: harness.defaults,
+                flusher: PlayerSettingsFlusher(transport: transport, journal: journal)
+            )
+            transport.effective = [.init(
+                key: key.rawValue, value: .bool(true), source: .scope(.profile), scope: .profile
+            )]
+            let gate = SettingsWriteGate()
+            await gate.block()
+            transport.nextUpResponseGate = gate
+            let refresh = Task { await settings.refreshFromServer() }
+            await gate.waitUntilEntered()
+            if !restored { settings.setNextUpEnabled(false) }
+            await settings.flushPendingDeviceSettings()
+            XCTAssertEqual(transport.writesByKey()[key]?.value, .bool(false))
+            // The in-flight response still contains On. Later reads see the acknowledged Off.
+            transport.effective = [.init(
+                key: key.rawValue, value: .bool(false), source: .scope(.profileDevice), scope: .profileDevice
+            )]
+            await gate.release()
+            _ = await refresh.value
+            XCTAssertFalse(settings.showsNextUp, "restored write: \(restored)")
+            XCTAssertTrue(settings.hasDeviceOverride(.nextUpPrompt))
+        }
+    }
+
+    func testDiscardKeepsOffWhenTheWriteFinishesAsHoldsAreCleared() async throws {
+        let harness = try PlayerSettingsHarness()
+        let transport = harness.transport
+        let flusher = PlayerSettingsFlusher(
+            transport: transport, debounce: .seconds(30),
+            retryPolicy: .init(maximumAutomaticRetries: 0)
+        )
+        let settings = PlayerSettings(defaults: harness.defaults, flusher: flusher)
+        let key = SettingKey.playbackNextUpEnabled
+        transport.effective = [.init(
+            key: key.rawValue, value: .bool(true), source: .scope(.profile), scope: .profile
+        )]
+        await settings.refreshFromServer()
+        transport.failNextWrites(1, with: .transport(description: "offline"))
+        flusher.enqueue(.playerHdrEnabled, value: .bool(false))
+        await flusher.flushNow()
+        XCTAssertEqual(flusher.heldKeys, [.playerHdrEnabled])
+
+        settings.setNextUpEnabled(false)
+        // Complete the queued write before discard returns to the settings model.
+        flusher.observeHeldKeys { [weak flusher] keys in
+            guard keys.isEmpty, let flusher else { return }
+            let finished = XCTestExpectation(description: "Off acknowledged during discard")
+            Task.detached {
+                await flusher.flushNow()
+                finished.fulfill()
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 5), .completed)
+        }
+        let discarded = await settings.discardHeldDeviceSettingChanges()
+        XCTAssertTrue(discarded)
+        XCTAssertEqual(transport.writesByKey()[key]?.value, .bool(false))
+        XCTAssertFalse(settings.showsNextUp)
+        XCTAssertTrue(settings.hasDeviceOverride(.nextUpPrompt))
+    }
+
     // MARK: - Cellular quality
 
     private static func cellularRows(
@@ -573,9 +766,9 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
     }
 
     #if os(iOS)
-    /// A current server's cellular pair comes from a batch of its own, so the
-    /// player batch stays readable on servers that predate the pair.
-    func testACurrentServersCellularPairIsReadInItsOwnBatch() async throws {
+    /// A current server's cellular pair comes from the revision-gated batch,
+    /// so the player batch stays readable on servers that predate the pair.
+    func testACurrentServersCellularPairIsReadApartFromThePlayerBatch() async throws {
         let harness = try PlayerSettingsHarness()
         harness.transport.effective = Self.cellularRows(resolution: "480p", bitrateKbps: 1_500)
         await harness.settings.refreshFromServer()
@@ -584,10 +777,10 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(
             calls.count,
             4,
-            "the player batch, the cellular pair, the buffering mode, and subtitle brightness"
+            "the player batch, gated keys, buffering mode, and subtitle brightness"
         )
         XCTAssertFalse(calls[0].contains(.playbackCellularPreferredQuality))
-        XCTAssertTrue(calls.dropFirst().contains(SettingKey.playerCellularQualitySettings))
+        XCTAssertTrue(calls.dropFirst().contains(SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings))
         XCTAssertEqual(harness.settings.cellularQualityAxes, AppleQualityAxes(resolution: "480p", bitrateKbps: 1_500))
         XCTAssertFalse(harness.settings.hasDeviceOverride(.cellularQuality), "the profile's value")
     }
@@ -628,7 +821,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertEqual(settings.cellularQualityAxes, edited)
 
         transport.onEffectiveValues = { [unowned transport] keys in
-            transport.effectiveError = keys == SettingKey.playerCellularQualitySettings
+            transport.effectiveError = keys == SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings
                 ? .transport(description: "offline")
                 : nil
         }
@@ -640,7 +833,7 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         // Any failure of the cellular read keeps the holds, including one
         // that would mean "no settings at all" if the player batch said it.
         transport.onEffectiveValues = { [unowned transport] keys in
-            transport.effectiveError = keys == SettingKey.playerCellularQualitySettings
+            transport.effectiveError = keys == SettingKey.playerCellularQualitySettings + SettingKey.playerNextUpSettings
                 ? .serverUpgradeRequired
                 : nil
         }
