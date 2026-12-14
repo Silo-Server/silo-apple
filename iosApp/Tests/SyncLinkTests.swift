@@ -23,15 +23,17 @@ final class SyncLinkTests: XCTestCase {
     @MainActor func testLinksAndAddresses() throws {
         let rows = try vectors()
         XCTAssertEqual(rows.count, 301)
-        // JSONSerialization on Darwin can discard a literal UTF-8 BOM at
-        // the start of a field. The fixture escapes those Unicode scalars.
-        XCTAssertEqual(rows.filter { row in
-            ((row["input"] ?? row["string"]) as? String)?.unicodeScalars.first == "\u{FEFF}"
-        }.count, 2)
-        for row in rows {
+        // JSONSerialization on Darwin discards a leading BOM even in
+        // JSON escapes. Each input/string field is packed as "!" + text.
+        let inputs = try rows.map { row -> String in
+            let source = try row.syncString("source")
+            XCTAssertEqual(source.first, "!")
+            return String(source.dropFirst())
+        }
+        XCTAssertEqual(inputs.filter { $0.unicodeScalars.first == "\u{FEFF}" }.count, 2)
+        for (row, input) in zip(rows, inputs) {
             let name = try row.syncString("name")
             let kind = try row.syncString("type")
-            let input = (row["input"] ?? row["string"]) as? String ?? ""
             let valid = row["valid"] as? Bool == true
             do {
                 switch kind {
