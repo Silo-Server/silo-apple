@@ -31,6 +31,17 @@ struct SyncLoginOffer: Identifiable {
 }
 
 extension AppRouter {
+    /// Playback and companion setup can temporarily own presentation. Only
+    /// observe those changes while there is an offer waiting to be shown.
+    var syncOfferDeferred: Bool { syncLoginCandidate != nil && !canOpenSyncAccount }
+
+    func consumeSyncOffer(_ candidate: SyncLoginSelection, choice: SyncLoginOffer?) -> SyncLoginOffer? {
+        guard syncLoginCandidate == candidate else { return nil }
+        if choice != nil && syncOfferDeferred { return nil }
+        syncLoginCandidate = nil
+        return choice
+    }
+
     func prepareSyncOffer(previous: Set<String>?) {
         syncLoginCandidate = nil
         guard accountSignIn?.renewingAccountId == nil, accountSignIn?.syncSelection == nil,
@@ -50,7 +61,7 @@ struct SyncAfterLogin: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task(id: "\(AccountScope.current?.localAccountId ?? "")|\(AuthService.shared.profileId ?? "")|\(splash)") {
+            .task(id: "\(AccountScope.current?.localAccountId ?? "")|\(AuthService.shared.profileId ?? "")|\(splash)|\(router.syncOfferDeferred)") {
                 guard !splash else { return }
                 let auth = AuthService.shared
                 let profile = auth.profileId
@@ -58,17 +69,19 @@ struct SyncAfterLogin: ViewModifier {
                     await CurrentProfileStore.shared.refresh()
                     guard !Task.isCancelled, router.syncLoginCandidate == candidate,
                           auth.profileId == profile else { return }
-                    router.syncLoginCandidate = nil
                     let viewer = CurrentProfileStore.shared.profile
                     let store = SyncStore.shared
                     try? store.load()
-                    if viewer?.id == profile, router.canOpenSyncAccount,
-                       let choice = SyncLoginOffer.review(candidate, current: auth.openAccount, child: viewer?.isChild,
-                           store: store, canCreate: SyncSettings.canCreate(at: SyncServices.selected.store),
-                           server: ServerRegistry.shared.entry(matching: candidate.server)?.verifiedServerId) {
-                        offer = choice
+                    let choice = SyncLoginOffer.review(
+                        candidate, current: auth.openAccount, child: viewer?.id == profile ? viewer?.isChild : nil,
+                        store: store, canCreate: SyncSettings.canCreate(at: SyncServices.selected.store),
+                        server: ServerRegistry.shared.entry(matching: candidate.server)?.verifiedServerId
+                    )
+                    if let ready = router.consumeSyncOffer(candidate, choice: choice) {
+                        offer = ready
                         return
                     }
+                    if router.syncOfferDeferred { return }
                 }
                 if offer == nil { await tour.check(profileId: profile) }
             }

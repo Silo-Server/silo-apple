@@ -53,6 +53,28 @@ final class SyncMatchTests: XCTestCase {
         XCTAssertNil(SyncLoginOffer.candidate(local, previous: []))
     }
 
+    func testPlaybackDefersOnlyAnEligibleOfferUntilPresentationResumes() throws {
+        let router = AppRouter()
+        let login = login("sam")
+        let candidate = SyncLoginSelection(login)
+        let choice = SyncLoginOffer(selection: candidate, identity: .init(login: login), enabled: true)
+        router.syncLoginCandidate = candidate
+        #if os(iOS)
+        router.isRemotePlaybackEngaged = { true }
+        XCTAssertTrue(router.syncOfferDeferred)
+        XCTAssertNil(router.consumeSyncOffer(candidate, choice: choice))
+        XCTAssertEqual(router.syncLoginCandidate, candidate)
+        router.isRemotePlaybackEngaged = { false }
+        #endif
+        XCTAssertFalse(router.syncOfferDeferred)
+        XCTAssertEqual(router.consumeSyncOffer(candidate, choice: choice)?.selection, candidate)
+        XCTAssertNil(router.consumeSyncOffer(candidate, choice: choice))
+        router.syncLoginCandidate = candidate
+        router.isReceivingCompanionSetup = true
+        XCTAssertNil(router.consumeSyncOffer(candidate, choice: nil))
+        XCTAssertNil(router.syncLoginCandidate)
+    }
+
     func testReviewKeepsAccountNamesAndServerAddressesSeparate() throws {
         let sam = login("a")
         var other = login("b", on: "lake")
@@ -94,6 +116,28 @@ final class SyncMatchTests: XCTestCase {
         XCTAssertNotEqual(try review([sam, shared, other]), plan)
         state.publication = .ordinary
         XCTAssertThrowsError(try review([sam, other]))
+    }
+
+    func testExtraPersonalLoginCannotBeRemovedAlongsideTheSamePairedUser() throws {
+        let kept = login("sam")
+        let extra = login("alex", on: "lake")
+        let state = try vault([kept])
+        var paired = login("alex", on: "mirror")
+        paired.tvOwner = .init(pairing: "shared", server: "mirror", account: "alex", join: "original")
+        let saved = [kept, extra, paired]
+        let alias = try SyncDeviceMatch(state: state, saved: saved) { $0.serverId == "mirror" ? "lake" : $0.serverId }
+        XCTAssertTrue(alias.blocked)
+        XCTAssertFalse(alias.canRemove)
+        let distinct = try SyncDeviceMatch(state: state, saved: saved) { $0.serverId }
+        XCTAssertTrue(distinct.canRemove)
+        var sameAddress = Account(serverId: "mirror", origin: extra.origin, serverUserId: "alex",
+                                  accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        sameAddress.tvOwner = paired.tvOwner
+        let address = try SyncDeviceMatch(state: state, saved: [kept, extra, sameAddress]) {
+            $0.serverId == "mirror" ? nil : $0.serverId
+        }
+        XCTAssertTrue(address.blocked)
+        XCTAssertFalse(address.canRemove)
     }
 
     func testEmptyListUnknownIdentityAndMissingOrReplacedLoginCannotRemove() throws {

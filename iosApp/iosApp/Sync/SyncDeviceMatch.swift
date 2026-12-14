@@ -36,15 +36,16 @@ struct SyncDeviceMatch: Equatable {
         var missing = [Row]()
         var extras = [Row]()
         let personal = saved.filter { $0.tvOwner == nil }
-        shared = saved.count != personal.count
+        let paired = saved.filter { $0.tvOwner != nil }
+        shared = !paired.isEmpty
         for member in members {
             let matches = personal.filter {
                 verifiedServer($0) == member.server && $0.serverUserId == member.account
             }
             // A shared iPad may already have this identity. A manual sign-in
             // would replace the paired owner, so don't offer it as a repair.
-            if matches.count > 1 || saved.contains(where: {
-                $0.tvOwner != nil && $0.serverUserId == member.account &&
+            if matches.count > 1 || paired.contains(where: {
+                $0.serverUserId == member.account &&
                     (verifiedServer($0) == member.server || member.contains($0.origin))
             }) { unresolved = true }
             let known = state.unverified?[member.id] != member.join && state.keyChecks?[member.id] != member.join
@@ -65,6 +66,16 @@ struct SyncDeviceMatch: Equatable {
             if login.serverUserId == nil || (verified == nil && members.contains(where: {
                 $0.contains(login.origin) || $0.account == login.serverUserId
             })) || members.contains(where: { state.sessionEpochs?[$0.id] == login.epoch && login.epoch != nil }) {
+                unresolved = true
+                continue
+            }
+            // The same user may also be paired at a different address of
+            // this server. Resolve ownership before offering either removal.
+            if paired.contains(where: { other in
+                guard other.serverUserId == login.serverUserId else { return false }
+                return other.serverId == login.serverId || other.origin == login.origin ||
+                    (verified != nil && (verifiedServer(other) == verified || other.tvOwner?.server == verified))
+            }) {
                 unresolved = true
                 continue
             }
