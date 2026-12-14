@@ -330,9 +330,9 @@ struct WatchPartyMemberHistory {
 }
 
 enum WatchPartyLobbyPolicy {
-    /// A play/pause grant inherited from an older client is already on.
+    /// Revoke any displayed grant, including a play/pause grant from an older client.
     static func toggledGuestPolicy(for room: WatchPartyRoom) -> WatchPartyGuestControlPolicy {
-        room.guestControlPolicy == .hostOnly ? .guestPlayPause : .hostOnly
+        room.guestControlPolicy == .hostOnly && !room.guestsCanSeek ? .guestPlayPause : .hostOnly
     }
 
     static func canResume(_ type: String) -> Bool {

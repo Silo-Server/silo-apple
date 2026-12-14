@@ -220,7 +220,10 @@ final class WatchPartyStateTests: XCTestCase {
             current.guestsCanSeek = canSeek
             XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .hostOnly)
         }
+        // A seek grant still displays Everyone if the policy field disagrees.
         current.guestControlPolicy = .hostOnly
+        current.guestsCanSeek = true
+        XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .hostOnly)
         current.guestsCanSeek = false
         XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .guestPlayPause)
     }
