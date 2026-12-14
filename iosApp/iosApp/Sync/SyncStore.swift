@@ -552,6 +552,7 @@ final class SyncStore {
         // losing access both look like a 404. Neither permits a blind retry.
         state.uncertainDelete = remote.version
         try save(state)
+        let revision = vaultRevision
         do {
             _ = try await recordRequest(remote, "DELETE", remote.headerForWrite, nil)
         } catch {
@@ -560,6 +561,9 @@ final class SyncStore {
             if stale { throw SyncFailure.changed }
             throw error
         }
+        // A successful DELETE applies only to the vault that issued it.
+        // Retain any newer local work and its deletion marker for review.
+        guard revision == vaultRevision else { throw SyncFailure.changed }
         state.uncertainDelete = nil
         if stop && !keepKeys { state.keys = [:]; state.sessionEpochs = nil }
         state.pendingRecovery = nil

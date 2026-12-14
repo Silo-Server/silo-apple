@@ -92,6 +92,52 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testDeleteResponseCannotDiscardConcurrentLocalWorkOrForgetKeys() async throws {
+        var state = try hosted()
+        state.keys["s/a"] = try SyncDeviceKey()
+        let store = SyncStore(vault: state, persist: { _ in })
+        var requests = [String]()
+        store.recordRequest = { _, method, _, _ in
+            requests.append(method)
+            guard method == "DELETE" else { throw SyncFailure.server(404) }
+            var latest = try XCTUnwrap(store.vault)
+            latest.requireKeyCheck("s/a", join: "joined")
+            try store.save(latest)
+            return [:]
+        }
+        do { try await store.delete(stop: true, keepKeys: false); XCTFail("Stale completion") }
+        catch SyncFailure.changed {}
+        XCTAssertEqual(store.vault?.keyChecks?["s/a"], "joined")
+        XCTAssertNotNil(store.vault?.keys["s/a"])
+        XCTAssertEqual(store.vault?.uncertainDelete, 1)
+        do { try await store.delete(); XCTFail("Must recheck first") }
+        catch SyncFailure.server(404) {}
+        XCTAssertEqual(requests, ["DELETE", "GET"])
+    }
+
+    @MainActor
+    func testDeleteResponseCannotClearANewerKeyEpoch() async throws {
+        let state = try hosted()
+        let store = SyncStore(vault: state, persist: { _ in })
+        let key = try Data.syncRandom()
+        store.recordRequest = { _, method, _, _ in
+            XCTAssertEqual(method, "DELETE")
+            var latest = try XCTUnwrap(store.vault)
+            latest.remote?.epoch = 2
+            latest.remote?.version = 2
+            latest.remote?.listKey = key
+            latest.uncertainDelete = nil
+            try store.save(latest)
+            return [:]
+        }
+        do { try await store.delete(); XCTFail("Stale completion") }
+        catch SyncFailure.changed {}
+        XCTAssertEqual(store.vault?.remote?.listKey, key)
+        XCTAssertEqual(store.vault?.remote?.epoch, 2)
+        XCTAssertNil(store.vault?.uncertainDelete)
+    }
+
+    @MainActor
     func testLostDeleteReplyAndMissingRecordNeverConfirmOrRepeatDeletion() async throws {
         var state = try hosted()
         state.keys["s/a"] = try SyncDeviceKey()
