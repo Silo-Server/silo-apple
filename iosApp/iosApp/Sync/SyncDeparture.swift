@@ -217,6 +217,32 @@ extension SyncVault {
     }
 }
 
+// A session epoch owns its rotating refresh token. Share the entire pass
+// through the final save so concurrent callers cannot reuse a consumed
+// credential or overwrite a successful rotation with a stale refusal.
+@MainActor
+enum SyncDepartureFlights {
+    private struct Key: Hashable {
+        let store: ObjectIdentifier
+        let scope: String
+    }
+
+    private static var running = [Key: (id: UUID, task: Task<Void, Error>)]()
+
+    static func run(store: SyncStore, scope: String,
+                    operation: @escaping @MainActor () async throws -> Void) async throws {
+        let key = Key(store: ObjectIdentifier(store), scope: scope)
+        if let flight = running[key] { return try await flight.task.value }
+        let id = UUID()
+        let task = Task { @MainActor in
+            defer { if running[key]?.id == id { running[key] = nil } }
+            try await operation()
+        }
+        running[key] = (id, task)
+        try await task.value
+    }
+}
+
 extension SyncStore {
     static func recordRemoval(_ account: SyncAccount, in list: inout SyncJSON, at timestamp: String = SyncPlatform.now) throws {
         let time = max(timestamp, account.join)
@@ -375,17 +401,27 @@ extension SyncStore {
         }
         guard vault?.publication == nil else { return }
         let server = try await work.account.connect(key: true)
+        guard let current = vault?.departures?[scope], current.sameWork(as: work),
+              current.refresh == work.refresh, current.access == work.access else { throw SyncFailure.changed }
         if let token = work.access, MediaAccessTokenExpiry.isExpired(token, now: Date()), let refresh = work.refresh {
             do {
                 let pair = try await server.request("POST", "/api/v2/auth/refresh", body: ["refresh_token": refresh])
-                work.access = try pair.syncString("access_token")
-                work.refresh = try pair.syncString("refresh_token")
-                try remember(work, scope: scope)
+                // A merge can add work during renewal. Save the rotated
+                // credentials on the latest job, then retry its new scope.
+                guard var latest = vault?.departures?[scope], latest.refresh == refresh,
+                      latest.access == token else { throw SyncFailure.changed }
+                latest.access = try pair.syncString("access_token")
+                latest.refresh = try pair.syncString("refresh_token")
+                try remember(latest, scope: scope)
+                guard latest.sameWork(as: work), vault?.publication == nil else { throw SyncFailure.changed }
+                work = latest
             } catch SyncFailure.server(401) {
-                work.manual = true
-                work.access = nil
-                work.refresh = nil
-                try remember(work, scope: scope)
+                guard var latest = vault?.departures?[scope], latest.refresh == refresh,
+                      latest.access == token else { throw SyncFailure.changed }
+                latest.manual = true
+                latest.access = nil
+                latest.refresh = nil
+                try remember(latest, scope: scope)
                 return
             }
         }
@@ -458,10 +494,14 @@ extension SyncStore {
 
     func settleDepartures() async throws {
         var failure: Error?
-        for (scope, value) in vault?.departures ?? [:] {
+        for scope in (vault?.departures ?? [:]).keys {
             try Task.checkCancellation()
-            var work = value
-            do { try await settle(&work, scope: scope) }
+            do {
+                try await SyncDepartureFlights.run(store: self, scope: scope) {
+                    guard var work = self.vault?.departures?[scope] else { return }
+                    try await self.settle(&work, scope: scope)
+                }
+            }
             catch is CancellationError { throw CancellationError() }
             catch { failure = failure ?? error }
         }

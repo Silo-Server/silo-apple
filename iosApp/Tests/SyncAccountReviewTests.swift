@@ -314,6 +314,36 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testConcurrentDepartureSharesSessionThroughRotationAndReleasesFailure() async throws {
+        let store = SyncStore(vault: try SyncVault.fresh(), persist: { _ in })
+        var runs = [String]()
+        var release: CheckedContinuation<Void, Never>?
+        let first = Task { @MainActor in
+            try await SyncDepartureFlights.run(store: store, scope: "s/a/join/session") {
+                runs.append("rotate")
+                await withCheckedContinuation { release = $0 }
+                throw SyncFailure.unavailable
+            }
+        }
+        while release == nil { await Task.yield() }
+        let duplicate = Task { @MainActor in
+            try await SyncDepartureFlights.run(store: store, scope: "s/a/join/session") {
+                runs.append("duplicate")
+            }
+        }
+        try await SyncDepartureFlights.run(store: store, scope: "s/a/join/replacement") {
+            runs.append("replacement")
+        }
+        release?.resume()
+        for call in [first, duplicate] {
+            do { try await call.value; XCTFail("Both callers must receive the failure") }
+            catch SyncFailure.unavailable {}
+        }
+        try await SyncDepartureFlights.run(store: store, scope: "s/a/join/session") { runs.append("retry") }
+        XCTAssertEqual(runs, ["rotate", "replacement", "retry"])
+    }
+
+    @MainActor
     func testOfflineDepartureRevokesLatePlayerBeforeAcceptingPeerSignout() async throws {
         var state = try hosted()
         let joined = "2026-01-01T00:00:00.000Z"
