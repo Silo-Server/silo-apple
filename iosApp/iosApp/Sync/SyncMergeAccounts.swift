@@ -123,7 +123,7 @@ extension SyncMerge {
             let id = row.mergeText("id")
             let serverID = String(id.prefix { $0 != "/" })
             if let at = serverTimes[serverID], at > row.mergeText("at") {
-                records[id] = removal(row, ["id": id, "at": at], "accounts")
+                records[id] = removal(row, ["id": id, "at": at, "departure_at": row.departureTime], "accounts")
             } else {
                 records[id] = row
             }
@@ -145,7 +145,7 @@ extension SyncMerge {
             if let previous = records[id] {
                 records[id] = removal(previous, bare, "accounts")
             } else {
-                if !at.isEmpty { bare["at"] = at }
+                bare.liftServerCutoff(to: at)
                 records[id] = bare
             }
         }

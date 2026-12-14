@@ -199,6 +199,53 @@ final class SyncAccountReviewTests: XCTestCase {
         XCTAssertEqual(row.mergeStrings("retired_person_key_ids"), [original.publicKey.x963Representation.syncHash.prefix(16).syncEncoded])
     }
 
+    @MainActor
+    func testServerCutoffKeepsActualDepartureAndIgnoresHistoryOnlyRows() async throws {
+        let old = "2026-01-01T00:00:00.000Z"
+        let left = "2026-01-02T00:00:00.000Z"
+        let receipt = "2026-01-03T00:00:00.000Z"
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let entry: SyncJSON = ["account_id": "b", "added_at": old]
+        let server: SyncJSON = ["server_id": "s", "added_at": old, "accounts": [entry], "addresses": [SyncJSON]()]
+        list["servers"] = [server]
+        var marks = list.mergeMap("removed")
+        let complete = ["id": "s/a", "at": left, "server_signout_at": receipt]
+        let history = ["id": "s/c", "at": SyncMerge.earliest]
+        marks["accounts"] = [complete, history]
+        list["removed"] = marks
+        try state.adopt(list, remote: nil)
+        let store = SyncStore(vault: state, persist: { _ in })
+        try await store.removeFromSync(store.accounts, server: "s")
+        let direct = try XCTUnwrap(store.vault?.list)
+        let floor = try XCTUnwrap(direct.mergeMap("removed").mergeRows("servers").first).syncString("at")
+        var bare = direct
+        var removed = bare.mergeMap("removed")
+        removed["accounts"] = removed.mergeRows("accounts").filter { $0.mergeText("id") == "s/b" }
+        bare["removed"] = removed
+        for value in [direct, try SyncMerge.combine(local: list, remote: bare), try SyncMerge.combine(local: bare, remote: list)] {
+            let rows = value.mergeMap("removed").mergeRows("accounts")
+            let a = try XCTUnwrap(rows.first { $0.mergeText("id") == "s/a" })
+            XCTAssertEqual(a.mergeText("at"), floor)
+            XCTAssertEqual(a.departureTime, left)
+            XCTAssertEqual(a.mergeText("server_signout_at"), receipt)
+            XCTAssertEqual(rows.first { $0.mergeText("id") == "s/c" }?.departureTime, SyncMerge.earliest)
+            var view = state
+            try view.adopt(value, remote: nil)
+            let pending = try SyncPage.pending(view)
+            XCTAssertEqual(pending.compactMap { $0["account"] as? String }, ["b"])
+            let again = SyncMerge.removal(a, ["id": "s/a", "at": "2099-01-01T00:00:00.000Z"], "accounts")
+            XCTAssertNil(again["server_signout_at"])
+            XCTAssertNil(again["departure_at"])
+        }
+        for invalid in [floor, "invalid", SyncMerge.earliest] {
+            var malformed = direct
+            removed["accounts"] = [["id": "s/a", "at": floor, "departure_at": invalid, "server_signout_at": receipt]]
+            malformed["removed"] = removed
+            XCTAssertThrowsError(try SyncMerge.normalize(malformed))
+        }
+    }
+
     func testScopedConfirmationDoesNotTransferToLaterRemoval() throws {
         let early = "2026-01-02T03:04:05.000Z"
         let late = "2026-01-02T03:05:05.000Z"

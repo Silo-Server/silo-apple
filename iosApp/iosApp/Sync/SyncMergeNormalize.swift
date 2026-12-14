@@ -152,7 +152,16 @@ extension SyncMerge {
                 try checkTime(record.mergeText("at"))
                 if kind == "devices" { return try normalizedDevice(record, removed: true) }
                 var row = record
-                if kind == "accounts", row["server_signout_at"] != nil { try checkTime(row.mergeText("server_signout_at")) }
+                if kind == "accounts" {
+                    if row["departure_at"] != nil {
+                        try checkTime(row.mergeText("departure_at"))
+                        guard row.departureTime < row.mergeText("at") else { throw SyncFailure.malformed }
+                    }
+                    if row["server_signout_at"] != nil {
+                        guard row.departureTime != earliest else { throw SyncFailure.malformed }
+                        try checkTime(row.mergeText("server_signout_at"))
+                    }
+                }
                 if kind == "accounts", row["person_key_ids"] != nil {
                     guard let ids = row["person_key_ids"] as? [String] else { throw SyncFailure.malformed }
                     row["person_key_ids"] = unique(ids)

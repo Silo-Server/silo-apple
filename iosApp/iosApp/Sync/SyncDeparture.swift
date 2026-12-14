@@ -75,7 +75,7 @@ extension SyncVault {
             var cleanup = account
             cleanup.person = nil
             var departure = SyncDeparture(account: cleanup, epoch: epoch, bindings: bindings, keys: kids, own: own)
-            departure.removedAt = gone.first { $0.mergeText("id") == account.id }?["at"] as? String
+            departure.removedAt = gone.first { $0.mergeText("id") == account.id }?.departureTime
             if let local = try AccountStore.shared.accounts().first(where: { $0.epoch == epoch &&
                 $0.serverUserId == account.account && account.contains($0.origin) }) {
                 departure.access = local.accessToken
@@ -103,7 +103,10 @@ extension SyncStore {
         var records = try removed.syncObjects("accounts")
         let i = records.firstIndex { $0["id"] as? String == account.id } ?? records.count
         if i == records.count { records.append(["id": account.id]) }
-        if records[i].mergeText("at") < time { records[i]["server_signout_at"] = nil }
+        if records[i].mergeText("at") < time {
+            records[i]["server_signout_at"] = nil
+            records[i]["departure_at"] = nil
+        }
         records[i]["at"] = max(time, records[i].mergeText("at"))
         var ids = Set(records[i]["person_key_ids"] as? [String] ?? [])
         ids.formUnion(old["retired_person_key_ids"] as? [String] ?? [])
@@ -143,8 +146,7 @@ extension SyncStore {
                 var accountMarks = try removed.syncObjects("accounts")
                 for index in accountMarks.indices where accountMarks[index].mergeText("id").hasPrefix(server + "/")
                     && accountMarks[index].mergeText("at") < time {
-                    accountMarks[index]["at"] = time
-                    accountMarks[index]["server_signout_at"] = nil
+                    accountMarks[index].liftServerCutoff(to: time)
                 }
                 removed["accounts"] = accountMarks
                 var records = try removed.syncObjects("servers").filter { $0["id"] as? String != server }
@@ -281,16 +283,16 @@ extension SyncStore {
     }
 
     private func confirmDeparture(_ work: SyncDeparture, scope: String) async throws {
-        if let at = work.removedAt, let confirmed = work.confirmedAt,
+        if let at = work.removedAt, at != SyncMerge.earliest, let confirmed = work.confirmedAt,
            let list = try vault?.list,
            list.mergeMap("removed").mergeRows("accounts").contains(where: {
-               $0.mergeText("id") == work.account.id && $0.mergeText("at") == at && $0["server_signout_at"] == nil
+               $0.mergeText("id") == work.account.id && $0.departureTime == at && $0["server_signout_at"] == nil
            }) {
             try await edit(revoking: true, offline: true) { list, _ in
                 var removed = list.mergeMap("removed")
                 var accounts = removed.mergeRows("accounts")
                 guard let i = accounts.firstIndex(where: {
-                    $0.mergeText("id") == work.account.id && $0.mergeText("at") == at
+                    $0.mergeText("id") == work.account.id && $0.departureTime == at
                 }) else { throw SyncFailure.changed }
                 accounts[i]["server_signout_at"] = confirmed
                 removed["accounts"] = accounts

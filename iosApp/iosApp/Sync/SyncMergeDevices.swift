@@ -1,5 +1,16 @@
 import Foundation
 
+extension Dictionary where Key == String, Value == Any {
+    /// A server cutoff may move forward without a new membership leaving.
+    var departureTime: String { self["departure_at"] as? String ?? mergeText("at") }
+
+    mutating func liftServerCutoff(to time: String) {
+        guard mergeText("at") < time else { return }
+        self["departure_at"] = departureTime
+        self["at"] = time
+    }
+}
+
 extension SyncMerge {
     static func keyID(_ row: Row) -> String {
         ["server_id", "account_id", "kid"].map { row.mergeText($0) }.joined(separator: "/")
@@ -94,7 +105,7 @@ extension SyncMerge {
         let excluded: [String]
         switch kind {
         case "devices": excluded = deviceCombined
-        case "accounts": excluded = ["person_key_ids", "tv_notices", "server_signout_at"]
+        case "accounts": excluded = ["person_key_ids", "tv_notices", "server_signout_at", "departure_at"]
         case "apps": excluded = ["revocations"]
         default: excluded = []
         }
@@ -108,7 +119,10 @@ extension SyncMerge {
         }
         if kind == "accounts" {
             out.unionField("person_key_ids", a, b)
-            if x == y { out["server_signout_at"] = [a, b].compactMap { $0["server_signout_at"] as? String }.max() }
+            let departure = max(a.departureTime, b.departureTime)
+            out["departure_at"] = departure < out.mergeText("at") ? departure : nil
+            out["server_signout_at"] = [a, b].filter { $0.departureTime == departure && departure != earliest }
+                .compactMap { $0["server_signout_at"] as? String }.max()
         }
         if kind == "accounts" || kind == "apps" {
             let field = kind == "accounts" ? "tv_notices" : "revocations"

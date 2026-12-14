@@ -49,7 +49,7 @@ enum SyncPage {
         }
         for account in try removed.syncObjects("accounts") {
             let id = try account.syncString("id")
-            if account["server_signout_at"] == nil, account["at"] as? String != "0000-01-01T00:00:00.000Z",
+            if account["server_signout_at"] == nil, account.departureTime != SyncMerge.earliest,
                !leaving.contains(id), let split = id.firstIndex(of: "/") {
                 add("account", ["server_id": String(id[..<split]), "account_id": String(id[id.index(after: split)...])])
             }
