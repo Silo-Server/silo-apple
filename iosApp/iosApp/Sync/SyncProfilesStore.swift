@@ -24,24 +24,37 @@ struct SyncProfilesAPI {
     var loginEpoch: UUID? = nil
     var skippedKey: String { target.skippedSettingsKey }
 
+    static func sameLogin(_ local: Account, _ current: Account?) -> Bool {
+        guard let current, current.isSignedIn else { return false }
+        return local.localAccountId == current.localAccountId && local.serverId == current.serverId &&
+            local.origin == current.origin && local.serverUserId == current.serverUserId && local.epoch == current.epoch
+    }
+
     @MainActor static func connect(_ target: SyncAccount) async throws -> Self {
         guard SyncStore.shared.vault?.unverified?[target.id] != target.join else { throw SyncFailure.renewSignIn }
-        let transport = try await target.connect(key: false)
+        guard let local = try AccountStore.shared.accounts().first(where: {
+            $0.isSignedIn && target.contains($0.origin) && $0.serverUserId == target.account
+        }) else { throw SyncFailure.identity }
+        func revalidate(token: String? = nil) throws {
+            let current = try AccountStore.shared.account(local.localAccountId, onServer: local.serverId)
+            guard sameLogin(local, current), token == nil || current?.accessToken == token,
+                  SyncStore.shared.vault?.unverified?[target.id] != target.join else { throw SyncFailure.changed }
+        }
+        let transport = try await target.connect(key: false, preferred: local.origin, credentialOrigin: local.origin)
         let info = try await transport.request("GET", "/api/v2/auth/keys/capability")
         guard info["profile_set_v2"] as? Bool == true else { throw SyncFailure.unsupported }
-        guard info["server_id"] as? String == target.server,
-              let local = try AccountStore.shared.accounts().first(where: {
-                  $0.isSignedIn && target.contains($0.origin) && $0.serverUserId == target.account
-              }) else { throw SyncFailure.identity }
+        guard info["server_id"] as? String == target.server else { throw SyncFailure.identity }
+        try revalidate()
         let fresh = await HTTPClient.shared.freshAccessToken(serverId: local.serverId, localAccountId: local.localAccountId)
-        guard let token = fresh.token, let verified = try AccountStore.shared.account(local.localAccountId, onServer: local.serverId),
-              verified.epoch == local.epoch, verified.accessToken == token else { throw SyncFailure.unavailable }
+        guard let token = fresh.token else { throw SyncFailure.unavailable }
+        try revalidate(token: token)
         let headers = ["Authorization": "Bearer " + token]
         let me = try await transport.request("GET", "/api/v2/account/me", headers: headers)
+        try revalidate(token: token)
         guard me["id"] as? String == target.account else { throw SyncFailure.identity }
         let signed = target.person != nil && me.syncAccountRole == .user &&
             info["state"] as? String == "available" && info["profile_set"] as? Bool == true
-        return Self(target: target, transport: transport, headers: headers, signed: signed, loginEpoch: verified.epoch)
+        return Self(target: target, transport: transport, headers: headers, signed: signed, loginEpoch: local.epoch)
     }
 
     func read(_ list: SyncJSON, review: Bool = false) async throws -> SyncProfiles {

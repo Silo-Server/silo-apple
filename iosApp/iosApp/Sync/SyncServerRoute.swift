@@ -141,18 +141,20 @@ extension SyncAccount {
     }
 
     func connect(key: Bool, preferred: String? = nil, excluding: String? = nil,
-                 credentialOrigin: String? = nil, allowSavedHTTP: Bool = false) async throws -> SyncTransport {
+                 credentialOrigin: String? = nil, allowSavedHTTP: Bool = false, requirePin: Bool = false) async throws -> SyncTransport {
         var candidates = routes ?? [SyncAddress(address, reached: true)]
         if let preferred, let normalized = try? SyncWireAddress.typed(preferred),
            let i = candidates.firstIndex(where: { $0.url == normalized }) {
             candidates.insert(candidates.remove(at: i), at: 0)
         }
+        if requirePin && pin == nil { throw SyncFailure.unavailable }
         let saved = try credentialOrigin.map { try SyncWireAddress.typed($0) }
         let excluded = try excluding.map { try SyncWireAddress.typed($0) }
         for endpoint in candidates where endpoint.url != excluded {
             try Task.checkCancellation()
             do {
                 let (transport, id) = try await endpoint.connect(pin: pin, key: key)
+                if requirePin && transport.proof != .matched { continue }
                 if let saved, transport.proof?.permitsCredential(at: endpoint, saved: saved,
                                                                  allowSavedHTTP: allowSavedHTTP) != true { continue }
                 guard id == server else { throw SyncFailure.identity }

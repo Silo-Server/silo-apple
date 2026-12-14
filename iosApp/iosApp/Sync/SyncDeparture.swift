@@ -14,6 +14,7 @@ struct SyncDeparture: Codable {
     let own: String
     // Only stored in the encrypted local vault. The old login must be
     // detached from playback even while the server is unreachable.
+    var credentialOrigin: String?
     var access: String?
     var refresh: String?
     var manual: Bool?
@@ -24,6 +25,12 @@ struct SyncDeparture: Codable {
     var confirmedAt: String?
     var logoutDone: Bool?
     var supersededReceipt: String?
+
+    mutating func captureCredentials(_ local: Account) {
+        credentialOrigin = local.origin
+        access = local.accessToken
+        refresh = local.refreshToken
+    }
 
     var canObserve: Bool { epoch == nil || logoutDone == true }
 
@@ -205,8 +212,7 @@ extension SyncVault {
                                 rejoined: false)
             if let epoch, let local = try AccountStore.shared.accounts().first(where: { $0.epoch == epoch &&
                 $0.serverUserId == account.account && account.contains($0.origin) }) {
-                departure.access = local.accessToken
-                departure.refresh = local.refreshToken
+                departure.captureCredentials(local)
             }
             departures?[departure.id] = departure
         }
@@ -375,8 +381,7 @@ extension SyncStore {
             $0.epoch == epoch && $0.serverUserId == work.account.account && work.account.contains($0.origin)
         }
         if let local {
-            work.access = local.accessToken
-            work.refresh = local.refreshToken
+            work.captureCredentials(local)
             try remember(work, scope: scope)
             let event = try await TokenStore.shared.detachForSync(local)
             AccountDirectory.shared.reload()
@@ -455,8 +460,12 @@ extension SyncStore {
             return
         }
         guard vault?.publication == nil else { return }
-        let server = try await work.account.connect(key: true)
+        // Older detached jobs lack the original login URL. Only the deployment
+        // pin can authenticate a destination for those credentials.
+        let server = try await work.account.connect(key: true, preferred: work.credentialOrigin,
+                                                   credentialOrigin: work.credentialOrigin, requirePin: work.credentialOrigin == nil)
         guard let current = vault?.departures?[scope], current.sameWork(as: work),
+              current.credentialOrigin == work.credentialOrigin,
               current.refresh == work.refresh, current.access == work.access else { throw SyncFailure.changed }
         if let token = work.access, MediaAccessTokenExpiry.isExpired(token, now: Date()), let refresh = work.refresh {
             do {

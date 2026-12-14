@@ -24,6 +24,42 @@ final class SyncServerRouteTests: XCTestCase {
         }
     }
 
+    func testProfileRouteSurvivesTokenRotationOnlyForTheSameLogin() {
+        let local = Account(serverId: "server", origin: base, serverUserId: "user",
+                            accessToken: "first", refreshToken: "refresh", epoch: UUID())
+        var current = local
+        current.accessToken = "rotated"
+        XCTAssertTrue(SyncProfilesAPI.sameLogin(local, current))
+        current.epoch = UUID()
+        XCTAssertFalse(SyncProfilesAPI.sameLogin(local, current))
+        current = local
+        current.serverUserId = "other"
+        XCTAssertFalse(SyncProfilesAPI.sameLogin(local, current))
+        let moved = Account(localAccountId: local.localAccountId, serverId: local.serverId,
+                            origin: "https://other.example", serverUserId: local.serverUserId,
+                            accessToken: "first", refreshToken: "refresh", epoch: local.epoch)
+        XCTAssertFalse(SyncProfilesAPI.sameLogin(local, moved))
+    }
+
+    func testDeparturePersistsTheLoginOriginAndOlderJobsNeedAPin() async throws {
+        let account = try SyncAccount(server: ["server_id": "server", "addresses": [
+            ["url": "https://alt.example", "source": "reached"], ["url": base, "source": "reached"]
+        ]], account: ["account_id": "user", "added_at": time])
+        let local = Account(serverId: "server", origin: base, serverUserId: "user",
+                            accessToken: "first", refreshToken: "refresh", epoch: UUID())
+        var work = SyncDeparture(account: account, epoch: local.epoch, bindings: [], keys: [], own: "", access: "first")
+        let legacy = try JSONDecoder().decode(SyncDeparture.self, from: JSONEncoder().encode(work))
+        XCTAssertNil(legacy.credentialOrigin)
+        do {
+            _ = try await legacy.account.connect(key: true, requirePin: true)
+            XCTFail("Accepted an unknown origin without a pin")
+        } catch { XCTAssertEqual(error as? SyncFailure, .unavailable) }
+        work.captureCredentials(local)
+        let restored = try JSONDecoder().decode(SyncDeparture.self, from: JSONEncoder().encode(work))
+        XCTAssertEqual(restored.credentialOrigin, base)
+        XCTAssertNotEqual(restored.credentialOrigin, restored.account.address)
+    }
+
     func testDiscoverySkipsAnUnauthenticatedEnrollmentTransport() async throws {
         let endpoint = SyncAddress("http://nas.invalid", reached: true)
         let transport = try SyncTransport(serverAddress: endpoint.url, reached: true)
