@@ -255,11 +255,21 @@ final class SyncAccountReviewTests: XCTestCase {
                        "binding": Data(count: 32).syncEncoded]
         let owned = Data(repeating: 1, count: 32).syncEncoded
         for refs in [[SyncJSON](), [foreign as SyncJSON]] {
-            var work = SyncDeparture(account: account, epoch: UUID(), bindings: [], keys: [], own: "")
+            var vault = try SyncVault.fresh()
+            var list = try vault.list
+            let member = ["account_id": "user", "added_at": time]
+            let a: SyncJSON = ["server_id": "a", "addresses": [SyncJSON](), "accounts": [member]]
+            let b: SyncJSON = ["server_id": "b", "addresses": [SyncJSON](), "accounts": [member]]
+            list["servers"] = refs.isEmpty ? [a] : [a, b]
             let tv: SyncJSON = ["kind": "tv", "id": "screen", "servers": ["b"],
                                 "tv_device_ids": ["legacy"], "tv_bindings": refs]
-            try work.learn([tv], rejoined: false)
-            let restored = try JSONDecoder().decode(SyncDeparture.self, from: JSONEncoder().encode(work))
+            list["devices"] = [tv]
+            try vault.adopt(list, remote: nil)
+            var accountRemoval = list
+            try SyncStore.recordRemoval(account, in: &accountRemoval, at: time)
+            try vault.adopt(accountRemoval, remote: nil)
+            let reloaded = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(vault))
+            let restored = try XCTUnwrap(reloaded.departures?.values.first)
             XCTAssertEqual(restored.legacyIDs, ["legacy"])
             XCTAssertTrue(restored.bindings.isEmpty)
             var requests = [String]()
@@ -272,11 +282,21 @@ final class SyncAccountReviewTests: XCTestCase {
             }
             XCTAssertFalse(done)
             XCTAssertEqual(requests, ["GET /api/v2/auth/sessions", "GET /api/v2/auth/sessions?cursor=more"])
-            var record = tv
-            record["servers"] = ["a", "b"]
-            let removal = try SyncTVRemoval(record, current: ["a"])
+            var deviceVault = try SyncVault.fresh()
+            try deviceVault.adopt(list, remote: nil)
+            try SyncDeviceRemoval.apply(to: &list, own: deviceVault.id, removing: "screen",
+                                        openers: [], now: time, cleanTV: true)
+            try deviceVault.adopt(list, remote: nil)
+            let restarted = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(deviceVault))
+            let store = SyncStore(vault: restarted, persist: { _ in })
+            let removal = try XCTUnwrap(store.pendingTVRemovals.first)
+            XCTAssertEqual(removal.servers["a"], ["a/legacy"])
             XCTAssertEqual(removal.deviceIDs, restored.legacyIDs)
             XCTAssertTrue(try removal.fingerprints(account).isEmpty)
+            if !refs.isEmpty {
+                let second = try SyncAccount(server: b, account: member)
+                XCTAssertEqual(try removal.fingerprints(second), [Data(count: 32).syncEncoded])
+            }
         }
         let ownedID = UUID().uuidString
         var deleted = [String]()
