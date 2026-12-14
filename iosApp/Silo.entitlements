@@ -9,6 +9,7 @@
 		<string>applinks:sync.dev.siloserver.org</string>
 		<string>webcredentials:sync.siloserver.org</string>
 		<string>webcredentials:sync.dev.siloserver.org</string>
+		<string>webcredentials:sync.dev.siloserver.org?mode=developer</string>
 	</array>
 	<key>aps-environment</key>
 	<string>$(APS_ENVIRONMENT)</string>
