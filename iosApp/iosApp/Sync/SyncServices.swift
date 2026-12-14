@@ -47,7 +47,9 @@ struct SyncServiceEditor: View {
                 Section(.siloSyncPage) {
                     TextField(AppLanguage.string(.siloSyncPage), text: $draft.page)
                 }
-                if invalid { Text(.siloSyncError).foregroundStyle(.red) }
+                Text(.siloSyncServiceMismatch).foregroundStyle(.secondary)
+                if draft.page != SyncServices.defaults.page { Text(.siloSyncPasskeyAlternative) }
+                if invalid { Text(.siloSyncInvalid).foregroundStyle(.red) }
                 Button(.commonSave) {
                     do {
                         try draft.save()

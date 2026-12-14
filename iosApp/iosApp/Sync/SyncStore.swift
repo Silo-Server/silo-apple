@@ -176,7 +176,7 @@ final class SyncStore {
         try state.adopt(list, remote: remote)
         markActivation("10")
         try save(state)
-        if usesKeychain { try? SyncPlatformTransfer.store(remote, for: state.id) }
+        if usesKeychain { try? SyncPlatformTransfer.store(remote) }
         markActivation(nil)
     }
 

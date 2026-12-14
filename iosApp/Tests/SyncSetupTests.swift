@@ -1,0 +1,287 @@
+#if !os(tvOS)
+import CoreImage
+import CryptoKit
+import XCTest
+@testable import Silo
+
+final class SyncSetupTests: XCTestCase {
+    private func hosted() throws -> SyncVault {
+        var state = try SyncVault.fresh()
+        let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
+            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            listKey: .syncRandom(), epoch: 1, version: 4, appSecret: .syncRandom())
+        var list = try state.list
+        list["devices"] = [try remote.device(state.id)]
+        try state.adopt(list, remote: remote)
+        return state
+    }
+
+    func testManualAppCodePreservesLongAddressWithoutCreatingAJoinLink() throws {
+        let base = "https://media.example.org/" + String(repeating: "a", count: 210)
+        let code = try Data.syncRandom().syncEncoded
+        let entered = try SyncJoin(server: base + "/", appCode: " " + code + "\n")
+        XCTAssertEqual(entered.address, base)
+        XCTAssertEqual(entered.code, code)
+        XCTAssertThrowsError(try SyncJoin(server: "https://user@example.org", appCode: code))
+        XCTAssertThrowsError(try SyncJoin(server: base, appCode: code + "="))
+    }
+
+    func testTransferredOpenerSignsForItsRecordChallengeAndProvisionalDevice() throws {
+        let remote = try XCTUnwrap(hosted().remote)
+        let original = try SyncPlatformTransfer.Item(remote)
+        let saved = try SyncPlatformTransfer.Item(original.text)
+        XCTAssertTrue(saved == original)
+        XCTAssertEqual(saved.text.components(separatedBy: ".").count, 4)
+        let tokenHash = try Data.syncRandom().syncHash.syncEncoded
+        let challenge = try Data.syncRandom().syncEncoded
+        let proof = try saved.proof(challenge: challenge, tokenHash: tokenHash)
+        let key = try SyncCrypto.appKey(saved.secret).publicKey
+        let message = Data("silo-sync-v1.open.\(challenge).\(remote.record.syncEncoded).\(tokenHash)".utf8)
+        let signature = try P256.Signing.ECDSASignature(rawRepresentation: proof.syncBytes("sig", 64))
+        XCTAssertTrue(key.isValidSignature(signature, for: message))
+        XCTAssertFalse(key.isValidSignature(signature, for: message + Data([1])))
+        XCTAssertEqual(try proof.syncString("kid"), key.x963Representation.syncHash.prefix(16).syncEncoded)
+        XCTAssertThrowsError(try SyncPlatformTransfer.Item("silo-recovery-v1." + saved.text))
+        XCTAssertThrowsError(try SyncPlatformTransfer.Item(saved.text + ".suffix"))
+        var official = remote
+        official.store = SyncPlatform.hosted
+        XCTAssertEqual(try SyncPlatformTransfer.Item(official).text.components(separatedBy: ".").count, 3)
+    }
+
+    @MainActor
+    func testIncompleteRestorationSurvivesRestartAndNeverMovesToALaterJoin() throws {
+        var state = try hosted()
+        let person = P256.Signing.PrivateKey()
+        var list = try state.list
+        let time = "2026-01-02T03:04:05.000Z"
+        let rows: [SyncJSON] = [
+            ["account_id": "a", "added_at": time, "person_key": person.rawRepresentation.syncEncoded,
+             "person_public_key": person.publicKey.x963Representation.syncEncoded],
+            ["account_id": "b", "added_at": time],
+            ["account_id": "c", "added_at": time]
+        ]
+        list["servers"] = [["server_id": "s", "name": "Example", "accounts": rows,
+                            "addresses": [["url": "https://example.org"]]] as SyncJSON]
+        state.sessionEpochs = ["s/c": UUID()]
+        try state.adopt(list, remote: state.remote)
+        try state.queueIntroductions()
+        XCTAssertEqual(state.restoration?["s/a"]?.status, .pending)
+        XCTAssertEqual(state.restoration?["s/b"]?.status, .manual)
+        XCTAssertNil(state.restoration?["s/c"])
+        state.restoration?["s/a"] = .init(join: time, status: .approval)
+        var restarted = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(restarted.restoration?["s/a"]?.status, .approval)
+        var first = rows[0]
+        first["added_at"] = "2026-01-02T03:04:06.000Z"
+        var server = try XCTUnwrap(list.syncObjects("servers").first)
+        server["accounts"] = [first, rows[1], rows[2]]
+        list["servers"] = [server]
+        try restarted.adopt(list, remote: restarted.remote)
+        let store = SyncStore(vault: restarted, persist: { _ in })
+        XCTAssertEqual(store.restoringAccounts.map(\.id), ["s/b"])
+        let same = Account(serverId: "local", origin: "https://example.org", serverUserId: "a",
+                           username: "Sam", accessToken: "sample", refreshToken: nil, epoch: UUID())
+        var separate = same
+        separate.serverUserId = "another"
+        XCTAssertEqual(store.availableLogins([same, separate]).map(\.serverUserId), ["another"])
+    }
+
+    @MainActor
+    func testProviderRestorationOnlyAcceptsANewSessionForTheRequestedMembership() throws {
+        var state = try hosted()
+        let time = "2026-01-02T03:04:05.000Z"
+        let origin = "https://media.example.org"
+        var list = try state.list
+        list["servers"] = [["server_id": "s", "name": "Example", "addresses": [["url": origin]],
+                           "accounts": [["account_id": "a", "added_at": time]]] as SyncJSON]
+        try state.adopt(list, remote: state.remote)
+        state.restoration = ["s/a": .init(join: time, status: .provider)]
+        let local = Account(serverId: "local", origin: origin, serverUserId: "a", username: "Sam",
+                            accessToken: "sample", refreshToken: nil, epoch: UUID())
+        let store = SyncStore(vault: state, persist: { _ in })
+        let account = try XCTUnwrap(store.accounts.first)
+        var renewed = local
+        renewed.epoch = UUID()
+        var other = renewed
+        other.serverUserId = "b"
+        for (login, server) in [(local, "s"), (other, "s"), (renewed, "other")] {
+            try store.beginRestoreSignIn(account, address: origin, saved: [local])
+            try store.reconcileRestoreSignIns([login]) { _ in server }
+            XCTAssertEqual(store.vault?.restoration?["s/a"]?.status, .provider)
+            XCTAssertNil(store.vault?.sessionEpochs?["s/a"])
+            // A cancelled attempt cannot silently adopt a later manual login.
+            try store.reconcileRestoreSignIns([renewed]) { _ in "s" }
+            XCTAssertEqual(store.vault?.restoration?["s/a"]?.status, .provider)
+        }
+        try store.beginRestoreSignIn(account, address: origin, saved: [local])
+        var restarted = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(XCTUnwrap(store.vault)))
+        let restored = SyncStore(vault: restarted, persist: { _ in })
+        try restored.reconcileRestoreSignIns([renewed]) { _ in "s" }
+        XCTAssertEqual(restored.vault?.restoration?["s/a"]?.status, .connected)
+        XCTAssertEqual(restored.vault?.sessionEpochs?["s/a"], renewed.epoch)
+        var server = try XCTUnwrap(list.syncObjects("servers").first)
+        server["accounts"] = [["account_id": "a", "added_at": "2026-01-02T03:04:06.000Z"]]
+        list["servers"] = [server]
+        try restarted.adopt(list, remote: restarted.remote)
+        let rejoined = SyncStore(vault: restarted, persist: { _ in })
+        try rejoined.reconcileRestoreSignIns([renewed]) { _ in "s" }
+        XCTAssertNil(rejoined.vault?.sessionEpochs?["s/a"])
+    }
+
+    #if os(iOS)
+    @MainActor
+    func testIdleTabletCanFetchLaterOffersAndRetryARemovalWithoutAnotherForeground() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage) }
+        var slot = try SyncTVSlot(id: "tablet", store: "https://sync.example.org", inbox: .syncRandom(),
+                                  key: .syncRandom(), token: .syncRandom(), sessions: [], secrets: [:])
+        try slot.refill()
+        let fingerprint = try XCTUnwrap(slot.secrets.keys.first)
+        let encoded = try JSONEncoder().encode([slot]).syncEncoded
+        XCTAssertTrue(keychain.set(encoded, for: storage))
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let now = Date()
+        let scope: SyncJSON = ["serverId": "s", "accountId": "a", "joinId": format.string(from: now),
+                               "issuedAt": format.string(from: now)]
+        var offer = scope
+        offer["type"] = "addServer"
+        offer["serverName"] = "Home"
+        offer["deviceCode"] = "synthetic"
+        offer["expiresAt"] = format.string(from: now.addingTimeInterval(600))
+        offer["fingerprint"] = fingerprint
+        offer["endpoints"] = [["url": "https://media.example.org"]]
+        var removal = scope
+        removal["type"] = "removeServer"
+        let frame = SyncFrame(key: slot.key, salt: slot.inbox, label: "entry", inbox: true)
+        var reads = 0
+        let inboxes = SyncTVInboxes(keychain: keychain) { _, method, _, _, _ in
+            guard method == "GET" else { return [:] }
+            reads += 1
+            if reads == 1 { return ["entries": [SyncJSON]()] }
+            if reads == 3 { throw URLError(.notConnectedToInternet) }
+            let number = reads == 2 ? 1 : 2
+            let sealed = try frame.seal(number == 1 ? offer : removal, number: number)
+            return ["entries": [["position": number, "entry": sealed.syncEncoded] as SyncJSON]]
+        }
+        await inboxes.refresh()
+        XCTAssertTrue(inboxes.canUpdateTablet)
+        XCTAssertFalse(inboxes.hasPendingWork)
+        await inboxes.refresh()
+        XCTAssertEqual(inboxes.slots.first?.offers.map(\.id), [fingerprint])
+        XCTAssertTrue(inboxes.hasPendingWork)
+        await inboxes.refresh()
+        XCTAssertTrue(inboxes.failed)
+        XCTAssertTrue(inboxes.hasPendingWork)
+        await inboxes.refresh()
+        XCTAssertFalse(inboxes.failed)
+        XCTAssertFalse(inboxes.hasPendingWork)
+        XCTAssertTrue(inboxes.canUpdateTablet)
+        XCTAssertTrue(inboxes.slots.first?.offers.isEmpty == true)
+        XCTAssertEqual(inboxes.slots.first?.removed.first?.account, "a")
+    }
+    #endif
+
+    @MainActor
+    func testLostRecoveryResponseIsCheckedAgainstTheAcceptedIDAfterRestart() async throws {
+        let state = try hosted()
+        let remote = try XCTUnwrap(state.remote)
+        var saved = Data()
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        let draft = try store.prepareRecovery(password: "")
+        var accepted: SyncJSON?
+        store.recordRequest = { _, method, headers, body in
+            XCTAssertEqual(method, "PUT")
+            XCTAssertEqual(headers["If-Match"], #""4""#)
+            let wrapped = try remote.deviceCopy(state.list.syncBytes("wrap_secret", 32))
+            accepted = try ["record_id": remote.record.syncEncoded, "key_epoch": 1, "version": 5,
+                            "device_wrapped": wrapped.syncString("wrapped"), "sealed_list": XCTUnwrap(body).syncString("sealed_list")]
+            throw URLError(.networkConnectionLost)
+        }
+        do {
+            try await store.changeKit(draft, password: "", replacing: nil)
+            XCTFail("Expected a lost response")
+        } catch let error as URLError { XCTAssertEqual(error.code, .networkConnectionLost) }
+        let recovered = try JSONDecoder().decode(SyncVault.self, from: saved)
+        let id = try XCTUnwrap(recovered.pendingRecovery?.id)
+        let restored = SyncStore(vault: recovered, persist: { _ in })
+        restored.recordRequest = { _, method, _, _ in
+            XCTAssertEqual(method, "GET")
+            return try XCTUnwrap(accepted)
+        }
+        let confirmed = try await restored.checkKitChange()
+        XCTAssertTrue(confirmed)
+        XCTAssertEqual(restored.recoveryID, id)
+        XCTAssertNil(restored.vault?.pendingRecovery)
+    }
+
+    @MainActor
+    func testUnsentReplacementKeepsPriorKitAfterClosingTheWriteWindow() async throws {
+        var state = try hosted()
+        let remote = try XCTUnwrap(state.remote)
+        var list = try state.list
+        let old = try Data.syncRandom(16).syncEncoded
+        let oldOpener = try remote.makeOpener(type: "recovery", id: old, secret: .syncRandom(),
+                                               wrapSecret: list.syncBytes("wrap_secret", 32), proof: [:])
+        list["openers"] = [oldOpener.0]
+        try state.adopt(list, remote: remote)
+        state.pendingRecovery = .init(previous: old, id: try Data.syncRandom(16).syncEncoded,
+                                      record: remote.record, version: remote.version)
+        let store = SyncStore(vault: state, persist: { _ in })
+        var requests = [String]()
+        store.recordRequest = { _, method, headers, body in
+            requests.append(method)
+            if method == "GET" { return [:] }
+            XCTAssertEqual(headers["If-Match"], #""4""#)
+            XCTAssertNil(body?["add_openers"])
+            return ["version": 5]
+        }
+        let changed = try await store.checkKitChange()
+        XCTAssertFalse(changed)
+        XCTAssertEqual(requests, ["GET", "PUT"])
+        XCTAssertNil(store.vault?.pendingRecovery)
+        XCTAssertEqual(store.recoveryID, old)
+        XCTAssertEqual(store.vault?.remote?.version, 5)
+    }
+
+    @MainActor
+    func testPrintableKitHasOnePageWithTheSameScannableRecoveryItem() throws {
+        let store = try SyncStore(vault: hosted(), persist: { _ in })
+        let password = "Test password kept separately"
+        let draft = try store.prepareRecovery(password: password)
+        XCTAssertFalse(draft.item.contains(password))
+        let pdf = try SyncKitPDF(item: draft.item)
+        let provider = try XCTUnwrap(CGDataProvider(data: pdf.data as CFData))
+        let document = try XCTUnwrap(CGPDFDocument(provider))
+        XCTAssertEqual(document.numberOfPages, 1)
+        let page = try XCTUnwrap(document.page(at: 1))
+        let image = try XCTUnwrap(CGContext(data: nil, width: 1190, height: 1684, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        image.scaleBy(x: 2, y: 2)
+        image.setFillColor(gray: 1, alpha: 1)
+        image.fill(page.getBoxRect(.mediaBox))
+        image.drawPDFPage(page)
+        let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil,
+                                               options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
+        let codes = detector.features(in: CIImage(cgImage: try XCTUnwrap(image.makeImage())))
+        let code = try XCTUnwrap(codes.first as? CIQRCodeFeature)
+        XCTAssertTrue(code.messageString == draft.item)
+    }
+
+    @MainActor
+    func testStoppingSyncRequiresTheReviewedVersionAndTurnOffKeepsLocalKeys() async throws {
+        var state = try hosted()
+        state.keys["sample"] = try SyncDeviceKey()
+        let store = SyncStore(vault: state, persist: { _ in })
+        store.recordRequest = { _, method, _, _ in XCTAssertEqual(method, "GET"); return [:] }
+        do {
+            try await store.stop(reviews: [:], confirmed: [], keepKeys: false, expectedVersion: 3)
+            XCTFail("A stale confirmation must not delete the list")
+        } catch SyncFailure.changed {}
+        try store.turnOffHere()
+        XCTAssertFalse(store.enabled)
+        XCTAssertNotNil(store.vault?.keys["sample"])
+    }
+}
+#endif

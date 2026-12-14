@@ -120,7 +120,7 @@ extension SyncStore {
 
     var canReceiveDevice: Bool {
         guard let state = vault, state.remote == nil, state.pending.isEmpty,
-              state.departures?.isEmpty != false else { return false }
+              state.departures?.values.allSatisfy({ $0.manual == true && $0.access == nil }) != false else { return false }
         return !hasLocalData || acceptImport
     }
 
@@ -163,7 +163,7 @@ extension SyncStore {
             list = latest
             next.id = try own.syncString("id")
             next.remote = remote
-            next.listBytes = try latest.syncData
+            if !hasLocalData { try next.adopt(latest, remote: remote) }
         } else {
             var chunks = SyncDeviceChunks()
             while true {
@@ -210,7 +210,7 @@ extension SyncStore {
                     guard try result.syncNumber("version") == remote.version + 1 else { throw SyncFailure.changed }
                     remote.version += 1
                     next.remote = remote
-                    next.listBytes = try combined.syncData
+                    try next.adopt(combined, remote: remote)
                     break
                 } catch SyncFailure.server(412) where attempt < 3 {
                     let response = try await transport.request("GET", remote.path, headers: remote.headers)
@@ -218,21 +218,12 @@ extension SyncStore {
                 }
             }
         }
+        try next.queueIntroductions()
         try save(next)
+        try await detachDepartures()
         acceptImport = false
-        let received = accounts
         try await relay.finish()
-        // Each server can be retried separately from the account list.
-        var failures = [String: SyncFailure]()
-        for account in received {
-            try Task.checkCancellation()
-            guard account.person != nil else {
-                failures[account.id] = .unavailable
-                continue
-            }
-            do { try await newSession(synced: account) }
-            catch { failures[account.id] = error as? SyncFailure ?? .unavailable }
-        }
+        let failures = try await introducePending()
         try await settleRemovedDevices()
         return failures
     }

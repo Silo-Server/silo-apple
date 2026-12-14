@@ -10,7 +10,9 @@ struct SyncExitReview {
 
 extension SyncStore {
     func turnOffHere() throws {
-        guard var state = vault, state.remote != nil else { throw SyncFailure.changed }
+        guard var state = vault, let remote = state.remote, !hasUnpublishedChanges,
+              state.departures?.values.allSatisfy({ $0.manual == true && $0.access == nil }) != false
+        else { throw SyncFailure.changed }
         var list = try state.list
         var own = try list.syncObjects("devices").filter { $0["id"] as? String == state.id }
         if !own.isEmpty {
@@ -23,8 +25,17 @@ extension SyncStore {
         list["wrap_secret"] = try Data.syncRandom().syncEncoded
         state.skippedOpeners = nil
         state.tvOffers = nil
+        state.tvPendingReaders = nil
+        state.tvReservations = nil
+        state.tvSealedEntries = nil
+        state.tvNotes = nil
+        state.publication = nil
+        state.uncertainDelete = nil
+        state.pendingRecovery = nil
+        state.restoration = nil
         try state.adopt(list, remote: nil)
         try save(state)
+        if usesKeychain { SyncPlatformTransfer.forget(remote) }
         recoveryCode = nil
     }
 
@@ -69,9 +80,11 @@ extension SyncStore {
         return headers
     }
 
-    func stop(reviews: [String: SyncExitReview], confirmed: Set<String>, keepKeys: Bool) async throws {
+    func stop(reviews: [String: SyncExitReview], confirmed: Set<String>, keepKeys: Bool,
+              expectedVersion: Int? = nil) async throws {
+        guard let version = expectedVersion ?? vault?.remote?.version else { throw SyncFailure.changed }
         try await refresh(force: true)
-        guard let snapshot = vault, snapshot.remote != nil else { throw SyncFailure.changed }
+        guard let snapshot = vault, snapshot.remote?.version == version, !hasUnpublishedChanges else { throw SyncFailure.changed }
         let members = try SyncAccount.all(snapshot.list.syncObjects("servers"))
         guard confirmed == Set(members.map(\.id)) else { throw SyncFailure.changed }
         for account in members {
@@ -85,7 +98,7 @@ extension SyncStore {
         }
         try await refresh(force: true)
         guard vault?.listBytes == snapshot.listBytes else { throw SyncFailure.changed }
-        try await delete(stop: true, keepKeys: keepKeys)
+        try await delete(stop: true, keepKeys: keepKeys, expectedVersion: version)
     }
 }
 
@@ -101,6 +114,7 @@ struct SyncExitView: View {
     @State private var stopping = false
     @State private var verifying = false
     @State private var error = false
+    @State private var reviewedVersion: Int?
 
     var body: some View {
         NavigationStack {
@@ -131,9 +145,10 @@ struct SyncExitView: View {
                     } header: { Text(verbatim: account.displayLabel) }
                 }
                 Toggle(isOn: $keepKeys) { Text(.siloSyncKeepKeys) }
+                if reviewedVersion != store.vault?.remote?.version { Text(.siloSyncReviewAgain).foregroundStyle(.red) }
                 if error { Text(.siloSyncError).foregroundStyle(.red) }
                 Button(.siloSyncStop, role: .destructive) { stopping = true }
-                    .disabled(!failed.isEmpty || confirmed != Set(store.accounts.map(\.id)))
+                    .disabled(reviewedVersion == nil || reviewedVersion != store.vault?.remote?.version || !failed.isEmpty || confirmed != Set(store.accounts.map(\.id)))
             }
             .formStyle(.grouped)
             .disabled(verifying || store.busy)
@@ -142,7 +157,10 @@ struct SyncExitView: View {
             .confirmationDialog(.siloSyncStop, isPresented: $stopping, titleVisibility: .visible) {
                 Button(.siloSyncDeleteConfirm, role: .destructive) {
                     Task {
-                        await store.run { try await store.stop(reviews: reviews, confirmed: confirmed, keepKeys: keepKeys) }
+                        guard let version = reviewedVersion else { return }
+                        await store.run {
+                            try await store.stop(reviews: reviews, confirmed: confirmed, keepKeys: keepKeys, expectedVersion: version)
+                        }
                         if !store.enabled { dismiss() } else { error = true }
                     }
                 }
@@ -151,6 +169,7 @@ struct SyncExitView: View {
         }
         .interactiveDismissDisabled(store.busy)
         .task {
+            reviewedVersion = store.vault?.remote?.version
             for account in store.accounts {
                 if Task.isCancelled { return }
                 await check(account)

@@ -48,15 +48,16 @@ struct SyncAccessEntry: Identifiable {
         guard try Self(entry, accounts: accounts, app: true).scopes == scopes else { throw SyncFailure.changed }
         var records = try removed.syncObjects("apps")
         guard !records.contains(where: { $0["id"] as? String == id }) else { throw SyncFailure.changed }
+        let removedAt = max(now, entry["added_at"] as? String ?? now)
         var revocations = [[String: String]]()
         for server in entry["servers"] as? [String] ?? [] {
             let owners = (entry["account_id"] as? String).map { [$0] }
                 ?? accounts.filter { $0.server == server }.map(\.account)
             for owner in owners {
-                revocations.append(["id": id, "server_id": server, "account_id": owner, "issued_at": now])
+                revocations.append(["id": id, "server_id": server, "account_id": owner, "issued_at": removedAt])
             }
         }
-        records.append(["id": id, "at": now, "revocations": revocations])
+        records.append(["id": id, "at": removedAt, "revocations": revocations])
         removed["apps"] = records
         list["removed"] = removed
         list["apps"] = apps
@@ -91,6 +92,9 @@ struct SyncDevicesSection: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        SyncSharedTablet()
+        #endif
         Section(.siloSyncDevices) {
             if store.canReceiveDevice {
                 Button(.siloSyncReceiveDevice, systemImage: "qrcode") { receiving = true }
@@ -119,6 +123,7 @@ struct SyncDevicesSection: View {
                 VStack(alignment: .leading) {
                     Label(.siloSyncRemovalPending, systemImage: "tv")
                     Text(verbatim: tv.name).foregroundStyle(.secondary)
+                    if store.legacyReviewNeeded(tv.id) { Text(.siloSyncManualCleanup) }
                     Button(.siloSyncUpdate) {
                         Task { await store.run {
                             try await store.refresh()
@@ -268,14 +273,9 @@ private struct SyncDeviceReceiver: View {
                                     Text(verbatim: account.displayLabel)
                                     Text(SyncSettings.error(failure)).foregroundStyle(.secondary)
                                     Button(.siloSyncConnect) {
-                                        Task {
-                                            await store.run {
-                                                do {
-                                                    try await store.newSession(synced: account)
-                                                    failures[account.id] = nil
-                                                } catch { failures[account.id] = error as? SyncFailure ?? .unavailable }
-                                            }
-                                        }
+                                        Task { await store.run {
+                                            failures[account.id] = try await store.introduce(account)
+                                        } }
                                     }
                                     .disabled(store.busy)
                                 }
