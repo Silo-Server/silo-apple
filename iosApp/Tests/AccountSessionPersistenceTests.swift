@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Security
 import XCTest
 @testable import Silo
@@ -196,6 +197,39 @@ final class AccountSessionPersistenceTests: XCTestCase {
         let access = await reopened.getAccessToken()
         XCTAssertEqual(proof, "proof")
         XCTAssertEqual(access, "original")
+    }
+
+    @MainActor
+    func testPairingRegistryObserversCanReadCommittedAccountOnAnotherThread() async throws {
+        let h = try await lifecycleHarness()
+        let accounts = h.accounts
+        defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("tv") }
+        XCTAssertNotNil(h.registry.addOrUpdate(ServerEntry(id: "tv", url: "https://tv.example",
+                                                          fetchedName: "TV", lastUsedAt: Date())))
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let pairing = try await installPairing(h.store)
+        let observed = expectation(description: "Both registry properties notify outside the credential lock")
+        observed.expectedFulfillmentCount = 2
+        let check: @Sendable () -> Void = {
+            // A same-thread read can re-enter NSRecursiveLock and conceal
+            // this inversion. A second thread must finish before we return.
+            let read = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                defer { read.signal() }
+                XCTAssertEqual(try accounts.activeAccount(onServer: "tv")?.epoch, pairing.result.account.epoch)
+            }
+            XCTAssertEqual(read.wait(timeout: .now() + 3), .success)
+            observed.fulfill()
+        }
+        withObservationTracking { _ = h.registry.entries } onChange: { check() }
+        withObservationTracking { _ = h.registry.activeServerId } onChange: { check() }
+        let committed = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: pairing)
+        await h.http.endIdentityTransition(lease)
+        XCTAssertTrue(committed)
+        await fulfillment(of: [observed], timeout: 2)
+        XCTAssertEqual(h.registry.activeServerId, "tv")
+        XCTAssertEqual(h.defaults.string(forKey: SharedStorage.activeServerIdKey), "tv")
     }
 
     @MainActor
