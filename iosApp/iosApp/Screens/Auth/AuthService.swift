@@ -1081,7 +1081,14 @@ final class AuthService: @unchecked Sendable {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        let signedOut = await tokenStore.signOutActiveAccount()
+        guard let signedOut = await tokenStore.signOutActiveAccount(ifCurrent: account) else {
+            await httpClient.endIdentityTransition(lease)
+            #if os(iOS) || os(tvOS)
+            DiagnosticsCoordinator.activeProfileDidChange()
+            #endif
+            if let serverID { await restorePush(serverID) }
+            return refused
+        }
         var diagnosticsRemoved = true
         if let localAccountID = signedOut.localAccountId {
             launchPreferences.clearRememberedProfile(forAccount: localAccountID)

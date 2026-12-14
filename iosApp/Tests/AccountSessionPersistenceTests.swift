@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Security
 import XCTest
 @testable import Silo
@@ -16,6 +17,296 @@ final class AccountSessionPersistenceTests: XCTestCase {
         await store.setServerUrl("https://session.example")
         return (store, keychain, defaults, accounts)
     }
+
+    private func installPairing(_ store: TokenStore, revision: UUID? = nil) async throws -> TokenStore.PairingInstallation {
+        try await store.installPairing(serverID: "tv", origin: "https://tv.example", accessToken: "paired",
+                                       refreshToken: "paired-refresh", accountID: "viewer", username: nil,
+                                       replacingOtherAccounts: false, expectedRevision: revision ?? store.selectionRevision)
+    }
+
+    func testConditionalPairingRefusalPublishesNoSelectors() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("tv") }
+        let stale = store.selectionRevision
+        let login = try await store.installAccountSession(accessToken: "manual", refreshToken: "refresh", accountID: "12")
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("proof")
+        let revision = store.selectionRevision
+        do {
+            _ = try await installPairing(store, revision: stale)
+            XCTFail("A newer sign-in superseded this pairing")
+        } catch AccountStoreError.credentialsChanged {}
+        XCTAssertEqual(store.selectionRevision, revision)
+        XCTAssertEqual(accounts.selection()?.localAccountId, login.account.localAccountId)
+        XCTAssertTrue(try accounts.accounts(onServer: "tv").isEmpty)
+        let route = await store.getServerUrl()
+        let server = await store.getActiveServerId()
+        let proof = await store.getProfileToken()
+        XCTAssertEqual(route, "https://session.example")
+        XCTAssertEqual(server, "server")
+        XCTAssertEqual(proof, "proof")
+    }
+
+    func testPairingRollbackRestoresOnlyItsOwnSelection() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("tv") }
+        let earlier = try await store.installAccountSession(accessToken: "initial", refreshToken: "refresh", accountID: "12")
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("proof")
+        let first = try await installPairing(store)
+        let restored = await store.rollbackPairing(first)
+        XCTAssertTrue(restored)
+        XCTAssertTrue(try accounts.accounts(onServer: "tv").isEmpty)
+        XCTAssertEqual(accounts.selection()?.localAccountId, earlier.account.localAccountId)
+        let profile = await store.getProfileId()
+        let proof = await store.getProfileToken()
+        XCTAssertEqual(profile, "profile")
+        XCTAssertEqual(proof, "proof")
+
+        let second = try await installPairing(store)
+        let manual = try await store.installAccountSession(accessToken: "manual", refreshToken: "new", accountID: "viewer")
+        let rejected = await store.rollbackPairing(second)
+        XCTAssertFalse(rejected)
+        let current = await store.getAccessToken()
+        XCTAssertEqual(current, "manual")
+        XCTAssertEqual(try accounts.account(manual.account.localAccountId, onServer: "tv")?.epoch, manual.account.epoch)
+        let route = await store.getServerUrl()
+        XCTAssertEqual(route, "https://tv.example")
+    }
+
+    func testPairingRollbackAfterSwitchLeavesNewServerAndProofSelected() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("manual"); _ = try? accounts.removeServer("tv") }
+        let attempt = try await installPairing(store)
+        await store.setServerUrl("https://manual.example")
+        await store.switchActiveServer(serverId: "manual")
+        let login = try await store.installAccountSession(accessToken: "manual", refreshToken: "new", accountID: "viewer")
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("manual-proof")
+        let revision = store.selectionRevision
+        let restored = await store.rollbackPairing(attempt)
+        XCTAssertTrue(restored)
+        XCTAssertTrue(try accounts.accounts(onServer: "tv").isEmpty)
+        XCTAssertEqual(store.selectionRevision, revision)
+        XCTAssertEqual(accounts.selection()?.localAccountId, login.account.localAccountId)
+        let route = await store.getServerUrl()
+        let proof = await store.getProfileToken()
+        XCTAssertEqual(route, "https://manual.example")
+        XCTAssertEqual(proof, "manual-proof")
+    }
+
+    func testFailedInstallationAndPairingRollbackPreserveBlockedServer() async throws {
+        let (initial, keys, defaults, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server") }
+        let previous = try await initial.installAccountSession(accessToken: "original", refreshToken: "refresh",
+                                                               accountID: "12").account
+        let store = TokenStore(keychain: keys, defaults: defaults, accounts: accounts, clearInstalledProof: { storage, proposed in
+            proposed.accessToken != "rejected" && storage.setProfileToken(nil, for: proposed.id, onServer: proposed.serverId)
+        })
+        await store.switchActiveServer(serverId: "server")
+        // A failed restore leaves the saved row present but unavailable to requests.
+        let restored = await store.restoreAccountSession(.unreadable, for: "server")
+        XCTAssertFalse(restored)
+        func assertBlocked() async throws {
+            let access = await store.getAccessToken()
+            let request = await store.captureOrdinaryRequestAuth()
+            XCTAssertNil(access)
+            XCTAssertNil(request?.accessToken)
+            XCTAssertEqual(try accounts.account(previous.id, onServer: "server")?.credentials, previous.credentials)
+        }
+        try await assertBlocked()
+        do {
+            try await store.installAccountSession(accessToken: "rejected", refreshToken: "new", accountID: "12")
+            XCTFail("Expected proof deletion to fail")
+        } catch AccountStoreError.writeFailed {}
+        try await assertBlocked()
+        let pairing = try await store.installPairing(serverID: "server", origin: previous.origin, accessToken: "paired",
+            refreshToken: "new", accountID: "12", username: nil, replacingOtherAccounts: false,
+            expectedRevision: store.selectionRevision)
+        let paired = await store.getAccessToken()
+        XCTAssertEqual(paired, "paired")
+        let rolledBack = await store.rollbackPairing(pairing)
+        XCTAssertTrue(rolledBack)
+        try await assertBlocked()
+        try await store.installAccountSession(accessToken: "accepted", refreshToken: "new", accountID: "12")
+        let current = await store.captureOrdinaryRequestAuth()
+        XCTAssertEqual(current?.accessToken, "accepted")
+    }
+
+    @MainActor
+    func testPairingRegistryObserversCanReadCommittedAccountOnAnotherThread() async throws {
+        let h = try await lifecycleHarness()
+        let accounts = h.accounts
+        defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("tv") }
+        XCTAssertNotNil(h.registry.addOrUpdate(ServerEntry(id: "tv", url: "https://tv.example",
+                                                          fetchedName: "TV", lastUsedAt: Date())))
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let pairing = try await installPairing(h.store)
+        let observed = expectation(description: "Both registry properties notify outside the credential lock")
+        observed.expectedFulfillmentCount = 2
+        let check: @Sendable () -> Void = {
+            // A same-thread read can re-enter NSRecursiveLock and conceal
+            // this inversion. A second thread must finish before we return.
+            let read = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                defer { read.signal() }
+                do {
+                    let current = try accounts.activeAccount(onServer: "tv")
+                    XCTAssertEqual(current?.epoch, pairing.result.account.epoch)
+                } catch { XCTFail("Failed to read committed account") }
+            }
+            XCTAssertEqual(read.wait(timeout: .now() + 3), .success)
+            observed.fulfill()
+        }
+        withObservationTracking { _ = h.registry.entries } onChange: { check() }
+        withObservationTracking { _ = h.registry.activeServerId } onChange: { check() }
+        let committed = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: pairing)
+        await h.http.endIdentityTransition(lease)
+        XCTAssertTrue(committed)
+        await fulfillment(of: [observed], timeout: 2)
+        XCTAssertEqual(h.registry.activeServerId, "tv")
+        XCTAssertEqual(h.defaults.string(forKey: SharedStorage.activeServerIdKey), "tv")
+    }
+
+    @MainActor
+    func testPairingRegistryCommitRejectsLoginDuringCacheClear() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("tv"); _ = try? h.accounts.removeServer("server") }
+        let previous = try XCTUnwrap(h.registry.addOrUpdate(ServerEntry(id: "tv", url: "https://tv.example",
+            fetchedName: "TV", lastUsedAt: Date())))
+        var candidate = previous
+        candidate.fetchedName = "Pairing name"
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let pairing = try await installPairing(h.store)
+        let published = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: pairing,
+                                                        saving: (candidate, previous)) {
+            XCTAssertEqual(h.registry.entry(with: "tv"), previous)
+            await h.store.setServerUrl("https://session.example")
+            await h.store.switchActiveServer(serverId: "server")
+            do {
+                try await h.store.installAccountSession(accessToken: "manual", refreshToken: "manual-refresh", accountID: "12")
+            } catch { XCTFail("Failed to install intervening login") }
+            await h.store.setProfileId("new-profile")
+            _ = await h.store.setProfileToken("new-proof")
+        }
+        XCTAssertFalse(published)
+        let restored = await h.store.rollbackPairing(pairing)
+        await h.http.endIdentityTransition(lease)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(h.registry.entry(with: "tv"), previous)
+        XCTAssertEqual(h.registry.activeServerId, "server")
+        XCTAssertEqual(h.defaults.string(forKey: SharedStorage.activeServerIdKey), "server")
+        XCTAssertEqual(h.defaults.string(forKey: SharedStorage.serverUrlKey), "https://session.example")
+        XCTAssertEqual(h.defaults.string(forKey: SharedStorage.profileIdKey), "new-profile")
+        let current = await h.store.getAccessToken()
+        let proof = await h.store.getProfileToken()
+        XCTAssertEqual(current, "manual")
+        XCTAssertEqual(proof, "new-proof")
+        let reopened = ServerRegistry(defaults: h.defaults, keychain: h.keys, accounts: h.accounts,
+            launchPreferences: ProfileLaunchPreferences(defaults: h.defaults), tokenStore: h.store, httpClient: h.http)
+        XCTAssertEqual(reopened.entry(with: "tv"), previous)
+    }
+
+    @MainActor
+    func testPairingRegistryCommitRequiresTheExactSelectionRevision() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("tv"); _ = try? h.accounts.removeServer("server") }
+        let candidate = ServerEntry(id: "tv", url: "https://tv.example", fetchedName: "TV", lastUsedAt: Date())
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let stale = try await installPairing(h.store)
+        let refused = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: stale,
+                                                      saving: (candidate, nil)) {
+            XCTAssertNil(h.registry.entry(with: "tv"))
+            await h.store.setProfileId("intervening")
+            await h.store.setProfileId(nil)
+        }
+        XCTAssertFalse(refused)
+        XCTAssertNil(h.registry.entry(with: "tv"))
+        let reopened = ServerRegistry(defaults: h.defaults, keychain: h.keys, accounts: h.accounts,
+            launchPreferences: ProfileLaunchPreferences(defaults: h.defaults), tokenStore: h.store, httpClient: h.http)
+        XCTAssertNil(reopened.entry(with: "tv"))
+        XCTAssertEqual(h.registry.activeServerId, "server")
+        let fresh = try await installPairing(h.store)
+        let committed = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: fresh,
+                                                        saving: (candidate, nil))
+        await h.http.endIdentityTransition(lease)
+        XCTAssertTrue(committed)
+        XCTAssertEqual(h.registry.entry(with: "tv")?.fetchedName, "TV")
+        XCTAssertEqual(h.registry.activeServerId, "tv")
+        XCTAssertEqual(h.defaults.string(forKey: SharedStorage.activeServerIdKey), "tv")
+        XCTAssertEqual(h.store.selectionRevision, fresh.revision)
+    }
+
+    @MainActor
+    func testPairingRegistryPreservesALaterServerUpdate() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("tv"); _ = try? h.accounts.removeServer("server") }
+        let previous = try XCTUnwrap(h.registry.addOrUpdate(ServerEntry(id: "tv", url: "https://tv.example",
+            fetchedName: "Original", lastUsedAt: Date())))
+        var candidate = previous
+        candidate.fetchedName = "Pairing name"
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let pairing = try await installPairing(h.store)
+        let published = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: pairing,
+                                                        saving: (candidate, previous)) {
+            XCTAssertTrue(h.registry.updateFetchedName(for: "tv", fetchedName: "Later name"))
+        }
+        let restored = await h.store.rollbackPairing(pairing)
+        await h.http.endIdentityTransition(lease)
+        XCTAssertFalse(published)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(h.registry.activeServerId, "server")
+        XCTAssertEqual(h.registry.entry(with: "tv")?.fetchedName, "Later name")
+    }
+
+    @MainActor
+    func testRefusedPairingCommitRestoresSelectedViewerAndBothProofs() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        let previous = try XCTUnwrap(h.registry.entry(with: "server"))
+        let viewerA = try XCTUnwrap(h.accounts.selection())
+        let viewerB = try h.accounts.saveSignIn(serverId: "server", origin: previous.url, serverUserId: "34",
+            username: nil, accessToken: "saved", refreshToken: "saved-refresh", replacingOtherAccounts: false).account
+        XCTAssertTrue(h.accounts.setProfileToken("saved-proof", for: viewerB.id, onServer: "server"))
+        var candidate = previous
+        candidate.fetchedName = "Pairing name"
+        var refusedName: String?
+        let registry = ServerRegistry(defaults: h.defaults, keychain: h.keys, accounts: h.accounts,
+            launchPreferences: ProfileLaunchPreferences(defaults: h.defaults), persistenceOverride: { entries, _ in
+                refusedName = entries.first { $0.id == "server" }?.fetchedName
+                return false
+            },
+            tokenStore: h.store, httpClient: h.http)
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let attempt = try await h.store.installPairing(serverID: "server", origin: previous.url, accessToken: "paired",
+            refreshToken: "paired-refresh", accountID: "34", username: nil, replacingOtherAccounts: false,
+            expectedRevision: h.store.selectionRevision)
+        XCTAssertEqual(h.accounts.selection()?.localAccountId, viewerB.id)
+        let committed = await registry.commitSwitchTo(serverId: "server", holding: lease, installation: attempt,
+                                                       saving: (candidate, previous))
+        let restored = await h.store.rollbackPairing(attempt)
+        await h.http.endIdentityTransition(lease)
+        XCTAssertFalse(committed)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(refusedName, "Pairing name")
+        XCTAssertEqual(registry.entry(with: "server"), previous)
+        XCTAssertEqual(h.accounts.selection(), viewerA)
+        XCTAssertEqual(try h.accounts.account(viewerB.id, onServer: "server")?.credentials, viewerB.credentials)
+        XCTAssertEqual(h.accounts.profileToken(for: viewerB.id, onServer: "server"), "saved-proof")
+        let reopened = await restarted(h.keys, h.defaults)
+        for store in [h.store, reopened] {
+            let auth = await store.captureOrdinaryRequestAuth()
+            XCTAssertEqual(auth?.accessToken, "original")
+            XCTAssertEqual(auth?.profileId, "profile")
+            XCTAssertEqual(auth?.profileToken, "proof")
+        }
+    }
+
     private func restarted(_ keychain: SharedKeychain, _ defaults: SharedDefaults) async -> TokenStore {
         let store = TokenStore(keychain: keychain, defaults: defaults)
         await store.switchActiveServer(serverId: "server")
@@ -447,9 +738,29 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(access, "setup")
     }
 
+    func testDelayedSignOutCannotRemoveANewerLoginToTheSameAccount() async throws {
+        let (store, keys, defaults, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server") }
+        try await store.installAccountSession(accessToken: "first", refreshToken: "old", accountID: "12")
+        let previous = await store.refreshAccountIdentity()
+        XCTAssertNotNil(previous)
+        try await store.installAccountSession(accessToken: "next", refreshToken: "new", accountID: "12")
+        let result = await store.signOutActiveAccount(ifCurrent: previous)
+        XCTAssertNil(result)
+        let restored = await restarted(keys, defaults)
+        let token = await restored.getAccessToken()
+        XCTAssertEqual(token, "next")
+    }
+
     /// Seed the stored JSON directly, without a secondary pairing index or a completed enrollment.
     private func pairedRecord() async throws -> (SharedKeychain, SharedDefaults, String, String) {
         let (store, keys, defaults, accounts) = try await harness()
+        addTeardownBlock {
+            _ = try? accounts.removeServer("server")
+            let shared = keys.withAudience(AccountStore.audience)
+            _ = shared.delete(SharedStorage.accountIndexAccount)
+            _ = shared.delete(SharedStorage.accountIndexBackupAccount)
+        }
         try await store.installAccountSession(accessToken: "one", refreshToken: "original", accountID: "12")
         let id = try XCTUnwrap(accounts.accounts(onServer: "server").first?.localAccountId)
         let key = SharedStorage.accountRecordAccount(serverID: "server", localAccountID: id)

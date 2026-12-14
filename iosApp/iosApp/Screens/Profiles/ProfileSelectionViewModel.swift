@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 class ProfileSelectionViewModel {
     var profiles: [UserProfile] = []
+    private var pickerGeneration = UUID()
     var isLoading: Bool = false
     var isRefreshing: Bool = false
     var error: ErrorState?
@@ -49,6 +50,14 @@ class ProfileSelectionViewModel {
     /// Fetch the open account's profiles from the server. When it can't be
     /// reached, the account's cached list stays on screen.
     func loadProfiles() async {
+        let generation = UUID()
+        pickerGeneration = generation
+        let revision = TokenStore.shared.selectionRevision
+        let epoch = auth.activeAccount?.epoch
+        func current() -> Bool {
+            !Task.isCancelled && generation == pickerGeneration &&
+                revision == TokenStore.shared.selectionRevision && epoch == auth.activeAccount?.epoch
+        }
         if profiles.isEmpty {
             isLoading = true
         } else {
@@ -56,14 +65,18 @@ class ProfileSelectionViewModel {
         }
         error = nil
         defer {
-            isLoading = false
-            isRefreshing = false
+            if generation == pickerGeneration {
+                isLoading = false
+                isRefreshing = false
+            }
         }
 
         do {
             let fresh = try await StartupContentPrefetcher.fetchProfiles()
+            guard current() else { return }
             profiles = fresh
         } catch {
+            guard current() else { return }
             if Self.handsOffToPasswordChange(error) {
                 requiresPasswordChange = true
             } else if profiles.isEmpty {
@@ -77,7 +90,9 @@ class ProfileSelectionViewModel {
     private(set) var accountName: String?
 
     func loadAccount() async {
-        if let username = try? await SiloAPI.shared.currentUser().username {
+        let revision = TokenStore.shared.selectionRevision
+        if let username = try? await SiloAPI.shared.currentUser().username,
+           !Task.isCancelled, revision == TokenStore.shared.selectionRevision {
             accountName = username
         }
     }
