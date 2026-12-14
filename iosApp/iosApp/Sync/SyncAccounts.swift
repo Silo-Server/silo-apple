@@ -240,7 +240,7 @@ extension SyncStore {
             reply = try await SyncSignIn.request(transport, server: server, purpose: purpose, person: person,
                                                  device: device, code: link?.code) {
                 guard let local, purpose == "enroll" else { return [:] }
-                if case .first = transport.proof { throw SyncFailure.identity }
+                guard transport.proof == .matched || transport.proof == .validated else { throw SyncFailure.identity }
                 markActivation("E03")
                 let current = try await Self.enrollmentAccount(local)
                 guard let token = current.accessToken else { throw SyncFailure.renewSignIn }
