@@ -282,6 +282,27 @@ final class ServerRegistry {
     @discardableResult
     func addOrUpdate(_ entry: ServerEntry) -> ServerEntry? {
         let previousEntries = entries
+        let update = staging(entry)
+        entries = update.entries
+        guard persist() else {
+            entries = previousEntries
+            _ = persist()
+            // "Add server" silently doing nothing is a top unreproducible
+            // report; on tvOS this means the shared Keychain write failed.
+            recordRegistryEvent(
+                phase: "addServer",
+                outcome: "failed",
+                reason: "persistFailed"
+            )
+            return nil
+        }
+        registerDiagnosticsSensitiveHosts([update.entry])
+        return finishSaving(update.entry, isExistingEntry: update.existing)
+    }
+
+    /// Build the proposed registry without publishing or writing any of it.
+    private func staging(_ entry: ServerEntry) -> (entries: [ServerEntry], entry: ServerEntry, existing: Bool) {
+        var next = entries
         var merged = entry
         let existingIndex = index(matching: entry.id)
         if let existingIndex {
@@ -296,24 +317,15 @@ final class ServerRegistry {
             if merged.verifiedServerId == nil {
                 merged.verifiedServerId = existing.verifiedServerId
             }
-            entries[existingIndex] = merged
+            next[existingIndex] = merged
         } else {
-            entries.append(merged)
+            next.append(merged)
         }
-        let isExistingEntry = existingIndex != nil
-        guard persist() else {
-            entries = previousEntries
-            _ = persist()
-            // "Add server" silently doing nothing is a top unreproducible
-            // report; on tvOS this means the shared Keychain write failed.
-            recordRegistryEvent(
-                phase: "addServer",
-                outcome: "failed",
-                reason: "persistFailed"
-            )
-            return nil
-        }
-        registerDiagnosticsSensitiveHosts([entry])
+        return (next, merged, existingIndex != nil)
+    }
+
+    @discardableResult
+    private func finishSaving(_ merged: ServerEntry, isExistingEntry: Bool) -> ServerEntry? {
         // Emitted after host registration, not before: this line carries no
         // hostname, but on the very first add there is a window where the
         // redactor does not yet know this host, and no diagnostics line should
@@ -653,9 +665,10 @@ final class ServerRegistry {
         serverId: String,
         holding transitionLease: HTTPIdentityTransitionLease,
         installation: TokenStore.PairingInstallation,
+        saving change: (entry: ServerEntry, previous: ServerEntry?)? = nil,
         clearCaches: @MainActor () async -> Void = { AuthService.shared.clearCachesForServerChange() }
     ) async -> Bool {
-        guard entries.contains(where: { $0.id == serverId }),
+        guard change != nil || entries.contains(where: { $0.id == serverId }),
               await httpClient.isIdentityTransitionActive(transitionLease) else {
             Self.logger.error("gated switchTo called without its identity transition")
             recordRegistryEvent(
@@ -672,7 +685,7 @@ final class ServerRegistry {
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
         await clearCaches()
-        let committed = publishSwitch(serverId, installation: installation)
+        let committed = publishSwitch(serverId, installation: installation, saving: change)
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileDidChange()
         #endif
@@ -690,17 +703,28 @@ final class ServerRegistry {
         return true
     }
 
-    private func publishSwitch(_ serverId: String, installation: TokenStore.PairingInstallation? = nil) -> Bool {
+    private func publishSwitch(
+        _ serverId: String,
+        installation: TokenStore.PairingInstallation? = nil,
+        saving change: (entry: ServerEntry, previous: ServerEntry?)? = nil
+    ) -> Bool {
         // An observer can be reading the active account while holding the
         // SwiftUI observation lock. Never access the observed registry under
         // the credential lock, including on a failed persistence attempt.
         let previousEntries = entries
         let previousActive = activeServerId
-        guard let index = previousEntries.firstIndex(where: { $0.id == serverId }) else { return false }
-        var nextEntries = previousEntries
+        // A removal, rename or another save during installation or cache clearing
+        // supersedes this entry. Keep unrelated changes from the latest snapshot.
+        if let change {
+            guard change.entry.id == serverId, entry(matching: serverId) == change.previous else { return false }
+        }
+        let update = change.map { staging($0.entry) }
+        var nextEntries = update?.entries ?? previousEntries
+        guard let index = nextEntries.firstIndex(where: { $0.id == serverId }) else { return false }
         nextEntries[index].lastUsedAt = Date()
         let url = nextEntries[index].url
-        guard persistenceOverride?(nextEntries, serverId) != false else { return false }
+        guard persistenceOverride?(nextEntries, serverId) != false,
+              entries == previousEntries, activeServerId == previousActive else { return false }
 
         func commit() -> Bool {
             let previousServerURL = defaults.string(forKey: SharedStorage.serverUrlKey)
@@ -738,8 +762,10 @@ final class ServerRegistry {
         guard committed else { return false }
         // No suspension between durable commit and observation. The pairing
         // route is already selected in TokenStore and must not be replayed.
+        if let update { registerDiagnosticsSensitiveHosts([update.entry]) }
         entries = nextEntries
         activeServerId = serverId
+        if let update { finishSaving(nextEntries[index], isExistingEntry: update.existing) }
         return true
     }
 

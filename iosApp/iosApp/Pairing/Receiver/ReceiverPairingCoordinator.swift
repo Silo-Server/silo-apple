@@ -958,11 +958,11 @@ final class ReceiverPairingCoordinator {
             await HTTPClient.shared.endIdentityTransition(transitionLease)
             return nil
         }
-        // Once the credential is durable, finish or conditionally undo the
-        // registry change even if the pairing view has been dismissed.
+        // Commit the entry and active selection together, even if the pairing
+        // view has been dismissed. A refused switch leaves the registry alone.
         guard TokenStore.shared.selectionRevision == installation.revision,
-              ServerRegistry.shared.addOrUpdate(entry)?.id == id,
-              await ServerRegistry.shared.commitSwitchTo(serverId: id, holding: transitionLease, installation: installation) else {
+              await ServerRegistry.shared.commitSwitchTo(serverId: id, holding: transitionLease,
+                                                         installation: installation, saving: (entry, saved)) else {
             if !(await TokenStore.shared.rollbackPairing(installation)) {
                 Self.logger.error("pairing rollback superseded or unavailable")
             }

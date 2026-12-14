@@ -277,12 +277,16 @@ final class AccountSessionPersistenceTests: XCTestCase {
     func testPairingRegistryCommitRejectsLoginDuringCacheClear() async throws {
         let h = try await lifecycleHarness()
         defer { _ = try? h.accounts.removeServer("tv"); _ = try? h.accounts.removeServer("server") }
-        XCTAssertNotNil(h.registry.addOrUpdate(ServerEntry(id: "tv", url: "https://tv.example",
-                                                          fetchedName: "TV", lastUsedAt: Date())))
+        let previous = try XCTUnwrap(h.registry.addOrUpdate(ServerEntry(id: "tv", url: "https://tv.example",
+            fetchedName: "TV", lastUsedAt: Date())))
+        var candidate = previous
+        candidate.fetchedName = "Pairing name"
         let acquired = await h.http.beginIdentityTransition()
         let lease = try XCTUnwrap(acquired)
         let pairing = try await installPairing(h.store)
-        let published = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: pairing) {
+        let published = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: pairing,
+                                                        saving: (candidate, previous)) {
+            XCTAssertEqual(h.registry.entry(with: "tv"), previous)
             await h.store.setServerUrl("https://session.example")
             await h.store.switchActiveServer(serverId: "server")
             do {
@@ -295,6 +299,7 @@ final class AccountSessionPersistenceTests: XCTestCase {
         let restored = await h.store.rollbackPairing(pairing)
         await h.http.endIdentityTransition(lease)
         XCTAssertTrue(restored)
+        XCTAssertEqual(h.registry.entry(with: "tv"), previous)
         XCTAssertEqual(h.registry.activeServerId, "server")
         XCTAssertEqual(h.defaults.string(forKey: SharedStorage.activeServerIdKey), "server")
         XCTAssertEqual(h.defaults.string(forKey: SharedStorage.serverUrlKey), "https://session.example")
@@ -303,30 +308,63 @@ final class AccountSessionPersistenceTests: XCTestCase {
         let proof = await h.store.getProfileToken()
         XCTAssertEqual(current, "manual")
         XCTAssertEqual(proof, "new-proof")
+        let reopened = ServerRegistry(defaults: h.defaults, keychain: h.keys, accounts: h.accounts,
+            launchPreferences: ProfileLaunchPreferences(defaults: h.defaults), tokenStore: h.store, httpClient: h.http)
+        XCTAssertEqual(reopened.entry(with: "tv"), previous)
     }
 
     @MainActor
     func testPairingRegistryCommitRequiresTheExactSelectionRevision() async throws {
         let h = try await lifecycleHarness()
         defer { _ = try? h.accounts.removeServer("tv"); _ = try? h.accounts.removeServer("server") }
-        XCTAssertNotNil(h.registry.addOrUpdate(ServerEntry(id: "tv", url: "https://tv.example",
-                                                          fetchedName: "TV", lastUsedAt: Date())))
+        let candidate = ServerEntry(id: "tv", url: "https://tv.example", fetchedName: "TV", lastUsedAt: Date())
         let acquired = await h.http.beginIdentityTransition()
         let lease = try XCTUnwrap(acquired)
         let stale = try await installPairing(h.store)
-        let refused = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: stale) {
+        let refused = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: stale,
+                                                      saving: (candidate, nil)) {
+            XCTAssertNil(h.registry.entry(with: "tv"))
             await h.store.setProfileId("intervening")
             await h.store.setProfileId(nil)
         }
         XCTAssertFalse(refused)
+        XCTAssertNil(h.registry.entry(with: "tv"))
+        let reopened = ServerRegistry(defaults: h.defaults, keychain: h.keys, accounts: h.accounts,
+            launchPreferences: ProfileLaunchPreferences(defaults: h.defaults), tokenStore: h.store, httpClient: h.http)
+        XCTAssertNil(reopened.entry(with: "tv"))
         XCTAssertEqual(h.registry.activeServerId, "server")
         let fresh = try await installPairing(h.store)
-        let committed = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: fresh)
+        let committed = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: fresh,
+                                                        saving: (candidate, nil))
         await h.http.endIdentityTransition(lease)
         XCTAssertTrue(committed)
+        XCTAssertEqual(h.registry.entry(with: "tv")?.fetchedName, "TV")
         XCTAssertEqual(h.registry.activeServerId, "tv")
         XCTAssertEqual(h.defaults.string(forKey: SharedStorage.activeServerIdKey), "tv")
         XCTAssertEqual(h.store.selectionRevision, fresh.revision)
+    }
+
+    @MainActor
+    func testPairingRegistryPreservesALaterServerUpdate() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("tv"); _ = try? h.accounts.removeServer("server") }
+        let previous = try XCTUnwrap(h.registry.addOrUpdate(ServerEntry(id: "tv", url: "https://tv.example",
+            fetchedName: "Original", lastUsedAt: Date())))
+        var candidate = previous
+        candidate.fetchedName = "Pairing name"
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let pairing = try await installPairing(h.store)
+        let published = await h.registry.commitSwitchTo(serverId: "tv", holding: lease, installation: pairing,
+                                                        saving: (candidate, previous)) {
+            XCTAssertTrue(h.registry.updateFetchedName(for: "tv", fetchedName: "Later name"))
+        }
+        let restored = await h.store.rollbackPairing(pairing)
+        await h.http.endIdentityTransition(lease)
+        XCTAssertFalse(published)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(h.registry.activeServerId, "server")
+        XCTAssertEqual(h.registry.entry(with: "tv")?.fetchedName, "Later name")
     }
 
     func testPairingApprovalCannotReplaceANewerManualSignIn() async throws {
