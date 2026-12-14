@@ -227,7 +227,7 @@ extension SyncStore {
                 var item: SyncJSON = ["serverId": target.server, "name": target.name, "addresses": target.addresses]
                 if let account = target.account {
                     guard let entry = try server.syncObjects("accounts").first(where: { $0["account_id"] as? String == account }),
-                          state.unverified?[target.server + "/" + account] != entry["added_at"] as? String else { throw SyncFailure.renewSignIn }
+                          state.unverified?[target.server + "/" + account] != (entry["added_at"] as? String ?? SyncMerge.earliest) else { throw SyncFailure.renewSignIn }
                     guard index < request.keys.count else { throw SyncFailure.malformed }
                     let point = request.keys[index]
                     index += 1

@@ -112,11 +112,31 @@ final class SyncDevicesTests: XCTestCase {
         XCTAssertEqual(pending.first as? [String: String], ["kind": "app", "name": "one", "server": "Home", "account": "a"])
     }
 
-    func testGrantReplyLimitAccountsForFrameOverhead() throws {
-        let overhead = try (["servers": [["name": ""]]] as SyncJSON).syncData.count
-        let maxName = String(repeating: "x", count: 16_384 - 256 - overhead)
-        XCTAssertNoThrow(try SyncStore.validateGrantSize([["name": maxName]]))
-        XCTAssertThrowsError(try SyncStore.validateGrantSize([["name": maxName + "x"]]))
+    @MainActor
+    func testOversizedGrantLeavesNoApprovalsAndSamePlayerCanRetry() async throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let keys = (0..<32).map { _ in P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded }
+        let people = (0..<32).map { index -> SyncJSON in
+            let key = P256.Signing.PrivateKey()
+            return ["account_id": String(index), "role": "user", "person_key": key.rawRepresentation.syncEncoded,
+                    "person_public_key": key.publicKey.x963Representation.syncEncoded]
+        }
+        let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": people,
+                                "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
+        list["servers"] = [server]
+        state.listBytes = try list.syncData
+        let store = SyncStore(vault: state, persist: { _ in })
+        let player = try SyncGrantRequest(frame: ["appName": "Example", "appKey": keys[0], "appKeys": Array(keys.dropFirst())])
+        let targets = try SyncGrantTarget.choices([server])
+        do {
+            _ = try await store.grantList(player, targets: targets)
+            XCTFail("A reply too large for the relay must fail before recording any grants")
+        } catch SyncFailure.tooLarge {}
+        XCTAssertEqual(store.vault?.listBytes, state.listBytes)
+        let reply = try await store.grantList(player, targets: Array(targets.prefix(2)))
+        XCTAssertEqual(reply.compactMap { $0["accountId"] as? String }, ["0", "1"])
+        XCTAssertEqual(try store.vault?.list.syncObjects("apps").count, 2)
     }
 
     func testDisconnectTargetsOnlyTheSelectedInstallationAndAccount() throws {
