@@ -146,7 +146,11 @@ struct ServerSetupView: View {
                     .buttonStyle(.marquee(.plain))
             }
         } else {
-            MarqueeHeadline(title: AppLanguage.string(.setupTvHeadline))
+            let transferred = transferLabel != nil && store.canReceiveDevice
+            MarqueeHeadline(
+                title: AppLanguage.string(transferred ? .siloSyncWelcomeBack : .siloSyncWelcomeTitle),
+                lead: AppLanguage.string(transferred ? .siloSyncTransferredHelp : .siloSyncWelcomeBody)
+            )
             VStack(spacing: 12) {
                 if let transferLabel, store.canReceiveDevice {
                     Button(transferLabel) { destination = .transfer }
