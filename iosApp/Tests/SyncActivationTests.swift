@@ -12,6 +12,36 @@ final class SyncActivationTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testActivationKeepsEditsSavedDuringOptionsOrCreation() async throws {
+        for pause in ["/v1/records/options", "/v1/records"] {
+            var saved: SyncVault?
+            let store = SyncStore(vault: try .fresh(), persist: { saved = $0 })
+            var requests = [String]()
+            let record = try Data.syncRandom(16).syncEncoded
+            do {
+                try await store.enable(at: SyncServices.selected.store) { _, path, _ in
+                    requests.append(path)
+                    if path == pause {
+                        try await store.edit(offline: true) { list, _ in
+                            list["offline_edit"] = "saved"
+                            return [:]
+                        }
+                    }
+                    if path == "/v1/records/options" {
+                        return ["record_id": record, "challenge": try Data.syncRandom().syncEncoded]
+                    }
+                    return ["record_id": record, "version": 1, "key_epoch": 1]
+                }
+                XCTFail("Activation must not replace a newer local list")
+            } catch SyncFailure.changed {}
+            XCTAssertEqual(requests.last, pause)
+            XCTAssertFalse(store.enabled)
+            XCTAssertEqual(try saved?.list.syncString("offline_edit"), "saved")
+            XCTAssertEqual(store.vault?.listBytes, saved?.listBytes)
+        }
+    }
+
     /// Start with a locally enrolled account. Only the disposable encrypted
     /// record reaches the development store. No server login is needed.
     @MainActor

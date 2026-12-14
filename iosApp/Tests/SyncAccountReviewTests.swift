@@ -112,7 +112,45 @@ final class SyncAccountReviewTests: XCTestCase {
         restarted.recordRequest = store.recordRequest
         do { try await restarted.delete(expectedVersion: 1); XCTFail("Missing record does not prove deletion") }
         catch SyncFailure.server(404) {}
+        XCTAssertTrue(restarted.enabled)
+        XCTAssertEqual(restarted.vault?.uncertainDelete, 1)
+
+        // The separate, confirmed Turn Off Here action disengages only
+        // this installation. It must not finish the unconfirmed stop.
+        try restarted.turnOffHere()
+        XCTAssertFalse(restarted.enabled)
+        XCTAssertNil(restarted.vault?.uncertainDelete)
+        XCTAssertNotNil(restarted.vault?.keys["s/a"])
         XCTAssertEqual(methods, ["DELETE", "GET", "GET"])
+    }
+
+    @MainActor
+    func testUncertainDeletionCannotDiscardUnpublishedAccountWork() throws {
+        var state = try hosted()
+        state.uncertainDelete = 1
+        state.pending["s/a"] = Data("queued".utf8)
+        let store = SyncStore(vault: state, persist: { _ in XCTFail("Must preserve pending work") })
+        XCTAssertThrowsError(try store.turnOffHere()) { XCTAssertEqual($0 as? SyncFailure, .changed) }
+        XCTAssertEqual(store.vault?.pending, state.pending)
+        XCTAssertTrue(store.enabled)
+    }
+
+    @MainActor
+    func testNewerRecordCannotReplaceCommittedListWithAnOlderList() async throws {
+        var state = try hosted()
+        let old = try response(state, list: state.list)
+        var current = try state.list
+        current["version"] = 3
+        try state.adopt(current, remote: state.remote)
+        let store = SyncStore(vault: state, persist: { _ in XCTFail("The older list must not be saved") })
+        store.recordRequest = { _, method, _, _ in
+            XCTAssertEqual(method, "GET")
+            return old
+        }
+        do { try await store.refresh(); XCTFail("The encrypted list version regressed") }
+        catch SyncFailure.changed {}
+        XCTAssertEqual(store.vault?.remote?.version, 1)
+        XCTAssertEqual(store.vault?.listBytes, state.listBytes)
     }
 
     @MainActor

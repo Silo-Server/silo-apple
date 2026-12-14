@@ -132,13 +132,20 @@ final class SyncStore {
         #endif
     }
 
-    func enable(at base: String) async throws {
+    func enable(at base: String,
+                post: @MainActor (SyncTransport, String, SyncJSON) async throws -> SyncJSON = {
+                    try await $0.request("POST", $1, body: $2)
+                }) async throws {
         markActivation("01")
         guard var state = vault, state.remote == nil else { throw SyncFailure.changed }
         guard base == SyncServices.selected.store else { throw SyncFailure.identity }
         let transport = try SyncTransport(base)
         markActivation("02")
-        let options = try await transport.request("POST", "/v1/records/options", body: [:])
+        // Companion approvals and offline edits can save even while the
+        // settings screen is busy. Never replace their newer snapshot.
+        let revision = vaultRevision
+        let options = try await post(transport, "/v1/records/options", [:])
+        guard revision == vaultRevision else { throw SyncFailure.changed }
         markActivation("03")
         let creationPath = try SyncTransport.creationPath(options)
         let id = try options.syncBytes("record_id", 16)
@@ -171,8 +178,10 @@ final class SyncStore {
         markActivation("07")
         let created = try await Self.createRecord(at: base, challenge: options.syncBytes("challenge"),
                                                   body: body) { request in
-            try await transport.request("POST", creationPath, body: request)
+            guard revision == vaultRevision else { throw SyncFailure.changed }
+            return try await post(transport, creationPath, request)
         }
+        guard revision == vaultRevision else { throw SyncFailure.changed }
         markActivation("08")
         guard try created.syncBytes("record_id", 16) == id, try created.syncNumber("version") == 1,
               try created.syncNumber("key_epoch") == 1 else { throw SyncFailure.identity }
@@ -264,6 +273,11 @@ final class SyncStore {
             guard try incoming.syncObjects("devices").contains(where: {
                 $0["id"] as? String == state.id && $0["token_hash"] as? String == remote.token.syncHash.syncEncoded
             }) else { throw SyncFailure.changed }
+            // The outer record version and the encrypted list version
+            // advance independently. Only a clean list is a committed floor.
+            if state.publication == nil, try incoming.syncNumber("version") < state.list.syncNumber("version") {
+                throw SyncFailure.changed
+            }
             let list = try state.publication == nil ? incoming : SyncMerge.combine(local: state.list, remote: incoming)
             if try list.syncData == incoming.syncData { state.publication = nil }
             state.uncertainDelete = nil
