@@ -6,7 +6,7 @@ import VisionKit
 #endif
 
 enum SyncDestination: String, Identifiable {
-    case settings, accounts, devices, join, options, receive, transfer, enroll, recovery, advanced, matchDevice
+    case settings, accounts, devices, join, options, receive, transfer, enroll, recovery, advanced
     var id: Self { self }
 
     var title: LocalizedStringResource {
@@ -141,7 +141,7 @@ struct SyncSettings: View {
     @State private var offeredKit = false
     @State private var confirmSkip = false
     @State private var matchReview: SyncDeviceMatch?
-    @State private var confirmMatch = false
+    @State private var matchLoaded = false
     @State private var appCode = ""
     @State private var typedAddress = ""
     @State private var scanKit = false
@@ -177,9 +177,9 @@ struct SyncSettings: View {
 
     private var join: SyncJoin? { try? SyncJoin(link) }
 
-    var body: some View {
+    private var navigation: some View {
         NavigationStack {
-            alerts
+            destinations
             .confirmationDialog(.siloSyncSkipKit, isPresented: $confirmSkip, titleVisibility: .visible) {
                 Button(.siloSyncSetupLater) { offeredKit = false; dismiss() }
                 Button(.commonCancel, role: .cancel) {}
@@ -235,7 +235,7 @@ struct SyncSettings: View {
         .onChange(of: phase) { _, value in
             if value == .background {
                 matchReview = nil
-                confirmMatch = false
+                matchLoaded = false
                 automaticAction = false
                 unlockAttempt = nil
                 unlocked = false
@@ -270,7 +270,6 @@ struct SyncSettings: View {
         .formStyle(.grouped)
         .navigationTitle(destination.title)
         .onChange(of: destination) { _, _ in
-            if destination != .matchDevice { matchReview = nil }
             mainPIN = ""
             verifying = nil
             store.acceptImport = false
@@ -302,16 +301,12 @@ struct SyncSettings: View {
             }
             if store.enabled {
                 Section {
-                    SyncMatchButton {
-                        destination = .matchDevice
-                        loadMatch()
-                    }.disabled(!router.canOpenSyncAccount)
-                    Button(.siloSyncRecoveryKit) { destination = .recovery }
-                    Button(.setupAdvancedShow) { destination = .advanced }
+                    SyncMatchLink { matchPage }
+                        .disabled(!router.canOpenSyncAccount)
+                    Button(.siloSyncRecoveryKit, systemImage: "key") { destination = .recovery }
+                    Button(.setupAdvancedShow, systemImage: "gearshape") { destination = .advanced }
                 }
             }
-        case .matchDevice:
-            matchSection
         case .advanced:
             Section {
                 Button(.siloSyncTurnOff) { turningOff = true }
@@ -393,14 +388,6 @@ struct SyncSettings: View {
 
     private var exitActions: some View {
         form
-            .confirmationDialog(.siloSyncMatchDevice, isPresented: $confirmMatch,
-                                titleVisibility: .visible, presenting: matchReview) { review in
-                Button(.siloSyncMatchConfirm, role: .destructive) { confirmRemoval(review) }
-                Button(.commonCancel, role: .cancel) {}
-            } message: { review in
-                Text(verbatim: review.remove.map(\.label).joined(separator: "\n") + "\n\n" +
-                     AppLanguage.string(.siloSyncMatchWarning))
-            }
             .sheet(isPresented: $stopping) { SyncExitView(store: store) }
             .confirmationDialog(.siloSyncTurnOff, isPresented: $turningOff, titleVisibility: .visible) {
                 Button(.siloSyncTurnOff) { perform { try store.turnOffHere() } }
@@ -484,8 +471,8 @@ struct SyncSettings: View {
             }
     }
 
-    private var alerts: some View {
-        destinations
+    var body: some View {
+        navigation
             .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
                 if let local = enrollmentFailure?.renewal {
                     Button(.accountSignInAgain) {
@@ -651,6 +638,38 @@ struct SyncSettings: View {
         if setup && router.canResumeSyncSetup { try await open(store.connectedRestorations) }
     }
 
+    private var matchPage: some View {
+        Form {
+            if unlocked {
+                matchSection.disabled(store.busy)
+            } else {
+                Button(.siloSyncUnlock) { unlockAttempt = UUID() }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(Text(.accountsTitle))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(store.busy)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(.commonDone) { dismiss() }.disabled(store.busy)
+            }
+        }
+        .task(id: unlocked) {
+            guard unlocked else { return }
+            await store.runWhenIdle {
+                matchReview = try await store.readDeviceMatch()
+            }
+            if unlocked && !Task.isCancelled { matchLoaded = true }
+        }
+        .onDisappear {
+            matchReview = nil
+            matchLoaded = false
+        }
+    }
+
     @ViewBuilder private var matchSection: some View {
         if let review = matchReview {
             let remaining = store.restoringAccounts.filter { member in
@@ -658,6 +677,9 @@ struct SyncSettings: View {
                     store.vault?.restoration?[member.id]?.status != .connected
             }
             let needsSignIn = !review.blocked && !remaining.isEmpty && remaining.count == review.add.count
+            if needsSignIn {
+                signInForMatch(remaining)
+            }
             SyncMatchSummary(review: review, needsSignIn: needsSignIn) {
                 matchReview = nil
                 perform {
@@ -666,30 +688,29 @@ struct SyncSettings: View {
                     matchReview = try await store.readDeviceMatch()
                 }
             } remove: {
-                confirmMatch = true
+                confirmRemoval(review)
             }
             .disabled(!router.canOpenSyncAccount)
-            if needsSignIn {
-                SyncRestoreSection(store: store, members: remaining, direct: directSignIn) { account in
-                    matchReview = nil
-                    perform {
-                        try await store.introduce(account)
-                        matchReview = try await store.readDeviceMatch()
-                    }
-                }
-                .disabled(!router.canOpenSyncAccount)
-            }
-        } else if store.busy {
-            ProgressView()
+        } else if !matchLoaded || store.busy {
+            ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
         }
-        if !store.busy && (matchReview == nil || matchReview?.blocked == true) {
-            Button(.commonTryAgain) { loadMatch() }
+        if matchLoaded && !store.busy && (matchReview == nil || matchReview?.blocked == true) {
+            Button(.commonTryAgain) {
+                matchReview = nil
+                perform { matchReview = try await store.readDeviceMatch() }
+            }
         }
     }
 
-    private func loadMatch() {
-        matchReview = nil
-        perform { matchReview = try await store.readDeviceMatch() }
+    private func signInForMatch(_ accounts: [SyncAccount]) -> some View {
+        SyncRestoreSection(store: store, members: accounts, direct: directSignIn) { account in
+            matchReview = nil
+            perform {
+                try await store.introduce(account)
+                matchReview = try await store.readDeviceMatch()
+            }
+        }
+        .disabled(!router.canOpenSyncAccount)
     }
 
     private func confirmRemoval(_ review: SyncDeviceMatch) {

@@ -5,7 +5,7 @@ import SwiftUI
 /// only the new login's identity until the first viewer opens Home.
 struct SyncLoginOffer: Identifiable {
     let selection: SyncLoginSelection
-    let label: String
+    let identity: SyncAccountLabel
     let enabled: Bool
     var id: String { selection.id }
 
@@ -25,7 +25,7 @@ struct SyncLoginOffer: Identifiable {
               !store.accounts.contains(where: {
                   $0.account == current.serverUserId && ($0.server == server || $0.contains(current.origin))
               }) else { return nil }
-        return Self(selection: selection, label: SyncAccount.label(username: current.username, server: current.origin),
+        return Self(selection: selection, identity: SyncAccountLabel(login: current),
                     enabled: store.enabled)
     }
 }
@@ -85,6 +85,9 @@ struct SyncLoginChoice: View {
     let offer: SyncLoginOffer
     @Environment(\.dismiss) private var dismiss
     @State private var accepted = false
+    #if os(iOS)
+    @State private var promptHeight: CGFloat = 380
+    #endif
 
     var body: some View {
         if accepted {
@@ -92,28 +95,121 @@ struct SyncLoginChoice: View {
                          selected: offer.selection, localID: offer.selection.id)
         } else {
             VStack(spacing: 20) {
-                Image(systemName: "person.badge.plus").font(.largeTitle).foregroundStyle(.tint)
-                Text(.siloSyncAddLoginQuestion).font(.title2.bold())
-                Text(verbatim: offer.label).font(.headline).privacySensitive()
-                Text(.siloSyncAddLoginDetail).foregroundStyle(.secondary)
-                Button(offer.enabled ? LocalizedStringResource.siloSyncAddLoginAction : .siloSyncEnable) {
-                    accepted = true
-                }.buttonStyle(.borderedProminent).controlSize(.large)
-                Button(.siloSyncSetupLater, role: .cancel) {
-                    UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
-                    dismiss()
+                VStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")
+                        .font(.system(size: 46))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                    Text(.siloSyncAddLoginQuestion)
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Text(.siloSyncAddLoginDetail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+                SyncAccountLine(identity: offer.identity, symbol: "person.crop.circle.fill", color: .secondary)
+                    .padding(14)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
+
+                #if os(iOS)
+                VStack(spacing: 4) {
+                    Button { accepted = true } label: {
+                        Text(actionTitle)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 28)
+                    }
+                    .siloPrimaryButton()
+                    .controlSize(.large)
+                    Button(role: .cancel, action: deferOffer) {
+                        Text(.siloSyncSetupLater).frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                #else
+                HStack {
+                    Button(.siloSyncSetupLater, role: .cancel, action: deferOffer)
+                        .keyboardShortcut(.cancelAction)
+                    Button(actionTitle) { accepted = true }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                }
+                .controlSize(.large)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                #endif
             }
-            .multilineTextAlignment(.center)
-            .padding(28)
-            .frame(maxWidth: 480)
-            .syncScrollIfNeeded()
+            .padding(.horizontal, 24)
+            .padding(.top, 28)
             #if os(iOS)
-            .presentationDetents([.medium, .large])
+            .padding(.bottom, 12)
+            .frame(idealWidth: 440, maxWidth: 460)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { promptHeight = $0 }
+            .syncScrollIfNeeded()
+            .presentationSizing(.fitted)
+            .presentationDetents([.height(promptHeight), .large])
             #else
-            .frame(minWidth: 420, minHeight: 360)
+            .padding(.bottom, 24)
+            .frame(width: 420)
             #endif
         }
+    }
+
+    private var actionTitle: LocalizedStringResource {
+        offer.enabled ? .siloSyncAddLoginAction : .siloSyncEnable
+    }
+
+    private func deferOffer() {
+        UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
+        dismiss()
+    }
+}
+
+/// Keep the fields separate even when a user or server name contains punctuation.
+struct SyncAccountLabel: Equatable {
+    let username: String
+    let server: String
+
+    init(login: Account) {
+        username = ServerIdentity.usable(login.username) ?? login.serverUserId ?? ""
+        server = login.origin
+    }
+
+    init(member: SyncAccount) {
+        username = ServerIdentity.usable(member.username) ?? member.account
+        server = ServerIdentity.usable(member.name) ?? member.server
+    }
+
+    var description: String { SyncAccount.label(username: username, server: server) }
+}
+
+struct SyncAccountLine: View {
+    let identity: SyncAccountLabel
+    let symbol: String
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.title2)
+                .foregroundStyle(color)
+                .frame(width: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: identity.username).font(.body.weight(.medium))
+                Text(verbatim: identity.server)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .privacySensitive()
     }
 }
 #endif

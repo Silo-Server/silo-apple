@@ -39,7 +39,8 @@ final class SyncMatchTests: XCTestCase {
             SyncLoginOffer.review(selection, current: local, child: child, store: store,
                                   canCreate: true, server: local.serverId)
         }
-        XCTAssertEqual(offer(false)?.label, "Sam · https://studio.example.org")
+        XCTAssertEqual(offer(false)?.identity.username, "Sam")
+        XCTAssertEqual(offer(false)?.identity.server, "https://studio.example.org")
         XCTAssertNil(offer(true))
         XCTAssertNil(offer(nil))
         try store.save(vault([local]))
@@ -50,6 +51,20 @@ final class SyncMatchTests: XCTestCase {
         XCTAssertNil(offer(false))
         local.tvOwner = .init(pairing: "shared", server: "studio", account: "sam", join: "old")
         XCTAssertNil(SyncLoginOffer.candidate(local, previous: []))
+    }
+
+    func testReviewKeepsAccountNamesAndServerAddressesSeparate() throws {
+        let sam = login("a")
+        var other = login("b", on: "lake")
+        other.username = "Alex · Family"
+        let state = try vault([sam])
+        let review = try SyncDeviceMatch(state: state, saved: [sam, other]) { $0.serverId }
+        let extra = try XCTUnwrap(review.remove.first?.identity)
+        XCTAssertEqual(extra.username, "Alex · Family")
+        XCTAssertEqual(extra.server, "https://lake.example.org")
+        XCTAssertEqual(extra.description, "Alex · Family · https://lake.example.org")
+        other.username = nil
+        XCTAssertEqual(SyncAccountLabel(login: other).username, "b")
     }
 
     func testReviewIncludesOnlyExtraPersonalSessionsAndBindsBothSides() throws {

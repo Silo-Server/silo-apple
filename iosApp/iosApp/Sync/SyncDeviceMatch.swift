@@ -6,7 +6,7 @@ import SwiftUI
 struct SyncDeviceMatch: Equatable {
     struct Row: Identifiable, Equatable {
         let id: String
-        let label: String
+        let identity: SyncAccountLabel
         let server: String
         let user: String?
         let epoch: UUID?
@@ -50,10 +50,10 @@ struct SyncDeviceMatch: Equatable {
             let known = state.unverified?[member.id] != member.join && state.keyChecks?[member.id] != member.join
             if known, let login = matches.first, login.isSignedIn,
                member.contains(login.origin), state.sessionEpochs?[member.id] == login.epoch {
-                kept.append(Row(id: login.id, label: member.displayLabel, server: login.serverId,
+                kept.append(Row(id: login.id, identity: SyncAccountLabel(member: member), server: login.serverId,
                                 user: login.serverUserId, epoch: login.epoch, join: member.join))
             } else {
-                missing.append(Row(id: member.id, label: member.displayLabel, server: member.server,
+                missing.append(Row(id: member.id, identity: SyncAccountLabel(member: member), server: member.server,
                                    user: member.account, epoch: nil, join: member.join))
             }
         }
@@ -69,7 +69,7 @@ struct SyncDeviceMatch: Equatable {
                 continue
             }
             extras.append(Row(id: login.id,
-                              label: SyncAccount.label(username: login.username ?? login.serverUserId, server: login.origin),
+                              identity: SyncAccountLabel(login: login),
                               server: login.serverId, user: login.serverUserId, epoch: login.epoch, join: nil))
         }
         keep = kept
@@ -127,12 +127,14 @@ extension SyncStore {
     }
 }
 
-struct SyncMatchButton: View {
-    let action: () -> Void
+struct SyncMatchLink<Destination: View>: View {
+    @ViewBuilder let destination: () -> Destination
 
     var body: some View {
-        Button(.siloSyncMatchDevice, systemImage: "arrow.down.circle", action: action)
-            .fixedSize(horizontal: false, vertical: true)
+        NavigationLink(destination: destination) {
+            Label(.siloSyncMatchDevice, systemImage: "arrow.down.circle")
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
@@ -141,42 +143,78 @@ struct SyncMatchSummary: View {
     var needsSignIn = false
     let restore: () -> Void
     let remove: () -> Void
+    @State private var confirming = false
 
     var body: some View {
         if review.empty {
-            Text(.siloSyncMatchEmpty)
+            status(.siloSyncMatchEmpty, symbol: "person.crop.circle.badge.plus", color: .secondary)
         } else {
             if review.matched {
-                Label(.siloSyncMatchComplete, systemImage: "checkmark.circle.fill")
-            } else if !review.add.isEmpty && !needsSignIn {
-                Text(.siloSyncMatchIntro).foregroundStyle(.secondary)
+                status(.siloSyncMatchComplete, symbol: "checkmark.circle.fill", color: .green)
             }
-            rows(.siloSyncMatchKeep, review.keep, "checkmark.circle")
-            if !needsSignIn { rows(.siloSyncMatchAdd, review.add, "arrow.down.circle") }
-            rows(.siloSyncMatchRemove, review.remove, "minus.circle").tint(.red)
-            if review.shared { Text(.siloSyncMatchShared).foregroundStyle(.secondary) }
-            if !review.blocked && !needsSignIn && !review.add.isEmpty {
-                Button(.siloSyncMatchRestore, action: restore)
+            if !needsSignIn && !review.add.isEmpty {
+                Section {
+                    accounts(review.add, symbol: "arrow.down.circle.fill", color: .accentColor)
+                    if !review.blocked {
+                        Button(.siloSyncMatchRestore, action: restore)
+                    }
+                } header: {
+                    Text(.siloSyncMatchAdd)
+                } footer: {
+                    if !review.blocked { Text(.siloSyncMatchIntro) }
+                }
+            }
+            if !review.keep.isEmpty {
+                Section(.siloSyncMatchKeep) {
+                    accounts(review.keep, symbol: "checkmark.circle.fill", color: .green)
+                }
+            }
+            if !review.remove.isEmpty {
+                Section {
+                    accounts(review.remove, symbol: "minus.circle.fill", color: .red)
+                    if review.canRemove {
+                        Button(.siloSyncMatchConfirm, role: .destructive) { confirming = true }
+                            .confirmationDialog(.siloSyncMatchDevice, isPresented: $confirming,
+                                                titleVisibility: .visible) {
+                                Button(.siloSyncMatchConfirm, role: .destructive, action: remove)
+                                Button(.commonCancel, role: .cancel) {}
+                            } message: {
+                                Text(verbatim: review.remove.map(\.identity.description).joined(separator: "\n") +
+                                    "\n\n" + AppLanguage.string(.siloSyncMatchWarning))
+                            }
+                    }
+                } header: {
+                    Text(.siloSyncMatchRemove)
+                } footer: {
+                    if review.canRemove { Text(.siloSyncMatchWarning) }
+                }
+            }
+            if review.shared {
+                Label(.siloSyncMatchShared, systemImage: "person.2")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             if review.blocked {
-                Text(.siloSyncMatchBlocked)
-            } else if review.canRemove {
-                Section {
-                    Text(.siloSyncMatchWarning)
-                    Button(.siloSyncMatchConfirm, role: .destructive, action: remove)
-                }
+                Label(.siloSyncMatchBlocked, systemImage: "exclamationmark.triangle")
             }
         }
     }
 
-    @ViewBuilder private func rows(_ title: LocalizedStringResource, _ items: [SyncDeviceMatch.Row], _ symbol: String) -> some View {
-        if !items.isEmpty {
-            Section(title) {
-                ForEach(items) { row in
-                    Label { Text(verbatim: row.label).privacySensitive() } icon: { Image(systemName: symbol) }
-                }
-            }
+    private func accounts(_ rows: [SyncDeviceMatch.Row], symbol: String, color: Color) -> some View {
+        ForEach(rows) { row in
+            SyncAccountLine(identity: row.identity, symbol: symbol, color: color)
+                .padding(.vertical, 3)
         }
+    }
+
+    private func status(_ message: LocalizedStringResource, symbol: String, color: Color) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: symbol).font(.largeTitle).foregroundStyle(color).accessibilityHidden(true)
+            Text(message).font(.headline).multilineTextAlignment(.center)
+        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .accessibilityElement(children: .combine)
     }
 }
 #endif
