@@ -1093,7 +1093,7 @@ final class WatchPartySession {
     private func reconcilePickerRead(_ id: String) async -> Bool {
         while let read = pendingPickerRead, read.requestId == id {
             guard read.scope == pickerScope, !Task.isCancelled else { pendingPickerRead = nil; return false }
-            let refreshed = await refreshPicker(replacingRead: true)
+            let refreshed = await refreshPicker(reconciling: id)
             // A denial or replacement during the read invalidates this result.
             guard pendingPickerRead?.requestId == id else { return false }
             guard read.scope == pickerScope else { pendingPickerRead = nil; return false }
@@ -1321,9 +1321,14 @@ final class WatchPartySession {
     /// True when this call stored a fresh picker. False when it failed, was
     /// superseded, or was skipped because another read was in flight.
     @discardableResult
-    func refreshPicker(replacingRead: Bool = false) async -> Bool {
-        guard let scope = pickerScope, await validateIdentity(), scope == pickerScope,
-              capabilities?.picker == true, replacingRead || !isLoadingPicker,
+    func refreshPicker(reconciling readID: String? = nil) async -> Bool {
+        // A rejection or a newer change can arrive while identity or the
+        // picker is loading. Check before claiming the read and publishing it.
+        func current() -> Bool {
+            !Task.isCancelled && (readID == nil || pendingPickerRead?.requestId == readID)
+        }
+        guard let scope = pickerScope, await validateIdentity(), scope == pickerScope, current(),
+              capabilities?.picker == true, readID != nil || !isLoadingPicker,
               let room, let auth else { return false }
         let owner = engagement
         let requestID = UUID()
@@ -1332,7 +1337,7 @@ final class WatchPartySession {
         defer { if pickerRequestID == requestID { isLoadingPicker = false } }
         do {
             let result = try await api.watchPartyPicker(roomId: room.roomId, token: roomToken, auth: auth)
-            guard await validateIdentity(), scope == pickerScope, pickerRequestID == requestID else { return false }
+            guard await validateIdentity(), scope == pickerScope, pickerRequestID == requestID, current() else { return false }
             picker = result
             // The active reader consumes its own result. A normal shelf refresh
             // can also satisfy an outstanding request between retries.
@@ -1342,7 +1347,7 @@ final class WatchPartySession {
             return true
         } catch is CancellationError {
         } catch {
-            if !replacingRead, owner == engagement, pickerRequestID == requestID, !Task.isCancelled {
+            if readID == nil, owner == engagement, scope == pickerScope, pickerRequestID == requestID, !Task.isCancelled {
                 errorMessage = AppLanguage.string(.watchPartyErrorPickerLoad(error.localizedDescription))
             }
         }
