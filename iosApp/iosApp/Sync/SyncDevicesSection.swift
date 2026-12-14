@@ -83,6 +83,13 @@ struct SyncDevicesSection: View {
         return items.compactMap { try? SyncAccessEntry($0, accounts: store.accounts, app: true) }
     }
 
+    private var pendingApps: [String] {
+        guard let state = store.vault, let work = try? SyncPage.pending(state) else { return [] }
+        return work.filter { $0["kind"] as? String == "app" }.map { row in
+            ["account", "server", "name"].compactMap { row[$0] as? String }.joined(separator: " · ")
+        }
+    }
+
     var body: some View {
         Section(.siloSyncDevices) {
             if store.canReceiveDevice {
@@ -173,9 +180,17 @@ struct SyncDevicesSection: View {
             Text(verbatim: ([entry.name] + entry.affected).joined(separator: "\n"))
             Text(entry.prompt)
         }
-        if !apps.isEmpty {
+        let pending = pendingApps
+        if !apps.isEmpty || !pending.isEmpty {
             Section(.siloSyncConnectedApps) {
                 ForEach(apps) { entry in removalRow(entry) }
+                ForEach(pending.indices, id: \.self) { index in
+                    VStack(alignment: .leading) {
+                        Label(.siloSyncRemovalPending, systemImage: "clock")
+                        Text(verbatim: pending[index]).foregroundStyle(.secondary)
+                        Button(.siloSyncUpdate) { Task { await store.run { try await store.reconcile() } } }
+                    }
+                }
             }
         }
     }
@@ -189,7 +204,12 @@ struct SyncDevicesSection: View {
         } label: {
             VStack(alignment: .leading) {
                 Text(verbatim: entry.name)
-                if entry.app { Text(.siloSyncThirdParty).foregroundStyle(.secondary) }
+                if entry.app {
+                    Text(.siloSyncThirdParty).foregroundStyle(.secondary)
+                    ForEach(entry.affected, id: \.self) { label in
+                        Text(verbatim: label).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
             }
         }
     }
@@ -204,13 +224,15 @@ struct SyncDevicesSection: View {
 
     private func remove(_ entry: SyncAccessEntry) {
         Task { await store.run {
-            try await store.refresh()
             if entry.app {
-                try await store.edit(revoking: true) { list, _ in
+                try await store.refreshIfAvailable()
+                try await store.edit(revoking: true, offline: true) { list, _ in
                     try entry.disconnect(in: &list, now: SyncPlatform.now)
                     return [:]
                 }
+                if store.hasUnpublishedChanges { return }
             } else {
+                try await store.refresh()
                 guard let current = devices.first(where: { $0.id == entry.id }), current.scopes == entry.scopes,
                       current.kind == entry.kind else { throw SyncFailure.changed }
                 if entry.kind == "tv" {
