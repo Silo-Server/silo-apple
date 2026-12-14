@@ -586,6 +586,43 @@ final class SyncDevicesTests: XCTestCase {
     }
 
     @MainActor
+    func testPageRenameRejectsCaseCollisionsBeforeSavingAndAllowsRepair() async throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let items: [SyncJSON] = [
+            ["sync_id": "first", "name": "Alice", "added_at": time],
+            ["sync_id": "second", "name": "alice", "added_at": time],
+            ["sync_id": "third", "name": " Bob ", "added_at": time]
+        ]
+        list["profiles"] = ["version": 7, "items": items] as SyncJSON
+        try state.adopt(list, remote: nil)
+        var writes = 0
+        let store = SyncStore(vault: state, persist: { _ in writes += 1 })
+        func rename(_ id: String, _ name: String) -> SyncJSON {
+            ["kind": "renameProfile", "syncId": id, "name": name]
+        }
+
+        for request in [rename("third", " ALICE "), rename("second", "BOB")] {
+            XCTAssertThrowsError(try store.describePageChange(request))
+            do {
+                try await store.applyPageChange(request)
+                XCTFail("A conflicting name must be rejected before saving")
+            } catch SyncFailure.malformed {}
+        }
+        XCTAssertEqual(writes, 0)
+        XCTAssertEqual(store.vault?.listBytes, state.listBytes)
+
+        // Repair one preexisting collision, then change only that profile's casing.
+        try await store.applyPageChange(rename("second", "Sam"))
+        try await store.applyPageChange(rename("second", " SAM "))
+        let limit = String(repeating: "🐱", count: 64)
+        try await store.applyPageChange(rename("third", " " + limit + " "))
+        let profiles = try XCTUnwrap(store.vault?.list["profiles"] as? SyncJSON)
+        XCTAssertEqual(try profiles.syncObjects("items").map(\.profileName), ["Alice", "SAM", limit])
+        XCTAssertEqual(try profiles.syncNumber("version"), 10)
+    }
+
+    @MainActor
     func testPageChangesUseLocalNamesAndLimitProfileFields() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list

@@ -50,9 +50,14 @@ private enum SyncPageAction {
             if kind == "renameProfile" {
                 let raw = try request.syncString("name")
                 let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !name.isEmpty, raw.unicodeScalars.count <= 64,
+                // Match profile submission while preserving the chosen spelling.
+                // An older list can still contain an untrimmed name.
+                let key = name.lowercased()
+                guard !name.isEmpty, name.unicodeScalars.count <= 64,
                       name.rangeOfCharacter(from: .controlCharacters) == nil,
-                      !items.contains(where: { $0.sharedID != id && $0.profileName == name })
+                      !items.contains(where: {
+                          $0.sharedID != id && $0.profileName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == key
+                      })
                 else { throw SyncFailure.malformed }
                 self = .profile(id, old, "name", name)
             } else {
