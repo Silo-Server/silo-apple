@@ -230,6 +230,142 @@ final class SyncTVReliabilityTests: XCTestCase {
 
 #if os(iOS) || os(tvOS)
 extension SyncTVReliabilityTests {
+    private func readerWithOffer(expiringIn seconds: TimeInterval) throws -> SyncTVSlot {
+        var reader = try slot()
+        let fingerprint = try XCTUnwrap(reader.secrets.keys.first)
+        let scope = try SyncTVSlot.Scope(offer(fingerprint, account: "a"))
+        reader.after = 1
+        reader.offers = [.init(scope: scope, position: 1, name: "Home", endpoint: "https://media.example",
+                               code: "synthetic", fingerprint: fingerprint, expiry: Date().addingTimeInterval(seconds))]
+        return reader
+    }
+
+    @MainActor func testOfferDeadlineRetiresOfflineAndRetriesOnlyUntilAcknowledged() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage) }
+        let idle = try slot("idle")
+        let reader = try readerWithOffer(expiringIn: 30)
+        let expired = try readerWithOffer(expiringIn: -1)
+        let initial = try JSONEncoder().encode([idle, reader]).syncEncoded
+        let later = try JSONEncoder().encode([idle, expired]).syncEncoded
+        XCTAssertTrue(keychain.set(initial, for: storage))
+        var reads = 0
+        var notes = 0
+        let inboxes = SyncTVInboxes(keychain: keychain) { _, method, path, _, _ in
+            if method == "GET" {
+                reads += 1
+                if reads > 2 { XCTAssertFalse(path.hasPrefix(idle.path)) }
+                if reads == 3 { throw URLError(.notConnectedToInternet) }
+                return ["entries": [SyncJSON]()]
+            }
+            notes += 1
+            return [:]
+        }
+        await inboxes.refresh()
+        var waits = 0
+        await inboxes.retryPending { delay in
+            waits += 1
+            if waits == 1 {
+                XCTAssertGreaterThan(delay, 0)
+                XCTAssertLessThanOrEqual(delay, 30)
+                XCTAssertTrue(keychain.set(later, for: storage))
+            } else if waits == 2 {
+                XCTAssertTrue(inboxes.offerEnded)
+                XCTAssertTrue(inboxes.slots.allSatisfy { $0.offers.isEmpty })
+                XCTAssertEqual(delay, 60)
+            } else {
+                XCTFail("Idle readers must not schedule another read")
+                throw CancellationError()
+            }
+        }
+        XCTAssertEqual(waits, 2)
+        XCTAssertEqual(reads, 4)
+        XCTAssertEqual(notes, 1)
+        XCTAssertFalse(inboxes.hasPendingWork)
+    }
+
+    @MainActor func testFailedLogoutStopsBeforeNextJobWhenReaderChanged() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage) }
+        var reader = try slot()
+        reader.closeReader()
+        reader.logouts = ["first", "second"].map { .init(origin: "https://media.example", token: $0, epoch: UUID()) }
+        let replacement = try slot()
+        let initial = try JSONEncoder().encode([reader]).syncEncoded
+        let changed = try JSONEncoder().encode([replacement]).syncEncoded
+        XCTAssertTrue(keychain.set(initial, for: storage))
+        weak var current: SyncTVInboxes?
+        var attempts = 0
+        let inboxes = SyncTVInboxes(keychain: keychain) { _, _, path, _, _ in
+            XCTAssertEqual(path, "/api/v2/auth/logout")
+            attempts += 1
+            if attempts == 1 {
+                XCTAssertTrue(keychain.set(changed, for: storage))
+                await current?.refresh()
+                throw URLError(.networkConnectionLost)
+            }
+            return [:]
+        }
+        current = inboxes
+        await inboxes.refresh(pendingOnly: true)
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(inboxes.slots, [replacement])
+        XCTAssertEqual(try keychain.getChecked(storage), changed)
+        XCTAssertFalse(inboxes.hasPendingWork)
+    }
+
+    @MainActor func testApprovedOfferCannotSaveAfterReaderReplacement() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let keychain = SharedKeychain(service: suite, accessGroup: nil)
+        let accounts = AccountStore(keychain: keychain, defaults: SharedDefaults(suite: defaults, standard: defaults))
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage); _ = try? accounts.removeServer("server") }
+        let reader = try readerWithOffer(expiringIn: 600)
+        let replacement = try slot()
+        let initial = try JSONEncoder().encode([reader]).syncEncoded
+        let changed = try JSONEncoder().encode([replacement]).syncEncoded
+        XCTAssertTrue(keychain.set(initial, for: storage))
+        weak var current: SyncTVInboxes?
+        var attempted = false
+        let inboxes = SyncTVInboxes(keychain: keychain, persist: { pairing in
+            attempted = true
+            XCTAssertEqual(TVPairingWriteExpectation.isCurrent?(), true)
+            XCTAssertTrue(keychain.set(changed, for: storage))
+            await current?.refresh()
+            XCTAssertEqual(TVPairingWriteExpectation.isCurrent?(), false)
+            do {
+                _ = try accounts.saveSignIn(serverId: "server", origin: pairing.url, serverUserId: pairing.accountID,
+                                            username: pairing.username, accessToken: pairing.accessToken,
+                                            refreshToken: pairing.refreshToken, replacingOtherAccounts: false)
+                XCTFail("Stale approval installed an account")
+            } catch {
+                XCTAssertEqual(error as? AccountStoreError, .credentialsChanged)
+            }
+            return nil
+        }) { _, _, path, _, _ in
+            if path == ServerIdentity.identityPath { return ["server_id": "deployment"] }
+            if path == "/api/v2/auth/device/poll" {
+                let tokens: SyncJSON = ["user": ["id": "a", "username": "Sam"],
+                                        "access_token": "synthetic", "refresh_token": "synthetic"]
+                return ["status": "approved", "tokens": tokens]
+            }
+            return ["entries": [SyncJSON]()]
+        }
+        current = inboxes
+        await inboxes.refresh()
+        let pending = try XCTUnwrap(inboxes.slots.first?.offers.first)
+        await inboxes.decide(reader.id, offer: pending, accept: true)
+        XCTAssertTrue(attempted)
+        XCTAssertTrue(try accounts.accounts().isEmpty)
+        XCTAssertFalse(inboxes.hasPendingWork)
+        XCTAssertEqual(inboxes.slots, [replacement])
+        XCTAssertEqual(try keychain.getChecked(storage), changed)
+    }
+
     @MainActor func testRetryReadsOnlyFailedReaderUntilNextFullRefresh() async throws {
         let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
         let storage = "silo.sync.tv.inboxes"

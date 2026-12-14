@@ -187,14 +187,14 @@ final class SyncSetupTests: XCTestCase {
         await inboxes.refresh()
         XCTAssertTrue(inboxes.canUpdateTablet)
         XCTAssertFalse(inboxes.hasPendingWork)
-        await inboxes.retryPending { XCTFail("Idle tablet scheduled a read"); throw CancellationError() }
+        await inboxes.retryPending { _ in XCTFail("Idle tablet scheduled a read"); throw CancellationError() }
         XCTAssertEqual(reads, 1)
         // Opening Settings or tapping Update checks idle readers.
         await inboxes.refresh()
         XCTAssertEqual(inboxes.slots.first?.offers.map(\.id), [fingerprint])
         XCTAssertTrue(inboxes.hasPendingWork)
         var waits = 0
-        await inboxes.retryPending {
+        await inboxes.retryPending { _ in
             waits += 1
             if waits == 2 {
                 XCTAssertTrue(inboxes.failed)
