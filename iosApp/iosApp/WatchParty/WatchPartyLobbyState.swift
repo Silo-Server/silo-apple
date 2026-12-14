@@ -217,13 +217,42 @@ struct WatchPartyVisibilityChange: Equatable {
     }
 }
 
+/// The initial read owns the request from before the socket write. Signals
+/// during the write or a read schedule one follow-up if that read is stale.
 struct WatchPartyPickerRead {
+    enum Next { case confirmed, retry, waiting }
+
     let requestId: String
     let scope: WatchPartyMemberHistory.Scope
     let change: WatchPartyVisibilityChange
+    private(set) var isChecking = true
+    private var checkAgain = false
 
-    func permitsRetry(in current: WatchPartyMemberHistory.Scope?, after completed: String?) -> Bool {
-        current == scope && (completed == nil || completed == requestId)
+    init(requestId: String, scope: WatchPartyMemberHistory.Scope, change: WatchPartyVisibilityChange) {
+        self.requestId = requestId
+        self.scope = scope
+        self.change = change
+    }
+
+    /// True only when the caller should start a new reader.
+    mutating func requestRetry(in current: WatchPartyMemberHistory.Scope?, after completed: String?) -> Bool {
+        guard current == scope, completed == nil || completed == requestId else { return false }
+        guard !isChecking else {
+            checkAgain = true
+            return false
+        }
+        isChecking = true
+        return true
+    }
+
+    mutating func didRead(_ picker: WatchPartyPicker?) -> Next {
+        if let picker, change.matches(picker) { return .confirmed }
+        if checkAgain {
+            checkAgain = false
+            return .retry
+        }
+        isChecking = false
+        return .waiting
     }
 }
 

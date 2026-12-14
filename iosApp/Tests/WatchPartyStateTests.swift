@@ -90,20 +90,50 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertTrue(WatchPartyVisibilityChange(id: "episode", personal: false, hidden: false).matches(picker))
     }
 
-    func testPickerReadRetriesOnlyForTheSameRoomProfileAndWrite() {
+    private func visibilityRead() -> WatchPartyPickerRead {
         let owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
         let scope = WatchPartyMemberHistory.Scope(engagement: UUID(), owner: owner, selection: UUID(), roomId: "room")
-        let read = WatchPartyPickerRead(requestId: "hide", scope: scope,
-                                        change: .init(id: "episode", personal: true, hidden: true))
-        XCTAssertTrue(read.permitsRetry(in: scope, after: nil), "Same engagement reconnected")
-        XCTAssertTrue(read.permitsRetry(in: scope, after: "hide"))
-        XCTAssertFalse(read.permitsRetry(in: scope, after: "previous"))
-        XCTAssertFalse(read.permitsRetry(in: nil, after: "hide"))
-        let changed = CredentialOwnerSnapshot(credentialGenerationID: owner.credentialGenerationID, profileId: "two")
-        XCTAssertFalse(read.permitsRetry(in: .init(engagement: scope.engagement, owner: changed,
-                                                   selection: scope.selection, roomId: scope.roomId), after: nil))
-        XCTAssertFalse(read.permitsRetry(in: .init(engagement: scope.engagement, owner: owner,
-                                                   selection: scope.selection, roomId: "other"), after: nil))
+        return WatchPartyPickerRead(requestId: "hide", scope: scope,
+                                    change: .init(id: "episode", personal: true, hidden: true))
+    }
+
+    func testPickerCompletionBeforeTheFirstReadQueuesOneFollowUpWithoutReplacingTheReader() {
+        var read = visibilityRead()
+        let scope = read.scope
+        let stale = WatchPartyPicker(members: [], continueTogether: [], watchlistUnion: [])
+        let saved = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
+        XCTAssertFalse(read.requestRetry(in: scope, after: "hide"), "The first read already owns the request")
+        XCTAssertFalse(read.requestRetry(in: scope, after: nil), "Coalesce a simultaneous reconnect")
+        XCTAssertEqual(read.didRead(stale), .retry)
+        XCTAssertFalse(read.requestRetry(in: scope, after: "hide"), "A late receipt cannot interrupt the follow-up")
+        XCTAssertEqual(read.didRead(saved), .confirmed, "A matching read wins over a queued retry")
+    }
+
+    func testStaleReconnectReadRetainsTheWriteUntilTheMatchingShelfArrives() {
+        var read = visibilityRead()
+        let scope = read.scope
+        let stale = WatchPartyPicker(members: [], continueTogether: [], watchlistUnion: [])
+        XCTAssertEqual(read.didRead(nil), .waiting, "The first HTTP read failed while offline")
+        XCTAssertTrue(read.requestRetry(in: scope, after: nil))
+        XCTAssertEqual(read.didRead(stale), .waiting, "Reconnecting alone cannot confirm the write")
+        XCTAssertTrue(read.requestRetry(in: scope, after: "hide"))
+        let saved = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
+        XCTAssertEqual(read.didRead(saved), .confirmed)
+    }
+
+    func testPickerReadRetriesOnlyForTheSameRoomProfileAndWrite() {
+        var read = visibilityRead()
+        let scope = read.scope
+        XCTAssertEqual(read.didRead(nil), .waiting)
+        XCTAssertFalse(read.requestRetry(in: scope, after: "previous"))
+        XCTAssertFalse(read.requestRetry(in: nil, after: "hide"))
+        let changed = CredentialOwnerSnapshot(credentialGenerationID: scope.owner.credentialGenerationID, profileId: "two")
+        XCTAssertFalse(read.requestRetry(in: .init(engagement: scope.engagement, owner: changed,
+                                                  selection: scope.selection, roomId: scope.roomId), after: nil))
+        XCTAssertFalse(read.requestRetry(in: .init(engagement: scope.engagement, owner: scope.owner,
+                                                  selection: scope.selection, roomId: "other"), after: nil))
+        XCTAssertTrue(read.requestRetry(in: scope, after: "hide"))
+        XCTAssertEqual(read.didRead(nil), .waiting, "Rejected signals must not schedule a retry")
     }
 
     private func titleChangeRooms() -> (WatchPartyRoom, WatchPartyRoom) {
