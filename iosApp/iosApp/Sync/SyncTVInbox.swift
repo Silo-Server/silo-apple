@@ -32,7 +32,13 @@ struct SyncTVSlot: Codable, Identifiable, Equatable {
         let fingerprint: String
         let expiry: Date
         var accountName: String?
+        // Older builds filtered routes before saving. Even an empty list of
+        // alternatives cannot prove that the original offer had one endpoint.
         var alternatives: [String]?
+        var validatedSingleRoute: Bool?
+        var isSingleHTTPSRoute: Bool {
+            validatedSingleRoute == true && alternatives?.isEmpty != false && (try? SyncTransport(endpoint).destination) == endpoint
+        }
         var label: String { name + " · " + (accountName ?? scope.account) }
         var id: String { fingerprint }
     }
@@ -81,13 +87,25 @@ struct SyncTVSlot: Codable, Identifiable, Equatable {
             sessions.contains { removed.contains($0.scope) }
     }
 
+    static func offerRoute(_ entry: SyncJSON) throws -> String {
+        let routes = try entry.syncObjects("endpoints")
+        guard routes.count == 1 else { throw SyncFailure.malformed }
+        let url = try routes[0].syncString("url")
+        guard try SyncTransport(url).destination == url else { throw SyncFailure.malformed }
+        return url
+    }
+
     mutating func retire(_ offer: Offer, declinedByViewer: Bool = false) {
-        offers.removeAll { $0.id == offer.id }
-        secrets[offer.fingerprint] = nil
-        retired?[offer.fingerprint] = nil
+        retire(fingerprint: offer.id, decline: declinedByViewer)
+    }
+
+    private mutating func retire(fingerprint: String, decline: Bool) {
+        offers.removeAll { $0.id == fingerprint }
+        secrets[fingerprint] = nil
+        retired?[fingerprint] = nil
         needsNote = true
-        if declinedByViewer {
-            declined = Array(((declined ?? []).filter { $0 != offer.id } + [offer.id]).suffix(16))
+        if decline {
+            declined = Array(((declined ?? []).filter { $0 != fingerprint } + [fingerprint]).suffix(16))
         }
     }
 
@@ -182,13 +200,14 @@ struct SyncTVSlot: Codable, Identifiable, Equatable {
                   !removed.contains(scope),
                   !sessions.contains(where: { $0.scope == scope }),
                   !offers.contains(where: { $0.id == fingerprint }) else { return }
-            let endpoints = try object.syncObjects("endpoints").compactMap { $0["url"] as? String }
-                .filter { (try? SyncTransport($0)) != nil }
-            guard let address = endpoints.first else { throw SyncFailure.malformed }
+            guard let address = try? Self.offerRoute(object) else {
+                retire(fingerprint: fingerprint, decline: true)
+                return
+            }
             let next = try Offer(scope: scope, position: after, name: object.syncString("serverName"), endpoint: address,
                                  code: object.syncString("deviceCode"), fingerprint: fingerprint, expiry: expiry,
                                  accountName: ServerIdentity.usable(object["accountName"] as? String),
-                                 alternatives: Array(endpoints.dropFirst()))
+                                 validatedSingleRoute: true)
             for prior in offers where prior.scope == scope { retire(prior, declinedByViewer: true) }
             offers.append(next)
         default: throw SyncFailure.malformed
@@ -236,10 +255,21 @@ final class SyncTVInboxes {
     }
 
     private func load() throws {
-        let loaded = try keychain.getChecked(storage).map {
+        var loaded = try keychain.getChecked(storage).map {
             try JSONDecoder().decode([SyncTVSlot].self, from: Data(syncEncoded: $0))
         } ?? []
         guard loaded != slots else { return }
+        var retired = false
+        for index in loaded.indices {
+            for offer in loaded[index].offers where !offer.isSingleHTTPSRoute {
+                loaded[index].retire(offer, declinedByViewer: true)
+                retired = true
+            }
+        }
+        if retired {
+            guard try keychain.set(JSONEncoder().encode(loaded).syncEncoded, for: storage) else { throw SyncFailure.storage }
+            offerEnded = true
+        }
         let changed = loaded.filter { !slots.contains($0) }
         generations.withLock { current in
             current = current.filter { id, _ in loaded.contains { $0.id == id } }
@@ -538,14 +568,9 @@ final class SyncTVInboxes {
     private enum OfferFailure: Error { case ended }
 
     private func redeem(_ offer: SyncTVSlot.Offer, slot: SyncTVSlot, secret: Data) async throws -> SyncTVSlot.Saved {
-        for url in [offer.endpoint] + (offer.alternatives ?? []) {
-            do {
-                return try await signIn(url, scope: offer.scope, name: offer.name, deviceCode: offer.code, secret: secret,
-                                        headers: slot.headers, owner: slot.id)
-            } catch is URLError { continue }
-            catch SyncFailure.server(let status) where status >= 500 { continue }
-        }
-        throw SyncFailure.unavailable
+        guard offer.isSingleHTTPSRoute else { throw SyncFailure.identity }
+        return try await signIn(offer.endpoint, scope: offer.scope, name: offer.name, deviceCode: offer.code, secret: secret,
+                                headers: slot.headers, owner: slot.id)
     }
 
     private func signIn(_ address: String, scope: SyncTVSlot.Scope, name: String?, deviceCode: String,

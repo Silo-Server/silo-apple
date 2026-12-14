@@ -219,7 +219,7 @@ final class SyncStore {
         if hasUnpublishedChanges || hasRetryableRemovalWork { return true }
         guard let state = vault, let remote = state.remote, state.uncertainDelete == nil else { return false }
         if state.skippedOpeners?.isEmpty == false || !pendingNotices.isEmpty { return true }
-        if state.tvOffers?.values.contains(where: { !$0.delivered || $0.expiry <= Date() }) == true { return true }
+        if state.tvOffers?.values.contains(where: { !$0.delivered || $0.expiry <= Date() || !$0.matchesApproval }) == true { return true }
         func belongsToRecord(_ data: Data) -> Bool {
             guard let draft = try? data.syncObject else { return false }
             return draft["record"] as? String == remote.record.syncEncoded && draft["store"] as? String == remote.store

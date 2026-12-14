@@ -29,7 +29,7 @@ struct SyncPairedTV: Identifiable {
     }
 }
 
-struct SyncTVOffer: Codable {
+struct SyncTVOffer: Codable, Equatable {
     let tv: String
     let inboxID: String
     let server: String
@@ -40,6 +40,28 @@ struct SyncTVOffer: Codable {
     let body: Data
     var delivered = false
     var position: Int?
+
+    // The connection used for preapproval may have upgraded an HTTP base to TLS.
+    static func endpoint(for server: SyncTransport, account: SyncAccount) throws -> [String: String] {
+        let url = server.destination
+        guard try SyncTransport(url).destination == url else { throw SyncFailure.identity }
+        let kind = account.routes?.first { $0.url == server.base }?.kind ?? "public"
+        return ["url": url, "kind": kind]
+    }
+
+    var matchesApproval: Bool {
+        guard let entry = try? body.syncObject, entry["type"] as? String == "addServer",
+              entry["serverId"] as? String == server, entry["accountId"] as? String == account else { return false }
+        return (try? SyncTVSlot.offerRoute(entry)) == address
+    }
+
+    enum DeliveryError: Error { case staleFrame }
+
+    static func replayNumber(_ sealed: Data, codec: SyncFrame, message: SyncJSON) throws -> Int {
+        guard let (number, saved) = try? codec.open(sealed),
+              try saved.syncData == message.syncData else { throw DeliveryError.staleFrame }
+        return number
+    }
 }
 
 extension SyncStore {
@@ -54,8 +76,9 @@ extension SyncStore {
     func invite(_ tv: SyncPairedTV, account: SyncAccount, pin: String = "") async throws {
         try await refresh()
         guard verifiedAccounts.contains(where: { $0.id == account.id && $0.join == account.join }),
-              let remote = vault?.remote, !account.tvEndpoints.isEmpty else { throw SyncFailure.changed }
+              let remote = vault?.remote else { throw SyncFailure.changed }
         let (server, auth) = try await removalSession(account)
+        let endpoint = try SyncTVOffer.endpoint(for: server, account: account)
         let capability = try await server.request("GET", "/api/v2/auth/device/capability")
         guard capability["preapprove"] as? Bool == true else { throw SyncFailure.unsupported }
         guard let main = try await mainProfileHeaders(server: server, session: auth, pin: pin)
@@ -128,9 +151,9 @@ extension SyncStore {
                               "issuedAt": formatter.string(from: now),
                               "expiresAt": formatter.string(from: deadline), "fingerprint": fingerprint,
                               "deviceCode": try result.syncString("device_code"),
-                              "endpoints": account.tvEndpoints]
+                              "endpoints": [endpoint]]
         let offer = try SyncTVOffer(tv: tv.id, inboxID: id.syncEncoded, server: account.server, account: account.account,
-                                    address: server.base, approval: approval, expiry: deadline, body: Self.fitTVOffer(body))
+                                    address: server.destination, approval: approval, expiry: deadline, body: Self.fitTVOffer(body))
         var offers = state.tvOffers ?? [:]
         offers[approval] = offer
         state.tvOffers = offers
@@ -140,23 +163,10 @@ extension SyncStore {
     }
 
     static func fitTVOffer(_ message: SyncJSON) throws -> Data {
-        var fields = message
-        var routes = try fields.syncObjects("endpoints")
-        guard !routes.isEmpty else { throw SyncFailure.unavailable }
-        while try fields.syncData.count > 1_983 {
-            guard routes.count > 1 else { throw SyncFailure.tooLarge }
-            let sizes = try routes.map { try $0.syncData.count }
-            let index = routes.indices.max { a, b in
-                let localA = routes[a]["kind"] as? String == "local"
-                let localB = routes[b]["kind"] as? String == "local"
-                if localA != localB { return localB }
-                return (sizes[a], a) < (sizes[b], b)
-            }
-            guard let index else { throw SyncFailure.tooLarge }
-            routes.remove(at: index)
-            fields["endpoints"] = routes
-        }
-        return try fields.syncData
+        _ = try SyncTVSlot.offerRoute(message)
+        let data = try message.syncData
+        guard data.count <= 1_983 else { throw SyncFailure.tooLarge }
+        return data
     }
 
     func deliverTVUpdates() async throws {
@@ -175,7 +185,7 @@ extension SyncStore {
             try await attempt { try await resolveReservation(fingerprint, data: data) }
         }
         for (id, offer) in vault?.tvOffers ?? [:] {
-            try await attempt { try await deliverOffer(id, offer: offer) }
+            try await attempt { try await deliverOffer(id, offer: offer, withdraw: withdrawTVApproval) }
         }
         if let failure { throw failure }
     }
@@ -271,14 +281,23 @@ extension SyncStore {
         return fresh
     }
 
-    private func deliverOffer(_ id: String, offer: SyncTVOffer) async throws {
-        guard let remote = vault?.remote else { throw SyncFailure.changed }
+    private func withdrawTVApproval(_ account: SyncAccount, id: String) async throws {
+        let (server, headers) = try await removalSession(account)
+        do {
+            try await server.request("DELETE", "/api/v2/auth/device/preapprovals/" + id, headers: headers)
+        } catch SyncFailure.server(404) {}
+    }
+
+    func deliverOffer(_ id: String, offer: SyncTVOffer,
+                      withdraw: (SyncAccount, String) async throws -> Void) async throws {
+        guard let remote = vault?.remote, vault?.tvOffers?[id] == offer, id == offer.approval,
+              UUID(uuidString: id) != nil else { throw SyncFailure.changed }
         let tv = pairedTVs.first { $0.id == offer.tv && $0.inbox["id"] as? String == offer.inboxID }
         let entry = try offer.body.syncObject
         let account = verifiedAccounts.first {
             $0.server == offer.server && $0.account == offer.account && $0.join == entry["joinId"] as? String
         }
-        if let tv, account != nil, offer.expiry > Date() {
+        if let tv, account != nil, offer.expiry > Date(), offer.matchesApproval {
             do {
                 if !offer.delivered {
                     let receipt = try await writeEntry(entry, tv: tv, retention: "offer", job: id)
@@ -301,15 +320,14 @@ extension SyncStore {
                 let declines = note?.1["declined"] as? [String] ?? []
                 let fingerprint = try entry.syncString("fingerprint")
                 if !offer.handled(status: status, declines: declines, fingerprint: fingerprint) { return }
-            } catch SyncFailure.server(404) {}
+            } catch SyncFailure.server(404), SyncTVOffer.DeliveryError.staleFrame {}
         }
-        if offer.expiry > Date(), let account {
-            let (server, headers) = try await removalSession(account)
-            do {
-                try await server.request("DELETE", "/api/v2/auth/device/preapprovals/" + id, headers: headers)
-            } catch SyncFailure.server(404) {}
+        if offer.expiry > Date() {
+            guard let account else { throw SyncFailure.changed }
+            try await withdraw(account, id)
         }
-        guard var state = vault else { throw SyncFailure.storage }
+        guard var state = vault, state.remote?.record == remote.record, state.tvOffers?[id] == offer
+        else { throw SyncFailure.changed }
         state.tvOffers?[id] = nil
         state.tvSealedEntries?[id] = nil
         try save(state)
@@ -338,7 +356,11 @@ extension SyncStore {
             let sealed: Data
             if let stored = state.tvSealedEntries?[job] {
                 sealed = stored
-                number = try codec.open(stored).0
+                if message["type"] as? String == "addServer" {
+                    number = try SyncTVOffer.replayNumber(stored, codec: codec, message: message)
+                } else {
+                    number = try codec.open(stored).0
+                }
             } else {
                 sealed = try codec.seal(message, number: number)
                 var pending = state.tvSealedEntries ?? [:]

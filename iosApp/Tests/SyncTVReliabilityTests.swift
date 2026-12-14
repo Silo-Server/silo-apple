@@ -24,7 +24,7 @@ final class SyncTVReliabilityTests: XCTestCase {
     private func offer(_ fingerprint: String, account: String) -> SyncJSON {
         ["type": "addServer", "serverId": "deployment", "accountId": account, "joinId": issued, "issuedAt": issued,
          "expiresAt": expiry, "fingerprint": fingerprint, "serverName": "Home", "deviceCode": "synthetic",
-         "endpoints": [["url": "http://first.example"], ["url": "https://second.example"]]]
+         "endpoints": [["url": "https://second.example", "kind": "public"]]]
     }
 
     @MainActor
@@ -52,6 +52,24 @@ final class SyncTVReliabilityTests: XCTestCase {
             if index > 0 { XCTAssertNil(try reader.accept(message)) }
         }
         XCTAssertEqual(output.sent.count, 9)
+    }
+
+    func testAmbiguousOffersRetireWithoutHidingTheNextInvitation() throws {
+        var reader = try slot()
+        let keys = Array(reader.secrets.keys)
+        let frame = SyncFrame(key: reader.key, salt: reader.inbox, label: "entry", inbox: true)
+        let routes = [["https://first.example", "https://second.example"],
+                      ["http://first.example", "https://second.example"], ["http://first.example"], ["https://second.example"]]
+        let entries: [SyncJSON] = try routes.enumerated().map { index, urls in
+            var message = offer(keys[index], account: "a")
+            message["endpoints"] = urls.map { ["url": $0, "kind": "public"] }
+            return ["position": index + 1, "entry": try frame.seal(message, number: index + 1).syncEncoded]
+        }
+        try reader.consume(entries, now: SyncTVSlot.parseTime(issued))
+        XCTAssertEqual(reader.declined, Array(keys.prefix(3)))
+        XCTAssertEqual(reader.through, 3)
+        XCTAssertEqual(reader.offers.map(\.id), [keys[3]])
+        XCTAssertTrue(try XCTUnwrap(reader.offers.first).isSingleHTTPSRoute)
     }
 
     func testOfferRefreshProtectsSameBatchAndRejectsDamagedFrames() throws {
@@ -201,8 +219,9 @@ final class SyncTVReliabilityTests: XCTestCase {
         state.tvReservations = ["approval": try stale.syncData]
         try store.save(state)
         XCTAssertFalse(store.hasRetryableSyncWork)
-        state.tvOffers = ["offer": SyncTVOffer(tv: "tv", inboxID: "mail", server: "server", account: "a",
-            address: "https://server.example", approval: "approval", expiry: Date().addingTimeInterval(600), body: Data())]
+        let body = try offer("synthetic", account: "a").syncData
+        state.tvOffers = ["offer": SyncTVOffer(tv: "tv", inboxID: "mail", server: "deployment", account: "a",
+            address: "https://second.example", approval: "approval", expiry: Date().addingTimeInterval(600), body: body)]
         try store.save(state)
         XCTAssertTrue(store.hasRetryableSyncWork)
         state.tvOffers?["offer"]?.delivered = true
@@ -210,16 +229,76 @@ final class SyncTVReliabilityTests: XCTestCase {
         XCTAssertFalse(store.hasRetryableSyncWork)
     }
 
-    @MainActor func testBoundedOfferUsesPublicRouteAndDeclineMatchesOneOffer() throws {
+    @MainActor func testStoredAndSealedRouteMismatchWithdrawsBeforeDiscardingTheJob() async throws {
+        let reader = try slot("tv")
+        let codec = SyncFrame(key: reader.key, salt: reader.inbox, label: "entry", inbox: true)
+        let approval = UUID().uuidString
+        let valid = offer(try XCTUnwrap(reader.secrets.keys.first), account: "a")
+        var stale = valid
+        stale["endpoints"] = [["url": "https://other.example", "kind": "public"]]
+        let original = try codec.seal(valid, number: 7)
+        XCTAssertEqual(try SyncTVOffer.replayNumber(original, codec: codec, message: valid), 7)
+        let old = try codec.seal(stale, number: 8)
+        var state = try SyncVault.fresh()
+        state.remote = try SyncVault.Remote(store: "https://store.example", record: .syncRandom(16), token: .syncRandom(),
+                                            wrappingKey: .syncRandom(), listKey: .syncRandom(), epoch: 1, version: 1)
+        var list = try state.list
+        let server: SyncJSON = ["server_id": "deployment", "addresses": [["url": "https://second.example"]],
+                                "accounts": [["account_id": "a", "added_at": issued]]]
+        let inbox: SyncJSON = ["id": reader.inbox.syncEncoded, "key": reader.key.syncEncoded, "last_entry": 1]
+        list["servers"] = [server]
+        list["devices"] = [["kind": "tv", "id": reader.id, "inbox": inbox] as SyncJSON]
+        state.listBytes = try list.syncData
+        for delivered in [false, true] {
+            let body = try (delivered ? stale : valid).syncData
+            let job = SyncTVOffer(tv: reader.id, inboxID: reader.inbox.syncEncoded, server: "deployment", account: "a",
+                                  address: "https://second.example", approval: approval, expiry: Date().addingTimeInterval(600),
+                                  body: body, delivered: delivered)
+            state.tvOffers = [approval: job]
+            state.tvSealedEntries = delivered ? nil : [approval: old]
+            let store = SyncStore(vault: state, persist: { _ in })
+            XCTAssertTrue(store.hasRetryableSyncWork)
+            do {
+                try await store.deliverOffer(approval, offer: job) { _, _ in throw SyncFailure.unavailable }
+                XCTFail("Failed withdrawal discarded the pending approval")
+            } catch SyncFailure.unavailable {}
+            XCTAssertEqual(store.vault?.tvOffers?[approval], job)
+            XCTAssertEqual(store.vault?.tvSealedEntries?[approval], state.tvSealedEntries?[approval])
+            var revoked = false
+            try await store.deliverOffer(approval, offer: job) { account, id in
+                XCTAssertEqual(account.account, "a")
+                XCTAssertEqual(id, approval)
+                revoked = true
+            }
+            XCTAssertTrue(revoked)
+            XCTAssertNil(store.vault?.tvOffers?[approval])
+            XCTAssertNil(store.vault?.tvSealedEntries?[approval])
+        }
+    }
+
+    @MainActor func testOfferUsesAuthenticatedDestinationAndDeclineMatchesOneOffer() throws {
         let hashes = Array(try slot().secrets.keys)
         var entry = offer(hashes[0], account: "a")
-        let routes = [["url": "https://public.example", "kind": "public"],
-                      ["url": "https://local.example/" + String(repeating: "a", count: 1950), "kind": "local"]]
+        let routes = [["url": "https://first.example", "kind": "public"],
+                      ["url": "https://second.example/silo", "kind": "local"]]
+        let account = try SyncAccount(server: ["server_id": "deployment", "addresses": routes], account: ["account_id": "a"])
+        let authenticated = try SyncTransport("https://second.example/silo")
+        let endpoint = try SyncTVOffer.endpoint(for: authenticated, account: account)
+        XCTAssertEqual(endpoint, routes[1])
+        let legacy = try SyncTransport(serverAddress: "http://media.example", reached: true)
+        XCTAssertThrowsError(try SyncTVOffer.endpoint(for: legacy, account: account))
+        let upgrade = try SyncTransport(serverAddress: legacy.base, pin: .syncRandom(), reached: true, upgrade: true)
+        XCTAssertEqual(try SyncTVOffer.endpoint(for: upgrade, account: account)["url"], "https://media.example:80")
         entry["endpoints"] = routes
+        XCTAssertThrowsError(try SyncStore.fitTVOffer(entry))
+        entry["endpoints"] = [endpoint]
         let data = try SyncStore.fitTVOffer(entry)
-        XCTAssertEqual(try data.syncObject.syncObjects("endpoints").count, 1)
-        let job = SyncTVOffer(tv: "tv", inboxID: "mail", server: "server", account: "a", address: "https://public.example",
+        XCTAssertEqual(try SyncTVSlot.offerRoute(data.syncObject), authenticated.destination)
+        entry["serverName"] = String(repeating: "x", count: 2_000)
+        XCTAssertThrowsError(try SyncStore.fitTVOffer(entry))
+        let job = SyncTVOffer(tv: "tv", inboxID: "mail", server: "deployment", account: "a", address: authenticated.destination,
                               approval: "approval", expiry: Date(), body: data, delivered: true, position: 2)
+        XCTAssertTrue(job.matchesApproval)
         let status: SyncJSON = ["waiting": 2, "acknowledged_through": 1]
         XCTAssertFalse(job.handled(status: status, declines: [hashes[1]], fingerprint: hashes[0]))
         XCTAssertTrue(job.handled(status: status, declines: [hashes[0]], fingerprint: hashes[0]))
@@ -236,8 +315,51 @@ extension SyncTVReliabilityTests {
         let scope = try SyncTVSlot.Scope(offer(fingerprint, account: "a"))
         reader.after = 1
         reader.offers = [.init(scope: scope, position: 1, name: "Home", endpoint: "https://media.example",
-                               code: "synthetic", fingerprint: fingerprint, expiry: Date().addingTimeInterval(seconds))]
+                               code: "synthetic", fingerprint: fingerprint, expiry: Date().addingTimeInterval(seconds),
+                               validatedSingleRoute: true)]
         return reader
+    }
+
+    @MainActor func testSavedLegacyRoutesRetireAndOnlyCurrentOfferPollsItsOwnRoute() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage) }
+        var reader = try readerWithOffer(expiringIn: 600)
+        let current = try XCTUnwrap(reader.offers.first)
+        let others = Array(reader.secrets.keys.filter { $0 != current.id }.prefix(2))
+        for (index, key) in others.enumerated() {
+            reader.offers.append(.init(scope: current.scope, position: index + 2, name: "Old", endpoint: "https://old.example",
+                                       code: "legacy", fingerprint: key, expiry: current.expiry,
+                                       alternatives: index == 0 ? [] : ["https://other.example"]))
+        }
+        reader.after = 3
+        let initial = try JSONEncoder().encode([reader]).syncEncoded
+        XCTAssertTrue(keychain.set(initial, for: storage))
+        var polls = [String]()
+        let epoch = UUID()
+        let inboxes = SyncTVInboxes(keychain: keychain, persist: { pairing in
+            XCTAssertEqual(pairing.url, current.endpoint)
+            return .init(serverId: "media", localAccountId: "a", epoch: epoch)
+        }, request: { transport, _, path, _, body in
+            if path == ServerIdentity.identityPath { return ["server_id": "deployment"] }
+            if path == "/api/v2/auth/device/poll" {
+                polls.append(transport.destination)
+                XCTAssertEqual(body?["device_code"] as? String, current.code)
+                let tokens: SyncJSON = ["user": ["id": "a", "username": "Sam"],
+                                        "access_token": "synthetic", "refresh_token": "synthetic"]
+                return ["status": "approved", "tokens": tokens]
+            }
+            return ["entries": [SyncJSON]()]
+        })
+        await inboxes.refresh()
+        XCTAssertEqual(inboxes.slots.first?.offers, [current])
+        XCTAssertEqual(inboxes.slots.first?.declined, others)
+        await inboxes.decide(reader.id, offer: reader.offers[1], accept: true)
+        XCTAssertTrue(polls.isEmpty)
+        await inboxes.decide(reader.id, offer: current, accept: true)
+        XCTAssertEqual(polls, [current.endpoint])
+        XCTAssertEqual(inboxes.slots.first?.sessions.first?.epoch, epoch)
+        XCTAssertFalse(inboxes.hasPendingWork)
     }
 
     @MainActor func testOfferDeadlineRetiresOfflineAndRetriesOnlyUntilAcknowledged() async throws {
