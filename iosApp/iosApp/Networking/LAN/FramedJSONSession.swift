@@ -65,6 +65,7 @@ actor FramedJSONSession<Message: Codable & Sendable> {
     }
 
     private let connection: NWConnection
+    private var frameLimit: Int { Message.self == PairingMessage.self ? 65_536 : SiloFrame.maxFrameBytes }
     private var frameBuffer = SiloFrameBuffer()
     private var continuation: AsyncThrowingStream<Message, Error>.Continuation?
     private let encoder = JSONEncoder()
@@ -203,6 +204,7 @@ actor FramedJSONSession<Message: Codable & Sendable> {
     }
 
     private func writeFrame(_ payload: Data) async throws {
+        guard payload.count <= frameLimit else { throw SiloFrame.FrameError.frameTooLarge(payload.count) }
         let framed = try SiloFrame.encode(payload)
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             connection.send(content: framed, completion: .contentProcessed { error in
@@ -293,7 +295,7 @@ actor FramedJSONSession<Message: Codable & Sendable> {
         }
         if let data, !data.isEmpty {
             do {
-                for body in try frameBuffer.append(data) {
+                for body in try frameBuffer.append(data, limit: frameLimit) {
                     guard let payload = try unsealed(body) else { continue }
                     let message = try decoder.decode(Message.self, from: payload)
                     continuation?.yield(message)

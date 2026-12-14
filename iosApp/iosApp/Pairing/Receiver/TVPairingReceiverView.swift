@@ -57,6 +57,11 @@ struct TVPairingReceiverView: View {
             headline(Text(isSignIn ? LocalizedStringResource.tvPairingConsentTitleSignin : .tvPairingConsentTitle))
             MarqueeTVBody(Self.consentDetail(serverName: serverName, accountName: accountName))
                 .padding(.top, 28)
+            if let store = coordinator.proposedStore, store != SyncServices.selected.store {
+                Text(.siloSyncUseTVStore)
+                Text(verbatim: store).lineLimit(3).minimumScaleFactor(0.5)
+            }
+            if coordinator.replacing { Text(.siloSyncReplaceTVSession) }
             actions {
                 Button { coordinator.allowPendingServer() } label: { Text(.tvPairingAllow) }
                     .buttonStyle(.marquee(.primary, fullWidth: false))
@@ -89,18 +94,28 @@ struct TVPairingReceiverView: View {
             // No Cancel here: this server's sign-in is already committed, so a
             // cancel button would promise an undo that doesn't exist.
         case let .completed(serverNames):
-            headline(Text(.companionCompletedHeadline))
+            let pending = coordinator.completionPending
+            headline(Text(pending ? LocalizedStringResource.tvPairingSignedIn : .companionCompletedHeadline))
             MarqueeTVBody(completedSummary(serverNames))
                 .padding(.top, 28)
+            if coordinator.registrationPending { MarqueeTVBody(AppLanguage.string(.siloSyncStorageError)) }
+            if coordinator.inboxPending { MarqueeTVBody(AppLanguage.string(.siloSyncTvInboxPending)) }
             actions {
                 Button { advance() } label: { Text(.tvPairingContinue) }
                     .buttonStyle(.marquee(.primary, fullWidth: false))
                     .focused($focused, equals: .primary)
+                if coordinator.registrationPending {
+                    Button { coordinator.retryRegistration() } label: { Text(.commonTryAgain) }
+                        .buttonStyle(.marquee(.glass, fullWidth: false))
+                        .focused($focused, equals: .secondary)
+                }
             }
-            .task {
+            .task(id: pending) {
+                guard !pending else { return }
                 // Auto-advance after a short dwell; the button skips the wait.
                 // A view torn down meanwhile (the host moved on) stays put.
                 do { try await Task.sleep(for: Self.successDwell) } catch { return }
+                guard !Task.isCancelled, !coordinator.completionPending else { return }
                 advance()
             }
         case let .reaching(serverName):
@@ -261,6 +276,7 @@ struct TVPairingReceiverView: View {
     private func completedSummary(_ names: [String]) -> String {
         var seen = Set<String>()
         let servers = names.filter { seen.insert($0).inserted }
+        if coordinator.completionPending { return servers.joined(separator: ", ") }
         return servers.isEmpty
             ? AppLanguage.string(.tvPairingCompletedNone)
             : AppLanguage.string(.tvPairingCompletedNamed(servers.joined(separator: ", ")))

@@ -20,6 +20,8 @@ struct TVServerSetupView: View {
     @State private var advertiser = TVPairingAdvertiser()
     @State private var coordinator = ReceiverPairingCoordinator()
     @State private var discovery = ServerDiscovery()
+    @State private var syncServices = false
+    @State private var syncSetup = false
     @State private var isEnteringAddress = false
     /// Set once the end of a phone's session has routed on, so Continue and
     /// the auto-advance can't both run it.
@@ -30,6 +32,7 @@ struct TVServerSetupView: View {
     @State private var focusAfterKeyboard: Field?
 
     private enum Field: Hashable {
+        case sync
         case enterAddress
         case backToProfiles
         case host
@@ -54,7 +57,7 @@ struct TVServerSetupView: View {
     var body: some View {
         ZStack {
             if isPairing {
-                TVPairingReceiverView(coordinator: coordinator, advance: openPairedAccount)
+                TVPairingReceiverView(coordinator: coordinator, advance: { openPairedAccount(coordinator.committedAccounts) })
                     .transition(.opacity)
             } else if isEnteringAddress {
                 manualEntry
@@ -70,7 +73,13 @@ struct TVServerSetupView: View {
             MarqueeScene.shared.showGeneric()
             discovery.start()
         }
-        .task { await advertise() }
+        .task(id: syncSetup) {
+            if !syncSetup { await advertise() }
+        }
+        .fullScreenCover(isPresented: $syncServices) { SyncServiceEditor { _ in } }
+        .fullScreenCover(isPresented: $syncSetup) {
+            SyncTVView(onSuccess: openPairedAccount)
+        }
         .onChange(of: isPairing) { _, pairing in router.isReceivingCompanionSetup = pairing }
         .onChange(of: coordinator.state) { _, state in
             if case .linked = state { hasAdvanced = false }
@@ -96,10 +105,10 @@ struct TVServerSetupView: View {
     /// one is active now), then show Change Account over its picker: the
     /// rail starts on the active server, so on that account's server, and
     /// focus on its card, which is the current one. Back opens its picker.
-    private func openPairedAccount() {
+    private func openPairedAccount(_ accounts: [ReceiverPairingCoordinator.CommittedAccount]) {
         guard !hasAdvanced else { return }
         hasAdvanced = true
-        switch PairingSessionEnd(committed: coordinator.committedAccounts) {
+        switch PairingSessionEnd(committed: accounts) {
         case .nothingSignedIn, .openPicker:
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()
@@ -158,6 +167,16 @@ struct TVServerSetupView: View {
                     .frame(width: 760, alignment: .leading)
                     .padding(.top, 16)
             }
+            Button(.siloSyncShowQR) {
+                guard !viewModel.isLoading else { return }
+                advertiser.stop()
+                syncSetup = true
+            }
+            .buttonStyle(.marquee(.glass, fullWidth: false))
+            .focused($focusedField, equals: .sync)
+            .padding(.top, 18)
+            Button(.siloSyncServices) { syncServices = true }
+                .buttonStyle(.marquee(.plain, fullWidth: false))
             HStack(spacing: 22) {
                 Button {
                     // A found server may be connecting; leaving now would let

@@ -1,6 +1,486 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "NSCameraUsageDescription" : {
+      "comment" : "iOS camera permission prompt when scanning a Silo invitation or TV code.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم Silo الكاميرا لمسح دعوة إلى خادم أو لإقران التلفزيون."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo използва камерата ви, за да сканира покана за сървър или да сдвои телевизор."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo utilitza la càmera per escanejar una invitació a un servidor o vincular una TV."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo používá váš fotoaparát k naskenování pozvánky na server nebo ke spárování televize."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo bruger dit kamera til at scanne en serverinvitation eller parre et tv."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo verwendet deine Kamera, um eine Server-Einladung zu scannen oder einen Fernseher zu koppeln."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το Silo χρησιμοποιεί την κάμερά σας για να σαρώνει προσκλήσεις διακομιστή ή για να πραγματοποιεί σύζευξη με τηλεόραση."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo uses your camera to scan a server invitation or pair a TV."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo usa tu cámara para escanear una invitación a un servidor o vincular una TV."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kasutab teie kaamerat, et skannida serveri kutset või siduda telerit."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo käyttää kameraasi palvelinkutsun skannaamiseen tai laiteparin muodostamiseen tv:n kanssa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo utilise votre appareil photo pour scanner une invitation à un serveur ou associer une TV."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "המצלמה שלך משמשת את Silo כדי לסרוק הזמנה לשרת או לצמד טלוויזיה."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "किसी सर्वर का आमंत्रण स्कैन करने या टीवी पेयर करने के लिए Silo आपके कैमरे का इस्तेमाल करता है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo upotrebljava vašu kameru za skeniranje pozivnice za poslužitelj ili uparivanje TV-a."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Silo a kamerát használja egy szervermeghívó beolvasásához vagy egy TV párosításához."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo menggunakan kamera Anda untuk memindai undangan server atau memasangkan TV."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo usa la fotocamera per scansionare un invito a un server o abbinare una TV."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siloはカメラを使用して、サーバーの招待をスキャンしたり、テレビをペアリングしたりします。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo는 카메라를 사용해 서버 초대를 스캔하거나 TV를 페어링해요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Silo“ naudoja jūsų kamerą, kad nuskaitytų serverio pakvietimą arba susietų televizorių."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo izmanto jūsu kameru, lai skenētu servera ielūgumu vai savienotu pārī televizoru."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo menggunakan kamera anda untuk mengimbas jemputan pelayan atau menggandingkan TV."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo bruker kameraet ditt til å skanne en serverinvitasjon eller sammenkoble en TV."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo gebruikt je camera om een serveruitnodiging te scannen of een tv te koppelen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo używa aparatu do skanowania zaproszeń na serwer i parowania z telewizorem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Silo usa sua câmera para escanear um convite de servidor ou parear uma TV."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Silo usa a sua câmara para ler um convite de servidor ou emparelhar uma TV."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo folosește camera pentru a scana o invitație la un server sau pentru a asocia un televizor."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo использует камеру, чтобы сканировать приглашение на сервер или привязывать телевизор."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo používa váš fotoaparát na naskenovanie pozvánky na server alebo na spárovanie televízora."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo uporablja vašo kamero za skeniranje povabila na strežnik ali za seznanjanje s televizorjem."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo använder kameran för att skanna en serverinbjudan eller parkoppla en tv."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ใช้กล้องเพื่อสแกนคำเชิญเข้าเซิร์ฟเวอร์หรือจับคู่ทีวี"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo, bir sunucu davetini taramak veya bir TV’yi eşlemek için kameranızı kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo використовує камеру, щоб сканувати запрошення на сервер або прив’язувати телевізор."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo dùng camera của bạn để quét lời mời tham gia máy chủ hoặc ghép nối TV."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo使用你的相机扫描服务器邀请或配对电视。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo 會使用你的相機來掃描伺服器邀請或配對電視。"
+          }
+        }
+      }
+    },
+    "NSFaceIDUsageDescription" : {
+      "comment" : "iOS Face ID permission prompt when opening Sync.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستخدم Silo بصمة الوجه Face ID لحماية الوصول إلى إعدادات المزامنة ورمز الاسترداد الخاص بك."
+          }
+        },
+        "bg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo използва Face ID, за да защити достъпа до настройките за синхронизиране и кода ви за възстановяване."
+          }
+        },
+        "ca" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo utilitza Face ID per protegir l’accés a les opcions de Sync i al codi de recuperació."
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo používá Face ID k ochraně přístupu k nastavení synchronizace a k vašemu kódu pro obnovení."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo bruger Face ID til at beskytte adgangen til Sync-indstillinger og din gendannelseskode."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo verwendet Face ID, um den Zugriff auf die Sync-Einstellungen und deinen Wiederherstellungscode zu schützen."
+          }
+        },
+        "el" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Το Silo χρησιμοποιεί το Face ID για να προστατεύει την πρόσβαση στις ρυθμίσεις συγχρονισμού και στον κωδικό ανάκτησής σας."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo uses Face ID to protect access to Sync settings and your recovery code."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo usa Face ID para proteger el acceso a la configuración de sincronización y a tu código de recuperación."
+          }
+        },
+        "et" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo kasutab Face ID-d, et kaitsta juurdepääsu sünkroonimise seadetele ja teie taastekoodile."
+          }
+        },
+        "fi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo suojaa Face ID:llä pääsyn synkronointiasetuksiin ja palautuskoodiisi."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo utilise Face ID pour protéger l’accès aux paramètres de synchronisation et à votre code de récupération."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ה-Face ID משמש את Silo כדי להגן על הגישה להגדרות הסנכרון ולקוד השחזור שלך."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "सिंक सेटिंग और आपके रिकवरी कोड तक पहुँच को सुरक्षित रखने के लिए Silo Face ID का इस्तेमाल करता है।"
+          }
+        },
+        "hr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo upotrebljava Face ID za zaštitu pristupa postavkama sinkronizacije i vašem kôdu za oporavak."
+          }
+        },
+        "hu" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A Silo a Face ID-t használja a Sync-beállításokhoz és a helyreállítási kódhoz való hozzáférés védelmére."
+          }
+        },
+        "id" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo menggunakan Face ID untuk melindungi akses ke pengaturan sinkronisasi dan kode pemulihan Anda."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo usa Face ID per proteggere l’accesso alle impostazioni di sincronizzazione e al tuo codice di recupero."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SiloはFace IDを使用して、同期の設定と復旧コードへのアクセスを保護します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo는 Face ID를 사용해 동기화 설정과 복구 코드에 대한 접근을 보호해요."
+          }
+        },
+        "lt" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„Silo“ naudoja Face ID, kad apsaugotų prieigą prie sinchronizavimo nustatymų ir jūsų atkūrimo kodo."
+          }
+        },
+        "lv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo izmanto Face ID, lai aizsargātu piekļuvi sinhronizācijas iestatījumiem un jūsu atkopšanas kodam."
+          }
+        },
+        "ms" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo menggunakan Face ID untuk melindungi akses kepada tetapan Penyegerakan dan kod pemulihan anda."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo bruker Face ID til å beskytte tilgangen til synkroniseringsinnstillingene og gjenopprettingskoden din."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo gebruikt Face ID om de toegang tot Sync-instellingen en je herstelcode te beveiligen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo używa Face ID do ochrony dostępu do ustawień synchronizacji i kodu odzyskiwania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Silo usa o Face ID para proteger o acesso às configurações de sincronização e ao seu código de recuperação."
+          }
+        },
+        "pt-PT" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Silo usa o Face ID para proteger o acesso às definições de sincronização e ao seu código de recuperação."
+          }
+        },
+        "ro" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo folosește Face ID pentru a proteja accesul la setările de sincronizare și la codul de recuperare."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo использует Face ID, чтобы защищать доступ к настройкам синхронизации и коду восстановления."
+          }
+        },
+        "sk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo používa Face ID na ochranu prístupu k nastaveniam synchronizácie a k vášmu kódu na obnovenie."
+          }
+        },
+        "sl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo uporablja Face ID za zaščito dostopa do nastavitev sinhronizacije in vaše obnovitvene kode."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo använder Face ID för att skydda åtkomsten till inställningarna för synkronisering och din återställningskod."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo ใช้ Face ID เพื่อปกป้องการเข้าถึงการตั้งค่าการซิงค์และรหัสกู้คืนของคุณ"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo, Eşitleme ayarlarına ve kurtarma kodunuza erişimi korumak için Face ID’yi kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo використовує Face ID, щоб захищати доступ до налаштувань синхронізації та вашого коду відновлення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo dùng Face ID để bảo vệ quyền truy cập vào cài đặt đồng bộ hóa và mã khôi phục của bạn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo使用面容ID保护对同步设置和你的恢复代码的访问。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silo 會使用 Face ID 來保護同步設定和你的復原碼，防止他人存取。"
+          }
+        }
+      }
+    },
     "NSLocalNetworkUsageDescription" : {
       "comment" : "iOS permission prompt text the system shows when Silo first asks for this access. Keep it in step with iosApp/iosApp/Info.plist.",
       "extractionState" : "manual",

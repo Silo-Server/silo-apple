@@ -2,6 +2,15 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:siloserver.org</string>
+		<string>applinks:sync.siloserver.org</string>
+		<string>applinks:sync.dev.siloserver.org</string>
+		<string>webcredentials:sync.siloserver.org</string>
+		<string>webcredentials:sync.dev.siloserver.org</string>
+		<string>webcredentials:sync.dev.siloserver.org?mode=developer</string>
+	</array>
 	<key>aps-environment</key>
 	<string>$(APS_ENVIRONMENT)</string>
 	<key>com.apple.developer.carplay-audio</key>

@@ -64,6 +64,7 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     private(set) var pollCount = 0
     /// Whether the capability says `session_binding`.
     var supportsBinding = false
+    var capabilityError: Error?
     private(set) var startBindings: [String?] = []
     private(set) var pollSecrets: [String?] = []
     /// The binding each lookup reports, in order; `lookupBinding` after.
@@ -117,7 +118,8 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     }
 
     func capability(serverURL: String) async throws -> APIv2DeviceCapability {
-        APIv2DeviceCapability(revision: "r", state: "available", remotePlaybackHandoff: false, protocolVersions: [2],
+        if let capabilityError { throw capabilityError }
+        return APIv2DeviceCapability(revision: "r", state: "available", remotePlaybackHandoff: false, protocolVersions: [2],
             allowed: nil, cancel: supportsCancel, openedSignal: true, sessionBinding: supportsBinding)
     }
 
@@ -618,6 +620,155 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
             recorder.accountIDs.append(pairing.accountID)
             return committed(pairing)
         }
+    }
+
+    func testV2ReceiverCapabilityFailureNeverStartsUnboundLogin() async {
+        for unreachable in [true, false] {
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            if unreachable { api.capabilityError = URLError(.timedOut) }
+            let coordinator = makeCoordinator(api: api, recorder: PersistRecorder(), identities: [Self.pushedURL: .identity(Self.identity)])
+            let run = Task { await coordinator.run(session: channel, stream: channel.stream) }
+            await expectEventually("hello") { channel.sent.count == 1 }
+            channel.deliver(.found(.init(seq: 1, ack: 1), .select))
+            channel.deliver(.found(.init(seq: 2, ack: 1), pushWithIdentity()))
+            await expectEventually("consent") { coordinator.state == .consentRequested(serverName: "Home") }
+            coordinator.allowPendingServer()
+            await expectEventually("failure") { channel.sent.count == 2 }
+            let expected: PairingFailureCode = unreachable ? .unreachable : .updateRequired
+            XCTAssertEqual(channel.lastSent, .found(.init(seq: 2, ack: 2),
+                .serverResult(serverURL: Self.pushedURL, status: .failed, error: expected.wireValue)))
+            XCTAssertTrue(api.startedServers.isEmpty)
+            channel.dropConnection()
+            await run.value
+        }
+    }
+
+    func testLocalAccountRetainsScopeWithoutAdvertisingAnotherServersStore() async throws {
+        let channel = FakePairingChannel()
+        let sender = SyncLANFound(channel)
+        _ = try sender.accept(.hello(tvName: "TV", tvDeviceId: "tv", state: .setup, supportedVersions: [1, 2]))
+        try await sender.send(.select)
+        let store = "https://store.example"
+        let push = pushWithIdentity()
+        sender.scope(account: "local", join: nil, storeURL: store)
+        try await sender.send(push)
+        guard case let .found(local, _) = channel.lastSent else { return XCTFail("Missing local push") }
+        XCTAssertEqual(local.accountId, "local")
+        XCTAssertEqual(local.joinId, "0000-01-01T00:00:00.000Z")
+        XCTAssertNil(local.storeURL)
+        sender.scope(account: "member", join: "0000-01-01T00:00:00.000Z", storeURL: store)
+        try await sender.send(push)
+        guard case let .found(hosted, _) = channel.lastSent else { return XCTFail("Missing member push") }
+        XCTAssertEqual(hosted.storeURL, store)
+    }
+
+    func testDiscoveryV2ConsentReplayFreshBindingsAndDone() async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.pollResponse = approvedPoll
+        let recorder = PersistRecorder()
+        let coordinator = makeCoordinator(api: api, recorder: recorder, identities: [Self.pushedURL: .identity(Self.identity)])
+        let run = Task { await coordinator.run(session: channel, stream: channel.stream) }
+        await expectEventually("dual version hello") {
+            if case let .hello(_, _, .setup, versions) = channel.sent.first { return versions == [1, 2] }
+            return false
+        }
+        channel.deliver(.found(.init(seq: 1, ack: 1), .select))
+        let first = PairingMessage.found(.init(seq: 2, ack: 1), pushWithIdentity())
+        channel.deliver(first)
+        channel.deliver(first)
+        await expectEventually("consent before start") { coordinator.state == .consentRequested(serverName: "Home") }
+        XCTAssertTrue(api.startedServers.isEmpty)
+        coordinator.allowPendingServer()
+        await expectEventually("first result") { channel.sent.count == 3 }
+        channel.deliver(.found(.init(seq: 3, ack: 3), pushWithIdentity()))
+        await expectEventually("second result") { channel.sent.count == 5 }
+        channel.deliver(.found(.init(seq: 4, ack: 5), .done))
+        await run.value
+        XCTAssertEqual(channel.lastSent, .found(.init(seq: 6, ack: 4), .done))
+        let bindings = channel.sent.compactMap { message -> String? in
+            guard case let .found(header, .deviceStarted) = message else { return nil }
+            return header.binding
+        }
+        XCTAssertEqual(bindings, api.startBindings.compactMap { $0 })
+        XCTAssertEqual(Set(bindings).count, 2)
+        XCTAssertEqual(recorder.persisted.count, 2)
+    }
+
+    func testCommittedPairingSurvivesMissingEpochAndInboxInterruption() async {
+        await exercisePostCommitFailure(epoch: nil, disconnect: true)
+    }
+
+    func testLocalRegistrationRetryDoesNotRepeatTheSignInOrResult() async {
+        await exercisePostCommitFailure(epoch: UUID(), disconnect: false)
+    }
+
+    private func exercisePostCommitFailure(epoch: UUID?, disconnect: Bool) async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.pollResponse = approvedPoll
+        let identity = Self.identity
+        let join = "2026-11-24T03:50:00.123Z"
+        let stored = ReceiverPairingCoordinator.CommittedAccount(serverId: "synthetic", localAccountId: UUID().uuidString,
+                                                                  epoch: epoch)
+        var commits = 0
+        var registrations = 0
+        var allowRegistration = false
+        var owner: TVAccountOwnership?
+        let coordinator = ReceiverPairingCoordinator(api: api, identityProbe: { _ in .identity(identity) },
+            registerGroup: { pairing, sessions in
+                registrations += 1
+                XCTAssertEqual(owner?.pairing, pairing)
+                XCTAssertEqual(sessions.count, 1)
+                XCTAssertEqual(sessions.first?.epoch, epoch)
+                XCTAssertEqual(sessions.first?.account, stored.localAccountId)
+                XCTAssertEqual(sessions.first?.scope.join, join)
+                if !allowRegistration { throw SyncFailure.storage }
+            }, persist: { _ in
+                commits += 1
+                owner = TVAccountOwnership.installing
+                XCTAssertNotNil(TVPairingWriteExpectation.approved)
+                XCTAssertNil(TVPairingWriteExpectation.approved?.replacementEpoch)
+                return stored
+            })
+        let run = Task { await coordinator.run(session: channel, stream: channel.stream) }
+        channel.deliver(.found(.init(seq: 1, ack: 1), .select))
+        channel.deliver(.found(.init(seq: 2, ack: 1, accountId: "account-1", joinId: join,
+                                     storeURL: SyncPlatform.store), pushWithIdentity()))
+        await expectEventually("consent") { coordinator.state == .consentRequested(serverName: "Home") }
+        coordinator.allowPendingServer()
+        await expectEventually("result") { channel.sent.count >= 3 }
+        XCTAssertEqual(coordinator.state, .signedIn(serverCount: 1))
+        XCTAssertEqual(coordinator.committedAccounts, [stored])
+        XCTAssertEqual(owner?.server, identity)
+        XCTAssertEqual(owner?.account, "account-1")
+        XCTAssertTrue(coordinator.registrationPending)
+        if disconnect {
+            channel.dropConnection()
+        } else {
+            channel.deliver(.found(.init(seq: 3, ack: 3), .done))
+        }
+        await run.value
+        XCTAssertEqual(coordinator.state, .completed(serverNames: ["Home"]))
+        XCTAssertEqual(coordinator.inboxPending, disconnect)
+        XCTAssertTrue(coordinator.completionPending)
+        XCTAssertTrue(coordinator.registrationPending)
+        if !disconnect { XCTAssertEqual(channel.lastSent, .found(.init(seq: 4, ack: 3), .done)) }
+        allowRegistration = true
+        coordinator.retryRegistration()
+        XCTAssertEqual(coordinator.registrationPending, epoch == nil)
+        XCTAssertEqual(coordinator.completionPending, disconnect || epoch == nil)
+        XCTAssertEqual(registrations, disconnect ? 0 : 3)
+        XCTAssertEqual(commits, 1)
+        XCTAssertEqual(api.startedServers.count, 1)
+        let results = channel.sent.compactMap { frame -> PairingServerStatus? in
+            guard case let .found(_, .serverResult(_, status, _)) = frame else { return nil }
+            return status
+        }
+        XCTAssertEqual(results, [.signedIn])
     }
 
     private func allowPush(_ channel: FakePairingChannel, _ coordinator: ReceiverPairingCoordinator) async {
@@ -1739,8 +1890,9 @@ final class CompanionMultiAccountTests: XCTestCase {
         }
     }
 
-    private func openChooser(_ channel: FakePairingChannel, _ coordinator: CompanionPairingCoordinator) async {
-        channel.deliver(.hello(tvName: "Living Room", tvDeviceId: "tv-1", state: .setup, supportedVersions: [PairingProtocol.version]))
+    private func openChooser(_ channel: FakePairingChannel, _ coordinator: CompanionPairingCoordinator,
+                             versions: [Int] = [PairingProtocol.version]) async {
+        channel.deliver(.hello(tvName: "Living Room", tvDeviceId: "tv-1", state: .setup, supportedVersions: versions))
         await expectEventually("chooser") {
             if case .pickAccounts = coordinator.state { return true }
             return false
@@ -1755,6 +1907,67 @@ final class CompanionMultiAccountTests: XCTestCase {
         await expectEventually("comparison") {
             if case .confirmMatch = coordinator.state { return true }
             return false
+        }
+    }
+
+    func testV2LookupFailureReportsEverySelectedAccount() async {
+        var server = home
+        server.verifiedServerId = "deployment"
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.lookupError = URLError(.timedOut)
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [server],
+            accounts: ["a": [option(server, "alex", "alex", inUse: true), option(server, "sam", "sam")]])
+        await openChooser(channel, coordinator, versions: [1, 2])
+        await coordinator.pushSelected([.init(serverId: "a", localAccountId: "alex"), .init(serverId: "a", localAccountId: "sam")])
+        XCTAssertEqual(channel.sent.first, .found(.init(seq: 1, ack: 1), .select))
+        channel.deliver(.found(.init(seq: 2, ack: 2), .deviceStarted(serverURL: server.url, userCode: "USER-1", matchCode: "ABCD")))
+        await expectEventually("finished after lookup failure") { channel.closeCount == 1 }
+        guard case let .finished(signedIn, failed) = coordinator.state else { return XCTFail("Missing summary") }
+        XCTAssertTrue(signedIn.isEmpty)
+        XCTAssertEqual(failed.map(\.name), ["Home — alex", "Home — sam"])
+        XCTAssertEqual(failed.last?.message, AppLanguage.string(.tvPairApprovalDeclinedDetail))
+        XCTAssertTrue(api.approvedCodes.isEmpty)
+    }
+
+    func testV2OnlySkipsUnverifiedServerAndPushesNextAccount() async {
+        var server = cabin
+        server.verifiedServerId = "deployment"
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [home, server],
+            accounts: ["a": [option(home, "alex", "alex", inUse: true)], "b": [option(server, "sam", "sam")]])
+        await openChooser(channel, coordinator, versions: [2])
+        await coordinator.pushSelected([.init(serverId: "a", localAccountId: "alex"), .init(serverId: "b", localAccountId: "sam")])
+        guard case let .found(header, .pushServer(url, _, _, _, _)) = channel.lastSent else { return XCTFail("Missing push") }
+        XCTAssertEqual(header.seq, 2)
+        XCTAssertEqual(url, server.url)
+        channel.deliver(.found(.init(seq: 2, ack: 2), .serverResult(serverURL: url, status: .failed, error: "unreachable")))
+        await expectEventually("done") { channel.sent.count == 3 }
+        channel.deliver(.found(.init(seq: 3, ack: 3), .done))
+        await expectEventually("finished") { channel.closeCount == 1 }
+        guard case let .finished(_, failed) = coordinator.state else { return XCTFail("Missing summary") }
+        XCTAssertEqual(failed.map(\.code), [.identityMismatch, .unreachable])
+    }
+
+    func testOrdinaryNearbySetupComparesCodeWhenServerCannotUseV2() async {
+        for identity: String? in [nil, "deployment"] {
+            var server = home
+            server.verifiedServerId = identity
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            let coordinator = makeCoordinator(channel: channel, api: api, servers: [server],
+                accounts: ["a": [option(server, "alex", "alex", inUse: true)]])
+            await openChooser(channel, coordinator, versions: [1, 2])
+            await coordinator.pushSelected([.init(serverId: "a", localAccountId: "alex")])
+            XCTAssertEqual(pushes(channel).first?.url, server.url)
+            channel.deliver(.deviceStarted(serverURL: server.url, userCode: "USER-1", matchCode: "ABCD"))
+            await waitForConfirm(coordinator)
+            XCTAssertTrue(api.approvedCodes.isEmpty)
+            await coordinator.confirmMatch()
+            XCTAssertEqual(api.approvedCodes, ["USER-1"])
+            await coordinator.cancel()
         }
     }
 

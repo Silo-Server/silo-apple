@@ -143,6 +143,13 @@ struct ServerSetupView: View {
         advancedOptions
             .padding(.top, 12)
 
+        if focusedField == nil {
+            SyncEntryButton()
+                .buttonStyle(.marquee(.plain, fullWidth: false))
+                .padding(.top, 10)
+                .disabled(viewModel.isLoading)
+        }
+
         // Found servers and recents are for picking before typing; while
         // the address field has the keyboard, the field and Continue need
         // the room.

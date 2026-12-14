@@ -241,15 +241,14 @@ actor DownloadStore {
     /// account, including its server's downloads from before accounts when
     /// it owns them. Other accounts on the server are untouched. Later saves
     /// for the account in this process are dropped. Returns the bytes freed.
-    func removeAccount(serverId: String, localAccountId: String) -> Int64 {
+    func removeAccount(serverId: String, localAccountId: String, ownedLegacyData: Bool = false) -> Int64 {
         guard !serverId.isEmpty, !localAccountId.isEmpty else { return 0 }
         let root = rootDirectory()
         let key = accountKey(serverId: serverId, localAccountId: localAccountId)
         removedAccounts.insert(key)
         var targets = [DownloadFilePaths.accountPath(serverId: serverId, localAccountId: localAccountId, root: root)]
-        // Owned but not yet moved under the account (the move failed).
-        if !adoptDataFromBeforeAccounts(serverId: serverId, localAccountId: localAccountId),
-           (try? legacyOwner(serverId)) == localAccountId {
+        // Include scopes that have yet to move under the account.
+        if ownedLegacyData || (try? legacyOwner(serverId)) == localAccountId {
             targets += DownloadFilePaths.scopesFromBeforeAccounts(serverId: serverId, root: root)
         }
         let prefix = key + "\n"

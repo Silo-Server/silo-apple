@@ -14,6 +14,7 @@ struct SavedAccountSummary: Identifiable, Equatable, Sendable {
     /// The server rejected the account's credentials; it must sign in again
     /// and its downloads stay.
     let needsSignIn: Bool
+    let pairedRenewal: TVPairingRenewal?
     let lastUsedAt: Date
 
     var id: String { localAccountId }
@@ -25,6 +26,9 @@ struct SavedAccountSummary: Identifiable, Equatable, Sendable {
         cachedProfiles = account.cachedProfiles
         maxProfiles = account.maxProfiles
         needsSignIn = !account.isSignedIn
+        pairedRenewal = account.tvOwner.map {
+            TVPairingRenewal(serverId: account.serverId, localAccountId: account.localAccountId, owner: $0)
+        }
         lastUsedAt = account.lastUsedAt
     }
 }

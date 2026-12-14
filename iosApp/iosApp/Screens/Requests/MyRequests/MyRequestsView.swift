@@ -248,6 +248,9 @@ struct MyRequestRow: View {
                             .foregroundColor(.siloSecondaryText)
                             .lineLimit(1)
                             .padding(.top, 2)
+                        if let attribution = record.appAttribution {
+                            Text(verbatim: attribution).font(.caption).foregroundStyle(Color.siloSecondaryText).lineLimit(2)
+                        }
                         RequestStageTrack(progress: progress)
                             .padding(.top, 9)
                         RequestStatusLabel(

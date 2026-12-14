@@ -122,7 +122,7 @@ final class APIv2SubtitleTests: XCTestCase {
         XCTAssertEqual(job.mediaFileId, 42)
         XCTAssertNil(job.resultSubtitleId)
         XCTAssertEqual(job.status, .failed)
-        XCTAssertEqual(job.errorMessage, "Subtitle processing failed.")
+        XCTAssertEqual(job.errorMessage, "Subtitle processing stopped because of an unexpected server error. Try again later.")
         XCTAssertEqual(job.updatedAt, "2026-01-02T03:04:05.678Z")
         assertInvalidSubtitleResponse(try SubtitleJob(v2: playable.job, expectedJobID: "9007199254740992"), "job id mismatch")
     }

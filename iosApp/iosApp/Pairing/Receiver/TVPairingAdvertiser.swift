@@ -83,6 +83,7 @@ final class TVPairingAdvertiser {
         // setup session (new `sid`) but not on brief Bonjour flaps (same
         // `sid`). Older phones ignore it and fall back to `id`.
         var fields = [
+            "vmax": "2",
             PairingProtocol.TXTKey.version: String(PairingProtocol.version),
             PairingProtocol.TXTKey.name: device.name,
             PairingProtocol.TXTKey.deviceId: device.id,

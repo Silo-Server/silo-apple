@@ -1620,6 +1620,29 @@ actor HTTPClient {
         let underlying: Error
     }
 
+    private func sendSaved(_ request: URLRequest, on session: URLSession, dispatchRevision: UInt64,
+                           beforeDispatch: (@Sendable () async throws -> Void)?) async throws -> (Data, URLResponse) {
+        #if !os(tvOS)
+        guard tokenStore === TokenStore.shared, request.value(forHTTPHeaderField: "Authorization") != nil else {
+            return try await session.data(for: request)
+        }
+        let plain = request.url?.scheme == "http"
+        if !plain {
+            do { return try await session.data(for: request) }
+            catch {
+                guard let fallback = try await SyncFallback.retry(request, after: error) else { throw error }
+                do { try await beforeDispatch?() } catch { throw DispatchHookRefusal(underlying: error) }
+                try ensureRequestDispatchAllowed(expectedRevision: dispatchRevision)
+                return try await fallback.send()
+            }
+        }
+        let fallback = try await SyncFallback.prepare(request, alternate: false)
+        try ensureRequestDispatchAllowed(expectedRevision: dispatchRevision)
+        if let fallback { return try await fallback.send() }
+        #endif
+        return try await session.data(for: request)
+    }
+
     /// Sends `request`, over the local route when it is allowed and one is
     /// active for its origin. The route is read once, so the response and any
     /// failure belong to the route this request used; the response reports the
@@ -1638,7 +1661,7 @@ actor HTTPClient {
         // and redirect links from the origin a request arrived on.
         guard routesLocally, !Self.isAuthPath(request.url), let route = localRoute(),
               let routed = route.routed(request) else {
-            return try await session.data(for: request)
+            return try await sendSaved(request, on: session, dispatchRevision: dispatchRevision, beforeDispatch: beforeDispatch)
         }
         do {
             let (data, response) = try await session.data(for: routed)
@@ -1668,7 +1691,7 @@ actor HTTPClient {
                 throw DispatchHookRefusal(underlying: error)
             }
             try ensureRequestDispatchAllowed(expectedRevision: dispatchRevision)
-            return try await session.data(for: request)
+            return try await sendSaved(request, on: session, dispatchRevision: dispatchRevision, beforeDispatch: beforeDispatch)
         }
     }
 
@@ -1698,7 +1721,19 @@ actor HTTPClient {
         let data: Data
         let response: URLResponse
         do {
+            #if !os(tvOS)
+            if request.url?.scheme == "http", let route = try await SyncFallback.prepare(request, alternate: false) {
+                (data, response) = try await route.send()
+            } else {
+                do { (data, response) = try await session.data(for: request) }
+                catch {
+                    guard let route = try await SyncFallback.retry(request, after: error) else { throw error }
+                    (data, response) = try await route.send()
+                }
+            }
+            #else
             (data, response) = try await session.data(for: request)
+            #endif
         } catch {
             #if os(iOS) || os(tvOS)
             // Split on the same axis as `perform`, and for the same reason: a
@@ -2107,6 +2142,13 @@ actor HTTPClient {
             guard shouldInvalidateSessionAfterRefreshFailure(http.statusCode) else {
                 return nil
             }
+            #if !os(tvOS)
+            switch await SyncRefresh.active(captured, store: tokenStore, status: http.statusCode, response: data) {
+            case .rotated: return nil
+            case .retry: return .unavailable(body: "")
+            case .ineligible, .rejected: break
+            }
+            #endif
             let disposition = await tokenStore.invalidateRejectedRefresh(captured)
             if let disposition,
                !Task.isCancelled,
@@ -2361,6 +2403,13 @@ actor HTTPClient {
                 guard shouldInvalidateSessionAfterRefreshFailure(http.statusCode) else {
                     return nil
                 }
+                #if !os(tvOS)
+                switch await SyncRefresh.active(captured, store: tokenStore, status: http.statusCode, response: data) {
+                case .rotated: return nil
+                case .retry: return .unavailable(body: "")
+                case .ineligible, .rejected: break
+                }
+                #endif
                 let disposition = await tokenStore.invalidateRejectedRefresh(captured)
                 let event = disposition.map {
                     SessionExpiryEvent(account: captured.account, disposition: $0)
@@ -2541,6 +2590,13 @@ actor HTTPClient {
               let (data, response) = try? await Self.performRefreshTransport(request: request, session: session),
               let http = response as? HTTPURLResponse else { return fallback(.unreachable) }
         guard (200..<300).contains(http.statusCode) else {
+            #if !os(tvOS)
+            switch await SyncRefresh.inactive(stored, store: tokenStore, status: http.statusCode, response: data) {
+            case .rotated(let token): return .token(token)
+            case .retry: return .unreachable
+            case .ineligible, .rejected: break
+            }
+            #endif
             if Self.shouldInvalidateSessionAfterRefreshFailure(http.statusCode) { return .rejected }
             let body = String(data: data, encoding: .utf8) ?? ""
             return fallback(Self.isProviderUnavailable(statusCode: http.statusCode, body: body)

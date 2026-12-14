@@ -1,5 +1,12 @@
 import SwiftUI
 
+extension MediaRequest {
+    var appAttribution: String? {
+        guard let requestedByApp, !requestedByApp.isEmpty else { return nil }
+        return AppLanguage.string(.siloSyncThirdParty) + " · \u{2068}" + requestedByApp + "\u{2069}"
+    }
+}
+
 /// TMDB poster card. Uses the media poster layout with request status and
 /// request-specific tap routing.
 ///
@@ -19,6 +26,7 @@ struct RequestMediaCard: View {
     /// Whether the status is the caption (own requests) or a poster badge
     /// (discovery).
     let showsStatusInCaption: Bool
+    private var attribution: String?
     let onTap: () -> Void
     #if os(tvOS)
     /// Page-level focus state, when a Skyline page seeds and observes focus
@@ -42,6 +50,7 @@ struct RequestMediaCard: View {
 
     init(record: MediaRequest, onTap: @escaping () -> Void) {
         self.title = record.title
+        self.attribution = record.appAttribution
         self.year = record.year
         self.posterPath = record.posterPath
         self.progress = RequestProgress(record: record)
@@ -68,6 +77,7 @@ struct RequestMediaCard: View {
         var label = title
         if let year, year > 0 { label += ", " + LocaleFormat.integer(year, locale: locale) }
         if let progress { label += ", \(progress.shortLabel)" }
+        if let attribution { label += ", " + attribution }
         return label
     }
 
@@ -167,7 +177,12 @@ struct RequestMediaCard: View {
     @ViewBuilder
     private var metadata: some View {
         if showsStatusInCaption, let progress {
-            RequestStatusLabel(progress: progress)
+            VStack(alignment: .leading, spacing: 2) {
+                RequestStatusLabel(progress: progress)
+                if let attribution {
+                    Text(verbatim: attribution).font(.caption).foregroundStyle(Color.siloSecondaryText).lineLimit(1)
+                }
+            }
         } else if let year, year > 0 {
             Text(LocaleFormat.integer(year, locale: locale))
                 #if os(tvOS)

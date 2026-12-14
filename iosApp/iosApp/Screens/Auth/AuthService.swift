@@ -393,33 +393,16 @@ final class AuthService: @unchecked Sendable {
             try Task.checkCancellation()
             await httpClient.cancelInFlightRequests()
             try Task.checkCancellation()
-            guard await tokenStore.refreshAccountIdentity() == expectedAccount else {
-                try Task.checkCancellation()
-                throw HTTPError.requestIdentityChanged
-            }
-            let previousSession = await tokenStore.accountSessionSnapshot(for: expectedAccount.serverId)
-            guard previousSession != .unreadable else {
-                throw AccountStoreError.writeFailed
-            }
-            let previousProfileID = await tokenStore.getProfileId()
-            let result: AccountSignInResult
-            do {
-                // The saved account is replaced or refreshed in one commit,
-                // never signed out first: signing in again as the same
-                // server user keeps its `localAccountId` and local data.
-                result = try await tokenStore.installAccountSession(
-                    accessToken: accessToken,
-                    refreshToken: refreshToken,
-                    accountID: accountID,
-                    username: username,
-                    replacingOtherAccounts: Self.signInReplacesOtherAccounts
-                )
-            } catch {
-                // TokenStore blocks the session if restoration also fails.
-                _ = await tokenStore.restoreAccountSession(previousSession, for: expectedAccount.serverId)
-                await tokenStore.setProfileId(previousProfileID)
-                throw error
-            }
+            // The owner check, proof deletion and any rollback belong to
+            // the same TokenStore turn as the account write.
+            let result = try await tokenStore.installAccountSession(
+                accessToken: accessToken,
+                refreshToken: refreshToken,
+                accountID: accountID,
+                username: username,
+                replacingOtherAccounts: Self.signInReplacesOtherAccounts,
+                expectedAccount: expectedAccount
+            )
             launchPreferences.clearRememberedProfile(
                 forAccounts: [result.account.localAccountId] + result.removedAccountIds
             )
@@ -790,13 +773,32 @@ final class AuthService: @unchecked Sendable {
         return committed
     }
 
+    #if os(tvOS)
+    func activatePairedProfile(_ selection: SyncTVProfiles.Selection, attempt: PairedProfileAttempt) async throws {
+        let target = selection.link.member
+        let profile = selection.link.profile
+        guard !profile.hasPin || selection.proof?.isEmpty == false,
+              let identity = await tokenStore.refreshAccountIdentity(),
+              identity.localAccountId == target.account, identity.serverId == target.server,
+              identity.serverURL == target.origin,
+              await tokenStore.getOrCreateAccountEpoch() == target.epoch.uuidString, attempt.isCurrent else {
+            throw ProfileTransitionError.identityChanged
+        }
+        try await activateProfile(profileID: profile.id, profileToken: selection.proof,
+                                  requiresPIN: profile.hasPin, rememberSelection: true,
+                                  expectedAccount: identity, requiringNoOpenProfile: true, pairedAttempt: attempt)
+        refreshProfileCapabilities()
+    }
+    #endif
+
     private func activateProfile(
         profileID: String,
         profileToken: String?,
         requiresPIN: Bool,
         rememberSelection: Bool,
         expectedAccount: RefreshAccountIdentity,
-        requiringNoOpenProfile: Bool = false
+        requiringNoOpenProfile: Bool = false,
+        pairedAttempt: PairedProfileAttempt? = nil
     ) async throws {
         guard serverRegistry.activeServerId != nil else {
             throw ProfileTransitionError.noActiveServer
@@ -817,7 +819,8 @@ final class AuthService: @unchecked Sendable {
                 profileID: profileID,
                 profileToken: profileToken,
                 expectedAccount: expectedAccount,
-                requiringNoOpenProfile: requiringNoOpenProfile
+                requiringNoOpenProfile: requiringNoOpenProfile,
+                pairedAttempt: pairedAttempt
               ) else {
             await HTTPClient.shared.endIdentityTransition(transitionLease)
             #if os(iOS) || os(tvOS)
@@ -1068,10 +1071,21 @@ final class AuthService: @unchecked Sendable {
     /// Signs out of the active server's account and reports which account
     /// it removed. The server stays saved. With `expectedAccountId`, the
     /// sign-out is refused unless that account is the one requests use.
-    func signOut(expecting expectedAccountId: String? = nil) async -> SignOutResult {
+    /// A TV removal also names the exact login and owns its durable revocation job.
+    func signOut(expecting expectedAccountId: String? = nil, pairedLogin: Account? = nil) async -> SignOutResult {
         let refused = SignOutResult(outcome: .refused, localAccountId: nil)
         let serverID = serverRegistry.activeServerId
-        let capturedAuth = await tokenStore.captureOrdinaryRequestAuth()
+        let capturedAuth: CapturedOrdinaryRequestAuth?
+        if let pairedLogin {
+            guard let current = await tokenStore.captureDurableAccountAuth(),
+                  current.accountEpoch == pairedLogin.epoch, current.accountID == pairedLogin.serverUserId,
+                  current.localAccountId == pairedLogin.localAccountId, serverID == pairedLogin.serverId else {
+                return refused
+            }
+            capturedAuth = current.request
+        } else {
+            capturedAuth = await tokenStore.captureOrdinaryRequestAuth()
+        }
         guard case .allowed(let account) = Self.signOutAuthorization(
             activeServerId: serverID, capturedAuth: capturedAuth
         ) else { return refused }
@@ -1098,7 +1112,15 @@ final class AuthService: @unchecked Sendable {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        let signedOut = await tokenStore.signOutActiveAccount()
+        let signedOut = await tokenStore.signOutActiveAccount(expected: pairedLogin)
+        if pairedLogin != nil, !signedOut.durable || signedOut.localAccountId == nil {
+            await httpClient.endIdentityTransition(lease)
+            #if os(iOS) || os(tvOS)
+            DiagnosticsCoordinator.activeProfileDidChange()
+            #endif
+            if let serverID { await restorePush(serverID) }
+            return refused
+        }
         var diagnosticsRemoved = true
         if let localAccountID = signedOut.localAccountId {
             launchPreferences.clearRememberedProfile(forAccount: localAccountID)
@@ -1108,7 +1130,7 @@ final class AuthService: @unchecked Sendable {
         }
         await clearAllCaches()
         await httpClient.endIdentityTransition(lease)
-        if let capturedAuth {
+        if pairedLogin == nil, let capturedAuth {
             Task { await httpClient.revokeSession(capturedAuth) }
         }
         let outcome: SignOutOutcome

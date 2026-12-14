@@ -95,7 +95,7 @@ final class ProfilesV2Tests: XCTestCase {
         let profiles = try await api.listProfiles()
 
         XCTAssertEqual(profiles.map(\.id), ["p-owner"])
-        XCTAssertEqual(profiles.first?.avatarEmoji, "preset:fox")
+        XCTAssertEqual(profiles.first?.avatarEmoji, "preset:farm-cow")
         XCTAssertEqual(profiles.first?.isPrimary, true)
         XCTAssertEqual(stub.methods, ["GET"])
         XCTAssertEqual(stub.requestedPaths, ["/api/v2/profiles"])

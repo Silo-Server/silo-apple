@@ -624,7 +624,13 @@ final class AppRouter {
     /// Each sign-in it pushes makes its server active, and the setup screen
     /// routes on itself once the session ends, so nothing may navigate away
     /// from it before then.
-    var isReceivingCompanionSetup = false
+    private(set) var companionRoot: String?
+    var isReceivingCompanionSetup = false {
+        didSet {
+            guard isReceivingCompanionSetup != oldValue else { return }
+            companionRoot = isReceivingCompanionSetup ? ServerRegistry.shared.activeServerId : nil
+        }
+    }
 
     func switchTab(to tab: AppTab) {
         requestedTab = tab
@@ -1472,9 +1478,7 @@ final class AppRouter {
             case .signIn(let renewing):
                 recordScreenBreadcrumb(target: "login", action: "sessionExpired")
                 loginNotice = .sessionExpired
-                accountSignIn = renewing.map {
-                    AccountSignInRequest(serverId: $0.serverId, username: $0.username, renewingAccountId: $0.localAccountId)
-                }
+                accountSignIn = renewing.map(AccountSignInRequest.renewal)
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }
