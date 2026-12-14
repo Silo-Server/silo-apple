@@ -145,6 +145,19 @@ final class RequestPlanTests: XCTestCase {
         XCTAssertFalse(record.canWithdraw(profileId: "owner"))
     }
 
+    func testOnlyGeneratedRequestLabelsAreTranslated() {
+        XCTAssertEqual(RequestOptionLabel(field: "Quality profile"), .qualityProfile)
+        XCTAssertEqual(RequestOptionLabel(field: "Library folder"), .libraryFolder)
+        XCTAssertEqual(RequestOptionLabel(field: "Library folder", value: "Folder 12"), .folder(12))
+        XCTAssertEqual(RequestOptionLabel(destination: "Destination 2"), .destination(2))
+
+        XCTAssertEqual(RequestOptionLabel(field: "Quality profile", value: "Folder 1"), .verbatim("Folder 1"))
+        XCTAssertEqual(RequestOptionLabel(field: "Custom", value: "Folder 1"), .verbatim("Folder 1"))
+        XCTAssertEqual(RequestOptionLabel(field: "Library folder", value: "Folder 01"), .verbatim("Folder 01"))
+        XCTAssertEqual(RequestOptionLabel(field: "Library folder", value: "Movies"), .verbatim("Movies"))
+        XCTAssertEqual(RequestOptionLabel(destination: "Destination 1 HD"), .verbatim("Destination 1 HD"))
+    }
+
     func testCopyLabelOmitsMatchingDestinationAndKeepsDistinctDestinations() {
         let field = "Quality profile"
         XCTAssertEqual(RequestOption.heading(version: "standard", displayVersion: "Standard", destination: "Standard",

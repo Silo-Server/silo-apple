@@ -138,12 +138,12 @@ enum RequestSeasonSummary {
 
 extension RequestTarget {
     static var closedLabel: String {
-        AppLanguage.string(LocalizedStringResource("requests.target.closed", defaultValue: "Closed"))
+        AppLanguage.string(.requestsTargetClosed)
     }
 
     var summary: String {
         let name = [variant, quality].compactMap { $0 }.first { !$0.isEmpty }
-            ?? AppLanguage.string(.playerSettingsAutomatic)
+            ?? AppLanguage.string(.requestsPlanAutomatic)
         if closed == true {
             return name + " · " + Self.closedLabel
         }

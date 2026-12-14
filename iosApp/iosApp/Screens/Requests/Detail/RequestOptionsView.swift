@@ -20,7 +20,7 @@ struct RequestOptionsView: View {
     @State private var failure: String?
 
     static var title: LocalizedStringResource {
-        .settingsPickerOptionsLabel(AppLanguage.string(.requestsActionRequest))
+        .requestsPlanTitle
     }
 
     var body: some View {
@@ -158,18 +158,38 @@ struct RequestOptionsView: View {
         model.managesSelections && model.offer?.selections?.contains { $0.id == record.id } == true
     }
 
+    private func optionHeading(version: String?, destination: String?, field: String) -> String {
+        RequestOption.heading(
+            version: version,
+            displayVersion: version.map { versionLabel($0) },
+            destination: destination.map { localized(.init(destination: $0)) },
+            label: localized(.init(field: field))
+        )
+    }
+
+    private func localized(_ label: RequestOptionLabel) -> String {
+        let resource: LocalizedStringResource
+        switch label {
+        case .qualityProfile: resource = .requestsPlanQualityProfile
+        case .libraryFolder: resource = .requestsPlanLibraryFolder
+        case .folder(let index): resource = .requestsPlanFolderNumber(LocaleFormat.integer(index, locale: locale))
+        case .destination(let index): resource = .requestsPlanDestinationNumber(LocaleFormat.integer(index, locale: locale))
+        case .verbatim(let text): return text
+        }
+        return AppLanguage.string(resource, locale: locale)
+    }
+
     @ViewBuilder private func recordDetails(_ record: MediaRequest) -> some View {
         ForEach(Array((record.options ?? []).enumerated()), id: \.offset) { _, field in
-            let heading = RequestOption.heading(version: field.version, displayVersion: field.version.map { versionLabel($0) },
-                                                destination: field.destination, label: field.label)
-            Text(heading + " · " + field.valueLabel)
+            let heading = optionHeading(version: field.version, destination: field.destination, field: field.label)
+            Text(heading + " · " + localized(.init(field: field.label, value: field.valueLabel)))
         }
         ForEach(Array((record.targets ?? []).enumerated()), id: \.offset) { _, target in
             Text(target.summary)
         }
         if let reason = record.outcomeReason { Text(reason) }
         if model.canEdit(record) {
-            Button(.settingsTitle) {
+            Button(.requestsPlanSettings) {
                 draft = nil
                 editing = record.id
             }
@@ -192,7 +212,7 @@ struct RequestOptionsView: View {
         if let source = plan.current {
             let selected = source.availableVersions.first { $0.version == plan.version }
             if selected?.requiresApproval == true {
-                Text(LocalizedStringResource("requests.plan.needsApproval", defaultValue: "Requires approval"))
+                Text(.requestsPlanNeedsApproval)
                     .foregroundStyle(.secondary)
             }
             if let selected {
@@ -259,7 +279,7 @@ struct RequestOptionsView: View {
         if !seasons.isEmpty {
             Text(.requestsDetailSeasons(seasons.count)).font(.headline)
             if plan.upgradeSeasons == nil {
-                choice(versionLabel(nil), selected: plan.seasons.isEmpty) { selectSeasons([]) }
+                choice(AppLanguage.string(.requestsPlanAutomaticSeasons), selected: plan.seasons.isEmpty) { selectSeasons([]) }
             }
             ForEach(seasons) { season in
                 let selected = plan.seasons.contains(season.id)
@@ -279,18 +299,18 @@ struct RequestOptionsView: View {
 
     @ViewBuilder private func fields(_ options: [RequestOption], profiles: [RequestCopyProfile]?) -> some View {
         ForEach((profiles ?? []).filter { !$0.editable }, id: \.version) { profile in
-            Label(versionLabel(profile.version) + " · " + (profile.label ?? AppLanguage.string(.detailTrackDefault)),
+            Label(versionLabel(profile.version) + " · " + (profile.label ?? AppLanguage.string(.requestsPlanDefaultProfile)),
                   systemImage: "lock.fill")
         }
         ForEach(options) { field in
-            let label = RequestOption.heading(version: field.version, displayVersion: field.version.map { versionLabel($0) },
-                                              destination: field.destination, label: field.label)
+            let label = optionHeading(version: field.version, destination: field.destination, field: field.label)
             if field.singleProfile == true, let only = field.choices.first, field.default == only.value {
-                Label(label + " · " + only.label, systemImage: "lock.fill")
+                Label(label + " · " + localized(.init(field: field.label, value: only.label)), systemImage: "lock.fill")
             } else {
                 Text(label).font(.headline)
                 ForEach(field.choices, id: \.value) { item in
-                    choice(item.label, selected: (draft?.picks[field.key] ?? field.default) == item.value) {
+                    let title = localized(.init(field: field.label, value: item.label))
+                    choice(title, selected: (draft?.picks[field.key] ?? field.default) == item.value) {
                         draft?.picks[field.key] = item.value
                     }
                 }
@@ -313,13 +333,12 @@ struct RequestOptionsView: View {
     }
 
     private func versionLabel(_ version: String?, includes: [String]? = nil) -> String {
-        let standard = AppLanguage.string(.detailEditionStandard)
         let label: String
         switch version {
-        case "standard": label = standard
-        case "uhd": label = "4K"
-        case "both": label = standard + " + 4K"
-        default: label = AppLanguage.string(.playerSettingsAutomatic)
+        case "standard": label = AppLanguage.string(.requestsPlanStandard)
+        case "uhd": label = AppLanguage.string(.requestsPlanUhd)
+        case "both": label = AppLanguage.string(.requestsPlanBoth)
+        default: label = AppLanguage.string(.requestsPlanAutomatic)
         }
         return ([label] + (includes ?? []).map { versionLabel($0) }).joined(separator: " + ")
     }

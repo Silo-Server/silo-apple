@@ -26,6 +26,35 @@ struct RequestOption: Decodable, Identifiable {
     }
 }
 
+/// Request plugins send display text alongside opaque submission values.
+/// Only the built-in captions and one-based numbered labels are predictable.
+enum RequestOptionLabel: Equatable {
+    case qualityProfile
+    case libraryFolder
+    case folder(Int)
+    case destination(Int)
+    case verbatim(String)
+
+    init(field: String, value: String? = nil) {
+        switch (field, value) {
+        case ("Quality profile", nil): self = .qualityProfile
+        case ("Library folder", nil): self = .libraryFolder
+        case ("Library folder", let value?):
+            self = Self.index(in: value, prefix: "Folder ").map(Self.folder) ?? .verbatim(value)
+        default: self = .verbatim(value ?? field)
+        }
+    }
+
+    init(destination: String) {
+        self = Self.index(in: destination, prefix: "Destination ").map(Self.destination) ?? .verbatim(destination)
+    }
+
+    private static func index(in text: String, prefix: String) -> Int? {
+        guard let index = Int(text.dropFirst(prefix.count)), index > 0, text == prefix + String(index) else { return nil }
+        return index
+    }
+}
+
 struct RequestIntent: Encodable {
     let version = 1
     let selection: String
