@@ -321,6 +321,76 @@ extension SyncTVReliabilityTests {
         return reader
     }
 
+    @MainActor func testAcceptAndDeclineWaitForForegroundRead() async throws {
+        try await decideDuringRefresh(accept: true)
+        try await decideDuringRefresh(accept: false)
+    }
+
+    @MainActor func testQueuedDecisionRespectsWithdrawalAndFailedRevalidation() async throws {
+        try await decideDuringRefresh(accept: true, withdrawn: true)
+        try await decideDuringRefresh(accept: false, failRecheck: true)
+    }
+
+    @MainActor private func decideDuringRefresh(accept: Bool, withdrawn: Bool = false, failRecheck: Bool = false) async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        defer { _ = keychain.delete("silo.sync.tv.inboxes") }
+        let reader = try readerWithOffer(expiringIn: 600)
+        let offer = try XCTUnwrap(reader.offers.first)
+        let storage = SyncTVReaderStorage(keychain: keychain)
+        try storage.replace([], with: [reader])
+        let frame = SyncFrame(key: reader.key, salt: reader.inbox, label: "entry", inbox: true)
+        let removal: SyncJSON = ["type": "removeServer", "serverId": offer.scope.server, "accountId": offer.scope.account,
+                                 "joinId": offer.scope.join, "issuedAt": issued]
+        let entry: SyncJSON = ["position": 2, "entry": try frame.seal(removal, number: 1).syncEncoded]
+        let held = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+        var reads = 0
+        var polls = 0
+        let epoch = UUID()
+        let inboxes = SyncTVInboxes(keychain: keychain, persist: { _ in
+            .init(serverId: "media", localAccountId: "a", epoch: epoch)
+        }, request: { _, method, path, _, _ in
+            if path == ServerIdentity.identityPath { return ["server_id": "deployment"] }
+            if path == "/api/v2/auth/device/poll" {
+                polls += 1
+                let tokens: SyncJSON = ["user": ["id": "a", "username": "Sam"],
+                                        "access_token": "synthetic", "refresh_token": "synthetic"]
+                return ["status": "approved", "tokens": tokens]
+            }
+            if method == "GET" {
+                reads += 1
+                if reads == 1 {
+                    await withCheckedContinuation { _ = held.continuation.yield($0) }
+                    if withdrawn { return ["entries": [entry]] }
+                } else if failRecheck { throw SyncFailure.unavailable }
+            }
+            return ["entries": [SyncJSON]()]
+        })
+        let refresh = Task {
+            await inboxes.refresh()
+            held.continuation.finish()
+        }
+        var iterator = held.stream.makeAsyncIterator()
+        let pending = await iterator.next()
+        let release = try XCTUnwrap(pending)
+        // This main actor task only runs once decide suspends behind the read.
+        Task { @MainActor in
+            XCTAssertTrue(inboxes.deciding(reader.id, offer: offer))
+            release.resume()
+        }
+        await inboxes.decide(reader.id, offer: offer, accept: accept)
+        await refresh.value
+        XCTAssertFalse(inboxes.working)
+        XCTAssertFalse(inboxes.deciding(reader.id, offer: offer))
+        XCTAssertEqual(inboxes.failed, failRecheck)
+        XCTAssertEqual(reads, withdrawn ? 1 : 2)
+        let saved = try XCTUnwrap(storage.read().first)
+        XCTAssertEqual(saved.offers, failRecheck ? [offer] : [])
+        XCTAssertEqual(saved.removed, withdrawn ? [offer.scope] : [])
+        XCTAssertEqual(saved.declined ?? [], accept || failRecheck ? [] : [offer.id])
+        XCTAssertEqual(polls, accept && !withdrawn ? 1 : 0)
+        XCTAssertEqual(saved.sessions.map(\.epoch), accept && !withdrawn ? [epoch] : [])
+    }
+
     @MainActor func testSavedLegacyRoutesRetireAndOnlyCurrentOfferPollsItsOwnRoute() async throws {
         let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
         let storage = "silo.sync.tv.inboxes"

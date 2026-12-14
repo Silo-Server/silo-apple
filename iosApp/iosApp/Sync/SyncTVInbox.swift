@@ -264,6 +264,25 @@ final class SyncTVInboxes {
     private let storage: SyncTVReaderStorage
     private(set) var slots = [SyncTVSlot]()
     private var processing = Set<String>()
+    @ObservationIgnored private var waiters = [String: [CheckedContinuation<Void, Never>]]()
+    private var decisions = [String: Set<String>]()
+
+    func deciding(_ id: String, offer: SyncTVSlot.Offer) -> Bool {
+        decisions[id]?.contains(offer.id) == true
+    }
+
+    // Hand the reader directly to the next confirmed decision. A foreground
+    // refresh may skip busy readers, but it must never displace a viewer.
+    private func release(_ id: String) {
+        if let next = waiters[id]?.first {
+            waiters[id]?.removeFirst()
+            if waiters[id]?.isEmpty == true { waiters[id] = nil }
+            next.resume()
+        } else {
+            processing.remove(id)
+        }
+    }
+
     var working: Bool { !processing.isEmpty }
     private var failures = Set<String>()
     var failed: Bool { !failures.isEmpty }
@@ -437,7 +456,7 @@ final class SyncTVInboxes {
                   readAll || failures.contains(id) || slot.hasPendingWork,
                   processing.insert(id).inserted else { continue }
             await update(slot)
-            processing.remove(id)
+            release(id)
         }
     }
 
@@ -573,8 +592,18 @@ final class SyncTVInboxes {
     }
 
     func decide(_ id: String, offer: SyncTVSlot.Offer, accept: Bool) async {
-        guard var slot = slots.first(where: { $0.id == id && $0.closed != true }), processing.insert(id).inserted else { return }
-        defer { processing.remove(id) }
+        guard decisions[id, default: []].insert(offer.id).inserted else { return }
+        if !processing.insert(id).inserted {
+            await withCheckedContinuation { waiters[id, default: []].append($0) }
+        }
+        defer {
+            decisions[id]?.remove(offer.id)
+            if decisions[id]?.isEmpty == true { decisions[id] = nil }
+            release(id)
+        }
+        guard !Task.isCancelled,
+              var slot = slots.first(where: { $0.id == id && $0.closed != true }),
+              slot.offers.contains(offer) else { return }
         do {
             // Re-read only this reader before acting on a prompt that may be stale.
             do { try await fetch(&slot) }

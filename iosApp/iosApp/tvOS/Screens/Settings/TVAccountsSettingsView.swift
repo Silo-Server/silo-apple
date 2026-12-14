@@ -62,6 +62,7 @@ struct TVAccountsSettingsView: View {
                         row(.verbatim(offer.label), id: .offer(slot.id, offer.id)) {
                             invitation = Invitation(slot: slot.id, offer: offer)
                         }
+                        .disabled(inboxes.deciding(slot.id, offer: offer))
                     }
                 }
                 row(.settingsAccountsAddServer, id: .addServer) {
