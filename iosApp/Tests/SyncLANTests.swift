@@ -1,3 +1,4 @@
+import Network
 import XCTest
 @testable import Silo
 
@@ -35,6 +36,46 @@ final class SyncLANTests: XCTestCase {
 }
 
 extension SyncLANTests {
+    @MainActor func testListenerRejectsExcessCandidatesAndReusesReleasedSlot() async throws {
+        let listener = try SyncLANListener()
+        defer { listener.stop() }
+        let address = await listener.start(host: "127.0.0.1")
+        let endpoint = try XCTUnwrap(SyncLANAddress(XCTUnwrap(address)))
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: endpoint.port))
+        func client() -> SyncLANSocket {
+            SyncLANSocket(NWConnection(host: "127.0.0.1", port: port, using: .tcp))
+        }
+        func waitForCount(_ count: Int) async throws {
+            for _ in 0..<100 where listener.pendingCount != count {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(listener.pendingCount, count)
+        }
+        var clients = [SyncLANSocket]()
+        defer { clients.forEach { $0.connection.cancel() } }
+        for _ in 0..<SyncLANListener.maximumPending {
+            let socket = client()
+            clients.append(socket)
+            try await socket.open()
+        }
+        try await waitForCount(clients.count)
+        let extra = client()
+        let timeout = extra.deadline(3)
+        defer { timeout.cancel() }
+        do {
+            try await extra.open()
+            _ = try await extra.receive()
+            XCTFail("Excess connection received a frame")
+        } catch SyncLANSocket.Failure.disconnected {}
+        XCTAssertEqual(listener.pendingCount, clients.count)
+        clients.removeLast().connection.cancel()
+        try await waitForCount(clients.count)
+        let replacement = client()
+        clients.append(replacement)
+        try await replacement.open()
+        try await waitForCount(clients.count)
+    }
+
     @MainActor func testLoopbackSealedSelectAndDone() async throws {
         let listener = try SyncLANListener()
         defer { listener.stop() }

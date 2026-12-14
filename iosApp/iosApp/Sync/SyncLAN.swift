@@ -112,6 +112,8 @@ final class SyncLANSocket {
 final class SyncLANListener {
     private let listener: NWListener
     private var sockets = [ObjectIdentifier: SyncLANSocket]()
+    static let maximumPending = 8
+    var pendingCount: Int { sockets.count }
     private var stopped = false
     var onFrame: ((SyncLANSocket, Data) -> Bool)?
 
@@ -130,8 +132,13 @@ final class SyncLANListener {
             }
         }
         listener.newConnectionHandler = { [weak self] connection in
-            Task { @MainActor in
-                guard let self, !self.stopped else { connection.cancel(); return }
+            // The listener runs on .main. Reserve a slot before scheduling
+            // any work, including the first frame timeout.
+            MainActor.assumeIsolated {
+                guard let self, !self.stopped, self.pendingCount < Self.maximumPending else {
+                    connection.cancel()
+                    return
+                }
                 self.accept(connection)
             }
         }
