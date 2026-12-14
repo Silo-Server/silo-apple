@@ -393,33 +393,16 @@ final class AuthService: @unchecked Sendable {
             try Task.checkCancellation()
             await httpClient.cancelInFlightRequests()
             try Task.checkCancellation()
-            guard await tokenStore.refreshAccountIdentity() == expectedAccount else {
-                try Task.checkCancellation()
-                throw HTTPError.requestIdentityChanged
-            }
-            let previousSession = await tokenStore.accountSessionSnapshot(for: expectedAccount.serverId)
-            guard previousSession != .unreadable else {
-                throw AccountStoreError.writeFailed
-            }
-            let previousProfileID = await tokenStore.getProfileId()
-            let result: AccountSignInResult
-            do {
-                // The saved account is replaced or refreshed in one commit,
-                // never signed out first: signing in again as the same
-                // server user keeps its `localAccountId` and local data.
-                result = try await tokenStore.installAccountSession(
-                    accessToken: accessToken,
-                    refreshToken: refreshToken,
-                    accountID: accountID,
-                    username: username,
-                    replacingOtherAccounts: Self.signInReplacesOtherAccounts
-                )
-            } catch {
-                // TokenStore blocks the session if restoration also fails.
-                _ = await tokenStore.restoreAccountSession(previousSession, for: expectedAccount.serverId)
-                await tokenStore.setProfileId(previousProfileID)
-                throw error
-            }
+            // The owner check, proof deletion and any rollback belong to
+            // the same TokenStore turn as the account write.
+            let result = try await tokenStore.installAccountSession(
+                accessToken: accessToken,
+                refreshToken: refreshToken,
+                accountID: accountID,
+                username: username,
+                replacingOtherAccounts: Self.signInReplacesOtherAccounts,
+                expectedAccount: expectedAccount
+            )
             launchPreferences.clearRememberedProfile(
                 forAccounts: [result.account.localAccountId] + result.removedAccountIds
             )

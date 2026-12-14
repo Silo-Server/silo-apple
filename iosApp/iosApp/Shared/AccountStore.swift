@@ -117,6 +117,14 @@ final class AccountStore: @unchecked Sendable {
     /// the index must see the others' commits.
     private static let lock = NSRecursiveLock()
 
+    /// Keep sign-in and rollback under the same lock as individual account writes.
+    /// Keep the work synchronous. No calls back into an actor while holding it.
+    static func withCredentialLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
     private let readItem: @Sendable (String) throws -> String?
     private let writeItem: @Sendable (String, String) -> Bool
     private let removeItem: @Sendable (String) -> Bool
@@ -278,7 +286,11 @@ final class AccountStore: @unchecked Sendable {
         username: String?,
         accessToken: String,
         refreshToken: String?,
-        replacingOtherAccounts: Bool
+        replacingOtherAccounts: Bool,
+        clearSelectedProfile: Bool = false,
+        clearProof: (@Sendable (AccountStore, Account) -> Bool)? = {
+            $0.setProfileToken(nil, for: $1.localAccountId, onServer: $1.serverId)
+        }
     ) throws -> AccountSignInResult {
         guard Account.isValidServerId(serverId), !origin.isEmpty, !accessToken.isEmpty,
               serverUserId?.isEmpty != true, refreshToken?.isEmpty != true else {
@@ -317,6 +329,16 @@ final class AccountStore: @unchecked Sendable {
                     addedAt: now,
                     lastUsedAt: now
                 )
+            }
+            // A refreshed row is immediately readable under the same local
+            // account ID. Invalidate the old proof before publishing its new
+            // epoch, even if the process never reaches the selector commit.
+            if let clearProof, !clearProof(self, account) { throw AccountStoreError.writeFailed }
+            if clearSelectedProfile {
+                defaults.removeObject(forKey: SharedStorage.profileIdKey)
+                guard !defaults.containsObject(forKey: SharedStorage.profileIdKey) else {
+                    throw AccountStoreError.writeFailed
+                }
             }
             try writeRecord(account)
 
@@ -712,17 +734,17 @@ final class AccountStore: @unchecked Sendable {
 
     @discardableResult
     func setProfileToken(_ token: String?, for localAccountId: String, onServer serverId: String) -> Bool {
-        let key = SharedStorage.accountProfileTokenAccount(serverID: serverId, localAccountID: localAccountId)
-        if let token { return profileKeychain.set(token, for: key) }
-        return profileKeychain.delete(key)
+        locked {
+            let key = SharedStorage.accountProfileTokenAccount(serverID: serverId, localAccountID: localAccountId)
+            if let token { return profileKeychain.set(token, for: key) }
+            return profileKeychain.delete(key)
+        }
     }
 
     // MARK: - Private
 
     private func locked<T>(_ body: () throws -> T) rethrows -> T {
-        Self.lock.lock()
-        defer { Self.lock.unlock() }
-        return try body()
+        try Self.withCredentialLock(body)
     }
 
     /// Applies `change` to the stored record, under the lock, and writes it
