@@ -133,6 +133,8 @@ final class AppleSyncTests: XCTestCase {
         XCTAssertTrue(slot.offers.isEmpty)
         XCTAssertEqual(slot.through, 5)
         offer["accountId"] = "two"
+        XCTAssertNil(slot.secrets[fingerprint])
+        offer["fingerprint"] = try XCTUnwrap(slot.secrets.keys.first)
         try slot.process(offer, now: now)
         XCTAssertEqual(slot.offers.first?.scope.account, "two")
     }
@@ -465,7 +467,10 @@ extension AppleSyncTests {
             let receiving = Task { try await self.receiveTV(tv, account: account) }
             defer { receiving.cancel() }
             phase = "approve"
-            try await primary.setupTV(link: link, account: account)
+            let ready = try await primary.setupTV(link: link, accounts: [account], confirm: {
+                $0.name == "Development TV" && !$0.code.isEmpty
+            }, result: { _, success in XCTAssertTrue(success) })
+            XCTAssertTrue(ready)
             phase = "check session"
             let (slot, tvToken) = try await receiving.value
             let server = try SyncTransport(address)

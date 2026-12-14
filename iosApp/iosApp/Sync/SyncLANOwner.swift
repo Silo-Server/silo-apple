@@ -20,7 +20,7 @@ struct SyncLANOwner {
     /// leave enough information to identify and remove the TV's session.
     @MainActor func record(in store: SyncStore, account: SyncAccount, binding: String) async throws {
         let ref = ["server_id": account.server, "account_id": account.account, "join_id": account.join, "binding": binding]
-        try await store.edit { list, _ in
+        try await store.edit(offline: true) { list, _ in
             guard try SyncAccount.all(list.syncObjects("servers")).contains(where: {
                 $0.id == account.id && $0.join == account.join
             }) else { throw SyncFailure.changed }
@@ -44,15 +44,36 @@ struct SyncLANOwner {
     }
 
     @MainActor func open(in store: SyncStore) async throws -> SyncLANInbox? {
+        guard !store.hasUnpublishedChanges, store.enabled else { return nil }
         try await store.rekey()
-        try await store.flushPending()
-        guard let remote = store.vault?.remote else { return nil }
+        guard var state = store.vault, let remote = state.remote else { return nil }
         let key = try Data.syncRandom()
         let reader = try Data.syncRandom()
-        let opened = try await SyncTransport(remote.store).request("POST", remote.path + "/inboxes", headers: remote.headers,
-            body: ["reader_token_hash": reader.syncHash.syncEncoded])
-        return try SyncLANInbox(storeURL: remote.store, inboxId: opened.syncBytes("inbox_id", 32).syncEncoded,
-                                inboxKey: key.syncEncoded, readerToken: reader.syncEncoded)
+        let hash = reader.syncHash.syncEncoded
+        // Keep enough to close by hash even if creation succeeds and its
+        // response disappears. This journal never leaves the local vault.
+        let draft: SyncJSON = ["store": remote.store, "record": remote.record.syncEncoded, "hash": hash,
+                               "key": key.syncEncoded, "reader": reader.syncEncoded]
+        var pending = state.tvPendingReaders ?? [:]
+        pending[id] = try draft.syncData
+        state.tvPendingReaders = pending
+        try store.save(state)
+        let service = try SyncTransport(remote.store)
+        let opened: SyncJSON
+        do {
+            opened = try await service.request("POST", remote.path + "/inboxes", headers: remote.headers,
+                                               body: ["reader_token_hash": hash])
+        } catch where SyncStore.storeUnavailable(error) {
+            try Task.checkCancellation()
+            opened = try await service.request("POST", remote.path + "/inboxes", headers: remote.headers,
+                                               body: ["reader_token_hash": hash])
+        }
+        let inbox = try SyncLANInbox(storeURL: remote.store, inboxId: opened.syncBytes("inbox_id", 32).syncEncoded,
+                                     inboxKey: key.syncEncoded, readerToken: reader.syncEncoded)
+        // Publish the recovery handle before sending any credentials. The
+        // reader also publishes a note, so a lost fingerprint frame is recoverable.
+        try await save(in: store, inbox: inbox, values: [])
+        return inbox
     }
 
     @MainActor func save(in store: SyncStore, inbox: SyncLANInbox, values: [String]) async throws {
@@ -65,11 +86,39 @@ struct SyncLANOwner {
             guard state.remote?.store == inbox.storeURL,
                   let index = devices.firstIndex(where: { $0["id"] as? String == id })
             else { throw SyncFailure.changed }
-            devices[index]["inbox"] = ["id": inbox.inboxId, "key": inbox.inboxKey,
-                "reader_token_hash": reader.syncHash.syncEncoded, "fingerprints": values,
-                "used_fingerprints": [String](), "last_entry": 0, "last_note": 0] as SyncJSON
+            if var existing = devices[index]["inbox"] as? SyncJSON {
+                guard existing["id"] as? String == inbox.inboxId,
+                      existing["reader_token_hash"] as? String == reader.syncHash.syncEncoded else { throw SyncFailure.changed }
+                if existing["last_note"] as? Int == 0 { existing["fingerprints"] = values }
+                devices[index]["inbox"] = existing
+            } else {
+                devices[index]["inbox"] = ["id": inbox.inboxId, "key": inbox.inboxKey,
+                    "reader_token_hash": reader.syncHash.syncEncoded, "fingerprints": values,
+                    "used_fingerprints": [String](), "last_entry": 0, "last_note": 0] as SyncJSON
+            }
             list["devices"] = devices
             return [:]
+        }
+        guard var state = store.vault else { throw SyncFailure.storage }
+        state.tvPendingReaders?[id] = nil
+        try store.save(state)
+    }
+}
+
+extension SyncStore {
+    func settleTVReaders() async throws {
+        guard let remote = vault?.remote else { return }
+        for (owner, data) in vault?.tvPendingReaders ?? [:] {
+            let draft = try data.syncObject
+            guard draft["record"] as? String == remote.record.syncEncoded, draft["store"] as? String == remote.store else { continue }
+            let hash = try draft.syncBytes("hash", 32).syncEncoded
+            if !pairedTVs.contains(where: { $0.id == owner && $0.inbox["reader_token_hash"] as? String == hash }) {
+                try await SyncTransport(remote.store).request("DELETE", remote.path + "/inboxes", headers: remote.headers,
+                                                              body: ["reader_token_hash": hash])
+            }
+            guard var state = vault, state.tvPendingReaders?[owner] == data else { throw SyncFailure.changed }
+            state.tvPendingReaders?[owner] = nil
+            try save(state)
         }
     }
 }
