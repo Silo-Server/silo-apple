@@ -83,7 +83,12 @@ final class SyncRelay {
     private var after = 0
     private var buffer = [SyncJSON]()
 
-    init(scanned: String? = nil) throws {
+    private let receive: @MainActor (SyncTransport, [String: String]) async throws -> SyncJSON
+
+    init(scanned: String? = nil, receive: @escaping @MainActor (SyncTransport, [String: String]) async throws -> SyncJSON = {
+        try await $0.request("GET", "/v1/receive", headers: $1)
+    }) throws {
+        self.receive = receive
         transport = try SyncTransport(SyncServices.selected.relay)
         sender = scanned != nil
         if let scanned {
@@ -163,9 +168,16 @@ final class SyncRelay {
         let poll = Task {
             do {
                 if let opening { expire(after: try await opening.value) }
+                var delay = 1
                 while !Task.isCancelled, received == 0 {
-                    let frame = try await relayFrame()
-                    if commit(frame, socket: nil) { return }
+                    do {
+                        let frame = try await relayFrame()
+                        if commit(frame, socket: nil) { return }
+                        delay = 1
+                    } catch where Self.retryReceive(error) {
+                        try await Task.sleep(for: .seconds(delay))
+                        delay = min(8, delay * 2)
+                    }
                 }
             } catch {
                 if listener == nil { selection.continuation.finish(throwing: error) }
@@ -181,6 +193,13 @@ final class SyncRelay {
         }
         for try await nonce in selection.stream { return nonce }
         throw CancellationError()
+    }
+
+    private static func retryReceive(_ error: Error) -> Bool {
+        if case .server(let status) = error as? SyncFailure { return status == 429 || (500...599).contains(status) }
+        guard let url = error as? URLError else { return false }
+        return [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost,
+                .cannotFindHost, .dnsLookupFailed].contains(url.code)
     }
 
     func send(_ type: String, _ fields: SyncJSON = [:]) async throws {
@@ -227,7 +246,7 @@ final class SyncRelay {
             if buffer.isEmpty {
                 var request = headers
                 request["Pair-After"] = String(after)
-                let response = try await transport.request("GET", "/v1/receive", headers: request)
+                let response = try await receive(transport, request)
                 if let remaining = try? response.syncNumber("expires_in") { expire(after: remaining) }
                 buffer = try response.syncObjects("frames")
                 if buffer.isEmpty { continue }
@@ -289,9 +308,10 @@ final class SyncRelay {
             } catch SyncLANSocket.Failure.disconnected {
                 socket.connection.cancel()
                 try Task.checkCancellation()
-                guard received == 0, sent <= 1 else { throw SyncFailure.unavailable }
+                // Once a write starts the receiver may have committed to
+                // this socket and stopped polling the relay.
+                guard sent == 0 else { throw SyncFailure.pairExpired }
                 direct = nil
-                sent = 0
             }
         }
         do { return try await handshake(intent) }

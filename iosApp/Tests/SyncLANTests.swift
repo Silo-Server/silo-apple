@@ -76,6 +76,56 @@ extension SyncLANTests {
         try await waitForCount(clients.count)
     }
 
+    @MainActor func testRelaySelectionRetriesTransientReadAtSameCursorAndStopsOnTerminalError() async throws {
+        var cursors = [String]()
+        var response: SyncJSON = [:]
+        let receiver = try SyncRelay { _, headers in
+            cursors.append(headers["Pair-After"] ?? "")
+            if cursors.count == 1 { throw URLError(.networkConnectionLost) }
+            return response
+        }
+        let nonce = try Data.syncRandom(16)
+        let frame = SyncFrame(key: receiver.key, salt: receiver.id, label: "s2r")
+        let fields: SyncJSON = ["v": 2, "type": "select", "route": "relay", "ack": 0, "nonce": nonce.syncEncoded, "version": 2]
+        let bytes = try frame.seal(fields, number: 1)
+        response = ["frames": [["position": 1, "frame": bytes.syncEncoded] as SyncJSON]]
+        let selected = try await receiver.acceptSelection()
+        XCTAssertEqual(selected, nonce)
+        XCTAssertEqual(cursors, ["0", "0"])
+        var reads = 0
+        let closed = try SyncRelay { _, _ in
+            reads += 1
+            throw SyncFailure.server(410)
+        }
+        do {
+            _ = try await closed.acceptSelection()
+            XCTFail("Closed relay accepted selection")
+        } catch SyncFailure.server(410) {}
+        XCTAssertEqual(reads, 1)
+    }
+
+    @MainActor func testLostHelloAfterLANSelectionRequiresNewCode() async throws {
+        let listener = try SyncLANListener()
+        defer { listener.stop() }
+        let address = await listener.start(host: "127.0.0.1")
+        let key = try Data.syncRandom()
+        let id = try Data.syncRandom(16)
+        let link = try SyncRelay.prefix + id.syncEncoded + "." + key.syncEncoded + "." + XCTUnwrap(address)
+        let phone = try SyncRelay(scanned: link)
+        let codec = SyncFrame(key: key, salt: id, label: "s2r")
+        var accepted = false
+        listener.onFrame = { socket, frame in
+            accepted = (try? SyncRelay.selection(frame, codec: codec, route: "qr")) != nil
+            socket.connection.cancel()
+            return true
+        }
+        do {
+            _ = try await phone.select("device")
+            XCTFail("A lost hello cannot complete pairing")
+        } catch SyncFailure.pairExpired {}
+        XCTAssertTrue(accepted)
+    }
+
     @MainActor func testLoopbackSealedSelectAndDone() async throws {
         let listener = try SyncLANListener()
         defer { listener.stop() }
