@@ -1535,7 +1535,13 @@ actor TokenStore {
     /// it. A temporary playback scope is ended instead, and reports no
     /// account.
     @discardableResult
-    func signOutActiveAccount() -> AccountSignOutResult {
+    func signOutActiveAccount(expected: Account? = nil) -> AccountSignOutResult {
+        let refused = AccountSignOutResult(serverId: activeServerId, localAccountId: nil, durable: false)
+        if let expected {
+            guard temporaryScope == nil, activeServerId == expected.serverId, !activeServerId.isEmpty,
+                  activeAccount?.localAccountId == expected.localAccountId, activeAccount?.epoch == expected.epoch,
+                  activeAccount?.serverUserId == expected.serverUserId else { return refused }
+        }
         // The deliberate counterpart to `invalidateRejectedRefresh`: reaching
         // login through this path means the app dropped the session on
         // purpose (sign-out), not because the server rejected it. Reports that
@@ -1559,10 +1565,13 @@ actor TokenStore {
             do {
                 // A server whose account needs sign-in has no loaded account,
                 // but signing out still removes it.
-                if let target = try activeAccount ?? accounts.activeAccount(onServer: serverId) {
+                if let expected {
+                    signedOut = try removeExpectedAccount(expected, localAccountId: expected.localAccountId, serverId: serverId)
+                } else if let target = try activeAccount ?? accounts.activeAccount(onServer: serverId) {
                     signedOut = try accounts.signOut(target.localAccountId, onServer: serverId)
                 }
             } catch {
+                if expected != nil { return refused }
                 durable = false
             }
             runtimeBlockedServers.insert(serverId)
@@ -1615,17 +1624,40 @@ actor TokenStore {
         return (try? accounts.activeAccount(onServer: serverId))?.localAccountId
     }
 
+    // The same local account can sign in again while a queued removal waits.
+    // Compare and remove under the account lock, then publish outside it.
+    private func removeExpectedAccount(_ expected: Account, localAccountId: String, serverId: String) throws -> String {
+        try AccountStore.withCredentialLock {
+            guard expected.serverId == serverId, expected.localAccountId == localAccountId,
+                  let epoch = expected.epoch, let user = expected.serverUserId,
+                  let current = try accounts.account(localAccountId, onServer: serverId),
+                  current.isSignedIn, current.epoch == epoch, current.serverUserId == user
+            else { throw AccountStoreError.credentialsChanged }
+            return try accounts.signOut(localAccountId, onServer: serverId)
+        }
+    }
+
     /// Signs out of a saved account that requests do not use: another
     /// account on the active server, or any account on another server. Its
     /// record and this device user's profile proof go; the account in use
     /// is untouched. The loaded account (`loadedAccountId(onServer:)`) signs
     /// out through `signOutActiveAccount()`, which this refuses.
-    func signOutInactiveAccount(_ localAccountId: String, onServer serverId: String) -> AccountSignOutResult {
+    func signOutInactiveAccount(_ localAccountId: String, onServer serverId: String,
+                                expected: Account? = nil) -> AccountSignOutResult {
         let refused = AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: false)
         guard !serverId.isEmpty, temporaryScope?.serverId != serverId else { return refused }
-        if loadedAccountId(onServer: serverId) == localAccountId { return refused }
+        if expected != nil {
+            // A queued removal must never load or select an account as a side
+            // effect of checking whether it is still inactive.
+            guard temporaryScope == nil, serverId != activeServerId ||
+                  (loadedForServerId == serverId && activeAccount?.localAccountId != localAccountId) else { return refused }
+        } else if loadedAccountId(onServer: serverId) == localAccountId { return refused }
         do {
-            try accounts.signOut(localAccountId, onServer: serverId)
+            if let expected {
+                _ = try removeExpectedAccount(expected, localAccountId: localAccountId, serverId: serverId)
+            } else {
+                try accounts.signOut(localAccountId, onServer: serverId)
+            }
             // A selected account that needs to sign in again has no session
             // loaded; it signs out here, and nothing stays selected.
             if accounts.selection()?.localAccountId == localAccountId { _ = accounts.select(nil) }
