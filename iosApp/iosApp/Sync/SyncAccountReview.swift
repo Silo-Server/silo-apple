@@ -126,7 +126,7 @@ extension SyncVault {
     }
 }
 
-private struct SyncAccountReviewView: View {
+struct SyncAccountReviewView: View {
     let store: SyncStore
     let review: SyncAccountReview
     @State private var replacing = false
@@ -147,6 +147,7 @@ private struct SyncAccountReviewView: View {
             Button(.commonCancel, role: .cancel) { store.resolveReview(.cancel) }
         }
         .padding(24)
+        .syncScrollIfNeeded()
         .frame(maxWidth: 440)
         #if os(iOS)
         .presentationDetents([.medium, .large])

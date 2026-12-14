@@ -266,19 +266,17 @@ private struct SyncDeviceReceiver: View {
             if finished {
                 Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle")
                 if !failures.isEmpty {
-                    ScrollView {
-                        ForEach(store.accounts) { account in
-                            if let failure = failures[account.id] {
-                                VStack(alignment: .leading) {
-                                    Text(verbatim: account.displayLabel)
-                                    Text(SyncSettings.error(failure)).foregroundStyle(.secondary)
-                                    Button(.siloSyncConnect) {
-                                        Task { await store.run {
-                                            failures[account.id] = try await store.introduce(account)
-                                        } }
-                                    }
-                                    .disabled(store.busy)
+                    ForEach(store.accounts) { account in
+                        if let failure = failures[account.id] {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: account.displayLabel)
+                                Text(SyncSettings.error(failure)).foregroundStyle(.secondary)
+                                Button(.siloSyncConnect) {
+                                    Task { await store.run {
+                                        failures[account.id] = try await store.introduce(account)
+                                    } }
                                 }
+                                .disabled(store.busy)
                             }
                         }
                     }
@@ -293,6 +291,7 @@ private struct SyncDeviceReceiver: View {
             }
         }
         .padding(28)
+        .syncScrollIfNeeded()
         .onAppear { running = Task { await receive() } }
         .onDisappear { running?.cancel() }
         .onChange(of: phase) { _, phase in if phase == .background { cancel() } }

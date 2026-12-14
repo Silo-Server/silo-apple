@@ -78,6 +78,7 @@ struct SyncTabletReceiver: View {
             } else { content }
         }
         .padding()
+        .syncScrollIfNeeded()
         .navigationTitle(.siloSyncSharedTablet)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: attempt) { await receive() }
@@ -134,7 +135,8 @@ struct SyncTabletReceiver: View {
         case .signedIn: Label(.siloSyncAccountAdded, systemImage: "checkmark")
         case .completed(let names):
             ForEach(Array(names.enumerated()), id: \.offset) { _, name in Text(verbatim: name) }
-            Label(coordinator.inboxPending ? LocalizedStringResource.siloSyncAccountAdded : .siloSyncDeviceAdded,
+            let pending = coordinator.registrationPending || coordinator.inboxPending
+            Label(pending ? LocalizedStringResource.siloSyncAccountAdded : .siloSyncDeviceAdded,
                   systemImage: "checkmark.circle")
             if coordinator.registrationPending {
                 Text(.siloSyncStorageError)

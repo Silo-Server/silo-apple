@@ -373,20 +373,17 @@ struct ProfileSelectionView: View {
                 .font(.caption)
                 .lineLimit(1)
             }
-            Group {
-                if viewModel.profiles.count >= 12 {
-                    ScrollView { tileRow.padding(.vertical, 36) }
-                        .scrollClipDisabled()
-                } else {
-                    tileRow
-                }
+            // Long names and account labels can make even two rows too
+            // tall. Keep the footer outside the grid's scroll area.
+            ViewThatFits(in: .vertical) {
+                tileRow.fixedSize(horizontal: false, vertical: true)
+                ScrollView { tileRow.padding(.vertical, 36) }
+                    .scrollClipDisabled()
             }
-                .padding(.horizontal, 80)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 84)
-                // Room for a focused name in the last row, which drops below
-                // the tile's frame, so it clears the footer.
-                .padding(.bottom, ProfileTile.focusedNameDrop)
+            .padding(.horizontal, 80)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 84)
+            .padding(.bottom, ProfileTile.focusedNameDrop)
             Spacer(minLength: 0)
             // Full width so Down from any avatar column finds the section,
             // not only from the avatars directly above the two buttons.
