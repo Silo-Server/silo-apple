@@ -29,7 +29,10 @@ struct SyncProfilesView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Text(verbatim: account.displayLabel)
+                VStack(alignment: .leading, spacing: 4) {
+                    if deletion == nil { Text(.siloSyncProfileChoice).font(.headline) }
+                    Text(verbatim: account.displayLabel).foregroundStyle(.secondary)
+                }
                 if let deletion {
                     deletionForm(deletion)
                 } else {
@@ -72,7 +75,7 @@ struct SyncProfilesView: View {
             }
             .disabled(store.busy)
             .formStyle(.grouped)
-            .navigationTitle(.siloSyncProfileChoice)
+            .navigationTitle(.accountProfiles)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(.commonCancel) {
