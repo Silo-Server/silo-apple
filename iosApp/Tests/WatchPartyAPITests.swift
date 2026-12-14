@@ -265,6 +265,19 @@ final class WatchPartyAPITests: XCTestCase {
         XCTAssertEqual(stub.requests.first?.path, "/api/v2/watch-together/rooms/\(roomId)/playback/start")
     }
 
+    func testPreparingEpisodeRefreshesARejectedHeaderWithoutSendingProgress() async throws {
+        let (_, tokens, auth) = try await client()
+        let authority = PlaybackV2SessionAuthority(owner: auth, installationID: "test-installation")
+        let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens)
+        stub.reply(200, #"{"access_token":"access-two","refresh_token":"refresh-two","expires_in":3600}"#)
+        let rejected = ["Authorization": "Bearer access-one"]
+        try await authority.refreshPreparedMedia(rejectedHeaders: rejected, http: http)
+        let current = await tokens.currentOrdinaryRequestAuth(matchingIdentityOf: auth)
+        XCTAssertEqual(current?.accessToken, "access-two")
+        try await authority.refreshPreparedMedia(rejectedHeaders: rejected, http: http)
+        XCTAssertEqual(stub.requests.map(\.path), [HTTPClient.refreshPath])
+    }
+
     func testSocketTicket401RefreshesOnceAndResends() async throws {
         let handler = StubURLProtocol.Handler()
         let ticketPath = "/api/v2/watch-together/rooms/\(roomId)/ws-ticket"

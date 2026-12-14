@@ -213,6 +213,39 @@ struct WatchPartyPersonalVisibility {
     }
 }
 
+/// Each picker screen owns one read. A returned season can keep its result
+/// while a confirmation reads a single episode in the same room.
+struct WatchPartyMemberHistory {
+    struct Query: Equatable {
+        let engagement: UUID
+        let roomId: String
+        let contentIds: [String]
+    }
+
+    private var query: Query?
+    private var pending: UUID?
+    private var result: WatchPartyMemberState?
+    var isLoading: Bool { pending != nil }
+
+    func value(for current: Query?) -> WatchPartyMemberState? {
+        current == query ? result : nil
+    }
+
+    mutating func begin(_ next: Query?) -> UUID {
+        let id = UUID()
+        if query != next { result = nil }
+        query = next
+        pending = next == nil ? nil : id
+        return id
+    }
+
+    mutating func finish(_ value: WatchPartyMemberState?, request: UUID, current: Query?) {
+        guard pending == request else { return }
+        pending = nil
+        result = current == query ? value : nil
+    }
+}
+
 enum WatchPartyLobbyPolicy {
     static func canResume(_ type: String) -> Bool {
         SiloMediaType.isMovieLibrary(type) || SiloMediaType.isEpisode(type)

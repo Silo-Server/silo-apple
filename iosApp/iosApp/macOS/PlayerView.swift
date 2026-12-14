@@ -23,7 +23,8 @@ struct PlayerView: View {
         resumePositionOverride: Double? = nil,
         prefersLastUsedVersion: Bool = false,
         offlineDownloadId: String? = nil,
-        watchPartyContext: WatchPartyPlaybackContext? = nil
+        watchPartyContext: WatchPartyPlaybackContext? = nil,
+        onCloseParty: (() -> Void)? = nil
     ) {
         self.libraryId = libraryId
         request = MacPlayerRequest(
@@ -36,7 +37,8 @@ struct PlayerView: View {
             resumePositionOverride: resumePositionOverride,
             prefersLastUsedVersion: prefersLastUsedVersion,
             offlineDownloadId: offlineDownloadId,
-            watchPartyContext: watchPartyContext
+            watchPartyContext: watchPartyContext,
+            onCloseParty: onCloseParty
         )
     }
 
@@ -69,6 +71,7 @@ private struct MacPlayerRequest {
     /// network.
     let offlineDownloadId: String?
     let watchPartyContext: WatchPartyPlaybackContext?
+    let onCloseParty: (() -> Void)?
 }
 
 private struct MacPlayerScreen: View {
@@ -153,7 +156,7 @@ private struct MacPlayerScreen: View {
                 }
 
                 if viewModel.showNextUpScreen {
-                    MacNextUpCard(viewModel: viewModel, onClose: { dismiss() })
+                    MacNextUpCard(viewModel: viewModel, onClose: closePlayer)
                         .frame(maxWidth: 520)
                         .padding(.trailing, 32)
                         // Above the controls while they show.
@@ -272,7 +275,7 @@ private struct MacPlayerScreen: View {
         }
         .onChange(of: viewModel.remoteDismissToken) { _, newValue in
             guard newValue != nil else { return }
-            dismiss()
+            closePlayer()
         }
         .sheet(isPresented: $showsParty) {
             WatchPartyRoomPanel(session: .shared, playbackEnded: viewModel.hasReachedEndOfFile)
@@ -338,6 +341,11 @@ private struct MacPlayerScreen: View {
         .ignoresSafeArea(edges: .vertical)
     }
 
+    private func closePlayer() {
+        if let onCloseParty = request.onCloseParty { onCloseParty() }
+        else { dismiss() }
+    }
+
     private func handleCommand(_ command: MacPlayerCommand) {
         if request.watchPartyContext != nil, let countdown = WatchPartySession.shared.countdown {
             switch command {
@@ -379,9 +387,8 @@ private struct MacPlayerScreen: View {
             } else if viewModel.dismissBufferingPill() {
                 // Back on the buffering pill, before the window takes Escape;
                 // the next Escape closes the player as usual.
-            } else if viewModel.dismissIntroSkipPrompt() {
-                // The intro pill takes Escape before the window does; the next
-                // Escape closes the player as usual.
+            } else if viewModel.dismissIntroSkipPrompt() || viewModel.dismissSegmentSkipPrompt() {
+                // The timed skip pill consumes Escape before the room or window.
             } else if request.watchPartyContext != nil {
                 showsParty = true
             } else if isFullScreen {
@@ -389,7 +396,7 @@ private struct MacPlayerScreen: View {
                 // Escape closes the player.
                 toggleFullScreen()
             } else {
-                dismiss()
+                closePlayer()
             }
         case .confirm:
             // Return acts on the timed pill or the Up Next card that is up;
@@ -403,6 +410,8 @@ private struct MacPlayerScreen: View {
                 if viewModel.nextUpEpisode != nil, !viewModel.isNextUpTransitioning {
                     viewModel.playNextEpisodeNow()
                 }
+            } else if viewModel.segmentSkipPill?.isTimed == true {
+                viewModel.skipCurrentSegment()
             } else {
                 viewModel.selectIntroSkipPrompt()
             }
@@ -453,7 +462,7 @@ private struct MacPlayerScreen: View {
                 }
 
                 Button("Close") {
-                    dismiss()
+                    closePlayer()
                 }
                 .keyboardShortcut(.cancelAction)
             }

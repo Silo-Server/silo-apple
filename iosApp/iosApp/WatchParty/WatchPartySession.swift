@@ -1234,21 +1234,27 @@ final class WatchPartySession {
         return false
     }
 
-    /// Each screen owns the result of its read. A confirmation above a season
-    /// can load one episode without replacing that season’s watch states.
-    func readMemberState(contentIds: [String]) async -> WatchPartyMemberState? {
-        guard capabilities?.memberState == true, await validateIdentity(), isEngaged, let room, let auth else { return nil }
+    /// Leaving a room or switching owner replaces the engagement, even
+    /// when the next room has the same ID and episode list.
+    func memberHistoryQuery(_ contentIds: [String]) -> WatchPartyMemberHistory.Query? {
+        guard capabilities?.memberState == true, isEngaged, let room, !contentIds.isEmpty else { return nil }
+        return .init(engagement: engagement, roomId: room.roomId, contentIds: contentIds)
+    }
+
+    func readMemberState(_ query: WatchPartyMemberHistory.Query) async -> WatchPartyMemberState? {
+        guard let auth, query == memberHistoryQuery(query.contentIds),
+              await validateIdentity(), !Task.isCancelled, query == memberHistoryQuery(query.contentIds) else { return nil }
         let maximum = capabilities?.maxMemberStateIds ?? 200
-        let ids = WatchPartyLobbyPolicy.memberStateIDs(contentIds, maximum: maximum > 0 ? maximum : 200)
+        let ids = WatchPartyLobbyPolicy.memberStateIDs(query.contentIds, maximum: maximum > 0 ? maximum : 200)
         guard !ids.isEmpty else { return nil }
-        let owner = engagement
         do {
-            let result = try await api.watchPartyMemberState(roomId: room.roomId, token: roomToken, contentIds: ids, auth: auth)
-            guard !Task.isCancelled, await validateIdentity(), owner == engagement, isEngaged else { return nil }
+            let result = try await api.watchPartyMemberState(roomId: query.roomId, token: roomToken, contentIds: ids, auth: auth)
+            guard !Task.isCancelled, await validateIdentity(), self.auth?.sameCredentialIdentity(as: auth) == true,
+                  query == memberHistoryQuery(query.contentIds) else { return nil }
             return result
         } catch is CancellationError {
         } catch {
-            if owner == engagement, !Task.isCancelled {
+            if !Task.isCancelled, query == memberHistoryQuery(query.contentIds), self.auth?.sameCredentialIdentity(as: auth) == true {
                 errorMessage = AppLanguage.string(.watchPartyWhoSeenError(error.localizedDescription))
             }
         }

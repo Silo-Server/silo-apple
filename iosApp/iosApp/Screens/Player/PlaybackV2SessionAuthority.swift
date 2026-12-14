@@ -25,6 +25,12 @@ struct PlaybackV2SessionAuthority: Sendable {
         }
     }
 
+    /// Use the media challenge path for a prepared session. If the account
+    /// already rotated its token, this reuses it without a second refresh.
+    func refreshPreparedMedia(rejectedHeaders: [String: String], http: HTTPClient = SiloAPI.shared.http) async throws {
+        _ = try await http.mediaRequestHeaders(expectedAuth: owner, baseHeaders: [:], rejectedHeaders: rejectedHeaders)
+    }
+
     /// Stops `sessionID`, carrying the final sample when there is one. One
     /// `stop_id` covers the request and its single resend after a transport
     /// failure; the server records one stop per session and replays it.

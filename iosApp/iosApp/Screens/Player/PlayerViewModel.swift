@@ -2842,7 +2842,17 @@ class PlayerViewModel {
             }
 
             do {
-                if refreshedStreamRequest == nil, self.watchPartyAdapter?.awaitsFirstFrame != true {
+                var preparingOwner: CapturedOrdinaryRequestAuth?
+                if refreshedStreamRequest == nil, self.watchPartyAdapter?.awaitsFirstFrame == true {
+                    // The rejected static header must be refreshed before rebuilding
+                    // the stream. Preparation has no playback sample to report.
+                    guard let authority = await self.sessionBridge.committedProtocolV3Authority(sessionId: sessionId) else {
+                        throw CancellationError()
+                    }
+                    try self.requireCurrentStreamLoad(recoveryGeneration)
+                    try await authority.refreshPreparedMedia(rejectedHeaders: failedHeaders)
+                    preparingOwner = authority.owner
+                } else if refreshedStreamRequest == nil {
                     // This request uses the normal API transport, whose 401 path
                     // refreshes TokenStore before retrying. Its result is otherwise
                     // best-effort; the header comparison below is authoritative.
@@ -2881,6 +2891,9 @@ class PlayerViewModel {
                             protocolV3.negotiatedAuthorizedMediaOrigins
                     ) else {
                         throw AetherLoadSpec.ValidationError.invalidStreamURL(session.streamUrl)
+                    }
+                    if let preparingOwner, resolved.capturedAuth?.sameCredentialIdentity(as: preparingOwner) != true {
+                        throw CancellationError()
                     }
                     streamRequest = resolved
                 }

@@ -42,6 +42,27 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertNotNil(notice.begin(session: "different", connection: replacement))
     }
 
+    func testMemberHistoryRejectsLateReadsAfterAReplacementRequestRoomOrOwner() {
+        let season = WatchPartyMemberHistory.Query(engagement: UUID(), roomId: "one", contentIds: ["episode"])
+        let anotherRoom = WatchPartyMemberHistory.Query(engagement: season.engagement, roomId: "two", contentIds: season.contentIds)
+        let rejoined = WatchPartyMemberHistory.Query(engagement: UUID(), roomId: "one", contentIds: season.contentIds)
+        let response = WatchPartyMemberState(members: [], items: [.init(contentId: "episode", members: [])])
+        var history = WatchPartyMemberHistory()
+        let first = history.begin(season)
+        let replacement = history.begin(season)
+        history.finish(response, request: first, current: season)
+        XCTAssertNil(history.value(for: season))
+        XCTAssertTrue(history.isLoading)
+        history.finish(response, request: replacement, current: season)
+        XCTAssertEqual(history.value(for: season), response)
+        for next in [anotherRoom, rejoined] {
+            XCTAssertNil(history.value(for: next))
+            let request = history.begin(season)
+            history.finish(response, request: request, current: next)
+            XCTAssertNil(history.value(for: season))
+        }
+    }
+
     func testPersonalUndoOverridesAnOlderPickerWithoutRestoringOtherTitles() {
         var visibility = WatchPartyPersonalVisibility()
         let cached = WatchPartyPicker(members: [], continueTogether: [],

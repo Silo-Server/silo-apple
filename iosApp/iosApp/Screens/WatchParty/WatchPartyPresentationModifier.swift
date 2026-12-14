@@ -13,7 +13,11 @@ struct WatchPartyPresentationModifier: ViewModifier {
             .overlay {
                 if let context = router.presentedPlayer?.watchPartyContext {
                     PlayerView(contentId: context.contentId, libraryId: context.libraryId,
-                               watchPartyContext: context)
+                               watchPartyContext: context, onCloseParty: {
+                        guard router.presentedPlayer?.watchPartyContext == context else { return }
+                        if session.playbackContext == context { session.leaveRoom() }
+                        router.presentWatchParty(nil)
+                    })
                         .id(context.selectionRevision)
                         .environment(router)
                 }

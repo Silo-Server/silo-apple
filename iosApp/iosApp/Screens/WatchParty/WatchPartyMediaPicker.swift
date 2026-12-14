@@ -916,7 +916,7 @@ private struct WatchPartyEpisodePicker: View {
     let onComplete: () -> Void
     @State private var seasons: [Season] = []
     @State private var episodes: [EpisodeListItem] = []
-    @State private var seasonHistory: WatchPartyMemberState?
+    @State private var seasonHistory = WatchPartyMemberHistory()
     @State private var seasonNumber: Int?
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -945,12 +945,12 @@ private struct WatchPartyEpisodePicker: View {
             .task(id: seasonNumber) {
                 if seasonNumber != loadedSeasonNumber { await loadEpisodes() }
             }
-            .task(id: episodes.map(\.contentId)) {
-                guard !episodes.isEmpty, session.capabilities?.memberState == true else { return }
-                // Read once for the season. Moving focus never sends a request.
-                let ids = [resumeEpisode?.contentId].compactMap { $0 } + episodes.map(\.contentId)
-                let history = await session.readMemberState(contentIds: ids)
-                if !Task.isCancelled { seasonHistory = history }
+            .task(id: historyQuery) { [query = historyQuery] in
+                let id = seasonHistory.begin(query)
+                guard let query else { return }
+                let history = await session.readMemberState(query)
+                guard !Task.isCancelled else { return }
+                seasonHistory.finish(history, request: id, current: historyQuery)
             }
             .alert(Text(.watchPartyTitle), isPresented: Binding(
                 get: { selectionError != nil }, set: { if !$0 { selectionError = nil } }
@@ -992,8 +992,13 @@ private struct WatchPartyEpisodePicker: View {
         initialEpisodeId.flatMap { episodes.row(for: $0) } ?? episodes.preferredResumeEpisode()
     }
 
+    // Read once for the season. Moving focus never sends a request.
+    private var historyQuery: WatchPartyMemberHistory.Query? {
+        session.memberHistoryQuery([resumeEpisode?.contentId].compactMap { $0 } + episodes.map(\.contentId))
+    }
+
     private func memberSummary(for episode: EpisodeListItem) -> String? {
-        guard let item = seasonHistory?.items.first(where: { $0.contentId == episode.contentId }) else { return nil }
+        guard let item = seasonHistory.value(for: historyQuery)?.items.first(where: { $0.contentId == episode.contentId }) else { return nil }
         return (session.room?.members ?? []).map { member in
             let state = item.members.first { $0.userId == member.userId && $0.profileId == member.profileId }
             return AppLanguage.isolated(member.displayName) + " · " + AppLanguage.string(watchPartyHistoryLabel(state))
@@ -1342,8 +1347,8 @@ private struct WatchPartyMediaChoiceView: View {
     let onComplete: () -> Void
     var onHide: (() -> Void)? = nil
     @State private var browsedSeries: BrowseItem?
-    @State private var choiceHistory: WatchPartyMemberState?
-    @State private var isLoadingHistory = false
+    @State private var choiceHistory = WatchPartyMemberHistory()
+    private var historyQuery: WatchPartyMemberHistory.Query? { session.memberHistoryQuery([choice.contentId]) }
     /// The app language, so a switch re-renders the resolved labels.
     @Environment(\.locale) private var locale
     #if os(tvOS)
@@ -1428,11 +1433,11 @@ private struct WatchPartyMediaChoiceView: View {
                     if session.capabilities?.memberState == true {
                         VStack(alignment: .leading, spacing: 10) {
                             WatchPartyEyebrow(text: .watchPartyWhoSeenTitle)
-                            if isLoadingHistory {
+                            if choiceHistory.isLoading {
                                 Text(.watchPartyWhoSeenChecking)
                                     .font(.system(size: WatchPartyMetrics.caption))
                                     .foregroundStyle(Color.siloSecondaryText)
-                            } else if let item = choiceHistory?.items.first(where: { $0.contentId == choice.contentId }) {
+                            } else if let item = choiceHistory.value(for: historyQuery)?.items.first(where: { $0.contentId == choice.contentId }) {
                                 ForEach(session.room?.members ?? []) { member in
                                     let state = item.members.first { $0.userId == member.userId && $0.profileId == member.profileId }
                                     HStack {
@@ -1470,13 +1475,12 @@ private struct WatchPartyMediaChoiceView: View {
                                     initialSeasonNumber: choice.seasonNumber, initialEpisodeId: choice.contentId,
                                     onComplete: onComplete)
         }
-        .task(id: choice.contentId) {
-            guard session.capabilities?.memberState == true else { return }
-            isLoadingHistory = true
-            let history = await session.readMemberState(contentIds: [choice.contentId])
+        .task(id: historyQuery) { [query = historyQuery] in
+            let id = choiceHistory.begin(query)
+            guard let query else { return }
+            let history = await session.readMemberState(query)
             guard !Task.isCancelled else { return }
-            choiceHistory = history
-            isLoadingHistory = false
+            choiceHistory.finish(history, request: id, current: historyQuery)
         }
     }
 
