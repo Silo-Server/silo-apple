@@ -48,6 +48,10 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         )
     }
 
+    func testOriginalAudioChoiceUsesTranslatedManifestLabel() {
+        XCTAssertEqual(SettingPresentationMetadata.audioLanguageUnsetLabel(language: "es"), "Idioma original")
+    }
+
     /// The audio picker's unset row is "Original language", so the sentinel
     /// in any spelling is that row and never a second one in the list.
     func testOriginalLanguageSentinelIsNotAnAudioLanguageRow() {
