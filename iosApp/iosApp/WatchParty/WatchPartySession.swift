@@ -420,7 +420,8 @@ final class WatchPartySession {
         seenActivity = []
         activity = nil
         countdown = nil
-        closePendingControls()
+        pendingTitleChange = nil
+        closeSocketReceipts()
         startNotice = WatchPartyStartNotice()
         connectionID = UUID()
         connectionTask?.cancel(); connectionTask = nil
@@ -512,7 +513,9 @@ final class WatchPartySession {
                 socket.close()
                 // leave() and terminate() finish the stream without an error.
                 guard owner == self.engagement, socketID == self.connectionID, !Task.isCancelled else { return }
-                self.closePendingControls()
+                // The host may have canceled the countdown before the socket closed.
+                // Keep the picker request for the matching lobby on reconnect.
+                self.closeSocketReceipts()
                 self.reportTask?.cancel()
                 self.commandTask?.cancel()
                 self.adapter?.cancelCorrection()
@@ -997,8 +1000,7 @@ final class WatchPartySession {
         return true
     }
 
-    private func closePendingControls() {
-        pendingTitleChange = nil
+    private func closeSocketReceipts() {
         for receipt in pendingControls.values { receipt.close() }
         pendingControls.removeAll()
     }
