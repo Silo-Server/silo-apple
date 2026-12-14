@@ -1140,12 +1140,12 @@ final class PlayerSettings {
         )
     }
 
-    /// The empty string is "no preference", which is not a value this device
-    /// stores: it clears the device's own language so the profile's applies
-    /// again. Storing it — as JSON null, since the contract's language_tag
-    /// rejects "" — would pin "no preference" here and hide the profile's
-    /// language from this device. The language the profile resolves to is
-    /// only known once the clear lands; ``useProfileSetting(_:)`` reads it.
+    /// The empty string is not a value this device stores: it clears the
+    /// device's own language so the profile's applies again. Settings stores
+    /// "Original language" as `x-silo-original` instead, since a null device
+    /// row means no preference to a server before manifest revision 35. The
+    /// language the profile resolves to is only known once the clear lands;
+    /// ``useProfileSetting(_:)`` reads it.
     func setAudioLanguage(_ value: String) {
         audioLanguage = value
         if value.isEmpty {
@@ -2039,7 +2039,10 @@ final class PlayerSettings {
             snapshot[.maxBitrateKbps] = legacyBitrateKbps.map { .int($0) } ?? .null
         }
         if let legacyAudioLanguage = storedString(Keys.audioLanguage, unscopedFallback: true) {
-            snapshot[.audioLanguage] = legacyAudioLanguage.isEmpty ? .null : .string(legacyAudioLanguage)
+            // The legacy `original` is the contract's `x-silo-original`.
+            snapshot[.audioLanguage] = legacyAudioLanguage.isEmpty
+                ? .null
+                : .string(PlaybackPrefSentinel.canonical(legacyAudioLanguage))
         }
         if hasStoredValue(Keys.introSkipMode) || hasStoredValue(Keys.autoSkipIntro) {
             snapshot[.introSkipMode] = .string(Self.cachedIntroSkipMode(defaults).wireValue)

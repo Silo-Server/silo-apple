@@ -181,7 +181,7 @@ struct PlaybackSettingsView: View {
 
     private var streamingSection: some View {
         Section {
-            choiceRow(.settingsControlAudioLanguage, .audioLanguage, value: .verbatim(audioLanguageLabel), options: audioLanguageChoices)
+            choiceRow(.settingsControlAudioLanguage, .audioLanguage, value: audioLanguageLabel, options: audioLanguageChoices)
 
             Toggle(.settingsManifestPlayerHdrEnabledLabel, isOn: $viewModel.hdrEnabled)
                 .foregroundStyle(Color.siloOnSurface)
@@ -397,23 +397,17 @@ struct PlaybackSettingsView: View {
     }
     #endif
 
-    private var noAudioLanguageLabel: String {
-        SettingPresentationMetadata.unsetLabel(
-            for: .playbackAudioLanguage, fallback: "No preference", language: AppLanguage.language(of: locale)
-        )
+    private var audioLanguageLabel: LocalizedStringResource {
+        let code = viewModel.audioLanguageChoiceID
+        return audioLanguageChoices.first { $0.id == code }?.label ?? .verbatim(code)
     }
 
-    private var audioLanguageLabel: String {
-        let code = viewModel.preferredAudioLanguage
-        guard !code.isEmpty else { return noAudioLanguageLabel }
-        return viewModel.audioLanguageOptions.first { $0.code == code }?.label ?? code
-    }
-
+    /// "Original language" first, then each language. "Use Profile Setting"
+    /// stays the separate choice that clears this device's value.
     private var audioLanguageChoices: [SettingsChoice] {
-        let stored = viewModel.hasStoredNoAudioLanguagePreference
-            ? [SettingsChoice(id: "", label: .verbatim(noAudioLanguageLabel))]
-            : []
-        return stored + viewModel.audioLanguageOptions.map { SettingsChoice(id: $0.code, label: .verbatim($0.label)) }
+        let original = SettingPresentationMetadata.audioLanguageUnsetLabel(language: AppLanguage.language(of: locale))
+        return [SettingsChoice(id: PlaybackPrefSentinel.originalLanguage, label: .verbatim(original))]
+            + viewModel.audioLanguageOptions.map { SettingsChoice(id: $0.code, label: .verbatim($0.label)) }
     }
 
     private var onOffChoices: [SettingsChoice] {

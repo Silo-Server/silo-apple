@@ -147,6 +147,8 @@ public enum SettingKey: String, CaseIterable, Sendable {
     case uiCardQuickActions = "ui.card_quick_actions"
     /// Card quick actions enabled
     case uiCardQuickActionsEnabled = "ui.card_quick_actions_enabled"
+    /// Episode counts on unstarted shows
+    case uiCardUnstartedEpisodeCounts = "ui.card_unstarted_episode_counts"
     /// Custom CSS
     case uiCustomCss = "ui.custom_css"
     /// Custom theme variables
@@ -188,7 +190,7 @@ public enum SettingKey: String, CaseIterable, Sendable {
 }
 
 public extension SettingKey {
-    static let revision = 33
+    static let revision = 35
 
     /// Keys the server stores. The rest never leave the device.
     static let remote: [SettingKey] = [
@@ -244,6 +246,7 @@ public extension SettingKey {
         .uiCardPresentation,
         .uiCardQuickActions,
         .uiCardQuickActionsEnabled,
+        .uiCardUnstartedEpisodeCounts,
         .uiCustomCss,
         .uiCustomThemeVars,
         .uiDateFormat,
@@ -465,7 +468,7 @@ public enum SettingPresentationMetadata {
         ),
         .playbackAudioLanguage: SettingPresentation(
             suggestedOptions: "playback_audio_languages",
-            unsetLabel: "No preference"
+            unsetLabel: "Original language"
         ),
         .playbackSubtitleLanguage: SettingPresentation(
             suggestedOptions: "playback_subtitle_languages",

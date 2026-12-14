@@ -63,6 +63,21 @@ final class AetherPlaybackBoundaryTests: XCTestCase {
         XCTAssertEqual(languages, ["en"])
     }
 
+    func testOriginalLanguageSentinelIsNotAnAetherHint() {
+        for sentinel in ["x-silo-original", "original"] {
+            let languages = AetherInitialAudioPreference.languages(
+                selectedOrdinal: nil,
+                tracks: [
+                    makeAudioTrack(language: "ger", isDefault: true),
+                    makeAudioTrack(language: "kor", isDefault: false),
+                ],
+                fallbackLanguage: sentinel
+            )
+
+            XCTAssertEqual(languages, [], sentinel)
+        }
+    }
+
     func testNonDefaultSameLanguageAudioRequiresAnExactFirstOpenProbe() {
         let tracks = [
             makeAudioTrack(language: "eng", isDefault: true),
