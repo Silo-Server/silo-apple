@@ -314,7 +314,7 @@ struct SyncGrantView: View {
                 if let failure {
                     Text(SyncSettings.error(failure)).foregroundStyle(.secondary)
                     if recordedApproval {
-                        LabeledContent(.siloSyncConnectedApps) { Text(.siloSyncDisconnectApp) }
+                        LabeledContent { Text(.siloSyncDisconnectApp) } label: { Text(.siloSyncConnectedApps) }
                     }
                 }
                 Button(.siloSyncAllowApp) {
