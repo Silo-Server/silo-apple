@@ -1099,8 +1099,7 @@ struct MainTabView: View {
             EmptyView()
             #endif
         case .watchParty:
-            // Watch Party is iPhone and iPad only; the Mac never pushes it.
-            EmptyView()
+            WatchPartyHubView(session: .shared)
         case .requestsHub:
             RequestsHubView()
         case .requestDiscoverRow(let key, let title):

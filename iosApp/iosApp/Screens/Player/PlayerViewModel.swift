@@ -925,7 +925,7 @@ class PlayerViewModel {
         if prompt.segment == .credits {
             skipCredits()
         } else {
-            seekTo(seconds: target, revealingControls: false)
+            seekTo(seconds: target, revealingControls: false, intent: "skip_recap")
         }
     }
 
@@ -2092,7 +2092,7 @@ class PlayerViewModel {
             recordOfflineProgress(context: offline)
             return
         }
-        guard activePlaybackSessionId != nil else { return }
+        guard activePlaybackSessionId != nil, watchPartyAdapter?.awaitsFirstFrame != true else { return }
         let position = progressReportPosition
         guard position.isFinite, position >= 0 else { return }
         let isPaused = !isPlaying
@@ -2842,7 +2842,7 @@ class PlayerViewModel {
             }
 
             do {
-                if refreshedStreamRequest == nil {
+                if refreshedStreamRequest == nil, self.watchPartyAdapter?.awaitsFirstFrame != true {
                     // This request uses the normal API transport, whose 401 path
                     // refreshes TokenStore before retrying. Its result is otherwise
                     // best-effort; the header comparison below is authoritative.
@@ -6777,7 +6777,7 @@ class PlayerViewModel {
             if let snapshotPosition, snapshotPosition.isFinite, snapshotPosition >= 0 {
                 if shouldFinalizeCurrentSession {
                     await self.sessionBridge.stopSession(position: snapshotPosition, isPaused: true)
-                } else {
+                } else if self.watchPartyAdapter?.awaitsFirstFrame != true {
                     await self.sessionBridge.reportProgress(position: snapshotPosition, isPaused: true)
                 }
                 #if os(iOS) || os(macOS)
@@ -7138,6 +7138,7 @@ class PlayerViewModel {
             networkQuality?.sessionStarted(tier: networkTier, keepsViewerPick: keepsViewerPick)
         }
         let bufferingQualityMode = settings.bufferingQualityMode
+        let preparation = watchPartyAdapter?.preparation
         let startSession = { [sessionBridge] () async throws -> PreparedPlayback in
             let prefetchedDetail: WatchDetail?
             if let watchDetailPrefetch {
@@ -7181,6 +7182,7 @@ class PlayerViewModel {
                 probeEstimateKbps: probeEstimateKbps,
                 learnedLimit: learnedLimit,
                 allowAlternateVersions: request.allowAlternateVersions,
+                watchPartyPreparation: preparation,
                 pinsVersion: request.pinsVersion,
                 startsAtFirstPart: request.startsAtFirstPart,
                 prefetchedWatchDetail: prefetchedDetail
@@ -8134,7 +8136,7 @@ class PlayerViewModel {
     /// Returns false when the player refuses the skip.
     @discardableResult
     func skipForward(_ seconds: Double? = nil, revealingControls: Bool = true) -> Bool {
-        guard !refusesSeekAtEndOfFile else { return false }
+        guard canRequestSeek, !refusesSeekAtEndOfFile else { return false }
         stillWatchingGuard.recordViewerAction()
         let seconds = seconds ?? Double(skipIntervals.forward)
         Self.logger.info(
@@ -8151,7 +8153,7 @@ class PlayerViewModel {
     /// Returns false when the player refuses the skip.
     @discardableResult
     func skipBackward(_ seconds: Double? = nil, revealingControls: Bool = true) -> Bool {
-        guard !refusesSeekAtEndOfFile else { return false }
+        guard canRequestSeek, !refusesSeekAtEndOfFile else { return false }
         stillWatchingGuard.recordViewerAction()
         let seconds = seconds ?? Double(skipIntervals.backward)
         Self.logger.info(
@@ -8183,7 +8185,7 @@ class PlayerViewModel {
         Self.logger.info(
             "[CMP-MARKERS] intro prompt selected target=\(target, privacy: .public) current=\(self.currentTime, privacy: .public)"
         )
-        seekTo(seconds: target)
+        seekTo(seconds: target, intent: "skip_intro")
     }
 
     /// Back / Menu / Escape while the intro pill is up. Returns true when it
@@ -8399,9 +8401,9 @@ class PlayerViewModel {
     @discardableResult
     private func commitSeek(
         to target: Double, source: String = "unspecified", roomCommand: Bool = false,
-        requestedPaused: Bool? = nil
+        requestedPaused: Bool? = nil, intent: String? = nil
     ) -> Bool {
-        if !roomCommand, let outcome = watchPartyAdapter?.submit(.seek(target), isPaused: requestedPaused),
+        if !roomCommand, let outcome = watchPartyAdapter?.submit(.seek(target), isPaused: requestedPaused, intent: intent),
            outcome != .solo {
             isScrubbing = false
             scrubPreviewProvider.endInteraction()
@@ -8585,14 +8587,14 @@ class PlayerViewModel {
     /// `revealingControls` is false, as it is for a recap or credits skip:
     /// hidden controls then stay hidden, and controls that are showing get a
     /// fresh auto-hide.
-    func seekTo(seconds: Double, revealingControls: Bool = true) {
+    func seekTo(seconds: Double, revealingControls: Bool = true, intent: String? = nil) {
         guard !refusesSeekAtEndOfFile else { return }
         skipDebounceTask?.cancel()
         skipDebounceTask = nil
         Self.logger.info(
             "[CMP-SEEK] absolute seek requested seconds=\(seconds, privacy: .public)"
         )
-        commitSeek(to: max(0, seconds), source: "absolute")
+        commitSeek(to: max(0, seconds), source: "absolute", intent: intent)
         if revealingControls || showControls {
             scheduleHideControls()
         }
@@ -8766,8 +8768,7 @@ class PlayerViewModel {
         held: Bool
     ) -> IntroSkipPrompt.Inputs {
         #if os(macOS)
-        // The Mac player draws only the intro pill.
-        let mode = IntroSkipMode.never
+        let mode: IntroSkipMode = isWatchPartyPlayback && canRequestSeek ? .ask : .never
         #else
         // A party member who may not seek has nothing to press, and a range
         // the automatic skip is about to take shows no pill first.
@@ -11763,6 +11764,7 @@ class PlayerViewModel {
                     self.recordOfflineProgress(context: offline)
                     continue
                 }
+                if self.watchPartyAdapter?.awaitsFirstFrame == true { continue }
                 let result = await self.sessionBridge.reportProgress(
                     position: self.progressReportPosition,
                     isPaused: !self.isPlaying
@@ -13308,7 +13310,8 @@ extension PlayerViewModel {
                 && !transitioning && !seeking && !isBuffering && !watchPartyLocalPreparation
                 && !aetherPlaybackController.isTransportInterrupted,
             isSeeking: seeking,
-            isEnded: hasReachedEndOfFile
+            isEnded: hasReachedEndOfFile,
+            bufferedAhead: engineBufferedAheadSeconds
         )
     }
 

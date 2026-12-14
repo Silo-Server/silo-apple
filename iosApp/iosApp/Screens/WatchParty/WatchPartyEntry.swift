@@ -1,4 +1,3 @@
-#if os(iOS) || os(tvOS)
 import SwiftUI
 
 @MainActor
@@ -28,8 +27,11 @@ enum WatchPartyEntry {
     static var actionTitle: String {
         let session = WatchPartySession.shared
         guard session.isEngaged else { return AppLanguage.string(.watchPartyEntryWatchParty) }
-        return AppLanguage.string(session.room?.selfCanManageRoom == true && session.room?.selectionMode == .hostPick
-            ? .watchPartyEntryWatchParty : .watchPartyEntrySuggest)
+        guard session.room?.selfCanManageRoom == true, session.room?.selectionMode == .hostPick else {
+            return AppLanguage.string(.watchPartyEntrySuggest)
+        }
+        return AppLanguage.string(session.room?.phase == .lobby && session.capabilities?.stagedSelection == true
+            ? .watchPartyConfirmChoose : .watchPartyConfirmPlayForEveryone)
     }
 
     /// `preview` is what the caller already shows for the title; the lobby
@@ -95,4 +97,3 @@ extension EnvironmentValues {
         set { self[WatchPartyEpisodePreviewKey.self] = newValue }
     }
 }
-#endif

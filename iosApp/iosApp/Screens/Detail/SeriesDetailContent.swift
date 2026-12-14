@@ -146,10 +146,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         } belowFold: {
             belowFold
         }
-        #if os(iOS)
         .environment(\.watchPartyEpisodePreview) { [detail, seasons] episode in
             WatchPartySelectedItem(previewing: episode, series: detail, seasons: seasons)
         }
+        #if os(iOS)
         .toolbar {
             if usesDuoLandscapeCanvas {
                 duoToolbarRail
@@ -561,12 +561,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         if canShuffleSeries || shuffleSeason != nil {
             Divider()
         }
-        #if os(iOS)
         if let episode = nextUpEpisode {
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload title and type (D44)
                 fileId: watchPartyFileId(for: episode), episode: episode)
         }
-        #endif
         if let selectedSeason {
             Button {
                 setSeasonWatched(selectedSeason, !(selectedSeason.userData?.played ?? false))

@@ -1,11 +1,10 @@
-#if os(iOS) || os(tvOS)
 import SwiftUI
 
 /// The invitation: a large code, a QR for phones, and share/copy on iOS.
 struct WatchPartyInviteView: View {
     let session: WatchPartySession
     @Environment(\.dismiss) private var dismiss
-    #if os(iOS)
+    #if !os(tvOS)
     @State private var copied: String?
     @State private var copyCount = 0
     #endif
@@ -91,6 +90,15 @@ struct WatchPartyInviteView: View {
         .padding(.horizontal, 120)
     }
     #else
+    private func copy(_ value: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+        #else
+        UIPasteboard.general.string = value
+        #endif
+    }
+
     private var phoneLayout: some View {
         VStack(spacing: WatchPartyMetrics.body * 1.4) {
             heading(alignment: .center).multilineTextAlignment(.center)
@@ -107,7 +115,7 @@ struct WatchPartyInviteView: View {
                         .buttonStyle(WatchPartyButtonStyle(kind: .primary))
                         HStack(spacing: 10) {
                             Button {
-                                UIPasteboard.general.string = url.absoluteString
+                                copy(url.absoluteString)
                                 copied = "link"
                                 copyCount += 1
                             } label: {
@@ -115,7 +123,7 @@ struct WatchPartyInviteView: View {
                             }
                             .buttonStyle(WatchPartyButtonStyle(kind: .secondary))
                             Button {
-                                UIPasteboard.general.string = room.code
+                                copy(room.code)
                                 copied = "code"
                                 copyCount += 1
                             } label: {
@@ -150,4 +158,3 @@ struct WatchPartyInviteView: View {
         #endif
     }
 }
-#endif

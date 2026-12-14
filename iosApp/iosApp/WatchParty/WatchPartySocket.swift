@@ -4,12 +4,21 @@ struct WatchPartyClientMessage: Encodable, Sendable {
     let type: String
     var sessionId: String? = nil
     var commandId: String? = nil
-    var action: WatchPartyTransportAction? = nil
+    var action: String? = nil
     var positionSeconds: Double? = nil
     var isPaused: Bool? = nil
     var isReady: Bool? = nil
     var ready: Bool? = nil
     var clientSentAt: Date? = nil
+    var preparation: Bool?
+    var transitionId: String?
+    var autoAdvance: Bool?
+    var guestControlPolicy: WatchPartyGuestControlPolicy?
+    var guestsCanSeek: Bool?
+    var resume: Bool?
+    var intent: String?
+    var contentId: String?
+    var hidden: Bool?
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -29,6 +38,7 @@ struct WatchPartyClientMessage: Encodable, Sendable {
 enum WatchPartyServerMessage: Decodable {
     case snapshot(WatchPartyRoom)
     case transport(WatchPartyTransportCommand)
+    case activity(WatchPartyActivity)
     case suggestions([WatchPartySuggestion])
     /// `receivedAt` is this device's clock when the frame was decoded, before
     /// it queues behind other room frames for the session.
@@ -46,6 +56,7 @@ enum WatchPartyServerMessage: Decodable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .type) {
         case "snapshot": self = .snapshot(try c.decode(WatchPartyRoom.self, forKey: .room))
+        case "room_activity": self = .activity(try WatchPartyActivity(from: decoder))
         case "transport_command": self = .transport(try c.decode(WatchPartyTransportCommand.self, forKey: .command))
         case "suggestions_update": self = .suggestions(try c.decode([WatchPartySuggestion].self, forKey: .suggestions))
         case "pong": self = .pong(client: try c.decode(Date.self, forKey: .clientSentAt),

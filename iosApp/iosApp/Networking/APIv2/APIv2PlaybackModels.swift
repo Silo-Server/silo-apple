@@ -24,6 +24,7 @@ struct APIv2PlaybackStartBody: Encodable {
     let clientCapabilities: PlaybackV3CodecCapabilities
     let clientPlaybackContext: PlaybackV3ClientContext
     let allowAlternateVersions: Bool?
+    let watchPartyPreparation: WatchPartyPreparation?
     let bandwidthEstimateSource: String?
     let learnedLimit: String?
 
@@ -48,6 +49,7 @@ struct APIv2PlaybackStartBody: Encodable {
         clientCapabilities = request.clientCapabilities
         clientPlaybackContext = request.clientPlaybackContext
         allowAlternateVersions = request.allowAlternateVersions
+        watchPartyPreparation = request.watchPartyPreparation
         // Only the buffering-quality members the server accepts.
         let permitted = PlaybackV3BufferingQualityRequest.permittedMembers(
             clientFeatures: request.clientFeatures,

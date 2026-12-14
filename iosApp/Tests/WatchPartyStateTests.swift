@@ -561,6 +561,23 @@ final class WatchPartyStateTests: XCTestCase {
     }
 
     @MainActor
+    func testMenuRetriesFailedStartupProbeAndKeepsResolvedSupport() async throws {
+        let stub = APIv2TestStub()
+        let session = try await sessionClient(urlSession: stub.makeSession())
+        defer { session.leave() }
+        stub.fail(.notConnectedToInternet)
+        await session.refreshSupportIfNeeded()
+        XCTAssertFalse(session.supportsSynchronizedParty)
+
+        stub.reply(200, sessionCapabilities)
+        await session.refreshSupportIfNeeded()
+        XCTAssertTrue(session.supportsSynchronizedParty)
+        let requestCount = stub.requests.count
+        await session.refreshSupportIfNeeded()
+        XCTAssertEqual(stub.requests.count, requestCount)
+    }
+
+    @MainActor
     func testTransientCapabilityRefreshPreservesKnownSupportForTheSameOwner() async throws {
         let stub = APIv2TestStub()
         stub.reply(200, sessionCapabilities)

@@ -124,14 +124,7 @@ struct ContentView: View {
                 startupSplash
             }
         }
-        #if os(iOS) || os(tvOS)
         .modifier(WatchPartyPresentationModifier(router: router))
-        .task(id: router.authState) {
-            if WatchPartyEntry.isEnabled, router.authState == .authenticated {
-                await WatchPartySession.shared.refreshCapabilities()
-            }
-        }
-        #endif
         .environment(audioStore)
         #if os(iOS)
         .environment(siloControl)
@@ -701,6 +694,11 @@ struct ContentView: View {
                 profileId: $0.profileId
             )
         })
+        // Authentication can finish before the server switch commits its
+        // credentials. Both paths reach this handoff with a usable profile.
+        if let auth, auth.profileId != nil, WatchPartyEntry.isEnabled {
+            Task { await WatchPartySession.shared.refreshSupportIfNeeded(for: auth) }
+        }
         // Plan summaries an earlier run kept for this server and profile,
         // because the app ended before their plans did.
         if let auth { await PlanSummaryJournal.shared.replay(as: auth) }
@@ -953,7 +951,6 @@ struct ContentView: View {
             return
         }
         #endif
-        #if os(iOS) || os(tvOS)
         if WatchPartyEntry.isEnabled, WatchPartyInvitation(url: url) != nil {
             guard router.authState == .authenticated,
                   !launchPreferences.requiresSelectionAfterBackground() else {
@@ -971,7 +968,6 @@ struct ContentView: View {
             }
             return
         }
-        #endif
         guard SiloURLScheme.isAppURL(url),
               let host = url.host?.lowercased() else { return }
 

@@ -879,6 +879,7 @@ actor PlaybackSessionBridge {
         learnedLimit: String? = nil,
         // `false` for a Watch Party room: its exact source and position.
         allowAlternateVersions: Bool? = nil,
+        watchPartyPreparation: WatchPartyPreparation? = nil,
         // The viewer picked `preferredFileId` in a version picker.
         pinsVersion: Bool = false,
         startsAtFirstPart: Bool = false,
@@ -1019,6 +1020,7 @@ actor PlaybackSessionBridge {
             probeEstimateKbps: probeEstimateKbps,
             learnedLimit: learnedLimit,
             allowAlternateVersions: start.keepsVersion ? false : allowAlternateVersions,
+            watchPartyPreparation: watchPartyPreparation,
             fixedSource: allowAlternateVersions == false
         )
     }
@@ -1186,6 +1188,7 @@ actor PlaybackSessionBridge {
         probeEstimateKbps: Int? = nil,
         learnedLimit: String? = nil,
         allowAlternateVersions: Bool? = nil,
+        watchPartyPreparation: WatchPartyPreparation? = nil,
         fixedSource: Bool = false
     ) async throws -> PreparedPlayback {
         let resolvedSubtitleCombinedIndex = subtitleCombinedIndex ?? subtitleTrackIndex.flatMap {
@@ -1207,6 +1210,7 @@ actor PlaybackSessionBridge {
             probeEstimateKbps: probeEstimateKbps,
             learnedLimit: learnedLimit,
             allowAlternateVersions: allowAlternateVersions,
+            watchPartyPreparation: watchPartyPreparation,
             fixedSource: fixedSource
         )
         return adoptProtocolV3Start(staged, watchDetail: watchDetail)
@@ -1239,6 +1243,7 @@ actor PlaybackSessionBridge {
         probeEstimateKbps: Int?,
         learnedLimit: String?,
         allowAlternateVersions: Bool?,
+        watchPartyPreparation: WatchPartyPreparation?,
         fixedSource: Bool
     ) async throws -> StagedProtocolV3Start {
         let snapshot = ApplePlaybackV3Capabilities.snapshot()
@@ -1294,6 +1299,7 @@ actor PlaybackSessionBridge {
                 clientCapabilities: snapshot.capabilities,
                 clientPlaybackContext: snapshot.context,
                 allowAlternateVersions: allowAlternateVersions,
+                watchPartyPreparation: watchPartyPreparation,
                 bandwidthEstimateSource: buffering.bandwidthEstimateSource,
                 learnedLimit: buffering.learnedLimit
             )

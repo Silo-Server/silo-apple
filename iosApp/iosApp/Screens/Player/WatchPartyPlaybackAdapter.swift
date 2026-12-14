@@ -9,6 +9,7 @@ struct WatchPartyPlaybackContext: Equatable, Sendable {
     let fileId: Int
     let libraryId: Int?
     let startPosition: Double
+    var preparation: WatchPartyPreparation? = nil
 }
 
 enum WatchPartyPlaybackAction: Equatable, Sendable {
@@ -47,6 +48,16 @@ struct WatchPartyPlaybackSnapshot: Equatable, Sendable {
     var isSeeking = false
     /// The stream reached end of file and is parked there.
     var isEnded = false
+    var bufferedAhead: Double?
+
+    /// The deadline is authoritative. Some routes expose only player readiness
+    /// or cap the paused buffer. Give measurable routes time to fill first.
+    func canPrepare(for transition: WatchPartyUpNext, serverNow: Date) -> Bool {
+        guard isReady, !isBuffering, !isPlaying, !isSeeking, !isEnded else { return false }
+        guard let bufferedAhead, bufferedAhead.isFinite else { return true }
+        let target = duration > sourceTime ? min(3, duration - sourceTime) : 3
+        return bufferedAhead >= target || transition.startsAt.timeIntervalSince(serverNow) <= 2
+    }
 }
 
 enum WatchPartyPlaybackError: Error {
@@ -408,12 +419,17 @@ final class WatchPartyPlaybackAdapter {
     @ObservationIgnored private weak var player: PlayerViewModel?
     private(set) var context: WatchPartyPlaybackContext?
     private(set) var snapshot = WatchPartyPlaybackSnapshot()
+    private(set) var preparation: WatchPartyPreparation?
+    private(set) var awaitsFirstFrame = false
+    private(set) var startedPreparationSessionId: String?
+    @ObservationIgnored private var advance = PlayingClockAdvance()
     var canPlayPause = false
     var canSeek = false
     @ObservationIgnored var onSnapshot: ((WatchPartyPlaybackSnapshot) -> Void)?
     @ObservationIgnored var onSessionCommitted: ((String) -> Void)?
     /// Returns whether the room session sent the request.
     @ObservationIgnored var onUserTransport: ((WatchPartyPlaybackAction, Double, Bool) -> Bool)?
+    @ObservationIgnored var onMarkerSeek: ((Double, Bool, String) -> Bool)?
     @ObservationIgnored var onLocalExit: (() -> Void)?
     @ObservationIgnored var onResyncRequired: (() -> Void)?
     @ObservationIgnored var onFailure: ((String?, String) -> Void)?
@@ -423,6 +439,10 @@ final class WatchPartyPlaybackAdapter {
     func prepare(_ context: WatchPartyPlaybackContext) {
         guard self.context != context else { return }
         self.context = context
+        preparation = context.preparation
+        awaitsFirstFrame = preparation != nil
+        startedPreparationSessionId = nil
+        advance.reset()
         snapshot = WatchPartyPlaybackSnapshot()
         player?.prepareWatchParty(context, adapter: self)
     }
@@ -477,18 +497,30 @@ final class WatchPartyPlaybackAdapter {
     }
 
     /// `request`, telling the caller whether the room will hear of it.
-    func submit(_ action: WatchPartyPlaybackAction, isPaused: Bool? = nil) -> WatchPartyRequestOutcome {
+    func submit(_ action: WatchPartyPlaybackAction, isPaused: Bool? = nil, intent: String? = nil) -> WatchPartyRequestOutcome {
         guard context != nil else { return .solo }
         // Play from the end would re-anchor the room at a finished or dead
         // position. A seek is how a member leaves the end.
         if action == .play, snapshot.isEnded { return .dropped }
-        guard action.isPermitted(canPlayPause: canPlayPause, canSeek: canSeek),
-              onUserTransport?(action, snapshot.sourceTime, isPaused ?? !snapshot.isPlaying) == true else { return .dropped }
-        return .sent
+        guard action.isPermitted(canPlayPause: canPlayPause, canSeek: canSeek) else { return .dropped }
+        let paused = isPaused ?? !snapshot.isPlaying
+        if case .seek(let target) = action, let intent, let onMarkerSeek {
+            return onMarkerSeek(target, paused, intent) ? .sent : .dropped
+        }
+        return onUserTransport?(action, snapshot.sourceTime, paused) == true ? .sent : .dropped
+    }
+
+    func releasePreparation() {
+        // Preserve the activation check for the prepared load. Subsequent
+        // remounts after release are ordinary starts.
+        preparation = nil
     }
 
     func stop() {
         context = nil
+        preparation = nil
+        awaitsFirstFrame = false
+        startedPreparationSessionId = nil
         player?.stopWatchPartyPlayback(adapter: self)
         update(WatchPartyPlaybackSnapshot())
     }
@@ -496,6 +528,16 @@ final class WatchPartyPlaybackAdapter {
     func update(_ value: WatchPartyPlaybackSnapshot) {
         let priorSession = snapshot.sessionId
         snapshot = value
+        if awaitsFirstFrame {
+            if priorSession != value.sessionId { advance.reset() }
+            advance.note(playing: preparation == nil && value.sessionId != nil && value.fileId == context?.fileId
+                            && value.isReady && value.isPlaying && !value.isSeeking && !value.isBuffering && !value.isEnded,
+                         clock: value.sourceTime)
+            if advance.hasMoved {
+                awaitsFirstFrame = false
+                startedPreparationSessionId = value.sessionId
+            }
+        }
         if let sessionId = value.sessionId, priorSession != sessionId {
             onSessionCommitted?(sessionId)
         }

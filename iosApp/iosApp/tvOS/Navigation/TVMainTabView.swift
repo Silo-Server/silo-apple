@@ -967,7 +967,12 @@ struct TVMainTabView: View {
         // phone's remote playback lists its own profile, not the account's.
         .task(id: isActive) {
             guard isActive, RemotePlaybackIdentityManager.shared.activeIdentity == nil else { return }
-            _ = try? await StartupContentPrefetcher.fetchProfiles()
+            async let profiles = StartupContentPrefetcher.fetchProfiles()
+            if WatchPartyEntry.isEnabled, !WatchPartyEntry.isAvailable,
+               await HTTPClient.shared.waitForRequestDispatchOpen() {
+                await WatchPartySession.shared.refreshSupportIfNeeded()
+            }
+            _ = try? await profiles
         }
     }
 
