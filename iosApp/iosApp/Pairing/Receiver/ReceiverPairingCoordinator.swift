@@ -962,7 +962,7 @@ final class ReceiverPairingCoordinator {
         // registry change even if the pairing view has been dismissed.
         guard TokenStore.shared.selectionRevision == installation.revision,
               ServerRegistry.shared.addOrUpdate(entry)?.id == id,
-              await ServerRegistry.shared.commitSwitchTo(serverId: id, holding: transitionLease) else {
+              await ServerRegistry.shared.commitSwitchTo(serverId: id, holding: transitionLease, installation: installation) else {
             if !(await TokenStore.shared.rollbackPairing(installation)) {
                 Self.logger.error("pairing rollback superseded or unavailable")
             }

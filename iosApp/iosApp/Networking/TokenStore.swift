@@ -213,6 +213,7 @@ actor TokenStore {
     private let profileKeychain: SharedKeychain
     private let defaults: SharedDefaults
     private let accounts: AccountStore
+    private let clearInstalledProof: @Sendable (AccountStore, Account) -> Bool
     #if os(iOS)
     private let displayTargets: ApplePushDisplayTargetStore
     #endif
@@ -276,7 +277,11 @@ actor TokenStore {
 
     init(keychain: SharedKeychain = SharedKeychain(),
          defaults: SharedDefaults = .shared,
-         accounts: AccountStore? = nil) {
+         accounts: AccountStore? = nil,
+         clearInstalledProof: @escaping @Sendable (AccountStore, Account) -> Bool = {
+             $0.setProfileToken(nil, for: $1.localAccountId, onServer: $1.serverId)
+         }) {
+        self.clearInstalledProof = clearInstalledProof
         self.accountKeychain = keychain.withAudience(Self.accountCredentialAudience)
         self.profileKeychain = keychain.withAudience(Self.profileCredentialAudience)
         self.defaults = defaults
@@ -1189,6 +1194,44 @@ actor TokenStore {
         AccountInstallationExpectation(account: refreshAccountIdentity(), generation: persistentCredentialGenerationID)
     }
 
+    /// Serialize the account write, proof deletion, selection and any
+    /// restoration. An earlier snapshot must never cross a suspension.
+    private func commitSignIn<T>(
+        serverID: String, origin: String, accessToken: String, refreshToken: String, accountID: String?,
+        username: String?, replacingOtherAccounts: Bool, clearProfile: Bool, select: Bool,
+        publish: (AccountSignInResult, AccountSessionSnapshot) throws -> T
+    ) throws -> T {
+        try AccountStore.withCredentialLock {
+            let previous = accountSessionSnapshot(for: serverID)
+            guard previous != .unreadable else { throw AccountStoreError.writeFailed }
+            let selection = accounts.selection()
+            do {
+                let result = try accounts.saveSignIn(serverId: serverID, origin: origin, serverUserId: accountID,
+                    username: username, accessToken: accessToken, refreshToken: refreshToken,
+                    replacingOtherAccounts: replacingOtherAccounts)
+                guard !clearProfile || clearInstalledProof(accounts, result.account),
+                      !select || accounts.select(result.account) else { throw AccountStoreError.writeFailed }
+                return try publish(result, previous)
+            } catch AccountStoreError.credentialsChanged {
+                // Ownership checks refuse the write before any mutation.
+                throw AccountStoreError.credentialsChanged
+            } catch {
+                restoreAccountSession(previous, for: serverID)
+                if accounts.selection() != selection {
+                    let prior = selection.flatMap { try? accounts.account($0.localAccountId, onServer: $0.serverId) }
+                    guard accounts.select(prior) else {
+                        blockRuntimeSession()
+                        throw AccountStoreError.writeFailed
+                    }
+                    loadedForServerId = nil
+                    ensureLoaded()
+                    mirrorActiveTokensForExtension()
+                }
+                throw error
+            }
+        }
+    }
+
     /// Explicit receiver targets are persisted without changing the active owner.
     /// Comparison and checked keychain publication occur in one actor turn.
     @discardableResult
@@ -1201,30 +1244,18 @@ actor TokenStore {
         let origin = ServerRegistry.normalize(url: origin)
         guard !serverID.isEmpty, !origin.isEmpty, !accountID.isEmpty,
               !accessToken.isEmpty, !refreshToken.isEmpty else { throw AccountStoreError.invalidIdentity }
-        let result: AccountSignInResult
-        do {
-            result = try accounts.saveSignIn(serverId: serverID, origin: origin, serverUserId: accountID,
-                                             username: username, accessToken: accessToken,
-                                             refreshToken: refreshToken, replacingOtherAccounts: true)
-        } catch {
-            runtimeBlockedServers.insert(serverID)
-            if serverID == activeServerId { blockRuntimeSession() }
-            throw error
+        return try commitSignIn(serverID: serverID, origin: origin, accessToken: accessToken,
+            refreshToken: refreshToken, accountID: accountID, username: username, replacingOtherAccounts: true,
+            clearProfile: true, select: serverID == activeServerId) { result, _ in
+            if serverID == activeServerId {
+                publishInstalledAccount(result, clearProfile: true)
+            } else {
+                // An inactive installation consumes this expectation too.
+                runtimeBlockedServers.remove(serverID)
+                persistentCredentialGenerationID = UUID()
+            }
+            return result
         }
-        runtimeBlockedServers.remove(serverID)
-        accounts.setProfileToken(nil, for: result.account.localAccountId, onServer: serverID)
-        if serverID == activeServerId {
-            accounts.select(result.account)
-            defaults.removeObject(forKey: profileIdDefaultsKey)
-        }
-        // A successful install consumes this expectation even for an inactive target.
-        persistentCredentialGenerationID = UUID()
-        if serverID == activeServerId {
-            activeAccount = nil
-            cachedProfileToken = nil
-            loadedForServerId = nil
-        }
-        return result
     }
 
     /// Saves a sign-in on the active server and makes its account the one
@@ -1239,24 +1270,17 @@ actor TokenStore {
                                replacingOtherAccounts: Bool = true,
                                expectedAccount: RefreshAccountIdentity? = nil) throws -> AccountSignInResult {
         if let expectedAccount, refreshAccountIdentity() != expectedAccount { throw HTTPError.requestIdentityChanged }
-        let result: AccountSignInResult
         do {
             guard temporaryScope == nil, !activeServerId.isEmpty, !accessToken.isEmpty, !refreshToken.isEmpty,
                   accountID == nil || accountID?.isEmpty == false else { throw AccountStoreError.invalidIdentity }
             let origin = ServerRegistry.normalize(url: defaults.string(forKey: serverUrlDefaultsKey) ?? "")
             guard !origin.isEmpty else { throw AccountStoreError.invalidIdentity }
-            do {
-                result = try accounts.saveSignIn(serverId: activeServerId, origin: origin, serverUserId: accountID,
-                                                 username: username, accessToken: accessToken,
-                                                 refreshToken: refreshToken,
-                                                 replacingOtherAccounts: replacingOtherAccounts)
-            } catch AccountStoreError.credentialsChanged {
-                // A conditional pairing refused the write. Keep the current
-                // session usable, including a login committed while waiting.
-                loadedForServerId = nil
-                ensureLoaded()
-                throw AccountStoreError.credentialsChanged
-            } catch { blockRuntimeSession(); throw error }
+            return try commitSignIn(serverID: activeServerId, origin: origin, accessToken: accessToken,
+                refreshToken: refreshToken, accountID: accountID, username: username,
+                replacingOtherAccounts: replacingOtherAccounts, clearProfile: clearProfile, select: true) { result, _ in
+                publishInstalledAccount(result, clearProfile: clearProfile)
+                return result
+            }
         } catch {
             // Recorded here rather than by each caller so login, pairing and
             // `saveTokens` all leave the same durable breadcrumb when the
@@ -1268,16 +1292,10 @@ actor TokenStore {
             )
             throw error
         }
-        if clearProfile {
-            accounts.setProfileToken(nil, for: result.account.localAccountId, onServer: activeServerId)
-        }
-        publishInstalledAccount(result, clearProfile: clearProfile)
-        return result
     }
 
     private func publishInstalledAccount(_ result: AccountSignInResult, clearProfile: Bool) {
         runtimeBlockedServers.remove(activeServerId)
-        accounts.select(result.account)
         if clearProfile {
             defaults.removeObject(forKey: profileIdDefaultsKey)
             cachedProfileToken = nil
@@ -1320,33 +1338,19 @@ actor TokenStore {
             let previousURL = getServerUrl()
             let previousProfile = getProfileId()
             let previousSelection = accounts.selection()
-            let previous = accountSessionSnapshot(for: serverID)
-            guard previous != .unreadable else { throw AccountStoreError.writeFailed }
             let url = ServerRegistry.normalize(url: origin)
-            let result: AccountSignInResult
-            let installed: AccountSessionSnapshot
-            do {
-                result = try accounts.saveSignIn(serverId: serverID, origin: url, serverUserId: accountID,
-                                                username: username, accessToken: accessToken, refreshToken: refreshToken,
-                                                replacingOtherAccounts: replacingOtherAccounts)
-                guard accounts.setProfileToken(nil, for: result.account.localAccountId, onServer: serverID) else {
-                    throw AccountStoreError.writeFailed
-                }
-                installed = accountSessionSnapshot(for: serverID)
+            return try commitSignIn(serverID: serverID, origin: url, accessToken: accessToken,
+                refreshToken: refreshToken, accountID: accountID, username: username,
+                replacingOtherAccounts: replacingOtherAccounts, clearProfile: true, select: true) { result, previous in
+                let installed = accountSessionSnapshot(for: serverID)
                 guard installed != .unreadable else { throw AccountStoreError.writeFailed }
-            } catch AccountStoreError.credentialsChanged {
-                throw AccountStoreError.credentialsChanged
-            } catch {
-                // No other credential writer can intervene before this restore.
-                restoreAccountSession(previous, for: serverID)
-                throw error
+                setServerUrl(url)
+                retargetActiveServer(serverId: serverID)
+                publishInstalledAccount(result, clearProfile: true)
+                return PairingInstallation(result: result, previousServer: previousServer, previousURL: previousURL,
+                                           previousProfile: previousProfile, previousSelection: previousSelection,
+                                           previousSession: previous, installedSession: installed, revision: selectionRevision)
             }
-            setServerUrl(url)
-            retargetActiveServer(serverId: serverID)
-            publishInstalledAccount(result, clearProfile: true)
-            return PairingInstallation(result: result, previousServer: previousServer, previousURL: previousURL,
-                                       previousProfile: previousProfile, previousSelection: previousSelection,
-                                       previousSession: previous, installedSession: installed, revision: selectionRevision)
         }
     }
 

@@ -623,7 +623,7 @@ final class ServerRegistry {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        let committed = await commitSwitchTo(serverId: serverId, abortIfCancelled: true)
+        let committed = await commitSwitchTo(serverId: serverId)
         guard committed else {
             #if os(iOS) || os(tvOS)
             DiagnosticsCoordinator.activeProfileDidChange()
@@ -650,7 +650,9 @@ final class ServerRegistry {
     @discardableResult
     func commitSwitchTo(
         serverId: String,
-        holding transitionLease: HTTPIdentityTransitionLease
+        holding transitionLease: HTTPIdentityTransitionLease,
+        installation: TokenStore.PairingInstallation,
+        clearCaches: () async -> Void = { await AuthService.shared.clearCachesForServerChange() }
     ) async -> Bool {
         guard entries.contains(where: { $0.id == serverId }),
               await httpClient.isIdentityTransitionActive(transitionLease) else {
@@ -668,7 +670,24 @@ final class ServerRegistry {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        let committed = await commitSwitchTo(serverId: serverId, abortIfCancelled: false)
+        await clearCaches()
+        // The lease serializes registry switches, but a direct sign-in can
+        // replace this installation during either suspension. Check and
+        // publish under the same lock used by the credential transaction.
+        let committed = AccountStore.withCredentialLock {
+            let account = installation.result.account
+            guard account.serverId == serverId,
+                  let entry = entries.first(where: { $0.id == serverId }), entry.url == account.origin,
+                  defaults.string(forKey: SharedStorage.serverUrlKey) == account.origin,
+                  defaults.string(forKey: SharedStorage.profileIdKey) == nil,
+                  accounts.selection() == AccountSelection(serverId: serverId, localAccountId: account.localAccountId),
+                  let saved = try? accounts.account(account.localAccountId, onServer: serverId),
+                  saved.credentials == account.credentials,
+                  tokenStore.selectionRevision == installation.revision else { return false }
+            // TokenStore already selected the paired route and cleared its
+            // profile. Do not replay those writes or enqueue another switch.
+            return publishSwitch(entry, updateRoute: false)
+        }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileDidChange()
         #endif
@@ -679,34 +698,27 @@ final class ServerRegistry {
         await refreshFeaturesAfterServerSwitch()
     }
 
-    /// Single commit funnel for both switch paths. Records no breadcrumb:
-    /// callers already called `activeProfileWillChange()`, which closes the
-    /// capture gate and purges the outgoing journal, and anything written
-    /// after `activeProfileDidChange()` lands in the destination account's
-    /// journal. Failures here go to OSLog only.
-    @discardableResult
-    private func commitSwitchTo(
-        serverId: String,
-        abortIfCancelled: Bool
-    ) async -> Bool {
-        guard let entry = entries.first(where: { $0.id == serverId }) else {
-            Self.logger.error("switchTo target was removed while waiting for transition")
-            return false
-        }
+    private func commitSwitchTo(serverId: String) async -> Bool {
         await AuthService.shared.clearCachesForServerChange()
-        guard !abortIfCancelled || !Task.isCancelled else {
-            return false
-        }
+        guard !Task.isCancelled, let entry = entries.first(where: { $0.id == serverId }) else { return false }
+        guard publishSwitch(entry, updateRoute: true) else { return false }
+        await tokenStore.switchActiveServer(serverId: serverId)
+        return true
+    }
 
+    private func publishSwitch(_ entry: ServerEntry, updateRoute: Bool) -> Bool {
+        let serverId = entry.id
         let previousEntries = entries
         let previousActiveServerID = activeServerId
         let previousServerURL = defaults.string(forKey: SharedStorage.serverUrlKey)
         let previousMirroredServerID = defaults.string(forKey: SharedStorage.activeServerIdKey)
         let previousProfileID = defaults.string(forKey: SharedStorage.profileIdKey)
 
-        defaults.set(entry.url, forKey: SharedStorage.serverUrlKey)
+        if updateRoute {
+            defaults.set(entry.url, forKey: SharedStorage.serverUrlKey)
+            defaults.removeObject(forKey: SharedStorage.profileIdKey)
+        }
         defaults.set(serverId, forKey: SharedStorage.activeServerIdKey)
-        defaults.removeObject(forKey: SharedStorage.profileIdKey)
         activeServerId = serverId
         if let index = entries.firstIndex(where: { $0.id == serverId }) {
             entries[index].lastUsedAt = Date()
@@ -715,13 +727,14 @@ final class ServerRegistry {
             entries = previousEntries
             activeServerId = previousActiveServerID
             _ = persist()
-            defaults.set(previousServerURL, forKey: SharedStorage.serverUrlKey)
+            if updateRoute {
+                defaults.set(previousServerURL, forKey: SharedStorage.serverUrlKey)
+                defaults.set(previousProfileID, forKey: SharedStorage.profileIdKey)
+            }
             defaults.set(previousMirroredServerID, forKey: SharedStorage.activeServerIdKey)
-            defaults.set(previousProfileID, forKey: SharedStorage.profileIdKey)
             Self.logger.error("switchTo failed to persist the destination server")
             return false
         }
-        await tokenStore.switchActiveServer(serverId: serverId)
         return true
     }
 
