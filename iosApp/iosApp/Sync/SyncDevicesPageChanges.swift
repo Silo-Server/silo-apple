@@ -107,7 +107,7 @@ extension SyncStore {
             try await removeFromSync(targets, server: server)
         case .remove(let target):
             if target.kind == "tv", !target.app {
-                try await removeTV(id: target.id)
+                try await removeTV(target)
                 return
             }
             if target.app {
@@ -117,7 +117,7 @@ extension SyncStore {
                     return [:]
                 }
             } else {
-                try await rekey(removing: target.id)
+                try await rekey(removing: target)
             }
             try await settleRemovedDevices()
         case .profile(let id, _, let field, let value):

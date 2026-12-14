@@ -285,6 +285,65 @@ final class SyncDevicesTests: XCTestCase {
         XCTAssertTrue(try SyncDeviceWork(accounts[1], list: list).grants.isEmpty)
     }
 
+    @MainActor
+    func testTVRemovalStopsWhenConflictAddsBinding() async throws {
+        var state = try SyncVault.fresh()
+        let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
+            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            listKey: .syncRandom(), epoch: 1, version: 4)
+        var list = try state.list
+        let own = try remote.device(state.id)
+        var tv: SyncJSON = ["id": "tv", "kind": "tv", "added_at": time]
+        list["devices"] = [own, tv]
+        try state.adopt(list, remote: remote)
+        let target = try SyncAccessEntry(tv, accounts: [], app: false)
+        let store = SyncStore(vault: state, persist: { _ in })
+        tv["tv_bindings"] = [["server_id": "s", "account_id": "b", "join_id": time,
+                              "binding": try Data.syncRandom(32).syncEncoded]]
+        list["devices"] = [own, tv]
+        list["version"] = try list.syncNumber("version") + 1
+        let wrapped = try remote.deviceCopy(list.syncBytes("wrap_secret", 32))
+        let changed: SyncJSON = try ["record_id": remote.record.syncEncoded, "key_epoch": 1, "version": 5,
+                                     "device_wrapped": wrapped.syncString("wrapped"), "sealed_list": remote.seal(list)]
+        var requests = [String]()
+        store.recordRequest = { _, method, _, _ in
+            requests.append(method)
+            if method == "PUT" { throw SyncFailure.server(412) }
+            return requests.count == 1 ? [:] : changed
+        }
+        do {
+            try await store.removeTV(target)
+            XCTFail("The new binding needs confirmation")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(requests, ["GET", "PUT", "GET"])
+        XCTAssertEqual(store.vault?.remote?.version, 5)
+        XCTAssertTrue(try store.devices.last?.syncData == tv.syncData)
+    }
+
+    @MainActor
+    func testRekeyRequiresConfirmedMembershipAndAccountScope() async throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let row: SyncJSON = ["id": "peer", "kind": "tablet", "name": "Replacement"]
+        list["devices"] = try list.syncObjects("devices") + [row]
+        try state.adopt(list, remote: nil)
+        let store = SyncStore(vault: state, persist: { _ in })
+        var previous = row
+        previous["name"] = "Original"
+        let account = try SyncAccount(server: ["server_id": "s", "addresses": [SyncJSON]()],
+                                      account: ["account_id": "a", "added_at": time])
+        for target in try [SyncAccessEntry(previous, accounts: [], app: false),
+                           SyncAccessEntry(row, accounts: [account], app: false)] {
+            do {
+                try await store.rekey(removing: target)
+                XCTFail("Changed membership or scope needs confirmation")
+            } catch SyncFailure.changed {}
+            XCTAssertEqual(store.vault?.listBytes, state.listBytes)
+        }
+        try await store.rekey(removing: SyncAccessEntry(row, accounts: [], app: false))
+        XCTAssertFalse(store.devices.contains { $0["id"] as? String == "peer" })
+    }
+
     func testTVRemovalKeepsCurrentAndPastInboxesAndMatchesOnlyTheBoundSession() throws {
         var list = try SyncVault.fresh().list
         let binding = Data(repeating: 11, count: 32).syncEncoded
@@ -383,7 +442,8 @@ final class SyncDevicesTests: XCTestCase {
                 XCTAssertEqual(try receiver.vault?.list.syncString("synthetic"), "transfer")
                 if hosted {
                     let id = try XCTUnwrap(receiver.vault?.id)
-                    try await sender.rekey(removing: id)
+                    let row = try XCTUnwrap(sender.devices.first { $0["id"] as? String == id })
+                    try await sender.rekey(removing: SyncAccessEntry(row, accounts: sender.accounts, app: false))
                     do {
                         try await receiver.refresh(force: true)
                         XCTFail("Removed device still had access")

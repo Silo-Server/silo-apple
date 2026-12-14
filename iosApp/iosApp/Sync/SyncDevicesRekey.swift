@@ -138,9 +138,9 @@ extension SyncVault.Remote {
 }
 
 extension SyncStore {
-    func rekey(removing id: String? = nil, opener: String? = nil,
+    func rekey(removing target: SyncAccessEntry? = nil, opener: String? = nil,
                adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))? = nil) async throws {
-        var removing = id
+        var removing = target
         var replacing = opener
         var addition = adding
         for attempt in 0..<5 {
@@ -159,7 +159,8 @@ extension SyncStore {
                 else { throw SyncFailure.changed }
                 skip.insert(replacing)
             }
-            try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: removing, openers: skip, now: SyncPlatform.now)
+            _ = try removing?.confirmedDevice(in: list)
+            try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: removing?.id, openers: skip, now: SyncPlatform.now)
             list["version"] = try list.syncNumber("version") + 1
             if var remote = state.remote {
                 let body = try remote.rotate(&list, adding: addition)

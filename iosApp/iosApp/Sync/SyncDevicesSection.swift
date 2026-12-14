@@ -11,6 +11,7 @@ struct SyncAccessEntry: Identifiable {
     let kind: String?
     let affected: [String]
     let scopes: Set<String>
+    private let snapshot: Data
 
     var prompt: LocalizedStringResource {
         if app { return .siloSyncDisconnectPrompt }
@@ -23,6 +24,7 @@ struct SyncAccessEntry: Identifiable {
         name = item["name"] as? String ?? id
         kind = item["kind"] as? String
         self.app = app
+        snapshot = try item.syncData
         let servers = item["servers"] as? [String] ?? []
         let owner = item["account_id"] as? String
         let refs = item["tv_bindings"] as? [SyncJSON] ?? []
@@ -39,13 +41,21 @@ struct SyncAccessEntry: Identifiable {
         scopes = Set(included.map { $0.id + "/" + $0.join })
     }
 
+    func confirmedDevice(in list: SyncJSON) throws -> SyncJSON {
+        guard !app, let row = try list.syncObjects("devices").first(where: { $0["id"] as? String == id }),
+              try row.syncData == snapshot,
+              try Self(row, accounts: SyncAccount.all(list.syncObjects("servers")), app: false).scopes == scopes
+        else { throw SyncFailure.changed }
+        return row
+    }
+
     func disconnect(in list: inout SyncJSON, now: String) throws {
         var apps = try list.syncObjects("apps")
         guard app, let index = apps.firstIndex(where: { $0["id"] as? String == id }),
               var removed = list["removed"] as? SyncJSON else { throw SyncFailure.changed }
         let entry = apps.remove(at: index)
         let accounts = try SyncAccount.all(list.syncObjects("servers"))
-        guard try Self(entry, accounts: accounts, app: true).scopes == scopes else { throw SyncFailure.changed }
+        guard try entry.syncData == snapshot, try Self(entry, accounts: accounts, app: true).scopes == scopes else { throw SyncFailure.changed }
         var records = try removed.syncObjects("apps")
         guard !records.contains(where: { $0["id"] as? String == id }) else { throw SyncFailure.changed }
         let removedAt = max(now, entry["added_at"] as? String ?? now)
@@ -237,14 +247,12 @@ struct SyncDevicesSection: View {
                 }
                 if store.hasUnpublishedChanges { return }
             } else {
-                try await store.refresh()
-                guard let current = devices.first(where: { $0.id == entry.id }), current.scopes == entry.scopes,
-                      current.kind == entry.kind else { throw SyncFailure.changed }
                 if entry.kind == "tv" {
-                    try await store.removeTV(id: entry.id)
+                    try await store.removeTV(entry)
                     return
                 }
-                try await store.rekey(removing: entry.id)
+                try await store.refresh()
+                try await store.rekey(removing: entry)
             }
             try await store.settleRemovedDevices()
         } }

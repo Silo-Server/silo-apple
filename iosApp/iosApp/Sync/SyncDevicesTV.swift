@@ -113,18 +113,20 @@ extension SyncStore {
             .filter { !$0.hashes.isEmpty || !$0.servers.isEmpty }
     }
 
-    func removeTV(id: String) async throws {
+    func removeTV(_ target: SyncAccessEntry) async throws {
         try await refresh()
-        guard let tv = devices.first(where: { $0["id"] as? String == id && $0["kind"] as? String == "tv" })
-        else { throw SyncFailure.changed }
+        guard target.kind == "tv", let state = vault else { throw SyncFailure.changed }
+        let id = target.id
+        let tv = try target.confirmedDevice(in: state.list)
         let hasOpener = try vault?.list.syncObjects("openers").contains {
             $0["type"] as? String == "app-key" && $0["device"] as? String == id
         } == true
         if tv["token_hash"] != nil || tv["wrap_key"] != nil || hasOpener ||
             !(tv["keys"] as? [SyncJSON] ?? []).isEmpty || !(tv["past_keys"] as? [SyncJSON] ?? []).isEmpty {
-            try await rekey(removing: id)
+            try await rekey(removing: target)
         } else {
             try await edit(revoking: true) { list, state in
+                _ = try target.confirmedDevice(in: list)
                 try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: id, openers: [],
                                             now: SyncPlatform.now, cleanTV: true)
                 return [:]
