@@ -6,6 +6,76 @@ import XCTest
 final class SyncDevicesTests: XCTestCase {
     private let time = "2026-12-13T10:00:00.000Z"
 
+    private func departure(epoch: UUID?) throws -> (SyncVault, SyncDeparture) {
+        var state = try SyncVault.fresh()
+        let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON]()]
+        let member = try SyncAccount(server: server, account: ["account_id": "a", "added_at": time])
+        let job = SyncDeparture(account: member, epoch: epoch, bindings: [], keys: [], own: "",
+                                access: epoch == nil ? nil : "session", detached: true, removedAt: time)
+        var list = try state.list
+        var removed = list.mergeMap("removed")
+        removed["accounts"] = [["id": member.id, "at": time]]
+        list["removed"] = removed
+        try state.adopt(list, remote: nil)
+        state.departures = [job.id: job]
+        return (state, job)
+    }
+
+    func testLogoutKeepsLateWorkButCannotBorrowRejoinedSession() throws {
+        var (state, work) = try departure(epoch: UUID())
+        XCTAssertFalse(try state.permitsObserver(work))
+        state.departures?[work.id]?.keys.insert("late")
+        work = try state.recordLogout(work)
+        XCTAssertNil(work.confirmedAt)
+        XCTAssertNil(work.access)
+        XCTAssertEqual(work.keys, ["late"])
+        state = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        XCTAssertTrue(try state.permitsObserver(work))
+        var list = try state.list
+        list["servers"] = [["server_id": "s", "addresses": [SyncJSON](), "accounts": [
+            ["account_id": "a", "added_at": "2026-12-14T00:00:00.000Z"]]] as SyncJSON]
+        try state.adopt(list, remote: nil)
+        let retained = try XCTUnwrap(state.departures?[work.id])
+        XCTAssertFalse(try state.permitsObserver(retained))
+    }
+
+    func testObserverDoesNotAcceptRepeatedReceiptForEarlierWork() throws {
+        let (initial, work) = try departure(epoch: nil)
+        var state = initial
+        var list = try state.list
+        var history = list.mergeMap("removed")
+        history["accounts"] = [["id": work.account.id, "at": time, "server_signout_at": time]]
+        list["removed"] = history
+        let binding = Data(count: 32).syncEncoded
+        let ref = ["server_id": "s", "account_id": "a", "join_id": time, "binding": binding]
+        list["devices"] = [["kind": "tv", "id": "screen", "tv_bindings": [ref]] as SyncJSON]
+        try state.adopt(list, remote: nil)
+        state = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        try state.adopt(list, remote: nil)
+        XCTAssertEqual(state.departures?[work.id]?.bindings, [binding])
+        XCTAssertNil(try state.list.mergeMap("removed").mergeRows("accounts").first?["server_signout_at"])
+        history["accounts"] = [["id": work.account.id, "at": time, "server_signout_at": "2026-12-14T00:00:00.000Z"]]
+        list["removed"] = history
+        try state.adopt(list, remote: nil)
+        XCTAssertNil(state.departures?[work.id])
+    }
+
+    func testRemovalTimestampBoundsUndatedKeyOnRejoin() throws {
+        var (state, work) = try departure(epoch: UUID())
+        var list = try state.list
+        let later = "2026-12-14T00:00:00.000Z"
+        list["servers"] = [["server_id": "s", "addresses": [SyncJSON](), "accounts": [
+            ["account_id": "a", "added_at": later]]] as SyncJSON]
+        var history = list.mergeMap("removed")
+        history["devices"] = [time, later].map { at -> SyncJSON in
+            ["id": at, "at": at, "keys": [["kid": at, "account_id": "a", "server_id": "s"]]]
+        }
+        list["removed"] = history
+        try state.adopt(list, remote: nil)
+        work = try XCTUnwrap(state.departures?[work.id])
+        XCTAssertEqual(work.keys, [time])
+    }
+
     func testOfflineChunksRequireExactSizeCountDigestAndAuthentication() throws {
         let fresh = try SyncVault.fresh()
         let key = try Data.syncRandom()

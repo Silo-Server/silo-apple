@@ -210,12 +210,12 @@ extension SyncStore {
         }
     }
 
-    func removalSession(_ account: SyncAccount) async throws -> (SyncTransport, [String: String]) {
+    func removalSession(_ account: SyncAccount, excluding epoch: UUID? = nil) async throws -> (SyncTransport, [String: String]) {
         guard vault?.unverified?[account.id] != account.join,
               let local = try AccountStore.shared.accounts().first(where: {
-                  $0.isSignedIn && account.contains($0.origin) && $0.serverUserId == account.account
+                  $0.isSignedIn && $0.epoch != epoch && account.contains($0.origin) && $0.serverUserId == account.account
               }) else { throw SyncFailure.identity }
-        let server = try await account.connect(key: true, preferred: local.origin)
+        let server = try await account.connect(key: true, preferred: local.origin, credentialOrigin: local.origin)
         let fresh = await HTTPClient.shared.freshAccessToken(serverId: local.serverId, localAccountId: local.localAccountId)
         guard let token = fresh.token, let verified = try AccountStore.shared.account(local.localAccountId, onServer: local.serverId),
               verified.epoch == local.epoch, verified.accessToken == token else { throw SyncFailure.unavailable }

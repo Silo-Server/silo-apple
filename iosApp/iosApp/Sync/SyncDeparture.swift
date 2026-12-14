@@ -22,6 +22,10 @@ struct SyncDeparture: Codable {
     var detached: Bool?
     var removedAt: String?
     var confirmedAt: String?
+    var logoutDone: Bool?
+    var supersededReceipt: String?
+
+    var canObserve: Bool { epoch == nil || logoutDone == true }
 
     var id: String { account.id + "/" + account.join + "/" + (epoch?.uuidString ?? "observer") }
 
@@ -70,7 +74,7 @@ struct SyncDeparture: Codable {
     /// A conflict can introduce a binding after the membership has gone
     /// from the local list. Revisit both live and removed device rows on
     /// every adoption, even when this departure already survived a restart.
-    mutating func learn(_ devices: [SyncJSON], rejoined: Bool) throws {
+    mutating func learn(_ devices: [SyncJSON], rejoined: Bool, removed: Bool = false) throws {
         let originalBindings = bindings
         let originalKeys = keys
         let originalLegacy = legacyTVs
@@ -95,7 +99,11 @@ struct SyncDeparture: Codable {
             for entry in device.mergeRows("keys") + device.mergeRows("past_keys") where
                 entry.mergeText("server_id") == account.server && entry.mergeText("account_id") == account.account {
                 if rejoined {
-                    guard let at = removedAt, let created = entry["added_at"] as? String, created <= at else { continue }
+                    // The protocol projects removed keys to three IDs.
+                    // Removal itself bounds when the device held its key.
+                    let bound = removed ? device["at"] as? String : nil
+                    guard let at = removedAt, let created = entry["added_at"] as? String ?? bound,
+                          created <= at else { continue }
                 }
                 keys.insert(try entry.syncString("kid"))
             }
@@ -110,6 +118,33 @@ struct SyncDeparture: Codable {
 }
 
 extension SyncVault {
+    func permitsObserver(_ work: SyncDeparture) throws -> Bool {
+        guard work.canObserve, work.access == nil, publication == nil,
+              let at = work.removedAt, at != SyncMerge.earliest, pending[work.account.id] == nil,
+              sessionEpochs?[work.account.id] == nil, departures?[work.id]?.sameWork(as: work) == true
+        else { return false }
+        let snapshot = try list
+        return try !SyncAccount.all(snapshot.syncObjects("servers")).contains { $0.id == work.account.id } &&
+            snapshot.mergeMap("removed").mergeRows("accounts").contains {
+                $0.mergeText("id") == work.account.id && $0.departureTime == at
+            }
+    }
+
+    /// Logout consumes the session even when a concurrent merge invalidates
+    /// the cleanup result. Keep all newly learned work on the latest job.
+    mutating func recordLogout(_ work: SyncDeparture) throws -> SyncDeparture {
+        guard var current = departures?[work.id], current.epoch != nil, current.access != nil,
+              current.access == work.access, current.refresh == work.refresh else { throw SyncFailure.changed }
+        current.access = nil
+        current.refresh = nil
+        current.logoutDone = true
+        if current.sameWork(as: work), work.manual != true {
+            current.confirmedAt = try SyncDeviceWork.stamp(after: current.supersededReceipt)
+        }
+        departures?[work.id] = current
+        return current
+    }
+
     /// The TV may have been paired on another device while our removal
     /// was offline. Add its missing notice to the same pending publication.
     func completePendingNotices(_ list: inout SyncJSON) throws {
@@ -176,10 +211,13 @@ extension SyncVault {
             departures?[departure.id] = departure
         }
 
-        let devices = next.mergeRows("devices") + removed.mergeRows("devices")
         for (id, var work) in departures ?? [:] {
             let member = current.first { $0.id == work.account.id }
-            try work.learn(devices, rejoined: member != nil && member?.join != work.account.join)
+            let rejoined = member != nil && member?.join != work.account.join
+            let prior = work
+            try work.learn(next.mergeRows("devices"), rejoined: rejoined)
+            try work.learn(removed.mergeRows("devices"), rejoined: rejoined, removed: true)
+            let learned = !prior.sameWork(as: work)
             if let at = work.removedAt, at != SyncMerge.earliest,
                let index = gone.firstIndex(where: { $0.mergeText("id") == work.account.id && $0.departureTime == at }) {
                 // A peer may have approved a new player before learning of
@@ -194,11 +232,15 @@ extension SyncVault {
                     grants[kid] = issued
                 }
                 work.grants = grants
-                if grants.keys.contains(where: { pending[$0] != nil }) {
+                if learned, let receipt = gone[index]["server_signout_at"] as? String {
+                    work.supersededReceipt = max(receipt, work.supersededReceipt ?? "")
+                }
+                let stale = (gone[index]["server_signout_at"] as? String).map { $0 <= (work.supersededReceipt ?? "") } ?? false
+                if stale || grants.keys.contains(where: { pending[$0] != nil }) {
                     work.sharedDone = nil
                     work.confirmedAt = nil
                     if gone[index].removeValue(forKey: "server_signout_at") != nil { changed = true }
-                } else if work.epoch == nil, gone[index]["server_signout_at"] != nil {
+                } else if work.canObserve, gone[index]["server_signout_at"] != nil {
                     departures?[id] = nil
                     continue
                 }
@@ -353,15 +395,19 @@ extension SyncStore {
         }
     }
 
-    private func revokeKeys(_ keys: Set<String>, server: SyncTransport, headers: [String: String]) async throws {
+    private func revokeKeys(_ keys: Set<String>, server: SyncTransport, headers: [String: String],
+                            authority: SyncPairingAuthority? = nil) async throws {
         guard !keys.isEmpty else { return }
+        try authority?.validate(vault)
         let result = try await server.request("GET", "/api/v2/auth/keys", headers: headers)
+        try authority?.validate(vault)
         for entry in try result.syncObjects("devices") where entry.mergeText("kind") == "device"
             && keys.contains(entry.mergeText("kid")) && ["pending", "active"].contains(entry.mergeText("status")) {
             let id = try entry.syncString("id")
             guard UUID(uuidString: id) != nil else { throw SyncFailure.malformed }
             do { try await server.request("DELETE", "/api/v2/auth/keys/devices/" + id, headers: headers) }
             catch SyncFailure.server(404) {}
+            try authority?.validate(vault)
         }
     }
 
@@ -377,20 +423,26 @@ extension SyncStore {
             // An observing phone may have an independent login. Only use
             // it to check this old membership's precise references. Never
             // detach that login or borrow the authority of a later join.
-            if work.epoch == nil, vault?.publication == nil, !accounts.contains(where: { $0.id == work.account.id }),
-               work.removedAt != SyncMerge.earliest,
-               try AccountStore.shared.accounts().contains(where: { $0.isSignedIn && $0.serverUserId == work.account.account &&
-                   work.account.contains($0.origin) }) {
-                let (server, headers) = try await removalSession(work.account)
+            if try vault?.permitsObserver(work) == true,
+               try AccountStore.shared.accounts().contains(where: { $0.isSignedIn && $0.epoch != work.epoch &&
+                   $0.serverUserId == work.account.account && work.account.contains($0.origin) }) {
+                let (server, headers) = try await removalSession(work.account, excluding: work.epoch)
+                guard let state = vault, try state.permitsObserver(work) else { throw SyncFailure.changed }
+                let authority = try SyncPairingAuthority(state: state, account: work.account, headers: headers, departure: work)
+                try authority.validate(state)
                 if !work.bindings.isEmpty || work.legacyIDs != nil {
-                    guard let state = vault else { throw SyncFailure.changed }
-                    let authority = try SyncPairingAuthority(state: state, account: work.account, headers: headers, departure: work)
                     guard try await endPairing(server: server, headers: headers, bindings: work.bindings,
                                                legacy: work.legacyIDs, authority: authority) else { return }
                 }
-                try await revokeKeys(work.keys, server: server, headers: headers)
-                guard try await settleDepartingApps(work, server: server, headers: headers) else { return }
-                work.confirmedAt = SyncPlatform.now
+                try await revokeKeys(work.keys, server: server, headers: headers, authority: authority)
+                let settled = try await settleDepartingApps(work) { method, path in
+                    try authority.validate(self.vault)
+                    let result = try await server.request(method, path, headers: headers)
+                    try authority.validate(self.vault)
+                    return result
+                }
+                guard settled, try vault?.permitsObserver(work) == true else { return }
+                work.confirmedAt = try SyncDeviceWork.stamp(after: work.supersededReceipt)
                 work.manual = nil
                 try remember(work, scope: scope)
                 try await confirmDeparture(work, scope: scope)
@@ -461,11 +513,14 @@ extension SyncStore {
         catch SyncFailure.server(401) {
             if MediaAccessTokenExpiry.isExpired(bearer, now: Date()) { return }
         }
-        catch SyncFailure.server(403) { work.manual = true }
-        work.access = nil
-        work.refresh = nil
-        if work.manual != true { work.confirmedAt = SyncPlatform.now }
-        try remember(work, scope: scope)
+        catch SyncFailure.server(403) {
+            work.manual = true
+            try remember(work, scope: scope)
+            return
+        }
+        guard var latest = vault else { throw SyncFailure.storage }
+        work = try latest.recordLogout(work)
+        try save(latest)
         if work.confirmedAt != nil { try await confirmDeparture(work, scope: scope) }
     }
 
