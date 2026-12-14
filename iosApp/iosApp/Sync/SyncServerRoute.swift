@@ -25,6 +25,17 @@ struct SyncAddress: Codable, Equatable {
 
         func permitsKey(at address: SyncAddress) -> Bool { self == .matched || address.reached }
 
+        // A valid certificate for a different address proves control of that
+        // hostname. Only the stored deployment key binds it to this session.
+        func permitsCredential(at address: SyncAddress, saved: String, allowSavedHTTP: Bool = false) -> Bool {
+            if self == .matched { return true }
+            guard address.url == saved else { return false }
+            // Only the original explicitly reached legacy listener can retain
+            // HTTP after connect has enforced TLS upgrade and pin history.
+            return self == .validated || (allowSavedHTTP && self == .plain && address.reached && !address.pinned &&
+                saved.hasPrefix("http://"))
+        }
+
         func permitsRotation(at address: SyncAddress) -> Bool {
             self == .matched || (self == .validated && address.reached)
         }
@@ -129,16 +140,21 @@ extension SyncAccount {
         return routes?.contains(where: { $0.url == normalized }) ?? (address == normalized)
     }
 
-    func connect(key: Bool, preferred: String? = nil, excluding: String? = nil) async throws -> SyncTransport {
+    func connect(key: Bool, preferred: String? = nil, excluding: String? = nil,
+                 credentialOrigin: String? = nil, allowSavedHTTP: Bool = false) async throws -> SyncTransport {
         var candidates = routes ?? [SyncAddress(address, reached: true)]
         if let preferred, let normalized = try? SyncWireAddress.typed(preferred),
            let i = candidates.firstIndex(where: { $0.url == normalized }) {
             candidates.insert(candidates.remove(at: i), at: 0)
         }
-        for endpoint in candidates where endpoint.url != excluding {
+        let saved = try credentialOrigin.map { try SyncWireAddress.typed($0) }
+        let excluded = try excluding.map { try SyncWireAddress.typed($0) }
+        for endpoint in candidates where endpoint.url != excluded {
             try Task.checkCancellation()
             do {
                 let (transport, id) = try await endpoint.connect(pin: pin, key: key)
+                if let saved, transport.proof?.permitsCredential(at: endpoint, saved: saved,
+                                                                 allowSavedHTTP: allowSavedHTTP) != true { continue }
                 guard id == server else { throw SyncFailure.identity }
                 return transport
             } catch SyncFailure.unavailable { continue }
@@ -218,6 +234,9 @@ enum SyncConnection {
 
     static func refresh(_ transport: SyncTransport, server: String, token: String, held: Data?,
                         address: SyncAddress, patch: inout SyncJSON) async throws {
+        // Endpoint discovery is optional. A first contact or an HTTP proxy
+        // must not receive the bearer issued by the sealed reply.
+        guard transport.proof == .matched || transport.proof == .validated else { return }
         let document: SyncJSON
         do {
             document = try await transport.request("GET", ServerIdentity.connectionsPath,

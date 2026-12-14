@@ -8,6 +8,82 @@ final class SyncServerRouteTests: XCTestCase {
     private let time = "2026-12-14T01:00:00.000Z"
     private let base = "https://home.example/media"
 
+    func testCredentialsRequireDeploymentProofOnAlternateRoutes() {
+        let saved = SyncAddress(base, reached: true)
+        let reported = SyncAddress("https://alt.example", reached: false)
+        let plain = SyncAddress("http://nas", reached: true)
+        XCTAssertTrue(SyncAddress.Proof.validated.permitsCredential(at: saved, saved: base))
+        XCTAssertTrue(SyncAddress.Proof.matched.permitsCredential(at: reported, saved: base))
+        XCTAssertFalse(SyncAddress.Proof.validated.permitsCredential(at: reported, saved: base))
+        XCTAssertFalse(SyncAddress.Proof.first(first).permitsCredential(at: saved, saved: base))
+        XCTAssertFalse(SyncAddress.Proof.plain.permitsCredential(at: plain, saved: base, allowSavedHTTP: true))
+        XCTAssertFalse(SyncAddress.Proof.plain.permitsCredential(at: plain, saved: plain.url))
+        XCTAssertTrue(SyncAddress.Proof.plain.permitsCredential(at: plain, saved: plain.url, allowSavedHTTP: true))
+        for blocked in [SyncAddress(plain.url, reached: false), SyncAddress(plain.url, reached: true, pinned: true)] {
+            XCTAssertFalse(SyncAddress.Proof.plain.permitsCredential(at: blocked, saved: plain.url, allowSavedHTTP: true))
+        }
+    }
+
+    func testDiscoverySkipsAnUnauthenticatedEnrollmentTransport() async throws {
+        let endpoint = SyncAddress("http://nas.invalid", reached: true)
+        let transport = try SyncTransport(serverAddress: endpoint.url, reached: true)
+        var patch = SyncJSON()
+        try await SyncConnection.refresh(transport, server: "test", token: "test", held: nil, address: endpoint, patch: &patch)
+        XCTAssertTrue(patch.isEmpty)
+    }
+
+    func testOnlyKnownStandaloneEpochsBypassVaultLoading() throws {
+        let index = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: index) }
+        var state = try SyncVault.fresh()
+        let bound = UUID(), standalone = UUID()
+        state.sessionEpochs = ["test": bound]
+        XCTAssertTrue(SyncVault.RouteIndex.mayRequireRoute(standalone, at: index))
+        SyncVault.RouteIndex(state).write(to: index)
+        XCTAssertTrue(SyncVault.RouteIndex.mayRequireRoute(bound, at: index))
+        XCTAssertFalse(SyncVault.RouteIndex.mayRequireRoute(standalone, at: index))
+        try Data("corrupt".utf8).write(to: index)
+        XCTAssertTrue(SyncVault.RouteIndex.mayRequireRoute(standalone, at: index))
+    }
+
+    func testRenewalKeepsBindingsForTransportAndStorageFailures() {
+        XCTAssertEqual(SyncRefresh.Renewal.failure(URLError(.timedOut)), .retry)
+        XCTAssertEqual(SyncRefresh.Renewal.failure(SyncFailure.storage), .retry)
+        XCTAssertEqual(SyncRefresh.Renewal.failure(SyncFailure.server(503)), .retry)
+        XCTAssertEqual(SyncRefresh.Renewal.failure(SyncFailure.renewSignIn), .rejected)
+        XCTAssertEqual(SyncRefresh.Renewal.failure(SyncSignIn.CapabilityError.passwordOnly), .ineligible)
+    }
+
+    func testSyncResponseLimitAppliesBeforeSuccessAndErrorParsing() async throws {
+        let stub = StubURLProtocol.Handler()
+        let request = URLRequest(url: try XCTUnwrap(URL(string: base)))
+        let limit = SyncTransport.responseLimit
+        stub.expect(.path("/media")) { _ in .init(status: 200, body: Data(count: limit)) }
+        let session = stub.makeSession()
+        defer { session.invalidateAndCancel() }
+        let (data, _) = try await SyncTransport.receive(request, on: session)
+        XCTAssertEqual(data.count, limit)
+        var upload = request
+        upload.httpMethod = "POST"
+        let configuration = SyncTransport.configuration
+        stub.install(into: configuration)
+        stub.expect(.path("/media")) { _ in .json("{}") }
+        let (result, _) = try await SyncTransport.upload(upload, payload: Data([1]), configuration: configuration)
+        XCTAssertEqual(result, Data("{}".utf8))
+        for status in [200, 403] {
+            stub.expect(.path("/media")) { _ in .init(status: status, body: Data(count: limit + 1)) }
+            do {
+                _ = try await SyncTransport.receive(request, on: session)
+                XCTFail("Accepted an oversized response")
+            } catch { XCTAssertEqual(error as? SyncFailure, .tooLarge) }
+            stub.expect(.path("/media")) { _ in .init(status: status, body: Data(count: limit + 1)) }
+            do {
+                _ = try await SyncTransport.upload(upload, payload: Data([1]), configuration: configuration)
+                XCTFail("Accepted an oversized upload response")
+            } catch { XCTAssertEqual(error as? SyncFailure, .tooLarge) }
+        }
+    }
+
     func testSavedHostCaseMatchesOnlyTheSameSyncRoute() throws {
         let account = try SyncAccount(server: ["server_id": "local", "addresses": [["url": base, "source": "reached"]]],
                                       account: ["account_id": "user", "added_at": time])

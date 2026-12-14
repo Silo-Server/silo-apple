@@ -32,14 +32,49 @@ enum SyncPlatform {
 
 /// Tokens belong to one base URL. Never let a redirect forward a device
 /// token, a login session, an invitation or a recovery proof.
-private final class SyncRedirectGuard: NSObject, URLSessionTaskDelegate {
+private class SyncRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
     }
 }
 
+/// URLSession has no bytes(for:) equivalent for an upload task. A separate
+/// session serializes these callbacks for the lifetime of one sealed upload.
+private final class SyncUpload: SyncRedirectGuard, URLSessionDataDelegate, @unchecked Sendable {
+    private let result = AsyncThrowingStream<(Data, URLResponse), Error>.makeStream()
+    private var data = Data()
+
+    func send(_ request: URLRequest, payload: Data, configuration: URLSessionConfiguration) async throws -> (Data, URLResponse) {
+        let session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let task = session.uploadTask(with: request, from: payload)
+        try Task.checkCancellation()
+        task.resume()
+        for try await response in result.stream { return response }
+        throw CancellationError()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        guard chunk.count <= SyncTransport.responseLimit - data.count else {
+            result.continuation.finish(throwing: SyncFailure.tooLarge)
+            dataTask.cancel()
+            return
+        }
+        data.append(chunk)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { result.continuation.finish(throwing: error) }
+        else if let response = task.response {
+            result.continuation.yield((data, response))
+            result.continuation.finish()
+        } else { result.continuation.finish(throwing: SyncFailure.identity) }
+    }
+}
+
 struct SyncTransport {
+    static let responseLimit = 1_048_576
     let base: String
     let origin: String
     private let server: SyncServerSession?
@@ -89,12 +124,32 @@ struct SyncTransport {
         return explicitCreation
     }
 
-    func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
-        do { return try await (server?.session ?? Self.session).data(for: request) }
-        catch {
+    func send(_ request: URLRequest, bounded: Bool = true) async throws -> (Data, URLResponse) {
+        let session = server?.session ?? Self.session
+        do {
+            guard bounded else { return try await session.data(for: request) }
+            return try await Self.receive(request, on: session)
+        } catch {
             if server?.trust.mismatch == true { throw SyncFailure.serverKeyChanged }
             throw error
         }
+    }
+
+    static func upload(_ request: URLRequest, payload: Data,
+                       configuration: URLSessionConfiguration = SyncTransport.configuration) async throws -> (Data, URLResponse) {
+        try await SyncUpload().send(request, payload: payload, configuration: configuration)
+    }
+
+    static func receive(_ request: URLRequest, on session: URLSession) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard response.expectedContentLength <= responseLimit else { throw SyncFailure.tooLarge }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < responseLimit else { throw SyncFailure.tooLarge }
+            data.append(byte)
+        }
+        return (data, response)
     }
 
     /// Only the effective HTTPS origin can use the server's certificate
@@ -148,7 +203,7 @@ struct SyncTransport {
         if server == nil, let payload, body?["sealed_list"] != nil {
             // A padded Sync record is a large, single-use upload. Give URLSession
             // its bytes directly and keep them out of the URLRequest body.
-            (bytes, response) = try await Self.session.upload(for: request, from: payload)
+            (bytes, response) = try await Self.upload(request, payload: payload)
         } else {
             request.httpBody = payload
             (bytes, response) = try await send(request)
@@ -162,7 +217,6 @@ struct SyncTransport {
             }
             throw Self.serverFailure(path: path, status: http.statusCode, bytes: bytes)
         }
-        guard bytes.count <= 1_048_576 else { throw SyncFailure.tooLarge }
         return try bytes.isEmpty ? [:] : bytes.syncObject
     }
 }

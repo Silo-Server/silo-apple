@@ -13,13 +13,29 @@ enum SyncRefresh {
         return problem.status == 401 && problem.identifier == "invalid_token"
     }
 
+    enum Renewal: Equatable {
+        case ineligible, rejected, retry, rotated(String)
+
+        static func failure(_ error: Error) -> Self {
+            if error is SyncSignIn.CapabilityError { return .ineligible }
+            switch error as? SyncFailure {
+            case .renewSignIn, .signatureInvalid, .providerRenewal, .providerDenied, .approvalDenied,
+                 .approvalRequired, .unsupported, .server(401), .server(403): return .rejected
+            default: return .retry
+            }
+        }
+    }
+
     @MainActor
-    private static func signIn(_ account: Account) async throws -> ReceiverPairingCoordinator.PersistedPairing {
+    private static func signIn(_ account: Account) async throws -> ReceiverPairingCoordinator.PersistedPairing? {
         let store = SyncStore.shared
-        guard !Task.isCancelled, account.isSignedIn, let epoch = account.epoch else { throw SyncFailure.identity }
+        try Task.checkCancellation()
+        guard account.isSignedIn, let epoch = account.epoch, store.mayRequireRoute(epoch) else { return nil }
         try store.load()
         guard let initial = store.accounts.first(where: { $0.contains(account.origin) && $0.account == account.serverUserId }),
-              store.vault?.sessionEpochs?[initial.id] == epoch else { throw SyncFailure.changed }
+              store.vault?.sessionEpochs?[initial.id] == epoch,
+              store.vault?.keys[initial.id] != nil, store.vault?.unverified?[initial.id] != initial.join
+        else { return nil }
         // During a profile read the caller holds the store busy. Revalidate
         // its snapshot without overwriting a concurrent list edit.
         if let remote = store.vault?.remote {
@@ -83,21 +99,34 @@ enum SyncRefresh {
     }
 
     static func active(_ captured: CapturedRefreshCredential, store: TokenStore,
-                       status: Int, response: Data) async -> Bool {
+                       status: Int, response: Data) async -> Renewal {
         guard store === TokenStore.shared, permitsKeySignIn(status: status, response: response),
-              case .persistentServer = captured.owner, let local = captured.account.localAccountId,
-              let saved = try? AccountStore.shared.account(local, onServer: captured.account.serverId),
-              saved.origin == captured.account.serverURL, saved.refreshToken == captured.refreshToken,
-              let credentials = try? await signIn(saved) else { return false }
-        return await store.saveRefreshedTokens(credentials.accessToken, credentials.refreshToken, replacing: captured)
+              case .persistentServer = captured.owner, let local = captured.account.localAccountId else { return .ineligible }
+        do {
+            guard let saved = try AccountStore.shared.account(local, onServer: captured.account.serverId),
+                  saved.origin == captured.account.serverURL, saved.refreshToken == captured.refreshToken else { return .retry }
+            guard let credentials = try await signIn(saved) else { return .ineligible }
+            guard await store.saveRefreshedTokens(credentials.accessToken, credentials.refreshToken, replacing: captured)
+            else { return .retry }
+            return .rotated(credentials.accessToken)
+        } catch { return .failure(error) }
     }
 
-    static func inactive(_ account: Account, store: TokenStore, status: Int, response: Data) async -> String? {
-        guard store === TokenStore.shared, permitsKeySignIn(status: status, response: response),
-              let credentials = try? await signIn(account),
-              await store.saveInactiveServerRefresh(accessToken: credentials.accessToken, refreshToken: credentials.refreshToken,
-                                                    replacing: account, for: account.serverId) else { return nil }
-        return credentials.accessToken
+    static func inactive(_ account: Account, store: TokenStore, status: Int, response: Data) async -> Renewal {
+        guard store === TokenStore.shared, permitsKeySignIn(status: status, response: response) else { return .ineligible }
+        do {
+            guard let credentials = try await signIn(account) else { return .ineligible }
+            guard await store.saveInactiveServerRefresh(accessToken: credentials.accessToken, refreshToken: credentials.refreshToken,
+                                                        replacing: account, for: account.serverId) else { return .retry }
+            return .rotated(credentials.accessToken)
+        } catch { return .failure(error) }
+    }
+}
+
+extension SyncStore {
+    func mayRequireRoute(_ epoch: UUID) -> Bool {
+        if let vault { return vault.sessionEpochs?.values.contains(epoch) == true }
+        return SyncVault.mayRequireRoute(epoch)
     }
 }
 #endif
@@ -128,20 +157,22 @@ struct SyncFallback {
         let refresh = url.path.hasSuffix("/api/v2/auth/refresh") ? (try? request.httpBody?.syncObject["refresh_token"] as? String) : nil
         guard bearer != nil || refresh != nil else { return nil }
         let store = SyncStore.shared
-        try store.load()
-        guard let state = store.vault, state.sessionEpochs?.isEmpty == false else { return nil }
         guard let owner = try AccountStore.shared.accounts().first(where: { account in
             guard account.isSignedIn, url.absoluteString.hasPrefix(account.origin + "/api/v2/") else { return false }
             if let refresh { return account.refreshToken == refresh }
             return account.accessToken.map { "Bearer " + $0 == bearer } == true
-        }), let epoch = owner.epoch, let member = store.accounts.first(where: {
+        }), let epoch = owner.epoch, store.mayRequireRoute(epoch) else { return nil }
+        try store.load()
+        guard let state = store.vault, state.sessionEpochs?.values.contains(epoch) == true else { return nil }
+        guard let member = store.accounts.first(where: {
             $0.account == owner.serverUserId && $0.contains(owner.origin) && state.sessionEpochs?[$0.id] == epoch
-        }) else { return nil }
+        }) else { throw SyncFailure.changed }
         if url.scheme == "https", !alternate, member.pin == nil { return nil }
         guard state.unverified?[member.id] != member.join else { throw SyncFailure.renewSignIn }
         let suffix = String(url.absoluteString.dropFirst(owner.origin.count))
         let transport = try await member.connect(key: suffix.hasPrefix("/api/v2/auth/keys/"),
-                                                 preferred: owner.origin, excluding: alternate ? owner.origin : nil)
+                                                 preferred: owner.origin, excluding: alternate ? owner.origin : nil,
+                                                 credentialOrigin: owner.origin, allowSavedHTTP: !alternate)
         guard let destination = URL(string: transport.destination + suffix),
               store.vault?.sessionEpochs?[member.id] == epoch,
               store.accounts.contains(where: { $0.id == member.id && $0.join == member.join && $0.pin == member.pin }),
@@ -154,7 +185,8 @@ struct SyncFallback {
 
     func send() async throws -> (Data, URLResponse) {
         try Task.checkCancellation()
-        let (data, response) = try await transport.send(request)
+        // Playback responses use the media client's limits, including large assets.
+        let (data, response) = try await transport.send(request, bounded: false)
         guard let http = response as? HTTPURLResponse, http.url == request.url,
               let restored = HTTPURLResponse(url: saved, statusCode: http.statusCode, httpVersion: nil,
                                               headerFields: http.allHeaderFields as? [String: String])

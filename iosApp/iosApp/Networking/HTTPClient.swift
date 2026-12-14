@@ -2143,7 +2143,11 @@ actor HTTPClient {
                 return nil
             }
             #if !os(tvOS)
-            if await SyncRefresh.active(captured, store: tokenStore, status: http.statusCode, response: data) { return nil }
+            switch await SyncRefresh.active(captured, store: tokenStore, status: http.statusCode, response: data) {
+            case .rotated: return nil
+            case .retry: return .unavailable(body: "")
+            case .ineligible, .rejected: break
+            }
             #endif
             let disposition = await tokenStore.invalidateRejectedRefresh(captured)
             if let disposition,
@@ -2400,7 +2404,11 @@ actor HTTPClient {
                     return nil
                 }
                 #if !os(tvOS)
-                if await SyncRefresh.active(captured, store: tokenStore, status: http.statusCode, response: data) { return nil }
+                switch await SyncRefresh.active(captured, store: tokenStore, status: http.statusCode, response: data) {
+                case .rotated: return nil
+                case .retry: return .unavailable(body: "")
+                case .ineligible, .rejected: break
+                }
                 #endif
                 let disposition = await tokenStore.invalidateRejectedRefresh(captured)
                 let event = disposition.map {
@@ -2583,8 +2591,10 @@ actor HTTPClient {
               let http = response as? HTTPURLResponse else { return fallback(.unreachable) }
         guard (200..<300).contains(http.statusCode) else {
             #if !os(tvOS)
-            if let token = await SyncRefresh.inactive(stored, store: tokenStore, status: http.statusCode, response: data) {
-                return .token(token)
+            switch await SyncRefresh.inactive(stored, store: tokenStore, status: http.statusCode, response: data) {
+            case .rotated(let token): return .token(token)
+            case .retry: return .unreachable
+            case .ineligible, .rejected: break
             }
             #endif
             if Self.shouldInvalidateSessionAfterRefreshFailure(http.statusCode) { return .rejected }

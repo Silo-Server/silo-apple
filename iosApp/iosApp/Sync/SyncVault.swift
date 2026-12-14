@@ -141,11 +141,39 @@ struct SyncVault: Codable {
 
     private static let aad = Data("org.siloserver.silo.sync.local.v1".utf8)
 
+    // A cold HTTP request may arrive while the encrypted snapshot is locked.
+    // Only a known absence from this local index can bypass the vault. It
+    // contains hashes of random epochs and no addresses or account names.
+    struct RouteIndex: Codable {
+        let bindings: Set<Data>
+
+        init(_ vault: SyncVault) {
+            bindings = Set(vault.sessionEpochs?.values.map { Data($0.uuidString.utf8).syncHash } ?? [])
+        }
+
+        static func mayRequireRoute(_ epoch: UUID, at index: URL) -> Bool {
+            guard let data = try? Data(contentsOf: index),
+                  let saved = try? JSONDecoder().decode(Self.self, from: data) else { return true }
+            return saved.bindings.contains(Data(epoch.uuidString.utf8).syncHash)
+        }
+
+        func write(to index: URL) {
+            try? JSONEncoder().encode(self).write(to: index, options: .atomic)
+        }
+    }
+
+    static func mayRequireRoute(_ epoch: UUID) -> Bool {
+        guard let path = try? file() else { return true }
+        return RouteIndex.mayRequireRoute(epoch, at: path.appendingPathExtension("routes"))
+    }
+
     static func load() throws -> Self {
         let path = try file()
         guard FileManager.default.fileExists(atPath: path.path) else { return try fresh() }
         let data = try SyncCrypto.open(Data(contentsOf: path), key: localKey(create: false), aad: aad)
-        return try JSONDecoder().decode(Self.self, from: data)
+        let state = try JSONDecoder().decode(Self.self, from: data)
+        RouteIndex(state).write(to: path.appendingPathExtension("routes"))
+        return state
     }
 
     static func fresh() throws -> Self {
@@ -165,11 +193,17 @@ struct SyncVault: Codable {
         let bytes = try SyncCrypto.seal(JSONEncoder().encode(self),
                                         key: Self.localKey(create: !FileManager.default.fileExists(atPath: path.path)),
                                         aad: Self.aad)
+        // Invalidate first. A failed write or interrupted replacement must
+        // never leave an old index authorizing a newly bound session.
+        let index = path.appendingPathExtension("routes")
+        do { try FileManager.default.removeItem(at: index) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
         #if os(iOS)
         try bytes.write(to: path, options: [.atomic, .completeFileProtection])
         #else
         try bytes.write(to: path, options: [.atomic])
         #endif
+        RouteIndex(self).write(to: index)
     }
 
     mutating func adopt(_ list: SyncJSON, remote: Remote?) throws {
