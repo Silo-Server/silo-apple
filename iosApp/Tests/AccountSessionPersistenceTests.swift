@@ -502,6 +502,59 @@ final class AccountSessionPersistenceTests: XCTestCase {
 
     private static let tokenPair = #"{"access_token":"replacement","refresh_token":"new-refresh","expires_in":3600,"user":{"id":"34","username":"new","email":"new@example.test","role":"user","permissions":[],"download_allowed":true}}"#
 
+    func testDelayedProfileReadRequiresOriginalSelectionProofAndLogin() async throws {
+        let (store, _, defaults, accounts) = try await harness()
+        let preferences = ProfileLaunchPreferences(defaults: defaults)
+        try await store.installAccountSession(accessToken: "original", refreshToken: "refresh", accountID: "12")
+        let local = try XCTUnwrap(accounts.accounts().first)
+        let epoch = try XCTUnwrap(local.epoch)
+        let prior = RememberedProfile(profileID: "one", requiredPINAtSelection: true, accountEpoch: epoch.uuidString)
+        XCTAssertTrue(preferences.remember(profileID: "one", requiresPIN: true, accountEpoch: epoch.uuidString, forAccount: local.id))
+        _ = await store.setProfileToken("old")
+        await store.switchActiveServer(serverId: "other")
+        await store.setServerUrl("https://other.example")
+        try await store.installAccountSession(accessToken: "other", refreshToken: "other-refresh", accountID: "56")
+        let revision = store.selectionRevision
+        await store.setProfileId("new")
+        await store.setProfileId(nil)
+        XCTAssertNotEqual(revision, store.selectionRevision)
+        func clear(_ version: UUID, _ proof: String) async {
+            await store.forgetInvalidProfile(prior, account: local.id, server: local.serverId, epoch: epoch,
+                                             proof: proof, revision: version, preferences: preferences)
+        }
+        func saved() throws -> String? { try accounts.checkedProfileToken(for: local.id, onServer: local.serverId) }
+        await clear(revision, "old")
+        XCTAssertEqual(try saved(), "old")
+        XCTAssertTrue(accounts.setProfileToken("new", for: local.id, onServer: local.serverId))
+        await clear(store.selectionRevision, "old")
+        XCTAssertEqual(try saved(), "new")
+        XCTAssertEqual(preferences.rememberedProfile(forAccount: local.id), prior)
+        XCTAssertTrue(preferences.remember(profileID: "two", requiresPIN: true, accountEpoch: epoch.uuidString, forAccount: local.id))
+        await clear(store.selectionRevision, "new")
+        XCTAssertEqual(try saved(), "new")
+        XCTAssertFalse(try accounts.clearProfileToken(for: local.id, onServer: local.serverId, epoch: UUID(), matching: "new"))
+        XCTAssertTrue(preferences.remember(profileID: "one", requiresPIN: true, accountEpoch: epoch.uuidString, forAccount: local.id))
+        await clear(store.selectionRevision, "new")
+        XCTAssertNil(try saved())
+        XCTAssertNil(preferences.rememberedProfile(forAccount: local.id))
+    }
+
+    func testProfileRecoveryPreservesNewerPersistedProof() async throws {
+        let (store, _, _, accounts) = try await harness()
+        try await store.installAccountSession(accessToken: "original", refreshToken: "refresh", accountID: "12")
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("old")
+        let snapshot = await store.captureOrdinaryRequestAuth()
+        let auth = try XCTUnwrap(snapshot)
+        let generation = await store.profileSelectionGeneration(matchingIdentityOf: auth)
+        let id = try XCTUnwrap(auth.account.localAccountId)
+        XCTAssertTrue(accounts.setProfileToken("replacement", for: id, onServer: auth.account.serverId))
+        let cleared = await store.deactivateProfile(expectedAccount: auth.account, expectedProfileID: "profile",
+                                                    expectedProfileSelection: try XCTUnwrap(generation))
+        XCTAssertFalse(cleared)
+        XCTAssertEqual(try accounts.checkedProfileToken(for: id, onServer: auth.account.serverId), "replacement")
+    }
+
     func testRollbackRestoresInactiveTargetsProfileProof() async throws {
         for sameServer in [false, true] {
             let (store, keys, defaults, _) = try await harness()

@@ -113,6 +113,12 @@ final class SyncTVProfiles {
 
     private var selected = [String: Selection]()
     private var generation = UUID()
+    private var loadID = UUID()
+
+    private struct Prior {
+        let remembered: RememberedProfile?
+        let proof: String?
+    }
 
     func lock() {
         generation = UUID()
@@ -147,22 +153,42 @@ final class SyncTVProfiles {
         let members = try SyncTVInboxes.shared.profileMembers()
         guard let current = members.first(where: { $0.account == active.id && $0.epoch == active.epoch }) else { return nil }
         let ordered = [current] + members.filter { $0 != current }
+        let tokenStore = TokenStore.shared
+        let attempt = UUID()
+        loadID = attempt
+        let selection = generation
+        let revision = tokenStore.selectionRevision
+        guard let auth = await tokenStore.captureOrdinaryRequestAuth(), auth.account.localAccountId == current.account,
+              let profileGeneration = await tokenStore.profileSelectionGeneration(matchingIdentityOf: auth)
+        else { throw SyncFailure.changed }
+        func stillCurrent() -> Bool {
+            !Task.isCancelled && attempt == loadID && selection == generation &&
+                revision == tokenStore.selectionRevision && AuthService.shared.activeAccount?.epoch == active.epoch
+        }
+        guard stillCurrent() else { throw SyncFailure.changed }
+        let prior = try ordered.map { member in
+            Prior(remembered: ProfileLaunchPreferences.shared.rememberedProfile(forAccount: member.account),
+                  proof: try AccountStore.shared.checkedProfileToken(for: member.account, onServer: member.server))
+        }
         let tasks = ordered.map { member in Task { try await self.read(member) } }
         defer { tasks.forEach { $0.cancel() } }
         var offline = [String]()
         var links = [Link]()
-        for (member, task) in zip(ordered, tasks) {
+        for (index, member) in ordered.enumerated() {
             try Task.checkCancellation()
-            if let fresh = try? await task.value {
+            let result = try? await tasks[index].value
+            guard stillCurrent(), try SyncTVInboxes.shared.profileMembers().contains(member) else { throw SyncFailure.changed }
+            if let fresh = result {
                 links += fresh
-                await reconcile(member, fresh)
+                await reconcile(member, fresh, prior: prior[index], auth: auth,
+                                profileGeneration: profileGeneration, revision: revision)
             } else {
                 selected[member.account] = nil
                 offline.append(URL(string: member.origin)?.host ?? member.origin)
             }
         }
         try Task.checkCancellation()
-        guard AuthService.shared.activeAccount?.epoch == active.epoch,
+        guard stillCurrent(),
               Set(try SyncTVInboxes.shared.profileMembers().map(\.epoch)) == Set(members.map(\.epoch))
         else { throw SyncFailure.changed }
         return (SyncTVFace.grouped(links), offline, links.filter { $0.member == current }.map(\.profile))
@@ -174,24 +200,23 @@ final class SyncTVProfiles {
         _ = try? await load(active: active)
     }
 
-    private func reconcile(_ member: SyncTVMember, _ rows: [Link]) async {
+    private func reconcile(_ member: SyncTVMember, _ rows: [Link], prior: Prior,
+                           auth: CapturedOrdinaryRequestAuth, profileGeneration: UUID, revision: UUID) async {
         if let held = selected[member.account], !rows.contains(where: { held.link.matches($0) }) {
             selected[member.account] = nil
         }
         let preferences = ProfileLaunchPreferences.shared
-        if let remembered = preferences.rememberedProfile(forAccount: member.account),
-           remembered.accountEpoch == member.epoch.uuidString,
-           !rows.contains(where: { $0.profile.id == remembered.profileID && $0.profile.hasPin == remembered.requiredPINAtSelection }) {
-            preferences.clearRememberedProfile(forAccount: member.account)
-            _ = AccountStore.shared.setProfileToken(nil, for: member.account, onServer: member.server)
+        if auth.account.localAccountId == member.account, let id = auth.profileId {
+            guard prior.proof == auth.profileToken,
+                  !rows.contains(where: { $0.profile.id == id && (!$0.profile.hasPin || auth.profileToken != nil) })
+            else { return }
+            await AuthService.shared.recoverFromInvalidProfile(expectedProfileID: id, expectedProfileSelection: profileGeneration)
+        } else if let remembered = prior.remembered,
+                  !rows.contains(where: { $0.profile.id == remembered.profileID && $0.profile.hasPin == remembered.requiredPINAtSelection }) {
+            await TokenStore.shared.forgetInvalidProfile(remembered, account: member.account, server: member.server,
+                                                         epoch: member.epoch, proof: prior.proof, revision: revision,
+                                                         preferences: preferences)
         }
-        guard let snapshot = await TokenStore.shared.captureOrdinaryRequestAuth(),
-              snapshot.account.localAccountId == member.account,
-              let id = snapshot.profileId,
-              !rows.contains(where: { $0.profile.id == id && (!$0.profile.hasPin || snapshot.profileToken != nil) }),
-              let revision = await TokenStore.shared.profileSelectionGeneration(matchingIdentityOf: snapshot),
-              AuthService.shared.activeAccount?.epoch == member.epoch else { return }
-        await AuthService.shared.recoverFromInvalidProfile(expectedProfileID: id, expectedProfileSelection: revision)
     }
 
     private func verify(_ link: Link, pin: String?) async throws -> String? {

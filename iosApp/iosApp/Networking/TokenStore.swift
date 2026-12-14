@@ -1624,6 +1624,25 @@ actor TokenStore {
         return true
     }
 
+    /// Keep the generation check and conditional proof deletion in the
+    /// same actor turn. An active profile uses deactivateProfile instead.
+    func forgetInvalidProfile(_ remembered: RememberedProfile, account: String, server: String, epoch: UUID,
+                              proof: String?, revision: UUID, preferences: ProfileLaunchPreferences) {
+        guard !Task.isCancelled, temporaryScope == nil, selectionRevision == revision,
+              remembered.accountEpoch == epoch.uuidString else { return }
+        let active = refreshAccountIdentity()?.localAccountId == account
+        guard selectionRevision == revision, !active || getProfileId() == nil else { return }
+        var cleared = false
+        preferences.forgetInvalidProfile(remembered, forAccount: account) {
+            cleared = (try? accounts.clearProfileToken(for: account, onServer: server, epoch: epoch, matching: proof)) == true
+            return cleared
+        }
+        if active, cleared, proof != nil, cachedProfileToken == proof {
+            cachedProfileToken = nil
+            mirrorActiveTokensForExtension()
+        }
+    }
+
     /// The active account's sign-in epoch, which remembered profiles are
     /// bound to. Every saved account has one; the name predates accounts,
     /// when a session could lack it.
@@ -1725,9 +1744,15 @@ actor TokenStore {
             return false
         }
         ensureLoaded()
-        if let account = activeAccount,
-           !accounts.setProfileToken(nil, for: account.localAccountId, onServer: activeServerId) {
-            return false
+        if let account = activeAccount {
+            if expectedProfileSelection != nil {
+                guard let epoch = account.epoch,
+                      (try? accounts.clearProfileToken(for: account.id, onServer: activeServerId,
+                                                       epoch: epoch, matching: cachedProfileToken)) == true
+                else { return false }
+            } else if !accounts.setProfileToken(nil, for: account.localAccountId, onServer: activeServerId) {
+                return false
+            }
         }
         defaults.removeObject(forKey: profileIdDefaultsKey)
         cachedProfileToken = nil

@@ -712,9 +712,23 @@ final class AccountStore: @unchecked Sendable {
 
     @discardableResult
     func setProfileToken(_ token: String?, for localAccountId: String, onServer serverId: String) -> Bool {
-        let key = SharedStorage.accountProfileTokenAccount(serverID: serverId, localAccountID: localAccountId)
-        if let token { return profileKeychain.set(token, for: key) }
-        return profileKeychain.delete(key)
+        locked {
+            let key = SharedStorage.accountProfileTokenAccount(serverID: serverId, localAccountID: localAccountId)
+            if let token { return profileKeychain.set(token, for: key) }
+            return profileKeychain.delete(key)
+        }
+    }
+
+    /// A delayed profile response may only invalidate the exact proof it
+    /// observed. Authentication failures and unreadable records fail closed.
+    func clearProfileToken(for localAccountId: String, onServer serverId: String,
+                           epoch: UUID, matching proof: String?) throws -> Bool {
+        try locked {
+            guard let current = try account(localAccountId, onServer: serverId), current.isSignedIn,
+                  current.epoch == epoch, try checkedProfileToken(for: localAccountId, onServer: serverId) == proof
+            else { return false }
+            return proof == nil || setProfileToken(nil, for: localAccountId, onServer: serverId)
+        }
     }
 
     // MARK: - Private

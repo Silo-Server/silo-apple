@@ -197,6 +197,16 @@ final class ProfileLaunchPreferences {
         clearRememberedProfile(forAccounts: [localAccountID])
     }
 
+    /// A read for an earlier selection must not clear its replacement.
+    func forgetInvalidProfile(_ expected: RememberedProfile, forAccount id: String, clearProof: () -> Bool) {
+        _ = save { state in
+            guard state.rememberedByAccountID[id] == expected, clearProof() else { return .unchanged }
+            state.rememberedByAccountID[id] = nil
+            state.selectionRequiredAccountIDs.remove(id)
+            return .save
+        }
+    }
+
     /// Moves a registry entry's profile from before launch state existed
     /// into this device user's per-server memory, which
     /// `adoptLegacyServerMemory` then moves onto the server's account. Only
