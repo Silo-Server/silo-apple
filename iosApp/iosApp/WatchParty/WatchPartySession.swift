@@ -81,6 +81,7 @@ final class WatchPartySession {
     /// Positive local playback belongs to the current selected content/library.
     @ObservationIgnored private var locallyStartedPosition: Double?
     @ObservationIgnored private var pickerRequestID = UUID()
+    @ObservationIgnored private var pendingPickerRead: WatchPartyPickerRead?
     @ObservationIgnored private weak var adapter: WatchPartyPlaybackAdapter?
     @ObservationIgnored private var commands = WatchPartyCommandState()
     @ObservationIgnored private var applyingCommand: String?
@@ -429,6 +430,7 @@ final class WatchPartySession {
         suggestionsTaskID = UUID()
         selectedItemTask?.cancel(); selectedItemTask = nil
         pickerRequestID = UUID()
+        pendingPickerRead = nil
         isLoadingPicker = false
         socket?.close(); socket = nil
         adapter?.cancelCorrection()
@@ -489,6 +491,7 @@ final class WatchPartySession {
                             }
                             self.startReporting(owner: owner, socketID: socketID)
                             self.refreshSuggestions()
+                            self.retryPickerRead()
                         case .message(let message): self.receive(message)
                         }
                         if self.state.terminal { return }
@@ -555,6 +558,12 @@ final class WatchPartySession {
         switch message {
         case .controlResult(let result):
             pendingControls[result.requestId]?.receive(result)
+            // A picker read after timeout may precede the server commit.
+            if let read = pendingPickerRead, read.requestId == result.requestId,
+               read.change.message.type == result.action {
+                if result.ok { retryPickerRead(after: result.requestId) }
+                else { pendingPickerRead = nil }
+            }
             // A rejection can arrive after the receipt timer has elapsed.
             if !result.ok, result.action == "advance_action", result.requestId == pendingTitleChange?.requestId {
                 pendingTitleChange = nil
@@ -980,7 +989,8 @@ final class WatchPartySession {
             if let transition = message.transitionId, self.room?.upNext?.transitionId != transition { return }
             if message.type == "party_start", self.room?.selectedContentId != room.selectedContentId { return }
             do {
-                try await socket.send(message)
+                let receipt = message.requestId.flatMap { self.pendingControls[$0] }
+                try await socket.send(message) { receipt?.willWrite() }
                 delivered = true
             } catch { socket.close() }
         }
@@ -1001,7 +1011,9 @@ final class WatchPartySession {
         request.requestId = receipt.id
         pendingControls[receipt.id] = receipt
         defer { pendingControls.removeValue(forKey: receipt.id) }
-        send(request) { receipt.didWrite($0) }
+        send(request) { [weak self] sent in
+            if receipt.didWrite(sent) { self?.retryPickerRead(after: receipt.id) }
+        }
         return await receipt.outcome()
     }
 
@@ -1054,15 +1066,33 @@ final class WatchPartySession {
 
     func setVisibility(_ change: WatchPartyVisibilityChange) async -> Bool {
         guard hasUpgrades, !change.id.isEmpty, let scope = pickerScope else { return false }
-        let result = await sendControl(change.message)
+        let receipt = WatchPartyControlReceipt(action: change.message.type)
+        let result = await sendControl(change.message, using: receipt)
         guard scope == pickerScope, !Task.isCancelled else { return false }
         switch result {
         case .dropped, .rejected: return false
         case .accepted, .unconfirmed:
             // The write may have committed even if the reply was lost. Replace
             // any earlier picker read so it cannot undo this authoritative one.
+            pendingPickerRead = WatchPartyPickerRead(requestId: receipt.id, scope: scope, change: change)
             guard await refreshPicker(replacingRead: true), scope == pickerScope, let picker else { return false }
             return change.matches(picker)
+        }
+    }
+
+    /// A read racing an outstanding write can still return the old shelf.
+    /// Check it again after the send completes or the same profile reconnects.
+    /// Never replay the mutation.
+    private func retryPickerRead(after requestId: String? = nil) {
+        guard let read = pendingPickerRead, read.permitsRetry(in: pickerScope, after: requestId) else { return }
+        Task { [weak self] in
+            guard let self, self.pendingPickerRead?.requestId == read.requestId, read.scope == self.pickerScope else { return }
+            // A write callback can still precede the server's receipt. Keep
+            // a mismatched result eligible for the receipt or next reconnect.
+            let refreshed = await self.refreshPicker(replacingRead: true)
+            if refreshed, requestId == nil, self.pendingPickerRead?.requestId == read.requestId {
+                self.pendingPickerRead = nil
+            }
         }
     }
 
@@ -1292,6 +1322,7 @@ final class WatchPartySession {
             let result = try await api.watchPartyPicker(roomId: room.roomId, token: roomToken, auth: auth)
             guard await validateIdentity(), scope == pickerScope, pickerRequestID == requestID else { return false }
             picker = result
+            if let read = pendingPickerRead, read.scope == scope, read.change.matches(result) { pendingPickerRead = nil }
             return true
         } catch is CancellationError {
         } catch {

@@ -51,7 +51,8 @@ final class WatchPartyControlReceipt {
     let id = UUID().uuidString
     private let action: String
     private let replies = AsyncStream<Outcome>.makeStream(bufferingPolicy: .bufferingOldest(1))
-    private var written = false
+    private var writeStarted = false
+    private var returnedUnconfirmed = false
 
     init(action: String) { self.action = action }
 
@@ -61,9 +62,14 @@ final class WatchPartyControlReceipt {
         replies.continuation.finish()
     }
 
-    func didWrite(_ sent: Bool) {
-        written = sent
-        if !sent { close() }
+    func willWrite() { writeStarted = true }
+
+    /// A failed send after handoff does not establish whether the server
+    /// applied the frame. A late callback can require another picker read.
+    @discardableResult
+    func didWrite(_ sent: Bool) -> Bool {
+        if sent { writeStarted = true } else { close() }
+        return returnedUnconfirmed
     }
 
     func close() { replies.continuation.finish() }
@@ -75,7 +81,9 @@ final class WatchPartyControlReceipt {
         }
         defer { timer.cancel() }
         for await result in replies.stream { return result }
-        return written ? .unconfirmed : .dropped
+        guard writeStarted else { return .dropped }
+        returnedUnconfirmed = true
+        return .unconfirmed
     }
 }
 
@@ -187,9 +195,11 @@ final class WatchPartySocket: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
-    func send(_ message: WatchPartyClientMessage) async throws {
+    func send(_ message: WatchPartyClientMessage, willWrite: (() -> Void)? = nil) async throws {
         guard let task, receiver != nil else { throw WatchPartySocketError.closed }
-        try await task.send(.string(message.encoded()))
+        let frame = try message.encoded()
+        willWrite?()
+        try await task.send(.string(frame))
     }
 
     func close() {

@@ -210,6 +210,27 @@ final class WatchPartyAPITests: XCTestCase {
         XCTAssertEqual(unknown, .unconfirmed)
     }
 
+    @MainActor
+    func testVisibilityWriteInFlightRemainsUnconfirmedOnTimeoutOrDisconnect() async {
+        let pending = WatchPartyControlReceipt(action: "hide_personal")
+        pending.willWrite()
+        let timeout = await pending.outcome(timeout: .zero)
+        XCTAssertEqual(timeout, .unconfirmed)
+        XCTAssertTrue(pending.didWrite(true), "A delayed completion needs another shelf read")
+
+        let disconnected = WatchPartyControlReceipt(action: "hide_together")
+        disconnected.willWrite()
+        disconnected.close()
+        let lost = await disconnected.outcome()
+        XCTAssertEqual(lost, .unconfirmed)
+        XCTAssertTrue(disconnected.didWrite(false))
+
+        let unsent = WatchPartyControlReceipt(action: "hide_personal")
+        unsent.close()
+        let cancelled = await unsent.outcome()
+        XCTAssertEqual(cancelled, .dropped)
+    }
+
     func testReplacementIsTerminalMessageRatherThanRoomClosure() throws {
         let decoder = HTTPClient.makeJSONDecoder()
         let data = Data(#"{"type":"connection_replaced","reason":"This profile joined the Watch Party on another device."}"#.utf8)

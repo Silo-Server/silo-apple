@@ -217,7 +217,17 @@ struct WatchPartyVisibilityChange: Equatable {
     }
 }
 
-/// A written cancellation and the next staged lobby can arrive in either
+struct WatchPartyPickerRead {
+    let requestId: String
+    let scope: WatchPartyMemberHistory.Scope
+    let change: WatchPartyVisibilityChange
+
+    func permitsRetry(in current: WatchPartyMemberHistory.Scope?, after completed: String?) -> Bool {
+        current == scope && (completed == nil || completed == requestId)
+    }
+}
+
+/// A cancellation and the next staged lobby can arrive in either
 /// order. A receipt timeout says nothing about when the lobby will arrive.
 struct WatchPartyTitleChange {
     enum State { case awaitingResult, awaitingLobby, ready, cancelled }

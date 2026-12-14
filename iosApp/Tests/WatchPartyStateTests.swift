@@ -90,6 +90,22 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertTrue(WatchPartyVisibilityChange(id: "episode", personal: false, hidden: false).matches(picker))
     }
 
+    func testPickerReadRetriesOnlyForTheSameRoomProfileAndWrite() {
+        let owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        let scope = WatchPartyMemberHistory.Scope(engagement: UUID(), owner: owner, selection: UUID(), roomId: "room")
+        let read = WatchPartyPickerRead(requestId: "hide", scope: scope,
+                                        change: .init(id: "episode", personal: true, hidden: true))
+        XCTAssertTrue(read.permitsRetry(in: scope, after: nil), "Same engagement reconnected")
+        XCTAssertTrue(read.permitsRetry(in: scope, after: "hide"))
+        XCTAssertFalse(read.permitsRetry(in: scope, after: "previous"))
+        XCTAssertFalse(read.permitsRetry(in: nil, after: "hide"))
+        let changed = CredentialOwnerSnapshot(credentialGenerationID: owner.credentialGenerationID, profileId: "two")
+        XCTAssertFalse(read.permitsRetry(in: .init(engagement: scope.engagement, owner: changed,
+                                                   selection: scope.selection, roomId: scope.roomId), after: nil))
+        XCTAssertFalse(read.permitsRetry(in: .init(engagement: scope.engagement, owner: owner,
+                                                   selection: scope.selection, roomId: "other"), after: nil))
+    }
+
     private func titleChangeRooms() -> (WatchPartyRoom, WatchPartyRoom) {
         var preparing = room(revision: 4)
         preparing.selfCanManageRoom = true

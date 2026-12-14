@@ -296,6 +296,9 @@ struct WatchPartyMediaPicker: View {
                 failedChange = nil
                 undoItem = nil
             }
+            .onChange(of: recoveredChange) { _, change in
+                if let change { finishVisibility(change) }
+            }
             .alert(Text(.watchPartyTitle), isPresented: Binding(
                 get: { failedChange != nil }, set: { if !$0 { failedChange = nil } }
             ), presenting: failedChange) { change in
@@ -339,12 +342,22 @@ struct WatchPartyMediaPicker: View {
                 failedChange = change
                 return
             }
-            if change.hidden {
-                undoItem = .init(id: change.id, personal: change.personal, hidden: false)
-                destination = nil
-            } else {
-                undoItem = nil
-            }
+            finishVisibility(change)
+        }
+    }
+
+    private var recoveredChange: WatchPartyVisibilityChange? {
+        guard let failedChange, let picker = session.picker, failedChange.matches(picker) else { return nil }
+        return failedChange
+    }
+
+    private func finishVisibility(_ change: WatchPartyVisibilityChange) {
+        failedChange = nil
+        if change.hidden {
+            undoItem = .init(id: change.id, personal: change.personal, hidden: false)
+            destination = nil
+        } else {
+            undoItem = nil
         }
     }
 
