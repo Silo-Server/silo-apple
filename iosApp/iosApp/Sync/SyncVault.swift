@@ -94,6 +94,10 @@ struct SyncVault: Codable {
     var unverified: [String: String]?
     var pendingPersonKeys: [String: Data]?
     var tvOffers: [String: SyncTVOffer]?
+    var tvPendingReaders: [String: Data]?
+    var tvReservations: [String: Data]?
+    var tvSealedEntries: [String: Data]?
+    var tvNotes: [String: Data]?
 
     var list: SyncJSON { get throws { try listBytes.syncObject } }
 
