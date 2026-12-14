@@ -217,7 +217,10 @@ final class AccountSessionPersistenceTests: XCTestCase {
             let read = DispatchSemaphore(value: 0)
             DispatchQueue.global().async {
                 defer { read.signal() }
-                XCTAssertEqual(try accounts.activeAccount(onServer: "tv")?.epoch, pairing.result.account.epoch)
+                do {
+                    let current = try accounts.activeAccount(onServer: "tv")
+                    XCTAssertEqual(current?.epoch, pairing.result.account.epoch)
+                } catch { XCTFail("Failed to read committed account") }
             }
             XCTAssertEqual(read.wait(timeout: .now() + 3), .success)
             observed.fulfill()
