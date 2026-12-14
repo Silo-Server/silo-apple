@@ -278,14 +278,20 @@ final class SyncTVInboxes {
     }
 
     private func load() throws {
-        try AccountStore.withCredentialLock {
-            let saved = try storage.read()
-            guard saved != slots else { return }
-            try loadLocked(saved)
+        let previous = slots
+        let change = try AccountStore.withCredentialLock {
+            try loadLocked(previous: previous)
         }
+        // Keep observation outside the credential lock. No actor hop can
+        // occur between the durable update and publishing its result.
+        guard let change else { return }
+        slots = change.loaded
+        if change.retired { offerEnded = true }
     }
 
-    private func loadLocked(_ saved: [SyncTVSlot]) throws {
+    private func loadLocked(previous: [SyncTVSlot]) throws -> (loaded: [SyncTVSlot], retired: Bool)? {
+        let saved = try storage.read()
+        guard saved != previous else { return nil }
         var loaded = saved
         var retired = false
         for index in loaded.indices {
@@ -294,17 +300,14 @@ final class SyncTVInboxes {
                 retired = true
             }
         }
-        if retired {
-            try storage.replace(saved, with: loaded)
-            offerEnded = true
-        }
+        if retired { try storage.replace(saved, with: loaded) }
         let readerIDs = Set(loaded.map(\.id))
-        let changed = loaded.filter { !slots.contains($0) }.map(\.id)
+        let changed = loaded.filter { !previous.contains($0) }.map(\.id)
         generations.withLock { current in
             current = current.filter { id, _ in readerIDs.contains(id) }
             for id in changed { current[id] = UUID() }
         }
-        slots = loaded
+        return (loaded, retired)
     }
 
     // A phone with a local list can pair several sessions without opening
@@ -380,13 +383,14 @@ final class SyncTVInboxes {
     }
 
     private func put(_ slot: SyncTVSlot) throws {
-        var updated = slots.filter { $0.id != slot.id }
+        let previous = slots
+        var updated = previous.filter { $0.id != slot.id }
         updated.append(slot)
         try AccountStore.withCredentialLock {
-            try storage.replace(slots, with: updated)
+            try storage.replace(previous, with: updated)
             generations.withLock { $0[slot.id] = UUID() }
-            slots = updated
         }
+        slots = updated
     }
 
     func register(_ message: SyncJSON, id: String, sessions: [SyncTVSlot.Saved], approvedStore: String?) throws -> [String] {

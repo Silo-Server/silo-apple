@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import Silo
 
@@ -436,6 +437,40 @@ extension SyncTVReliabilityTests {
         XCTAssertEqual(inboxes.slots, [replacement])
         XCTAssertEqual(try keychain.getChecked(storage), changed)
         XCTAssertFalse(inboxes.hasPendingWork)
+    }
+
+    @MainActor func testInboxObserversCanReadDurableChangesWithoutTheCredentialLock() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        defer { _ = keychain.delete("silo.sync.tv.inboxes") }
+        let storage = SyncTVReaderStorage(keychain: keychain)
+        var reader = try readerWithOffer(expiringIn: 600)
+        reader.offers[0].validatedSingleRoute = nil
+        try storage.replace([], with: [reader])
+        let inboxes = SyncTVInboxes(keychain: keychain, request: { _, _, _, _, _ in throw SyncFailure.server(404) })
+        let observed = expectation(description: "Reader load, retirement and mailbox closure")
+        observed.expectedFulfillmentCount = 3
+        let check: @Sendable (Bool) -> Void = { closed in
+            let read = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                defer { read.signal() }
+                do {
+                    let rows = try AccountStore.withCredentialLock { try storage.read() }
+                    let saved = try XCTUnwrap(rows.first)
+                    XCTAssertTrue(saved.offers.isEmpty)
+                    XCTAssertEqual(saved.closed == true, closed)
+                } catch { XCTFail("Failed to read committed reader") }
+            }
+            XCTAssertEqual(read.wait(timeout: .now() + 3), .success)
+            observed.fulfill()
+        }
+        withObservationTracking { _ = inboxes.slots } onChange: { check(false) }
+        withObservationTracking { _ = inboxes.offerEnded } onChange: { check(false) }
+        _ = try inboxes.profileMembers()
+        XCTAssertTrue(inboxes.offerEnded)
+        withObservationTracking { _ = inboxes.slots } onChange: { check(true) }
+        await inboxes.refresh()
+        await fulfillment(of: [observed], timeout: 2)
+        XCTAssertEqual(inboxes.slots.first?.closed, true)
     }
 
     func testReaderReplacementWaitsForTheAccountCommit() throws {
