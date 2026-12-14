@@ -149,6 +149,7 @@ extension SyncStore {
                 guard let current = vault else { throw SyncFailure.storage }
                 state = current
             }
+            guard state.uncertainDelete == nil else { throw SyncFailure.changed }
             var list = try state.list
             if let replacing {
                 guard try list.syncObjects("openers").map(SyncDeviceRemoval.openerID).contains(replacing)
@@ -174,6 +175,7 @@ extension SyncStore {
                 remote.version += 1
                 state.skippedOpeners = skipped.isEmpty ? nil : skipped
                 state.remote = remote
+                state.publication = nil
             } else {
                 guard removing != nil, skip.isEmpty, addition == nil else { throw SyncFailure.changed }
                 _ = try SyncListCodec.pad(list.syncData, revoking: true)

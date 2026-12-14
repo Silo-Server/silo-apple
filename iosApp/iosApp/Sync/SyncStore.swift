@@ -8,17 +8,33 @@ import Observation
 final class SyncStore {
     static let shared = SyncStore()
 
+    let usesKeychain: Bool
+    // Injected by isolated tests for interrupted operations and version conflicts.
+    typealias RecordRequest = @MainActor (SyncVault.Remote, String, [String: String], SyncJSON?) async throws -> SyncJSON
+    var recordRequest: RecordRequest = { remote, method, headers, body in
+        try await SyncTransport(remote.store).request(method, remote.path, headers: headers, body: body)
+    }
     private let persist: (SyncVault) throws -> Void
     private(set) var vault: SyncVault?
 
     init(vault: SyncVault? = nil, persist: @escaping (SyncVault) throws -> Void = { try $0.save() }) {
+        usesKeychain = vault == nil
         self.vault = vault
         self.persist = persist
     }
 
     var canReviewAccount = false
     var identityReview: SyncAccountReview?
-    var busy = false
+    private var cleanupScheduled = false
+    private var reconciling = false
+    var busy = false {
+        didSet {
+            if !busy && cleanupScheduled && self === SyncStore.shared {
+                cleanupScheduled = false
+                Task { await self.run { try await self.reconcile() } }
+            }
+        }
+    }
     var acceptImport = false
     var failure: SyncFailure?
     #if DEBUG
@@ -74,7 +90,7 @@ final class SyncStore {
         do {
             try load()
             try await operation()
-            succeeded = true
+            succeeded = !hasUnpublishedChanges && pendingSignOuts.isEmpty
         } catch is CancellationError {
             return
         } catch {
@@ -87,6 +103,12 @@ final class SyncStore {
 
     func save(_ state: SyncVault) throws {
         try persist(state)
+        if !reconciling, vault?.listBytes != state.listBytes,
+           (state.departures?.isEmpty == false || state.keyChecks?.isEmpty == false || (try? state.list.mergeMap("removed").values.contains {
+               ($0 as? [SyncJSON])?.isEmpty == false
+           }) == true) {
+            cleanupScheduled = true
+        }
         vault = state
     }
 
@@ -144,46 +166,138 @@ final class SyncStore {
         try state.adopt(list, remote: remote)
         markActivation("10")
         try save(state)
+        if usesKeychain { try? SyncPlatformTransfer.store(remote, for: state.id) }
         markActivation(nil)
+    }
+
+    var hasUnpublishedChanges: Bool {
+        vault?.publication != nil || vault?.pending.isEmpty == false
+    }
+
+    static func storeUnavailable(_ error: Error) -> Bool {
+        if let url = error as? URLError { return url.code != .cancelled }
+        if case .server(let code) = error as? SyncFailure { return code == 429 || code >= 500 }
+        return false
+    }
+
+    func refreshIfAvailable() async throws {
+        do { try await refresh() }
+        catch where Self.storeUnavailable(error) { try Task.checkCancellation() }
+    }
+
+    /// A blocked server, stale account patch or full inbox must not starve
+    /// cleanup on another account. Start with local work even after a 304.
+    func reconcile() async throws {
+        guard !reconciling else { return }
+        reconciling = true
+        cleanupScheduled = false
+        defer { reconciling = false }
+        var failure: Error?
+        func attempt(_ action: () async throws -> Void) async throws {
+            try Task.checkCancellation()
+            do { try await action() }
+            catch is CancellationError { throw CancellationError() }
+            catch { failure = failure ?? error }
+        }
+        try await attempt { try await refresh() }
+        try await attempt { try await flushPending() }
+        try await attempt { try await settleDepartures() }
+        if vault?.publication == nil && vault?.uncertainDelete == nil {
+            try await attempt { try await settleRemovedDevices() }
+            try await attempt { try await deliverTVUpdates() }
+            try await attempt { try await syncProfiles() }
+        }
+        if let failure { throw failure }
     }
 
     func refresh(force: Bool = false, settle: Bool = true) async throws {
         guard var state = vault, let remote = state.remote else { return }
         var headers = remote.headers
-        if !force { headers["If-None-Match"] = "\"\(remote.version)\"" }
-        let response = try await SyncTransport(remote.store).request("GET", remote.path, headers: headers)
-        if response.isEmpty {
-            if settle { try await rekey() }
-            return
+        if !force && state.uncertainDelete == nil { headers["If-None-Match"] = remote.headerForWrite["If-Match"] }
+        let response = try await recordRequest(remote, "GET", headers, nil)
+        guard vault?.listBytes == state.listBytes, vault?.remote?.version == remote.version,
+              vault?.remote?.record == remote.record, let latest = vault else { throw SyncFailure.changed }
+        state = latest
+        if !response.isEmpty {
+            let (updated, incoming) = try remote.open(response, secret: state.list.syncBytes("wrap_secret", 32))
+            guard try incoming.syncObjects("devices").contains(where: {
+                $0["id"] as? String == state.id && $0["token_hash"] as? String == remote.token.syncHash.syncEncoded
+            }) else { throw SyncFailure.changed }
+            let list = try state.publication == nil ? incoming : SyncMerge.combine(local: state.list, remote: incoming)
+            if try list.syncData == incoming.syncData { state.publication = nil }
+            state.uncertainDelete = nil
+            try state.adopt(list, remote: updated)
+            try save(state)
         }
-        let (updated, list) = try remote.open(response, secret: state.list.syncBytes("wrap_secret", 32))
-        guard try list.syncObjects("devices").contains(where: {
-            $0["id"] as? String == state.id && $0["token_hash"] as? String == remote.token.syncHash.syncEncoded
-        }) else { throw SyncFailure.changed }
-        try state.adopt(list, remote: updated)
-        try save(state)
-        if settle { try await rekey() }
+        if settle {
+            try await rekey()
+            try await publish()
+        }
     }
 
-    /// Apply only the specific edit to the newest authenticated snapshot.
-    /// On a concurrent write, replay the operation after rechecking its
-    /// account/join preconditions and rebuilding wraps under the current epoch.
-    func edit(revoking: Bool = false, _ apply: (inout SyncJSON, SyncVault) throws -> SyncJSON) async throws {
+    private func publish() async throws {
+        for attempt in 0..<4 {
+            guard var state = vault, let pending = state.publication, var remote = state.remote else { return }
+            guard state.uncertainDelete == nil else { throw SyncFailure.changed }
+            let body = try ["sealed_list": remote.seal(state.list, revoking: pending == .removal)]
+            do {
+                let response = try await recordRequest(remote, "PUT", remote.headerForWrite, body)
+                guard try response.syncNumber("version") == remote.version + 1,
+                      vault?.listBytes == state.listBytes, vault?.remote?.version == remote.version,
+                      let latest = vault else { throw SyncFailure.changed }
+                state = latest
+                remote.version += 1
+                state.remote = remote
+                state.publication = nil
+                try save(state)
+                return
+            } catch SyncFailure.server(let code) where (code == 409 || code == 412) && attempt < 3 {
+                try await refresh(force: true, settle: false)
+                try await rekey()
+            }
+        }
+    }
+
+    /// Offline edits are ordinary mergeable list changes only. Registrations,
+    /// approvals and writes with store side effects must succeed conditionally.
+    func edit(revoking: Bool = false, offline: Bool = false,
+              _ apply: (inout SyncJSON, SyncVault) throws -> SyncJSON) async throws {
+        if offline {
+            guard var state = vault, state.uncertainDelete == nil else { throw SyncFailure.changed }
+            var list = try state.list
+            guard try apply(&list, state).isEmpty else { throw SyncFailure.changed }
+            list["version"] = try list.syncNumber("version") + 1
+            _ = try SyncListCodec.admitted(list, revoking: revoking)
+            if state.remote != nil {
+                state.publication = revoking || state.publication == .removal ? .removal : .ordinary
+            }
+            try state.adopt(list, remote: state.remote)
+            try save(state)
+            do {
+                try await rekey()
+                try await publish()
+            } catch where Self.storeUnavailable(error) { try Task.checkCancellation() }
+            return
+        }
         try await rekey()
+        try await publish()
         for attempt in 0..<4 {
             if attempt > 0 { try await refresh(force: true) }
             guard var state = vault else { throw SyncFailure.storage }
+            guard state.uncertainDelete == nil else { throw SyncFailure.changed }
             var list = try state.list
             var body = try apply(&list, state)
             list["version"] = try list.syncNumber("version") + 1
             if var remote = state.remote {
                 body["sealed_list"] = try remote.seal(list, revoking: revoking)
                 do {
-                    let result = try await SyncTransport(remote.store).request("PUT", remote.path,
-                                                                                headers: remote.headerForWrite, body: body)
-                    guard try result.syncNumber("version") == remote.version + 1 else { throw SyncFailure.changed }
+                    let result = try await recordRequest(remote, "PUT", remote.headerForWrite, body)
+                    guard try result.syncNumber("version") == remote.version + 1,
+                          vault?.listBytes == state.listBytes, vault?.remote?.version == remote.version,
+                          let latest = vault else { throw SyncFailure.changed }
+                    state = latest
                     remote.version += 1
-                } catch SyncFailure.server(412) { continue }
+                } catch SyncFailure.server(let code) where code == 409 || code == 412 { continue }
                 state.remote = remote
             } else {
                 _ = try SyncListCodec.admitted(list, revoking: revoking)
@@ -214,12 +328,14 @@ final class SyncStore {
         return RecoveryDraft(record: remote.record, protected: !password.isEmpty, key: raw, item: item)
     }
 
-    func addRecovery(password: String, replacing: Bool = false, draft: RecoveryDraft? = nil) async throws {
+    func addRecovery(password: String, replacing: Bool = false, draft: RecoveryDraft? = nil,
+                     id: Data? = nil, expectedOpener: String? = nil) async throws {
         let preview = try draft ?? prepareRecovery(password: password)
         guard let remote = vault?.remote, hasRecovery == replacing, preview.record == remote.record,
               preview.protected == !password.isEmpty else { throw SyncFailure.changed }
         let raw = preview.key
-        let id = try Data.syncRandom(16)
+        let id = try id ?? Data.syncRandom(16)
+        guard id.count == 16 else { throw SyncFailure.malformed }
         let secret = try await Task.detached {
             try password.isEmpty ? raw : SyncCrypto.recoverySecret(raw, record: remote.record, password: password)
         }.value
@@ -228,6 +344,7 @@ final class SyncStore {
             guard let previous = try vault?.list.syncObjects("openers").first(where: {
                 $0["type"] as? String == "recovery"
             }) else { throw SyncFailure.changed }
+            if let expectedOpener, previous["id"] as? String != expectedOpener { throw SyncFailure.changed }
             try await rekey(opener: "recovery/" + previous.syncString("id")) { rotated, wrapping in
                 try rotated.makeOpener(type: "recovery", id: id.syncEncoded, secret: secret, wrapSecret: wrapping,
                                         proof: ["token_hash": token.syncHash.syncEncoded])
@@ -273,7 +390,8 @@ final class SyncStore {
         guard var state = vault, canReceiveDevice else { throw SyncFailure.changed }
         let provisional = SyncVault.Remote(store: transport.base, record: id, token: device,
                                            wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
-                                           listKey: Data(), epoch: 0, version: 0)
+                                           listKey: Data(), epoch: 0, version: 0,
+                                           appSecret: type == "app-key" ? secret : nil)
         var response = record
         for _ in 0..<4 {
             guard let opener = try response.syncObjects("openers").first(where: {
@@ -309,6 +427,7 @@ final class SyncStore {
                 continue
             }
             try state.adopt(list, remote: remote)
+            try state.queueIntroductions()
             try save(state)
             acceptImport = false
             return
@@ -316,7 +435,7 @@ final class SyncStore {
         throw SyncFailure.changed
     }
 
-    func delete(stop: Bool = false, keepKeys: Bool = true) async throws {
+    func delete(stop: Bool = false, keepKeys: Bool = true, expectedVersion: Int? = nil) async throws {
         guard var state = vault, let remote = state.remote else { throw SyncFailure.changed }
         var list = try state.list
         if stop {
@@ -337,9 +456,29 @@ final class SyncStore {
             }
             list["profiles"] = ["items": [SyncJSON](), "version": 0] as SyncJSON
             list["servers"] = servers
-            if !keepKeys { state.keys = [:]; state.sessionEpochs = nil }
         }
-        try await SyncTransport(remote.store).request("DELETE", remote.path, headers: remote.headers)
+        guard expectedVersion == nil || expectedVersion == remote.version,
+              state.publication == nil, state.pending.isEmpty else { throw SyncFailure.changed }
+        if state.uncertainDelete != nil {
+            try await refresh(force: true)
+            throw SyncFailure.changed
+        }
+        // Persist the uncertainty before dispatch. A lost 204 and a device
+        // losing access both look like a 404. Neither permits a blind retry.
+        state.uncertainDelete = remote.version
+        try save(state)
+        do {
+            _ = try await recordRequest(remote, "DELETE", remote.headerForWrite, nil)
+        } catch {
+            let stale = (error as? SyncFailure) == .server(412) || (error as? SyncFailure) == .server(428)
+            try? await refresh(force: true)
+            if stale { throw SyncFailure.changed }
+            throw error
+        }
+        state.uncertainDelete = nil
+        if stop && !keepKeys { state.keys = [:]; state.sessionEpochs = nil }
+        state.pendingRecovery = nil
+        state.restoration = nil
         list["devices"] = [SyncJSON]()
         list["openers"] = [SyncJSON]()
         list["apps"] = [SyncJSON]()
@@ -347,9 +486,14 @@ final class SyncStore {
         state.pendingPersonKeys = nil
         state.skippedOpeners = nil
         state.tvOffers = nil
+        state.tvNotes = nil
+        state.tvPendingReaders = nil
+        state.tvReservations = nil
+        state.tvSealedEntries = nil
         recoveryCode = nil
         try state.adopt(list, remote: nil)
         try save(state)
+        if usesKeychain { SyncPlatformTransfer.forget(remote) }
     }
 }
 #endif

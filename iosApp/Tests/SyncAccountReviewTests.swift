@@ -16,6 +16,174 @@ final class SyncAccountReviewTests: XCTestCase {
         XCTAssertNoThrow(try SyncListCodec.admitted(list, revoking: true))
     }
 
+    private func hosted() throws -> SyncVault {
+        var state = try SyncVault.fresh()
+        let remote = try SyncVault.Remote(store: "https://example.org", record: .syncRandom(16),
+            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            listKey: .syncRandom(), epoch: 1, version: 1)
+        var list = try state.list
+        list["devices"] = [try remote.device(state.id)]
+        try state.adopt(list, remote: remote)
+        return state
+    }
+
+    private func response(_ state: SyncVault, list: SyncJSON) throws -> SyncJSON {
+        let remote = try XCTUnwrap(state.remote)
+        let wrap = try remote.deviceCopy(list.syncBytes("wrap_secret", 32))
+        return try ["record_id": remote.record.syncEncoded, "key_epoch": 1, "version": 2,
+                    "device_wrapped": wrap.syncString("wrapped"), "sealed_list": remote.seal(list)]
+    }
+
+    @MainActor
+    func testOfflineRemovalSurvivesRestartAndConcurrentAccountAddition() async throws {
+        var state = try hosted()
+        var list = try state.list
+        let time = "2026-01-02T03:04:05.000Z"
+        var patch: SyncJSON = ["server_id": "s", "name": "Example", "address": "https://example.org",
+                               "fields": ["account_id": "a"], "kid": "one", "at": time]
+        try SyncStore.applyAccount(patch, list: &list, device: state.id)
+        try state.adopt(list, remote: state.remote)
+        var saved = Data()
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        store.recordRequest = { _, _, _, _ in throw URLError(.notConnectedToInternet) }
+        try await store.removeFromSync(XCTUnwrap(store.accounts.first))
+        XCTAssertTrue(store.accounts.isEmpty)
+        XCTAssertTrue(store.hasUnpublishedChanges)
+        let restored = try JSONDecoder().decode(SyncVault.self, from: saved)
+        let restarted = SyncStore(vault: restored, persist: { _ in })
+        patch["fields"] = ["account_id": "b"]
+        patch["kid"] = "two"
+        try SyncStore.applyAccount(patch, list: &list, device: state.id)
+        let answer = try response(state, list: list)
+        var methods = [String]()
+        restarted.recordRequest = { _, method, headers, _ in
+            methods.append(method)
+            if method == "GET" { return answer }
+            XCTAssertEqual(headers["If-Match"], #""2""#)
+            return ["version": 3]
+        }
+        try await restarted.refresh()
+        XCTAssertEqual(methods, ["GET", "PUT"])
+        XCTAssertEqual(restarted.accounts.map(\.account), ["b"])
+        XCTAssertFalse(restarted.hasUnpublishedChanges)
+    }
+
+    @MainActor
+    func testDeleteRequiresReviewedVersionAndDoesNotRepeatAnUncertainWrite() async throws {
+        for refusal in [SyncFailure.server(412), .server(428), .server(503)] {
+            let state = try hosted()
+            let store = SyncStore(vault: state, persist: { _ in })
+            let updated = try response(state, list: state.list)
+            var methods = [String]()
+            store.recordRequest = { _, method, headers, _ in
+                methods.append(method)
+                if method == "GET" { return updated }
+                XCTAssertEqual(headers["If-Match"], #""1""#)
+                throw refusal
+            }
+            do { try await store.delete(expectedVersion: 1); XCTFail("Deletion must be confirmed") }
+            catch { XCTAssertEqual(error as? SyncFailure, refusal == .server(503) ? refusal : .changed) }
+            do { try await store.delete(expectedVersion: 1); XCTFail("The old review expired") }
+            catch SyncFailure.changed {}
+            XCTAssertEqual(methods, ["DELETE", "GET"])
+            XCTAssertEqual(store.vault?.remote?.version, 2)
+            XCTAssertTrue(store.enabled)
+        }
+    }
+
+    @MainActor
+    func testMissedRemovalAndRejoinDetachesOnlyTheEarlierEpoch() throws {
+        var state = try SyncVault.fresh()
+        let old = "2026-01-02T03:04:05.000Z"
+        var list = try state.list
+        let entry: SyncJSON = ["account_id": "a", "added_at": old]
+        let server: SyncJSON = ["server_id": "s", "added_at": old, "accounts": [entry], "addresses": [SyncJSON]()]
+        list["servers"] = [server]
+        try state.adopt(list, remote: nil)
+        let account = try SyncAccount(server: server, account: entry)
+        let epoch = UUID()
+        state.keys[account.id] = try SyncDeviceKey()
+        state.sessionEpochs = [account.id: epoch]
+        try SyncStore.replaceMembership(account, in: &list, at: "2026-01-02T03:05:05.000Z")
+        try state.adopt(list, remote: nil)
+        XCTAssertNil(state.keys[account.id])
+        XCTAssertNil(state.sessionEpochs?[account.id])
+        XCTAssertEqual(state.departures?.values.first?.epoch, epoch)
+        let freshEpoch = UUID()
+        state.sessionEpochs?[account.id] = freshEpoch
+        try state.adopt(list, remote: nil)
+        XCTAssertEqual(state.sessionEpochs?[account.id], freshEpoch)
+        XCTAssertEqual(state.departures?.values.first?.account.join, old)
+    }
+
+    @MainActor
+    func testConfirmedPersonReplacementRetiresPriorKeyWithoutChangingJoin() async throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let original = P256.Signing.PrivateKey()
+        let replacement = P256.Signing.PrivateKey()
+        let time = "2026-01-02T03:04:05.000Z"
+        let entry: SyncJSON = ["account_id": "a", "added_at": time, "uses_profiles": true,
+            "person_key": original.rawRepresentation.syncEncoded,
+            "person_public_key": original.publicKey.x963Representation.syncEncoded]
+        let server: SyncJSON = ["server_id": "s", "added_at": time, "accounts": [entry], "addresses": [SyncJSON]()]
+        list["servers"] = [server]
+        try state.adopt(list, remote: nil)
+        let account = try SyncAccount(server: server, account: entry)
+        let fields = ["account_id": "a", "person_key": replacement.rawRepresentation.syncEncoded,
+                      "person_public_key": replacement.publicKey.x963Representation.syncEncoded]
+        let patch: SyncJSON = ["server_id": "s", "address": "https://example.org", "prior": time,
+            "reviewed": try JSONEncoder().encode(account).syncEncoded, "replace": false,
+            "at": "2026-01-02T03:05:05.000Z", "fields": fields, "kid": "new"]
+        state.pending[account.id] = try patch.syncData
+        state.pending["unrelated"] = Data()
+        let store = SyncStore(vault: state, persist: { _ in })
+        do { try await store.flushPending(); XCTFail("An unrelated corrupt patch must be reported") } catch {}
+        XCTAssertNil(store.vault?.pending[account.id])
+        XCTAssertEqual(store.accounts.first?.person, replacement.rawRepresentation)
+        XCTAssertEqual(store.accounts.first?.join, time)
+        XCTAssertEqual(store.accounts.first?.consent, true)
+        let row = try XCTUnwrap(store.servers.first?.mergeRows("accounts").first)
+        XCTAssertEqual(row.mergeStrings("retired_person_key_ids"), [original.publicKey.x963Representation.syncHash.prefix(16).syncEncoded])
+    }
+
+    func testScopedConfirmationDoesNotTransferToLaterRemoval() throws {
+        let early = "2026-01-02T03:04:05.000Z"
+        let late = "2026-01-02T03:05:05.000Z"
+        let notice: SyncJSON = ["tv_id": "tv", "inbox_id": "box", "server_id": "s", "account_id": "a",
+                                "issued_at": early, "join_id": early, "delivered_position": 4]
+        var duplicate = notice
+        duplicate["delivered_position"] = 7
+        duplicate["settled_at"] = late
+        let first: SyncJSON = ["id": "s/a", "at": early, "server_signout_at": late, "tv_notices": [notice]]
+        let other: SyncJSON = ["id": "s/a", "at": early, "tv_notices": [duplicate]]
+        for result in [SyncMerge.removal(first, other, "accounts"), SyncMerge.removal(other, first, "accounts")] {
+            XCTAssertEqual(result.mergeText("server_signout_at"), late)
+            let merged = try XCTUnwrap(result.mergeRows("tv_notices").first)
+            XCTAssertEqual(merged["delivered_position"] as? Int, 4)
+            XCTAssertEqual(merged.mergeText("settled_at"), late)
+            let later = SyncMerge.removal(result, ["id": "s/a", "at": late], "accounts")
+            XCTAssertNil(later["server_signout_at"])
+        }
+    }
+
+    @MainActor
+    func testPasswordOnlyAccountCreatesNoDeviceKeyOrGrant() throws {
+        var state = try SyncVault.fresh().list
+        let patch: SyncJSON = ["server_id": "s", "name": "Example", "address": "https://example.org",
+                               "fields": ["account_id": "a", "role": "user"], "password": true,
+                               "at": "2026-01-02T03:04:05.000Z"]
+        try SyncStore.applyAccount(patch, list: &state, device: "phone")
+        let servers = try state.syncObjects("servers")
+        XCTAssertEqual(servers.first?.mergeText("sign_in"), "password")
+        XCTAssertEqual(try SyncAccount.all(servers).map(\.account), ["a"])
+        XCTAssertTrue(state.mergeRows("devices").isEmpty)
+        let targets = try SyncGrantTarget.choices(servers)
+        XCTAssertEqual(targets.count, 1)
+        XCTAssertNil(targets.first?.key)
+        XCTAssertNil(targets.first?.account)
+    }
+
     func testAccountLabelSeparatesOnlyNonemptyNames() throws {
         let origin = "https://example.org"
         XCTAssertEqual(SyncAccount.label(username: nil, server: origin), origin)

@@ -25,16 +25,22 @@ enum SyncRefresh {
         if let remote = store.vault?.remote {
             var headers = remote.headers
             headers["If-None-Match"] = "\"\(remote.version)\""
-            let changed = try await SyncTransport(remote.store).request("GET", remote.path, headers: headers)
-            if !changed.isEmpty {
-                guard !store.busy else { throw SyncFailure.changed }
-                try await store.refresh()
+            do {
+                let changed = try await store.recordRequest(remote, "GET", headers, nil)
+                if !changed.isEmpty {
+                    guard !store.busy else { throw SyncFailure.changed }
+                    try await store.refresh(settle: false)
+                }
+            } catch where SyncStore.storeUnavailable(error) {
+                // A reachable server can still renew an enrolled device.
+                try Task.checkCancellation()
             }
         }
         guard let member = store.accounts.first(where: { $0.id == initial.id && $0.join == initial.join }),
               let state = store.vault, state.sessionEpochs?[initial.id] == epoch,
-              state.departures?[initial.id] == nil, let device = state.keys[initial.id],
-              state.unverified?[member.id] != member.join, member.contains(account.origin), let person = member.person else { throw SyncFailure.changed }
+              state.departures?.values.contains(where: { $0.epoch == epoch }) != true,
+              let device = state.keys[initial.id], state.unverified?[member.id] != member.join,
+              member.contains(account.origin) else { throw SyncFailure.changed }
         let transport = try await member.connect(key: false, preferred: account.origin)
         guard let route = member.routes?.first(where: { $0.url == transport.base }), let proof = transport.proof,
               try AccountStore.shared.account(account.localAccountId, onServer: account.serverId)?.credentials == account.credentials
@@ -48,11 +54,17 @@ enum SyncRefresh {
         }
         let credentials = try SyncSignIn.credentials(reply, server: member.server, url: account.origin, name: member.name)
         let pin = try SyncConnection.signedPin(reply, held: member.pin, address: route, proof: proof)
-        let point = try P256.Signing.PrivateKey(rawRepresentation: person).publicKey.x963Representation
         guard credentials.accountID == member.account,
-              try reply.syncString("person_key_id") == point.syncHash.prefix(16).syncEncoded,
-              store.accounts.contains(where: { $0.id == member.id && $0.join == member.join && $0.person == person }),
+              store.accounts.contains(where: { $0.id == member.id && $0.join == member.join && $0.person == member.person }),
+              var latest = store.vault, latest.sessionEpochs?[member.id] == epoch,
               !Task.isCancelled else { throw SyncFailure.identity }
+        let expected = try member.person.map {
+            try P256.Signing.PrivateKey(rawRepresentation: $0).publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+        }
+        if expected != nil && reply["person_key_id"] as? String != expected || expected == nil && reply["person_key_id"] is String {
+            latest.requireKeyCheck(member.id, join: member.join)
+            try store.save(latest)
+        }
         if !store.busy, let pin {
             store.busy = true
             defer { store.busy = false }
@@ -64,6 +76,9 @@ enum SyncRefresh {
             }
             try await store.recordConnection(patch, member: member)
         }
+        guard store.vault?.sessionEpochs?[member.id] == epoch,
+              store.accounts.contains(where: { $0.id == member.id && $0.join == member.join })
+        else { throw SyncFailure.changed }
         return credentials
     }
 

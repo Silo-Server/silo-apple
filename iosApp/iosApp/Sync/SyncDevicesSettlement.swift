@@ -150,7 +150,7 @@ extension SyncStore {
     var pendingDeviceAccounts: [SyncAccount] {
         guard let state = vault, let list = try? state.list else { return [] }
         return accounts.filter {
-            state.pendingPersonKeys?[$0.id] != nil || (try? SyncDeviceWork($0, list: list).hasPending) == true
+            state.keyChecks?[$0.id] == $0.join || state.pendingPersonKeys?[$0.id] != nil || (try? SyncDeviceWork($0, list: list).hasPending) == true
         }
     }
 
@@ -161,7 +161,8 @@ extension SyncStore {
             try Task.checkCancellation()
             guard let state = vault else { throw SyncFailure.storage }
             let work = try SyncDeviceWork(account, list: state.list)
-            guard !work.keys.isEmpty || !work.grants.isEmpty || work.hasRemoval && account.person != nil else { continue }
+            guard !work.keys.isEmpty || !work.grants.isEmpty || work.hasRemoval && account.person != nil ||
+                  state.keyChecks?[account.id] == account.join else { continue }
             do { try await settle(work) }
             catch is CancellationError { throw CancellationError() }
             catch { continue } // This account stays pending. Other servers can still complete.
@@ -193,9 +194,6 @@ extension SyncStore {
         let active = rows.filter { known.contains($0["kid"] as? String ?? "") && $0["status"] as? String != "revoked" }
         let seen = try Set(active.map { try $0.syncString("kid") })
         try await mark(work, ids: seen, done: false)
-        if work.hasRemoval || !work.keys.isEmpty {
-            try await reconcilePersonKey(work, listed: listed, server: server, headers: headers)
-        }
         var settled = work.keys.subtracting(seen)
         let formatter = SyncDeviceWork.formatter
         for (id, issued) in work.grants where !seen.contains(id) {
@@ -222,6 +220,15 @@ extension SyncStore {
             settled.formUnion(revoked.subtracting(try live.map { try $0.syncString("kid") }))
         }
         try await mark(work, ids: settled, done: true)
+        // An unfamiliar person key cannot prevent revocation of a known
+        // device or player. Resolve it independently from those operations.
+        if work.hasRemoval || !work.keys.isEmpty || vault?.keyChecks?[account.id] == account.join {
+            try await reconcilePersonKey(work, listed: listed, server: server, headers: headers)
+            if var updated = vault, updated.keyChecks?[account.id] == account.join {
+                updated.keyChecks?[account.id] = nil
+                try save(updated)
+            }
+        }
     }
 
     private func mark(_ work: SyncDeviceWork, ids: Set<String>, done: Bool) async throws {
@@ -272,7 +279,12 @@ extension SyncStore {
         let point = key.publicKey.x963Representation
         let kid = point.syncHash.prefix(16).syncEncoded
         if held != kid {
-            let result = try await server.request("PUT", "/api/v2/auth/keys/person", headers: headers,
+            try await refresh(force: true)
+            guard accounts.contains(where: { $0.id == account.id && $0.join == account.join && $0.person == account.person }),
+                  vault?.unverified?[account.id] != account.join else { throw SyncFailure.changed }
+            guard let verified = try await mainProfileHeaders(server: server, session: headers, pin: "")
+            else { throw SyncFailure.profilePINRequired }
+            let result = try await server.request("PUT", "/api/v2/auth/keys/person", headers: verified,
                                                   body: ["person_key": point.syncEncoded])
             guard try result.syncString("person_key_id") == kid else { throw SyncFailure.identity }
         }

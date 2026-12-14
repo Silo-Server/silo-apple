@@ -88,10 +88,23 @@ struct SyncVault: Codable {
     var listBytes: Data
     var keys = [String: SyncDeviceKey]()
     var pending = [String: Data]()
+    // nil means the cached list is clean. Pending changes survive a
+    // process exit and are merged with concurrent edits before publication.
+    enum Publication: String, Codable { case ordinary, removal }
+    var publication: Publication?
+    var uncertainDelete: Int?
+    var pendingRecovery: SyncPendingRecovery?
+    var restoration: [String: SyncRestoreResult]?
     var skippedOpeners: [String]?
     var departures: [String: SyncDeparture]?
     var sessionEpochs: [String: UUID]?
     var unverified: [String: String]?
+    var keyChecks: [String: String]?
+    mutating func requireKeyCheck(_ scope: String, join: String) {
+        if keyChecks == nil { keyChecks = [:] }
+        keyChecks?[scope] = join
+    }
+
     var pendingPersonKeys: [String: Data]?
     var tvOffers: [String: SyncTVOffer]?
     var tvPendingReaders: [String: Data]?

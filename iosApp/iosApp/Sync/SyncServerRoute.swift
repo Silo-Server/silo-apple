@@ -244,7 +244,7 @@ enum SyncConnection {
 #if !os(tvOS)
 extension SyncStore {
     func recordConnection(_ patch: SyncJSON, member: SyncAccount) async throws {
-        try await edit { list, _ in
+        try await edit(offline: true) { list, _ in
             var servers = try list.syncObjects("servers")
             guard let i = servers.firstIndex(where: { $0["server_id"] as? String == member.server }),
                   servers[i]["tls_pin"] as? String == member.pin?.syncEncoded,
