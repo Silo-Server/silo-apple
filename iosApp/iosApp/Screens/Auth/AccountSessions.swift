@@ -79,7 +79,7 @@ enum AccountSessions {
         // Only a loaded session signs out through AuthService; a selected
         // account that needs to sign in again has none and signs out below.
         if await tokenStore.loadedAccountId(onServer: serverId) == localAccountId {
-            return await AuthService.shared.signOut(expecting: localAccountId).outcome
+            return await AuthService.shared.signOut(expecting: account).outcome
         }
 
         #if os(iOS)
@@ -91,7 +91,7 @@ enum AccountSessions {
             await ApplePushRegistrationCoordinator.shared.unregister(serverID: serverId, signingOutActiveAccount: true)
         }
         #endif
-        let result = await tokenStore.signOutInactiveAccount(localAccountId, onServer: serverId)
+        let result = await tokenStore.signOutInactiveAccount(account)
         guard result.durable else {
             #if os(iOS)
             if holdsPush { await ApplePushRegistrationCoordinator.shared.restore(serverID: serverId) }

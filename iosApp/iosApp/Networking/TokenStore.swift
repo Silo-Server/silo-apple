@@ -1592,12 +1592,19 @@ actor TokenStore {
     /// record and this device user's profile proof go; the account in use
     /// is untouched. The loaded account (`loadedAccountId(onServer:)`) signs
     /// out through `signOutActiveAccount()`, which this refuses.
-    func signOutInactiveAccount(_ localAccountId: String, onServer serverId: String) -> AccountSignOutResult {
+    func signOutInactiveAccount(_ expected: Account) -> AccountSignOutResult {
+        let localAccountId = expected.localAccountId
+        let serverId = expected.serverId
         let refused = AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: false)
         guard !serverId.isEmpty, temporaryScope?.serverId != serverId else { return refused }
         if loadedAccountId(onServer: serverId) == localAccountId { return refused }
         do {
-            try accounts.signOut(localAccountId, onServer: serverId)
+            let removed = try AccountStore.withCredentialLock {
+                guard accounts.stillOwnsLogin(expected) else { return false }
+                try accounts.signOut(localAccountId, onServer: serverId)
+                return true
+            }
+            guard removed else { return refused }
             // A selected account that needs to sign in again has no session
             // loaded; it signs out here, and nothing stays selected.
             if accounts.selection()?.localAccountId == localAccountId { _ = accounts.select(nil) }

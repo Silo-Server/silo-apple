@@ -1465,16 +1465,15 @@ final class AppRouter {
                 setAuthState(.needsServerSetup, reason: "sessionExpiredNoServer")
                 return
             }
-            switch signedOutDestination() {
+            let destination = signedOutDestination()
+            accountSignIn = destination.renewalRequest
+            switch destination {
             case .changeAccount:
                 recordScreenBreadcrumb(target: "profileSelection", action: "sessionExpired")
                 setAuthState(.needsProfile, reason: "sessionExpired")
-            case .signIn(let renewing):
+            case .signIn:
                 recordScreenBreadcrumb(target: "login", action: "sessionExpired")
                 loginNotice = .sessionExpired
-                accountSignIn = renewing.map {
-                    AccountSignInRequest(serverId: $0.serverId, username: $0.username, renewingAccountId: $0.localAccountId)
-                }
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }

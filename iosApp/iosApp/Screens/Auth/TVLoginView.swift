@@ -27,6 +27,20 @@ struct TVLoginView: View {
     @State private var loginVM = LoginViewModel()
     @State private var qrVM = QRLoginViewModel()
     @State private var server = SignInServerModel()
+    private struct NearbyScope: Equatable {
+        let server: String
+        let url: String
+        let verified: String?
+        let account: AccountSignInRequest?
+    }
+
+    private var nearbyScope: NearbyScope? {
+        guard router.authState == route, !navigatedAfterApproval,
+              let entry = ServerRegistry.shared.activeServer else { return nil }
+        return NearbyScope(server: entry.id, url: entry.url, verified: entry.verifiedServerId, account: router.accountSignIn)
+    }
+
+    @State private var nearbyGeneration = UUID()
     @State private var advertiser = TVPairingAdvertiser()
     @State private var receiver = ReceiverPairingCoordinator()
     @State private var showPassword: Bool = false
@@ -96,7 +110,9 @@ struct TVLoginView: View {
         .task {
             await qrVM.begin(deviceName: Self.deviceName, devicePlatform: AppleDeviceIdentity.current.platform)
         }
-        .task { await startNearbyAdvertising() }
+        .task(id: nearbyScope) {
+            if let scope = nearbyScope { await startNearbyAdvertising(scope) }
+        }
         .task { await loginVM.loadSignInOptions() }
         .onChange(of: qrVM.status, initial: true) { _, status in
             loginVM.offersPhoneRoute = status != .noDeviceSignIn
@@ -669,19 +685,26 @@ struct TVLoginView: View {
     /// nothing is advertised because no phone could match it. Nothing is
     /// advertised while the server offers no device sign-in or needs an
     /// update either: a phone could only end on a failure.
-    private func startNearbyAdvertising() async {
-        let route = route
-        guard PairingProtocol.advertisesSignInTVs,
-              let entry = ServerRegistry.shared.activeServer else { return }
-        let probed = await ServerIdentityResolver().fetchServerIdentity(serverURL: entry.url)
-        guard !Task.isCancelled,
-              let identity = ServerIdentity.usable(probed) ?? ServerIdentity.usable(entry.verifiedServerId) else { return }
+    private func startNearbyAdvertising(_ scope: NearbyScope) async {
+        guard PairingProtocol.advertisesSignInTVs, !Task.isCancelled else { return }
+        let generation = UUID()
+        nearbyGeneration = generation
+        defer { if nearbyGeneration == generation { nearbyGeneration = UUID() } }
+        let current: @MainActor () -> Bool = { nearbyGeneration == generation && scope == nearbyScope }
+        let probed = await ServerIdentityResolver().fetchServerIdentity(serverURL: scope.url)
+        guard !Task.isCancelled, current(),
+              let identity = ServerIdentity.usable(probed) ?? ServerIdentity.usable(scope.verified) else { return }
         receiver.mode = .login(serverIdentity: identity, source: qrVM)
         await advertiser.advertise(state: .login, serverIdentity: identity,
-                                   while: { router.authState == route && qrVM.offersNearbySignIn }) { session, stream in
+                                   while: { current() && qrVM.offersNearbySignIn }) { session, stream in
             Task {
+                guard current(), qrVM.offersNearbySignIn else {
+                    if current() { advertiser.release() }
+                    await session.close()
+                    return
+                }
                 await receiver.run(session: session, stream: stream)
-                if case .idle = receiver.state { advertiser.release() }
+                if current(), case .idle = receiver.state { advertiser.release() }
             }
         }
     }

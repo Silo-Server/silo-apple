@@ -51,6 +51,19 @@ final class SiloFrameTests: XCTestCase {
         XCTAssertTrue(out == [Data()], "a zero-length frame decodes to one empty payload")
     }
 
+    func testPairingRejectsOversizedHeaderBeforeWaitingForBody() throws {
+        let limit = PairingSession.frameLimit
+        XCTAssertEqual(limit, 65_536)
+        var buffer = SiloFrameBuffer()
+        let payload = Data(count: limit)
+        XCTAssertEqual(try buffer.append(SiloFrame.encode(payload), limit: limit), [payload])
+
+        let header = try SiloFrame.encode(Data(count: limit + 1)).prefix(4)
+        XCTAssertThrowsError(try buffer.append(header, limit: limit)) { error in
+            XCTAssertEqual(error as? SiloFrame.FrameError, .frameTooLarge(limit + 1))
+        }
+    }
+
     func testOversizeLengthThrows() {
         // 4-byte length header claiming 2 MiB, exceeding maxFrameBytes.
         var length = UInt32(2 << 20).bigEndian

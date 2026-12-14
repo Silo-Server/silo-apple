@@ -738,6 +738,24 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(access, "setup")
     }
 
+    @MainActor
+    func testSignOutAfterLocalCleanupRejectsReplacementEvenWhenInactive() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = try XCTUnwrap(h.accounts.accounts(onServer: "server").first)
+        try await h.store.installAccountSession(accessToken: "next", refreshToken: "new", accountID: "12")
+        let active = await h.auth.signOut(expecting: original)
+        XCTAssertEqual(active.outcome, .refused)
+
+        await h.store.switchActiveServer(serverId: "other")
+        let inactive = await h.store.signOutInactiveAccount(original)
+        XCTAssertFalse(inactive.durable)
+        let saved = try XCTUnwrap(h.accounts.account(original.localAccountId, onServer: "server"))
+        XCTAssertEqual(saved.accessToken, "next")
+        let current = await h.store.signOutInactiveAccount(saved)
+        XCTAssertTrue(current.durable)
+    }
+
     func testDelayedSignOutCannotRemoveANewerLoginToTheSameAccount() async throws {
         let (store, keys, defaults, accounts) = try await harness()
         defer { _ = try? accounts.removeServer("server") }

@@ -454,6 +454,13 @@ final class AccountStore: @unchecked Sendable {
 
     // MARK: - Removal
 
+    /// A refresh may rotate tokens while sign-out waits for local cleanup.
+    /// A replacement login changes the epoch, even for the same saved row.
+    func stillOwnsLogin(_ expected: Account) -> Bool {
+        guard let saved = try? account(expected.localAccountId, onServer: expected.serverId) else { return false }
+        return saved.origin == expected.origin && saved.epoch == expected.epoch
+    }
+
     /// Signs out of one account: its record, legacy-data ownership, and this
     /// device user's profile proof are removed. Returns the removed
     /// `localAccountId` so callers can delete the local data keyed by it.
