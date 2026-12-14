@@ -85,7 +85,7 @@ private final class SyncPasskeys: NSObject, ASAuthorizationControllerDelegate,
         guard self.controller === controller else { return }
         self.controller = nil
         if (error as? ASAuthorizationError)?.code == .canceled { continuation?.resume(throwing: CancellationError()) }
-        else { continuation?.resume(throwing: SyncFailure.unavailable) }
+        else { continuation?.resume(throwing: error) }
         continuation = nil
     }
 
@@ -103,8 +103,13 @@ private final class SyncPasskeys: NSObject, ASAuthorizationControllerDelegate,
 extension SyncStore {
     func addPasskey() async throws {
         guard let remote = vault?.remote else { throw SyncFailure.changed }
+        markActivation("P01")
         let options = try await SyncTransport(remote.store).request("POST", "/v1/open/options", body: [:])
-        let registration = try await SyncPasskeys(options, base: remote.store).register(record: remote.record)
+        markActivation("P02")
+        let passkeys = try SyncPasskeys(options, base: remote.store)
+        markActivation("P03")
+        let registration = try await passkeys.register(record: remote.record)
+        markActivation("P04")
         try await edit { list, state in
             guard let current = state.remote else { throw SyncFailure.changed }
             let (entry, opener) = try current.makeOpener(type: "passkey", id: registration.id,
@@ -112,23 +117,30 @@ extension SyncStore {
             list["openers"] = try list.syncObjects("openers") + [entry]
             return ["add_openers": [opener]]
         }
+        markActivation(nil)
     }
 
     func usePasskey(store: String) async throws {
         guard canReceiveDevice else { throw SyncFailure.changed }
         let transport = try SyncTransport(store)
+        markActivation("U01")
         let options = try await transport.request("POST", "/v1/open/options", body: [:])
-        let credential = try await SyncPasskeys(options, base: store).assert()
+        markActivation("U02")
+        let passkeys = try SyncPasskeys(options, base: store)
+        markActivation("U03")
+        let credential = try await passkeys.assert()
         guard credential.userID.count == 16, let prf = credential.prf?.first else { throw SyncFailure.unsupported }
         let device = try Data.syncRandom()
         let proof = ["type": "passkey", "credential_id": credential.credentialID.syncEncoded,
                      "client_data_json": credential.rawClientDataJSON.syncEncoded, "signature": credential.signature.syncEncoded,
                      "authenticator_data": credential.rawAuthenticatorData.syncEncoded, "user_handle": credential.userID.syncEncoded]
+        markActivation("U04")
         let response = try await transport.request("POST", "/v1/open", body: [
             "challenge": options.syncString("challenge"), "proof": proof, "device": ["token_hash": device.syncHash.syncEncoded]
         ])
         try await attach(transport, record: response, id: credential.userID, device: device,
                          secret: prf.withUnsafeBytes { Data($0) }, type: "passkey", credential: credential.credentialID.syncEncoded)
+        markActivation(nil)
     }
 
     // Custom stores can disable proof. Only contact Apple if the selected

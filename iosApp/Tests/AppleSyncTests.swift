@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CryptoKit
 import XCTest
 @testable import Silo
@@ -165,6 +166,11 @@ final class AppleSyncTests: XCTestCase {
         ])
         XCTAssertEqual(SyncStore.activationCode("07", error: error), "SYNC-07-URL-1005")
         XCTAssertEqual(SyncStore.activationCode("02", error: SyncFailure.server(429)), "SYNC-02-HTTP429")
+        let provider = NSError(domain: ASAuthorizationError.errorDomain, code: 1004, userInfo: [
+            NSUnderlyingErrorKey: NSError(domain: "private", code: -42),
+            NSLocalizedDescriptionKey: "private details"
+        ])
+        XCTAssertEqual(SyncStore.activationCode("P03", error: provider), "SYNC-P03-AUTH1004/-42")
     }
 
     /// Set TEST_RUNNER_SILO_SYNC_DEV_E2E=1 for an explicit development run.

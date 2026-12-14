@@ -1,4 +1,5 @@
 #if !os(tvOS)
+import AuthenticationServices
 import CryptoKit
 import Foundation
 import Observation
@@ -32,6 +33,7 @@ final class SyncStore {
         }
         let value = error as NSError
         let type = switch value.domain {
+        case ASAuthorizationError.errorDomain: "AUTH"
         case NSURLErrorDomain: "URL"
         case NSCocoaErrorDomain: "IO"
         case NSOSStatusErrorDomain: "OS"
@@ -88,7 +90,7 @@ final class SyncStore {
         vault = state
     }
 
-    private func markActivation(_ step: String?) {
+    func markActivation(_ step: String?) {
         #if DEBUG
         activationStep = step
         #endif

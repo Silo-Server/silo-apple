@@ -136,6 +136,7 @@ extension SyncStore {
 
     func newSession(link: SyncJoin? = nil, local: Account? = nil, synced: SyncAccount? = nil,
                     pin: String = "") async throws {
+        markActivation("E01")
         try await refresh()
         guard var state = vault else { throw SyncFailure.storage }
         var transport: SyncTransport
@@ -168,6 +169,7 @@ extension SyncStore {
                 transport = checked.0
             }
         }
+        markActivation("E02")
         let address = transport.base
         let registry = ServerRegistry.shared.entry(matching: ServerRegistry.serverId(for: address))
         if let known = registry?.verifiedServerId, known != server { throw SyncFailure.identity }
@@ -186,6 +188,7 @@ extension SyncStore {
             purpose = ownKey == nil ? "enroll" : "sign-in"
             if purpose == "enroll" {
                 if case .first = transport.proof { throw SyncFailure.identity }
+                markActivation("E03")
                 let current = try await Self.enrollmentAccount(local)
                 guard let token = current.accessToken else { throw SyncFailure.renewSignIn }
                 enrollment = current
@@ -202,6 +205,7 @@ extension SyncStore {
         }
         let reply: SyncJSON
         do {
+            markActivation("E04")
             reply = try await SyncSignIn.request(transport, server: server, purpose: purpose, person: person,
                                                  device: device, code: link?.code, headers: headers)
         } catch SyncFailure.signatureInvalid {
@@ -210,6 +214,7 @@ extension SyncStore {
             }
             throw SyncFailure.renewSignIn
         }
+        markActivation("E05")
         let account = try reply.syncString("account_id")
         let scope = "\(server)/\(account)"
         guard local == nil || local?.serverUserId == account, synced == nil || synced?.account == account
@@ -251,6 +256,7 @@ extension SyncStore {
             }
             state.forgetHoldings(prior)
         }
+        markActivation("E06")
         let personID = person.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
         let installed = reply["person_key_id"] as? String == personID
         if uncertain && !installed { throw SyncFailure.identity }
@@ -281,6 +287,7 @@ extension SyncStore {
         patch["tls_pin"] = accepted?.syncEncoded
         patch["reached"] = endpoint.reached
         patch["matched"] = transport.proof == .matched || proof == .first(accepted ?? Data())
+        markActivation("E07")
         try await SyncConnection.refresh(transport, server: server, token: credentials.accessToken,
                                          held: held, address: endpoint, patch: &patch)
         guard vault?.listBytes == state.listBytes else { throw SyncFailure.changed }
@@ -289,6 +296,7 @@ extension SyncStore {
         if let local = enrollment {
             // Enrollment opens a device session. Rotate this account in
             // place without switching the active server or profile.
+            markActivation("E08")
             let tokens = TokenStore.shared
             let rotated: Bool
             if let expected = await tokens.refreshAccountIdentity(),
@@ -315,7 +323,9 @@ extension SyncStore {
             state.sessionEpochs?[scope] = epoch
             try save(state)
         }
+        markActivation("E09")
         try await flushPending()
+        markActivation(nil)
     }
 
     func rejectKey(_ account: SyncAccount) async throws {
