@@ -72,7 +72,7 @@ struct SyncSettings: View {
         _link = State(initialValue: link)
     }
 
-    private var join: SyncJoin? { try? SyncJoin(link.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    private var join: SyncJoin? { try? SyncJoin(link) }
 
     var body: some View {
         NavigationStack {
@@ -141,7 +141,13 @@ struct SyncSettings: View {
             .sheet(isPresented: $scanning) {
                 NavigationStack {
                     SyncScanner { value in
-                        link = value
+                        if value.hasPrefix(SyncRelay.prefix) || (try? SyncGrantRequest(value)) != nil ||
+                            (try? SyncJoin(scan: value)) != nil {
+                            link = value
+                        } else {
+                            link = ""
+                            store.failure = .malformed
+                        }
                         scanning = false
                     }
                     .navigationTitle(.siloSyncScan)
@@ -402,7 +408,7 @@ struct SyncSettings: View {
         }
         do {
             try store.load()
-            saved = try AccountStore.shared.accounts().filter { $0.isSignedIn && $0.serverUserId != nil && (try? SyncTransport(serverAddress: $0.origin)) != nil }
+            saved = try AccountStore.shared.accounts().filter { $0.isSignedIn && $0.serverUserId != nil && (try? SyncWireAddress.typed($0.origin)) != nil }
             unlocked = true
         } catch { store.failure = .storage }
     }
@@ -432,7 +438,7 @@ struct SyncSettings: View {
         Task {
             await store.run {
                 try await action()
-                saved = try AccountStore.shared.accounts().filter { $0.isSignedIn && $0.serverUserId != nil && (try? SyncTransport(serverAddress: $0.origin)) != nil }
+                saved = try AccountStore.shared.accounts().filter { $0.isSignedIn && $0.serverUserId != nil && (try? SyncWireAddress.typed($0.origin)) != nil }
             }
         }
     }

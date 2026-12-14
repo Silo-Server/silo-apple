@@ -74,7 +74,7 @@ final class SyncRelay {
     private var sent = 0
     private(set) var received = 0
     private var acknowledged = 0
-    private var address: SyncLANAddress?
+    private(set) var address: SyncLANAddress?
     private var direct: SyncLANSocket?
     private var listener: SyncLANListener?
     private var opening: Task<Int, Error>?

@@ -62,14 +62,10 @@ struct SyncTransport {
     }
 
     init(serverAddress base: String, pin: Data? = nil, reached: Bool = false, upgrade: Bool = false, service: Bool = false) throws {
-        guard !base.hasSuffix("/"), !base.contains("\\"), !base.contains("%"),
-              var address = URLComponents(string: base, encodingInvalidCharacters: false),
-              ["https", "http"].contains(address.scheme), let host = address.host, !host.isEmpty,
-              address.user == nil, address.password == nil, address.query == nil, address.fragment == nil,
-              !address.path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
-              address.port.map({ (1...65535).contains($0) }) ?? true else { throw SyncFailure.malformed }
-        guard let scheme = address.scheme else { throw SyncFailure.malformed }
-        let port = address.port.flatMap { $0 == (scheme == "https" ? 443 : 80) ? nil : ":\($0)" } ?? ""
+        let parsed = try SyncWireAddress(base)
+        guard try parsed.serverAddress() == base,
+              var address = URLComponents(string: base, encodingInvalidCharacters: false)
+        else { throw SyncFailure.malformed }
         if upgrade {
             guard address.scheme == "http", pin != nil else { throw SyncFailure.malformed }
             address.scheme = "https"
@@ -79,7 +75,7 @@ struct SyncTransport {
         self.destination = destination
         self.server = service ? nil : SyncServerSession(pin: pin, reached: reached, upgrade: upgrade)
         self.base = base
-        self.origin = "\(scheme)://\(host.lowercased())\(port)"
+        self.origin = parsed.origin
     }
 
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -140,22 +136,30 @@ struct SyncJoin: Equatable {
             let parts = input.dropFirst(prefix.count).components(separatedBy: ".")
             guard parts.count == 2, let text = String(data: try Data(syncEncoded: parts[0]), encoding: .utf8)
             else { throw SyncFailure.malformed }
-            address = text
-            code = try Data(syncEncoded: parts[1], length: 32).syncEncoded
+            try self.init(address: text, code: Data(syncEncoded: parts[1], length: 32))
         } else {
-            let parts = input.components(separatedBy: " ")
-            guard parts.count == 3, parts[0] == "SILOSCANA", parts[1].utf8.count == 64, parts[2].utf8.count <= 256
-            else { throw SyncFailure.malformed }
-            func decode(_ value: String) throws -> Data {
-                let bytes = [UInt8](value.utf8)
-                guard bytes.count.isMultiple(of: 2), bytes.allSatisfy({ (65...80).contains($0) })
-                else { throw SyncFailure.malformed }
-                return Data(stride(from: 0, to: bytes.count, by: 2).map { (bytes[$0] - 65) * 16 + (bytes[$0+1] - 65) })
-            }
-            guard let text = String(data: try decode(parts[2]), encoding: .utf8) else { throw SyncFailure.malformed }
-            address = text
-            code = try decode(parts[1]).syncEncoded
+            try self.init(scan: input)
         }
-        _ = try SyncTransport(serverAddress: address)
+    }
+
+    private init(address: String, code: Data) throws {
+        guard try SyncWireAddress(address).serverAddress() == address else { throw SyncFailure.malformed }
+        self.address = address
+        self.code = code.syncEncoded
+    }
+
+    init(scan input: String) throws {
+        guard input.utf8.count <= 331, input.utf8.starts(with: "SILOSCANA ".utf8) else { throw SyncFailure.malformed }
+        let parts = input.components(separatedBy: " ")
+        guard parts.count == 3, parts[0] == "SILOSCANA", parts[1].utf8.count == 64, parts[2].utf8.count <= 256
+        else { throw SyncFailure.malformed }
+        func decode(_ value: String) throws -> Data {
+            let bytes = [UInt8](value.utf8)
+            guard bytes.count.isMultiple(of: 2), bytes.allSatisfy({ (65...80).contains($0) })
+            else { throw SyncFailure.malformed }
+            return Data(stride(from: 0, to: bytes.count, by: 2).map { (bytes[$0] - 65) * 16 + (bytes[$0+1] - 65) })
+        }
+        guard let text = String(data: try decode(parts[2]), encoding: .utf8) else { throw SyncFailure.malformed }
+        try self.init(address: text, code: decode(parts[1]))
     }
 }

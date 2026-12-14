@@ -19,13 +19,7 @@ struct SyncLANAddress: Equatable {
                   String(describing: address) == literal else { return nil }
             host = literal
         } else {
-            let labels = name.split(separator: ".", omittingEmptySubsequences: false)
-            guard name.count <= 253, let tail = labels.last, labels.allSatisfy({ label in
-                (1...63).contains(label.count) && label.allSatisfy { $0.isLetter || $0.isNumber || "-_".contains($0) }
-            }) else { return nil }
-            if tail.allSatisfy(\.isNumber) || (tail.hasPrefix("0x") && tail.dropFirst(2).allSatisfy(\.isHexDigit)) {
-                guard labels.count == 4, labels.allSatisfy({ UInt8($0).map(String.init) == String($0) }) else { return nil }
-            }
+            guard SyncWireAddress.validName(name) else { return nil }
             host = name
         }
     }

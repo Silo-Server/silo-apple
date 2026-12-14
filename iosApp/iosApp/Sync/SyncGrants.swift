@@ -3,7 +3,6 @@ import CryptoKit
 import SwiftUI
 
 struct SyncGrantRequest: Identifiable {
-    static var prefix: String { SyncServices.selected.page + "/allow#v1." }
     let id = UUID()
     let name: String
     let keys: [Data]
@@ -23,10 +22,11 @@ struct SyncGrantRequest: Identifiable {
         relay = nil
     }
 
-    init(_ url: String) throws {
-        try SyncServices.selected.validate()
-        guard url.hasPrefix(Self.prefix), url.utf8.count <= 16_384 else { throw SyncFailure.malformed }
-        let request = try Data(syncEncoded: String(url.dropFirst(Self.prefix.count))).syncObject
+    init(_ url: String, services: SyncServices = .selected) throws {
+        try services.validate()
+        let prefix = services.page + "/allow#v1."
+        guard url.hasPrefix(prefix), url.utf8.count <= 16_384 else { throw SyncFailure.malformed }
+        let request = try Data(syncEncoded: String(url.dropFirst(prefix.count))).syncObject
         name = try request.syncString("name")
         guard name.unicodeScalars.count <= 128, request["keys"] == nil || request["keys"] is [String],
               (request["return"] == nil) != (request["relay"] == nil) else { throw SyncFailure.malformed }
@@ -42,7 +42,8 @@ struct SyncGrantRequest: Identifiable {
             relay = nil
         } else {
             guard let info = request["relay"] as? SyncJSON,
-                  (info["url"] as? String ?? "https://pair.siloserver.org") == SyncServices.selected.relay
+                  info["url"] == nil || info["url"] is String,
+                  (info["url"] as? String ?? "https://pair.siloserver.org") == services.relay
             else { throw SyncFailure.identity }
             let session = try info.syncBytes("session", 16).syncEncoded
             let secret = try info.syncBytes("key", 32).syncEncoded

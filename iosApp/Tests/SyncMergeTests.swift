@@ -3,8 +3,8 @@ import zlib
 @testable import Silo
 
 final class SyncMergeTests: XCTestCase {
-    private func vectors() throws -> [SyncJSON] {
-        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SyncMergeVectors", withExtension: "json.gz"))
+    private func vectors(_ resource: String = "SyncMergeVectors") throws -> [SyncJSON] {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: resource, withExtension: "json.gz"))
         let file = try XCTUnwrap(gzopen(url.path, "rb"))
         defer { gzclose(file) }
         var data = Data()
@@ -30,6 +30,30 @@ final class SyncMergeTests: XCTestCase {
             return try left.syncData != right.syncData
         }
         XCTAssertTrue(differences.isEmpty && Set(expected.keys) == Set(actual.keys), "\(name) \(key) \(differences)")
+    }
+
+    func testSharedListValidity() throws {
+        // The raw list text matters here. Reencoding a fixture would collapse
+        // duplicate keys and discard invalid numbers before intake sees them.
+        enum Intake { case writable, readOnly, invalid }
+        let cases = try vectors("SyncListValidityVectors")
+        XCTAssertEqual(cases.count, 148)
+        for vector in cases {
+            let name = try vector.syncString("name")
+            let valid = try XCTUnwrap(vector["valid"] as? Bool, name)
+            let expected: Intake = !valid ? .invalid : vector["read_only"] as? Bool == true ? .readOnly : .writable
+            let data = Data(try vector.syncString("list").utf8)
+            let actual: Intake
+            do {
+                _ = try SyncMerge.decode(data)
+                actual = .writable
+            } catch SyncFailure.unsupported {
+                actual = .readOnly
+            } catch {
+                actual = .invalid
+            }
+            XCTAssertEqual(actual, expected, name)
+        }
     }
 
     func testSharedTwoCopyVectors() throws {

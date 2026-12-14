@@ -87,13 +87,17 @@ struct SyncTVFace: Identifiable, Sendable {
         let proof: String?
     }
 
+    var accountLabel: String {
+        let member = links[0].member
+        if links.count > 1 { return member.username }
+        let host = URL(string: member.origin)?.host ?? member.origin
+        return member.username + " · " + host
+    }
+
     var tile: UserProfile {
-        let first = links[0]
-        let profile = first.profile
-        let host = URL(string: first.member.origin)?.host ?? first.member.origin
-        let label = links.count > 1 ? first.member.username : first.member.username + " · " + host
+        let profile = links[0].profile
         // No remote artwork from one account resolves against another origin.
-        return UserProfile(id: id, name: profile.name + "\n" + label,
+        return UserProfile(id: id, name: profile.name,
                            avatarEmoji: profile.avatarEmoji, hasPin: links.contains { $0.profile.hasPin },
                            isChild: profile.isChild)
     }

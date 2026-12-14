@@ -152,7 +152,10 @@ extension SyncStore {
             guard let selected = current.routes?.first(where: { $0.url == transport.base }) else { throw SyncFailure.identity }
             endpoint = selected
         } else {
-            guard let url = link?.address ?? local?.origin else { throw SyncFailure.malformed }
+            let url: String
+            if let link { url = link.address }
+            else if let local { url = try SyncWireAddress.typed(local.origin) }
+            else { throw SyncFailure.malformed }
             let known = accounts.first { $0.contains(url) }
             let saved = known?.routes?.first(where: { $0.url == url })
             endpoint = SyncAddress(url, reached: link != nil || saved?.reached != false, pinned: saved?.pinned == true)
@@ -220,7 +223,9 @@ extension SyncStore {
             transport = upgraded.0
         }
         let prior = accounts.first { $0.id == scope }
-        let registeredURL = try AccountStore.shared.accounts().first {
+        // Registry IDs retain the original spelling even when the wire
+        // address lowercases a host or removes its default port.
+        let registeredURL = try local?.origin ?? AccountStore.shared.accounts().first {
             $0.serverUserId == account && prior?.contains($0.origin) == true && $0.epoch == state.sessionEpochs?[scope]
         }?.origin ?? address
         let credentials = try SyncSignIn.credentials(reply, server: server, url: registeredURL,

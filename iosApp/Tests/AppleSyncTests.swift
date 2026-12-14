@@ -86,7 +86,7 @@ final class AppleSyncTests: XCTestCase {
     }
 
     func testJoinIdentityAndOrigin() throws {
-        let address = "https://silo.example:443/media"
+        let address = "https://silo.example/media"
         let code = Data(repeating: 255, count: 32)
         let fragment = "v1." + Data(address.utf8).syncEncoded + "." + code.syncEncoded
         let join = try SyncJoin("silo://join#" + fragment)

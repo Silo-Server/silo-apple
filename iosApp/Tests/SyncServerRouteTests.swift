@@ -8,6 +8,15 @@ final class SyncServerRouteTests: XCTestCase {
     private let time = "2026-12-14T01:00:00.000Z"
     private let base = "https://home.example/media"
 
+    func testSavedHostCaseMatchesOnlyTheSameSyncRoute() throws {
+        let account = try SyncAccount(server: ["server_id": "local", "addresses": [["url": base, "source": "reached"]]],
+                                      account: ["account_id": "user", "added_at": time])
+        XCTAssertTrue(account.contains("https://HOME.example:443/media"))
+        XCTAssertFalse(account.contains("https://home.example/Media"))
+        XCTAssertFalse(account.contains("http://home.example/media"))
+        XCTAssertFalse(account.contains("https://home.example:444/media"))
+    }
+
     func testHTTPUpgradeKeepsSignedOriginPortAndPath() throws {
         let route = try SyncTransport(serverAddress: "http://nas/media", pin: first, upgrade: true)
         XCTAssertEqual(route.origin, "http://nas")

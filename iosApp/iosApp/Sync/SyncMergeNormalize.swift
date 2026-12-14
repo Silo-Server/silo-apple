@@ -2,18 +2,24 @@ import CryptoKit
 import Foundation
 
 extension SyncMerge {
-    /// Call on the unsealed bytes before Foundation can collapse repeated keys.
+    private struct Header: Decodable { let format: Int }
+
+    /// Decode only the format until we know which fields this reader understands.
+    /// A newer list may contain numbers that JSONSerialization cannot represent.
+    /// JSONDecoder still checks the complete document for trailing content.
     static func decode(_ data: Data) throws -> Row {
+        guard let format = try? JSONDecoder().decode(Header.self, from: data).format,
+              (1...9_007_199_254_740_991).contains(format) else { throw SyncFailure.malformed }
+        try checkKeys(data, depth: 32, unique: format == 1)
+        guard format == 1 else { throw SyncFailure.unsupported }
         let row = try data.syncObject
-        guard try row.syncNumber("format") == 1 else { throw SyncFailure.unsupported }
-        try checkKeys(data, depth: 32)
         _ = try row.syncBytes("wrap_secret", 32)
         return try normalize(row)
     }
 
-    // The input has already passed JSONSerialization. Only object keys need
+    // The input has already passed a JSON parser. Only object keys need
     // decoding again, to recognize equal names written with different escapes.
-    private static func checkKeys(_ data: Data, depth: Int) throws {
+    private static func checkKeys(_ data: Data, depth: Int, unique: Bool = true) throws {
         let bytes = Array(data)
         var stack = [Set<String>]()
         var i = 0
@@ -32,7 +38,7 @@ extension SyncMerge {
                 i += 1
                 let end = i
                 while i < bytes.count && [9, 10, 13, 32].contains(bytes[i]) { i += 1 }
-                if i < bytes.count && bytes[i] == 58 {
+                if unique && i < bytes.count && bytes[i] == 58 {
                     let key = try JSONDecoder().decode(String.self, from: Data(bytes[start..<end]))
                     guard !stack.isEmpty, stack[stack.count - 1].insert(key).inserted else { throw SyncFailure.malformed }
                 }
@@ -302,19 +308,7 @@ extension SyncMerge {
 
     private static func checkAddress(_ row: Row) throws {
         let text = try row.syncString("url")
-        guard let url = URLComponents(string: text, encodingInvalidCharacters: false),
-              let host = url.host, !host.isEmpty, host == host.lowercased(),
-              url.scheme == "https" || url.scheme == "http",
-              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
-              !text.hasSuffix("/"), !text.contains("\\"), !url.percentEncodedPath.contains("//")
-        else { throw SyncFailure.malformed }
-        if let port = url.port {
-            guard (1...65535).contains(port), port != (url.scheme == "https" ? 443 : 80) else { throw SyncFailure.malformed }
-        }
-        for segment in url.percentEncodedPath.split(separator: "/") {
-            let unescaped = String(segment).removingPercentEncoding
-            if unescaped == "." || unescaped == ".." { throw SyncFailure.malformed }
-        }
+        guard try SyncWireAddress(text).serverAddress() == text else { throw SyncFailure.malformed }
         try checkEntry(row, strings: ["kind"], added: false)
         try checkTime(row.mergeText("seen_at"))
         if row["server_joined_at"] != nil { try checkTime(row.mergeText("server_joined_at")) }

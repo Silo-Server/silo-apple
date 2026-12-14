@@ -357,7 +357,14 @@ class ServerSetupViewModel {
             throw ServerSetupValidationError.missingHost
         }
 
-        let parseValue = rawHost.contains("://") ? rawHost : "https://\(rawHost)"
+        var parseValue = rawHost.contains("://") ? rawHost : "https://\(rawHost)"
+        if rawHost.contains("://") {
+            guard let checked = try? SyncWireAddress.typed(host) else { throw ServerSetupValidationError.invalidHost }
+            // Preserve the case of saved ASCII hosts when reconnecting Recent.
+            if !rawHost.utf8.allSatisfy({ $0 < 128 }) || URLComponents(string: rawHost)?.host?.hasSuffix(".") == true {
+                parseValue = checked
+            }
+        }
         if let components = URLComponents(string: parseValue),
            let parsedHost = components.host?.trimmingCharacters(in: .whitespacesAndNewlines),
            !parsedHost.isEmpty {

@@ -125,12 +125,14 @@ final class SyncServerSession: Sendable {
 #if !os(tvOS)
 extension SyncAccount {
     func contains(_ url: String) -> Bool {
-        routes?.contains(where: { $0.url == url }) ?? (address == url)
+        guard let normalized = try? SyncWireAddress.typed(url) else { return false }
+        return routes?.contains(where: { $0.url == normalized }) ?? (address == normalized)
     }
 
     func connect(key: Bool, preferred: String? = nil, excluding: String? = nil) async throws -> SyncTransport {
         var candidates = routes ?? [SyncAddress(address, reached: true)]
-        if let i = candidates.firstIndex(where: { $0.url == preferred }) {
+        if let preferred, let normalized = try? SyncWireAddress.typed(preferred),
+           let i = candidates.firstIndex(where: { $0.url == normalized }) {
             candidates.insert(candidates.remove(at: i), at: 0)
         }
         for endpoint in candidates where endpoint.url != excluding {

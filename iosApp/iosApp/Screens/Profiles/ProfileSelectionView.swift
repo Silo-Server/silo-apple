@@ -529,6 +529,7 @@ struct ProfileSelectionView: View {
     #if os(tvOS)
     private var tileRow: some View {
         let rememberedProfileID = self.rememberedProfileID
+        let labels = Dictionary(uniqueKeysWithValues: viewModel.tvFaces.map { ($0.id, $0.accountLabel) })
         let grid = LazyVGrid(
             columns: gridColumns,
             spacing: rowSpacing
@@ -536,7 +537,8 @@ struct ProfileSelectionView: View {
             ForEach(viewModel.profiles) { profile in
                 ProfileTile(
                     profile: profile,
-                    isRemembered: profile.id == rememberedProfileID
+                    isRemembered: profile.id == rememberedProfileID,
+                    accountLabel: labels[profile.id]
                 ) {
                     handleProfileTap(profile)
                 }
