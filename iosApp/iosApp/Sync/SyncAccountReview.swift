@@ -119,7 +119,6 @@ extension SyncVault {
         pending[prior.id] = nil
         pendingPersonKeys?[prior.id] = nil
         sessionEpochs?[prior.id] = nil
-        departures?[prior.id] = nil
         tvOffers = tvOffers?.filter { _, offer in
             offer.server != prior.server || offer.account != prior.account
         }

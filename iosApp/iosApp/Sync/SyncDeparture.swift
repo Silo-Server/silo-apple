@@ -9,44 +9,78 @@ struct SyncDeparture: Codable {
     let bindings: Set<String>
     let keys: Set<String>
     let own: String
+    // Only stored in the encrypted local vault. The old login must be
+    // detached from playback even while the server is unreachable.
+    var access: String?
+    var refresh: String?
+    var manual: Bool?
+    var sharedDone: Bool?
+    var keyDone: Bool?
+    var detached: Bool?
+    var removedAt: String?
+    var confirmedAt: String?
+
+    var id: String { account.id + "/" + account.join + "/" + epoch.uuidString }
 }
 
 extension SyncVault {
     mutating func captureDepartures(_ next: SyncJSON) throws {
-        guard !keys.isEmpty, let removed = next["removed"] as? SyncJSON else { return }
+        guard let removed = next["removed"] as? SyncJSON else { return }
         let gone = try removed.syncObjects("accounts")
+        let deleted = try removed.syncObjects("servers")
         let previous = try list
         let current = try SyncAccount.all(next.syncObjects("servers"))
         for account in try SyncAccount.all(previous.syncObjects("servers")) {
-            guard !current.contains(where: { $0.id == account.id }),
-                  gone.contains(where: { $0["id"] as? String == account.id && ($0["at"] as? String ?? "") >= account.join })
+            let member = current.first { $0.id == account.id }
+            guard member?.join != account.join,
+                  gone.contains(where: { $0["id"] as? String == account.id && $0.mergeText("at") >= account.join }) ||
+                  deleted.contains(where: { $0["id"] as? String == account.server && $0.mergeText("at") >= account.join })
             else { continue }
+            // A locally reviewed replacement installs its fresh key and
+            // session before its list patch is replayed.
+            if let patch = try pending[account.id]?.syncObject, patch["replace"] as? Bool == true,
+               let member, member.join == patch.mergeText("at"), member.person?.syncEncoded == patch.mergeMap("fields")["person_key"] as? String {
+                continue
+            }
             pending[account.id] = nil
             pendingPersonKeys?[account.id] = nil
-            guard let key = keys.removeValue(forKey: account.id) else { continue }
+            unverified?[account.id] = nil
+            restoration?[account.id] = nil
+            keyChecks?[account.id] = nil
+            let key = keys.removeValue(forKey: account.id)
             guard let epoch = sessionEpochs?.removeValue(forKey: account.id) else { continue }
             var bindings = Set<String>()
-            let own = try key.point.syncHash.prefix(16).syncEncoded
-            var kids: Set = [own]
+            let own = try key?.point.syncHash.prefix(16).syncEncoded ?? ""
+            var kids = Set<String>()
+            if !own.isEmpty { kids.insert(own) }
             for device in try previous.syncObjects("devices") {
                 for entry in device["tv_bindings"] as? [SyncJSON] ?? [] where
                     entry["server_id"] as? String == account.server && entry["account_id"] as? String == account.account &&
                     entry["join_id"] as? String == account.join {
                     bindings.insert(try entry.syncBytes("binding", 32).syncEncoded)
                 }
-                for entry in device["keys"] as? [SyncJSON] ?? [] where
+                for entry in device.mergeRows("keys") + device.mergeRows("past_keys") where
                     entry["server_id"] as? String == account.server && entry["account_id"] as? String == account.account {
                     kids.insert(try entry.syncString("kid"))
                 }
             }
             if departures == nil { departures = [:] }
-            departures?[account.id] = SyncDeparture(account: account, epoch: epoch, bindings: bindings, keys: kids, own: own)
+            var departure = SyncDeparture(account: account, epoch: epoch, bindings: bindings, keys: kids, own: own)
+            departure.removedAt = gone.first { $0.mergeText("id") == account.id }?["at"] as? String
+            if let local = try AccountStore.shared.accounts().first(where: { $0.epoch == epoch &&
+                $0.serverUserId == account.account && account.contains($0.origin) }) {
+                departure.access = local.accessToken
+                departure.refresh = local.refreshToken
+            }
+            departures?[departure.id] = departure
         }
     }
 }
 
 extension SyncStore {
     static func recordRemoval(_ account: SyncAccount, in list: inout SyncJSON, at timestamp: String = SyncPlatform.now) throws {
+        let time = max(timestamp, account.join)
+        try recordAppRevocations(account, in: &list, at: time)
         var servers = try list.syncObjects("servers")
         guard let index = servers.firstIndex(where: { $0["server_id"] as? String == account.server }),
               var removed = list["removed"] as? SyncJSON else { throw SyncFailure.changed }
@@ -60,8 +94,8 @@ extension SyncStore {
         var records = try removed.syncObjects("accounts")
         let i = records.firstIndex { $0["id"] as? String == account.id } ?? records.count
         if i == records.count { records.append(["id": account.id]) }
-        let time = max(timestamp, account.join)
-        records[i]["at"] = time
+        if records[i].mergeText("at") < time { records[i]["server_signout_at"] = nil }
+        records[i]["at"] = max(time, records[i].mergeText("at"))
         var ids = Set(records[i]["person_key_ids"] as? [String] ?? [])
         ids.formUnion(old["retired_person_key_ids"] as? [String] ?? [])
         if let point = try? old.syncBytes("person_public_key", 65) { ids.insert(point.syncHash.prefix(16).syncEncoded) }
@@ -87,72 +121,180 @@ extension SyncStore {
     }
 
     func removeFromSync(_ targets: [SyncAccount], server: String?) async throws {
-        try await edit(revoking: true) { list, _ in
-            for account in targets { try Self.recordRemoval(account, in: &list) }
+        try await edit(revoking: true, offline: true) { list, _ in
+            let row = list.mergeRows("servers").first { $0.mergeText("server_id") == server }
+            let time = max(SyncPlatform.now, row?.mergeText("added_at") ?? "", targets.map(\.join).max() ?? "")
+            for account in targets { try Self.recordRemoval(account, in: &list, at: time) }
             if let server {
                 var rows = try list.syncObjects("servers")
                 guard let i = rows.firstIndex(where: { $0["server_id"] as? String == server }),
                       try rows[i].syncObjects("accounts").isEmpty, var removed = list["removed"] as? SyncJSON
                 else { throw SyncFailure.changed }
-                let row = rows.remove(at: i)
+                rows.remove(at: i)
+                var accountMarks = try removed.syncObjects("accounts")
+                for index in accountMarks.indices where accountMarks[index].mergeText("id").hasPrefix(server + "/")
+                    && accountMarks[index].mergeText("at") < time {
+                    accountMarks[index]["at"] = time
+                    accountMarks[index]["server_signout_at"] = nil
+                }
+                removed["accounts"] = accountMarks
                 var records = try removed.syncObjects("servers").filter { $0["id"] as? String != server }
-                records.append(["id": server, "at": max(SyncPlatform.now, row["added_at"] as? String ?? "")])
+                records.append(["id": server, "at": time])
                 removed["servers"] = records
                 list["removed"] = removed
                 list["servers"] = rows
             }
             return [:]
         }
-        guard var state = vault else { throw SyncFailure.storage }
-        for account in targets {
-            state.keys[account.id] = nil
-            state.pending[account.id] = nil
-        }
-        try save(state)
         try await settleDepartures()
-        try await deliverTVUpdates()
+        if !hasUnpublishedChanges { try await deliverTVUpdates() }
+    }
+
+    var pendingSignOuts: [SyncAccount] {
+        var seen = Set<String>()
+        return (vault?.departures ?? [:]).values.map(\.account).filter { seen.insert($0.id).inserted }
+    }
+
+    func needsServerCleanup(_ account: SyncAccount) -> Bool {
+        vault?.departures?.values.contains { $0.account.id == account.id && $0.manual == true } == true
+    }
+
+    private func remember(_ departure: SyncDeparture?, scope: String) throws {
+        guard var state = vault else { throw SyncFailure.storage }
+        state.departures?[scope] = departure
+        try save(state)
+    }
+
+    private func detach(_ work: inout SyncDeparture, scope: String) async throws {
+        if work.detached == true { return }
+        let local = try AccountStore.shared.accounts().first {
+            $0.epoch == work.epoch && $0.serverUserId == work.account.account && work.account.contains($0.origin)
+        }
+        if let local {
+            work.access = local.accessToken
+            work.refresh = local.refreshToken
+            try remember(work, scope: scope)
+            let event = try await TokenStore.shared.detachForSync(local)
+            AccountDirectory.shared.reload()
+            if let event, await TokenStore.shared.shouldConsumeSessionExpiryEvent(event) {
+                NotificationCenter.default.post(name: .siloSessionExpired, object: event)
+            }
+        }
+        work.detached = true
+        try remember(work, scope: scope)
+    }
+
+    private func revokeKeys(_ keys: Set<String>, server: SyncTransport, headers: [String: String]) async throws {
+        guard !keys.isEmpty else { return }
+        let result = try await server.request("GET", "/api/v2/auth/keys", headers: headers)
+        for entry in try result.syncObjects("devices") where entry.mergeText("kind") == "device"
+            && keys.contains(entry.mergeText("kid")) && ["pending", "active"].contains(entry.mergeText("status")) {
+            let id = try entry.syncString("id")
+            guard UUID(uuidString: id) != nil else { throw SyncFailure.malformed }
+            do { try await server.request("DELETE", "/api/v2/auth/keys/devices/" + id, headers: headers) }
+            catch SyncFailure.server(404) {}
+        }
+    }
+
+    /// Preserve the credential until each independent server action finishes.
+    /// A later rejoin is never an authority for this older join.
+    private func settle(_ work: inout SyncDeparture, scope: String) async throws {
+        try await detach(&work, scope: scope)
+        if work.confirmedAt != nil {
+            try await confirmDeparture(work, scope: scope)
+            return
+        }
+        guard work.access != nil else {
+            if work.manual != true {
+                work.manual = true
+                try remember(work, scope: scope)
+            }
+            return
+        }
+        guard vault?.publication == nil else { return }
+        let server = try await work.account.connect(key: true)
+        if let token = work.access, MediaAccessTokenExpiry.isExpired(token, now: Date()), let refresh = work.refresh {
+            do {
+                let pair = try await server.request("POST", "/api/v2/auth/refresh", body: ["refresh_token": refresh])
+                work.access = try pair.syncString("access_token")
+                work.refresh = try pair.syncString("refresh_token")
+                try remember(work, scope: scope)
+            } catch SyncFailure.server(401) {
+                work.manual = true
+                work.access = nil
+                work.refresh = nil
+                try remember(work, scope: scope)
+                return
+            }
+        }
+        guard let bearer = work.access else { return }
+        let headers = ["Authorization": "Bearer " + bearer]
+        if work.sharedDone != true {
+            do {
+                if !work.bindings.isEmpty {
+                    try await endPairing(server: server, headers: headers, bindings: work.bindings)
+                }
+                try await revokeKeys(work.keys.subtracting([work.own]), server: server, headers: headers)
+                guard try await settleDepartingApps(work.account, server: server, headers: headers) else { return }
+                work.sharedDone = true
+            } catch SyncFailure.server(let code) where code == 403 || code == 401 {
+                work.manual = true
+            }
+            try remember(work, scope: scope)
+        }
+        if work.keyDone != true && !work.own.isEmpty {
+            do {
+                try await revokeKeys([work.own], server: server, headers: headers)
+                work.keyDone = true
+            } catch SyncFailure.server(let code) where code == 403 || code == 401 {
+                work.manual = true
+            }
+            try remember(work, scope: scope)
+        }
+        // A refusal to revoke is independent of signing out this session.
+        do { try await server.request("POST", "/api/v2/auth/logout", headers: headers) }
+        catch SyncFailure.server(401) {
+            if MediaAccessTokenExpiry.isExpired(bearer, now: Date()) { return }
+        }
+        catch SyncFailure.server(403) { work.manual = true }
+        work.access = nil
+        work.refresh = nil
+        if work.manual != true { work.confirmedAt = SyncPlatform.now }
+        try remember(work, scope: scope)
+        if work.confirmedAt != nil { try await confirmDeparture(work, scope: scope) }
+    }
+
+    private func confirmDeparture(_ work: SyncDeparture, scope: String) async throws {
+        if let at = work.removedAt, let confirmed = work.confirmedAt,
+           let list = try vault?.list,
+           list.mergeMap("removed").mergeRows("accounts").contains(where: {
+               $0.mergeText("id") == work.account.id && $0.mergeText("at") == at && $0["server_signout_at"] == nil
+           }) {
+            try await edit(revoking: true, offline: true) { list, _ in
+                var removed = list.mergeMap("removed")
+                var accounts = removed.mergeRows("accounts")
+                guard let i = accounts.firstIndex(where: {
+                    $0.mergeText("id") == work.account.id && $0.mergeText("at") == at
+                }) else { throw SyncFailure.changed }
+                accounts[i]["server_signout_at"] = confirmed
+                removed["accounts"] = accounts
+                list["removed"] = removed
+                return [:]
+            }
+        }
+        try remember(nil, scope: scope)
     }
 
     func settleDepartures() async throws {
-        for (scope, departure) in vault?.departures ?? [:] {
+        var failure: Error?
+        for (scope, value) in vault?.departures ?? [:] {
             try Task.checkCancellation()
-            let account = departure.account
-            let local = try AccountStore.shared.accounts().first {
-                account.contains($0.origin) && $0.serverUserId == account.account && $0.epoch == departure.epoch
-            }
-            if let local, !accounts.contains(where: { $0.id == scope }) {
-                do {
-                    let (server, headers) = try await removalSession(account)
-                    if !departure.bindings.isEmpty { try await endPairing(account, bindings: departure.bindings) }
-                    let result = try await server.request("GET", "/api/v2/auth/keys", headers: headers)
-                    let keys = try result.syncObjects("devices").filter {
-                        $0["kind"] as? String == "device" && departure.keys.contains($0["kid"] as? String ?? "") &&
-                            ["pending", "active"].contains($0["status"] as? String ?? "")
-                    }
-                    for entry in keys.sorted(by: { $0["kid"] as? String != departure.own && $1["kid"] as? String == departure.own }) {
-                        let id = try entry.syncString("id")
-                        guard UUID(uuidString: id) != nil else { throw SyncFailure.malformed }
-                        try await server.request("DELETE", "/api/v2/auth/keys/devices/" + id, headers: headers)
-                    }
-                    do {
-                        try await server.request("POST", "/api/v2/auth/logout", headers: headers)
-                    } catch SyncFailure.server(401) {}
-                } catch SyncFailure.server(401) {
-                    // The session's own key may already have been revoked by
-                    // the device that removed this account from the list.
-                } catch {
-                    continue
-                }
-                if let held = try AccountStore.shared.account(local.localAccountId, onServer: local.serverId),
-                   held.epoch == departure.epoch {
-                    let result = await AccountSessions.signOut(account: local.localAccountId, onServer: local.serverId)
-                    if case .refused = result { continue }
-                }
-            }
-            guard var state = vault else { throw SyncFailure.storage }
-            state.departures?[scope] = nil
-            try save(state)
+            var work = value
+            do { try await settle(&work, scope: scope) }
+            catch is CancellationError { throw CancellationError() }
+            catch { failure = failure ?? error }
         }
+        if let failure, failure as? SyncFailure == .storage { throw failure }
     }
 }
 #endif

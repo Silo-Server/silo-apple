@@ -141,6 +141,10 @@ extension SyncStore {
 
     func endPairing(_ account: SyncAccount, bindings: Set<String>) async throws {
         let (server, headers) = try await removalSession(account)
+        try await endPairing(server: server, headers: headers, bindings: bindings)
+    }
+
+    func endPairing(server: SyncTransport, headers: [String: String], bindings: Set<String>) async throws {
         let approvals = "/api/v2/auth/device/preapprovals"
         let sessions = "/api/v2/auth/sessions"
         func matching(_ path: String) async throws -> Set<String> {

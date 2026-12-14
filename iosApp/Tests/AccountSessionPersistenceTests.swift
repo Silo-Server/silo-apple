@@ -395,6 +395,22 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(current, "new-login")
     }
     #if !os(tvOS)
+    func testSyncDepartureDetachesOnlyItsOriginalLogin() async throws {
+        let (tokens, _, _, accounts) = try await harness()
+        let saved = try await tokens.installAccountSession(accessToken: "a", refreshToken: "ar", accountID: "12").account
+        let event = try await tokens.detachForSync(saved)
+        XCTAssertEqual(event?.disposition, .persistentSessionCleared)
+        let detached = try XCTUnwrap(accounts.account(saved.id, onServer: saved.serverId))
+        XCTAssertNil(detached.accessToken)
+        XCTAssertNil(detached.refreshToken)
+        XCTAssertTrue(detached.needsSignIn)
+        try await tokens.installAccountSession(accessToken: "b", refreshToken: "br", accountID: "12")
+        do { _ = try await tokens.detachForSync(saved); XCTFail("Old removal cannot detach a later login") }
+        catch SyncFailure.changed {}
+        let current = await tokens.getAccessToken()
+        XCTAssertEqual(current, "b")
+    }
+
     @MainActor
     func testSavedSyncEnrollmentFollowsRotationButRefusesReplacementLogin() async throws {
         let (store, _, _, accounts) = try await harness()

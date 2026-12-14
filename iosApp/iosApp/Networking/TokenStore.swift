@@ -940,6 +940,25 @@ actor TokenStore {
         }
     }
 
+    #if !os(tvOS)
+    /// Remove exactly the saved credentials escrowed for Sync cleanup.
+    /// Do not trigger the generic sign-out path, which also revokes the
+    /// credential immediately and could strand pending server work.
+    func detachForSync(_ local: Account) throws -> SessionExpiryEvent? {
+        guard temporaryScope == nil else { throw SyncFailure.changed }
+        if local.serverId == activeServerId, let active = refreshAccountIdentity(),
+           active.localAccountId == local.localAccountId {
+            guard activeAccount?.credentials == local.credentials,
+                  let captured = captureRefreshCredential(expected: active),
+                  let disposition = invalidateRejectedRefresh(captured) else { throw SyncFailure.changed }
+            return SessionExpiryEvent(account: active, disposition: disposition)
+        }
+        try accounts.markNeedsSignIn(expected: local.credentials, onServer: local.serverId)
+        accounts.setProfileToken(nil, for: local.localAccountId, onServer: local.serverId)
+        return nil
+    }
+    #endif
+
     /// Verify that an expiry event still describes the active credential
     /// state after invalidation. Registry and temporary-scope switches cancel
     /// refresh tasks before installing the replacement; this final actor check
