@@ -1843,8 +1843,9 @@ final class CompanionMultiAccountTests: XCTestCase {
         }
     }
 
-    private func openChooser(_ channel: FakePairingChannel, _ coordinator: CompanionPairingCoordinator) async {
-        channel.deliver(.hello(tvName: "Living Room", tvDeviceId: "tv-1", state: .setup, supportedVersions: [PairingProtocol.version]))
+    private func openChooser(_ channel: FakePairingChannel, _ coordinator: CompanionPairingCoordinator,
+                             versions: [Int] = [PairingProtocol.version]) async {
+        channel.deliver(.hello(tvName: "Living Room", tvDeviceId: "tv-1", state: .setup, supportedVersions: versions))
         await expectEventually("chooser") {
             if case .pickAccounts = coordinator.state { return true }
             return false
@@ -1859,6 +1860,67 @@ final class CompanionMultiAccountTests: XCTestCase {
         await expectEventually("comparison") {
             if case .confirmMatch = coordinator.state { return true }
             return false
+        }
+    }
+
+    func testV2LookupFailureReportsEverySelectedAccount() async {
+        var server = home
+        server.verifiedServerId = "deployment"
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.lookupError = URLError(.timedOut)
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [server],
+            accounts: ["a": [option(server, "alex", "alex", inUse: true), option(server, "sam", "sam")]])
+        await openChooser(channel, coordinator, versions: [1, 2])
+        await coordinator.pushSelected([.init(serverId: "a", localAccountId: "alex"), .init(serverId: "a", localAccountId: "sam")])
+        XCTAssertEqual(channel.sent.first, .found(.init(seq: 1, ack: 1), .select))
+        channel.deliver(.found(.init(seq: 2, ack: 2), .deviceStarted(serverURL: server.url, userCode: "USER-1", matchCode: "ABCD")))
+        await expectEventually("finished after lookup failure") { channel.closeCount == 1 }
+        guard case let .finished(signedIn, failed) = coordinator.state else { return XCTFail("Missing summary") }
+        XCTAssertTrue(signedIn.isEmpty)
+        XCTAssertEqual(failed.map(\.name), ["Home — alex", "Home — sam"])
+        XCTAssertEqual(failed.last?.message, AppLanguage.string(.tvPairApprovalDeclinedDetail))
+        XCTAssertTrue(api.approvedCodes.isEmpty)
+    }
+
+    func testV2OnlySkipsUnverifiedServerAndPushesNextAccount() async {
+        var server = cabin
+        server.verifiedServerId = "deployment"
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        let coordinator = makeCoordinator(channel: channel, api: api, servers: [home, server],
+            accounts: ["a": [option(home, "alex", "alex", inUse: true)], "b": [option(server, "sam", "sam")]])
+        await openChooser(channel, coordinator, versions: [2])
+        await coordinator.pushSelected([.init(serverId: "a", localAccountId: "alex"), .init(serverId: "b", localAccountId: "sam")])
+        guard case let .found(header, .pushServer(url, _, _, _, _)) = channel.lastSent else { return XCTFail("Missing push") }
+        XCTAssertEqual(header.seq, 2)
+        XCTAssertEqual(url, server.url)
+        channel.deliver(.found(.init(seq: 2, ack: 2), .serverResult(serverURL: url, status: .failed, error: "unreachable")))
+        await expectEventually("done") { channel.sent.count == 3 }
+        channel.deliver(.found(.init(seq: 3, ack: 3), .done))
+        await expectEventually("finished") { channel.closeCount == 1 }
+        guard case let .finished(_, failed) = coordinator.state else { return XCTFail("Missing summary") }
+        XCTAssertEqual(failed.map(\.code), [.identityMismatch, .unreachable])
+    }
+
+    func testOrdinaryNearbySetupComparesCodeWhenServerCannotUseV2() async {
+        for identity: String? in [nil, "deployment"] {
+            var server = home
+            server.verifiedServerId = identity
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            let coordinator = makeCoordinator(channel: channel, api: api, servers: [server],
+                accounts: ["a": [option(server, "alex", "alex", inUse: true)]])
+            await openChooser(channel, coordinator, versions: [1, 2])
+            await coordinator.pushSelected([.init(serverId: "a", localAccountId: "alex")])
+            XCTAssertEqual(pushes(channel).first?.url, server.url)
+            channel.deliver(.deviceStarted(serverURL: server.url, userCode: "USER-1", matchCode: "ABCD"))
+            await waitForConfirm(coordinator)
+            XCTAssertTrue(api.approvedCodes.isEmpty)
+            await coordinator.confirmMatch()
+            XCTAssertEqual(api.approvedCodes, ["USER-1"])
+            await coordinator.cancel()
         }
     }
 

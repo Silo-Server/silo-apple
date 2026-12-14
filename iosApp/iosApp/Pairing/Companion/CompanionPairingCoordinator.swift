@@ -15,8 +15,8 @@ import UIKit
 /// target's code. A request whose lookup shows the session binding of a
 /// compared request is approved without asking again; one with no binding
 /// is compared on its own, naming its account and server; one with another
-/// binding is refused. A failed target never ends the session, but an
-/// approval whose outcome is unknown (its answer was lost) does.
+/// binding is refused. A v2 approval failure ends the exchange because
+/// the receiver still awaits the current result. Report all outstanding targets.
 ///
 /// People compare the TV's user code, the one its sign-in screen shows. The
 /// match code stays on the wire as a consistency check: the code the TV
@@ -160,6 +160,7 @@ final class CompanionPairingCoordinator {
 
     private let api: any PairingDeviceAuthorizing
     private let channel: SyncLANFound
+    private var supportsLegacy = false
     private var waitingForDone = false
     private var receivedStart = false
     private var approvedStart = false
@@ -314,7 +315,7 @@ final class CompanionPairingCoordinator {
             if channel.v2 {
                 do {
                     owner = try SyncLANOwner(tvID: tvID, name: name, platform: isRoku ? "roku" : "tv")
-                    try await channel.send(.select)
+                    supportsLegacy = supported.contains(PairingProtocol.version)
                 }
                 catch { await conclude(.error(AppLanguage.string(.pairingErrorConnectionLostShort(tvName))), goodbye: nil); return }
             }
@@ -349,7 +350,7 @@ final class CompanionPairingCoordinator {
             state = .pickAccounts(tvName: name, sections: sections)
         case let .deviceStarted(url, userCode, matchCode):
             if channel.v2 {
-                guard !receivedStart, let target = queue.first,
+                guard !isFirstPush, !receivedStart, let target = queue.first,
                       ServerRegistry.normalize(url: url) == ServerRegistry.normalize(url: target.server.url)
                 else { await protocolError(); return }
                 receivedStart = true
@@ -359,7 +360,7 @@ final class CompanionPairingCoordinator {
         case let .serverResult(serverURL, status, error):
             // A result names the address it was pushed with. One for another
             // server is late or stray and must not be credited to this target.
-            guard let target = queue.first,
+            guard !isFirstPush, let target = queue.first,
                   ServerRegistry.normalize(url: serverURL) == ServerRegistry.normalize(url: target.server.url) else {
                 if channel.v2 { await protocolError(); return }
                 Self.logger.error("ignoring a result for a server other than the current target")
@@ -546,8 +547,48 @@ final class CompanionPairingCoordinator {
         try await channel.send(.done)
     }
 
+    // A v2 deviceStarted always needs a verified binding. Choose v1 before
+    // the first frame only for ordinary discovery with no Sync memberships.
+    private func needsLegacySetup() async -> Bool {
+        guard supportsLegacy else { return false }
+        var seen = Set<String>()
+        var legacy = false
+        for target in queue where seen.insert(target.server.id).inserted {
+            let server = target.server
+            guard !concluded, !Task.isCancelled else { return false }
+            guard ServerIdentity.usable(server.verifiedServerId) != nil,
+                  PairingSessionBinding.applies(to: server.url, supportsBinding: true),
+                  (try? await api.capability(serverURL: server.url))?.supportsSessionBinding == true else {
+                legacy = true
+                break
+            }
+        }
+        guard legacy, (try? SyncStore.shared.load()) != nil, let vault = SyncStore.shared.vault,
+              let members = try? SyncAccount.all(vault.list.syncObjects("servers")) else { return false }
+        return !queue.contains { target in
+            members.contains { $0.server == target.server.verifiedServerId || $0.contains(target.server.url) }
+        }
+    }
+
     private func pushNext() async {
         guard !concluded else { return }
+        if isFirstPush, channel.v2 {
+            state = .working(progress: AppLanguage.string(isSignIn
+                ? LocalizedStringResource.companionProgressAllowSignIn(tvName, deviceModel)
+                : .companionProgressAllowSetup(tvName, deviceModel)))
+            do {
+                let legacy = await needsLegacySetup()
+                guard !concluded, !Task.isCancelled else { return }
+                if legacy { try channel.chooseLegacy() }
+                else { try await channel.send(.select) }
+            } catch { await protocolError(); return }
+        }
+        guard !concluded else { return }
+        // The v2 receiver requires a deployment identity. Keep other
+        // selected accounts eligible when one saved address lacks it.
+        while channel.v2, let target = queue.first, ServerIdentity.usable(target.server.verifiedServerId) == nil {
+            recordResult(target, signedInOK: false, code: .identityMismatch)
+        }
         guard let target = queue.first else {
             if channel.v2 {
                 do {
@@ -745,8 +786,8 @@ final class CompanionPairingCoordinator {
     }
 
     /// A server failed before approval (token missing, lookup failed, or the
-    /// codes couldn't be bound). Move on; the TV abandons its in-flight
-    /// attempt as soon as the next `pushServer` arrives.
+    /// codes couldn't be bound). Only v1 can supersede the outstanding
+    /// attempt by sending another `pushServer`.
     private func failCurrentAndAdvance(
         _ target: PairingTarget,
         code: PairingFailureCode = .authFailed,
@@ -755,6 +796,10 @@ final class CompanionPairingCoordinator {
         failed.append(FailedServer(name: target.displayName, code: code, message: message))
         if !queue.isEmpty { queue.removeFirst() }
         if channel.v2 {
+            failed += queue.map {
+                FailedServer(name: $0.displayName, code: .authFailed, message: AppLanguage.string(.tvPairApprovalDeclinedDetail))
+            }
+            queue.removeAll()
             await conclude(.finished(signedIn: Self.summaryLines(signedIn), failed: failed), goodbye: .cancel(reason: "approval_failed"))
             return
         }

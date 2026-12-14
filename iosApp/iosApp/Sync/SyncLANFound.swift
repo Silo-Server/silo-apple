@@ -27,6 +27,7 @@ final class SyncLANFound: PairingChannel {
     private var sent = 0
     private var received = 0
     private var selected = false
+    private var offeredLegacy = false
     private var binding: String?
     private var account: String?
     private var join: String?
@@ -39,6 +40,14 @@ final class SyncLANFound: PairingChannel {
             selected = true
             received = 1
         }
+    }
+
+    // The greeting is shared by both protocols. Never change versions
+    // after sending select or for a sealed QR conversation.
+    func chooseLegacy() throws {
+        guard offeredLegacy, v2, sent == 0, received == 1 else { throw SyncFailure.malformed }
+        v2 = false
+        received = 0
     }
 
     func scope(account: String, join: String, storeURL: String? = nil) {
@@ -54,6 +63,7 @@ final class SyncLANFound: PairingChannel {
         case let .hello(_, _, _, versions):
             guard !selected, sent == 0 else { throw SyncFailure.malformed }
             selected = true
+            offeredLegacy = versions.contains(1)
             if versions.contains(2) { v2 = true; received = 1 }
             return message
         case let .found(header, payload):
