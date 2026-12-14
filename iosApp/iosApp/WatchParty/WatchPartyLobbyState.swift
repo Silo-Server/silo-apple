@@ -330,6 +330,11 @@ struct WatchPartyMemberHistory {
 }
 
 enum WatchPartyLobbyPolicy {
+    /// A play/pause grant inherited from an older client is already on.
+    static func toggledGuestPolicy(for room: WatchPartyRoom) -> WatchPartyGuestControlPolicy {
+        room.guestControlPolicy == .hostOnly ? .guestPlayPause : .hostOnly
+    }
+
     static func canResume(_ type: String) -> Bool {
         SiloMediaType.isMovieLibrary(type) || SiloMediaType.isEpisode(type)
     }

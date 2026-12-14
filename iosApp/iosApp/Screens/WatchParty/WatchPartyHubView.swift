@@ -1464,10 +1464,11 @@ private struct WatchPartyHostControlsOverlay: View {
                         }
                     }
                     row(.watchPartyOptionsPlaybackControls, value: room.controlLabel, id: .policy) {
+                        let policy = WatchPartyLobbyPolicy.toggledGuestPolicy(for: room)
                         if session.hasUpgrades {
-                            session.allowGuestControls(!room.guestsCanSeek)
+                            session.allowGuestControls(policy == .guestPlayPause)
                         } else {
-                            Task { await session.setPolicy(room.guestControlPolicy == .guestPlayPause ? .hostOnly : .guestPlayPause) }
+                            Task { await session.setPolicy(policy) }
                         }
                     }
                     if session.hasUpgrades, room.selectionMode == .hostPick {

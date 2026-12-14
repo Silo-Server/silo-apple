@@ -213,6 +213,18 @@ final class WatchPartyStateTests: XCTestCase {
         }
     }
 
+    func testTVGuestControlsToggleRevokesBothLimitedAndFullGrants() {
+        var current = room()
+        current.guestControlPolicy = .guestPlayPause
+        for canSeek in [false, true] {
+            current.guestsCanSeek = canSeek
+            XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .hostOnly)
+        }
+        current.guestControlPolicy = .hostOnly
+        current.guestsCanSeek = false
+        XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .guestPlayPause)
+    }
+
     func testResumePickerAcceptsMovieAndEpisodeAliasesButExcludesOtherMedia() {
         for value in ["episode", "  EpIsOdEs ", "film", "Movies"] {
             XCTAssertTrue(WatchPartyLobbyPolicy.canResume(value), value)
