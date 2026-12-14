@@ -286,7 +286,11 @@ final class AccountStore: @unchecked Sendable {
         username: String?,
         accessToken: String,
         refreshToken: String?,
-        replacingOtherAccounts: Bool
+        replacingOtherAccounts: Bool,
+        clearSelectedProfile: Bool = false,
+        clearProof: (@Sendable (AccountStore, Account) -> Bool)? = {
+            $0.setProfileToken(nil, for: $1.localAccountId, onServer: $1.serverId)
+        }
     ) throws -> AccountSignInResult {
         guard Account.isValidServerId(serverId), !origin.isEmpty, !accessToken.isEmpty,
               serverUserId?.isEmpty != true, refreshToken?.isEmpty != true else {
@@ -338,6 +342,16 @@ final class AccountStore: @unchecked Sendable {
             }
             if let isCurrent = TVPairingWriteExpectation.isCurrent, match?.isSignedIn == true || !isCurrent() {
                 throw AccountStoreError.credentialsChanged
+            }
+            // A refreshed row is immediately readable under the same local
+            // account ID. Invalidate the old proof before publishing its new
+            // epoch, even if the process never reaches the selector commit.
+            if let clearProof, !clearProof(self, account) { throw AccountStoreError.writeFailed }
+            if clearSelectedProfile {
+                defaults.removeObject(forKey: SharedStorage.profileIdKey)
+                guard !defaults.containsObject(forKey: SharedStorage.profileIdKey) else {
+                    throw AccountStoreError.writeFailed
+                }
             }
             try writeRecord(account)
 

@@ -1205,18 +1205,20 @@ actor TokenStore {
             let previous = accountSessionSnapshot(for: serverID)
             guard previous != .unreadable else { throw AccountStoreError.writeFailed }
             let selection = accounts.selection()
+            let profile = getProfileId()
             do {
                 let result = try accounts.saveSignIn(serverId: serverID, origin: origin, serverUserId: accountID,
                     username: username, accessToken: accessToken, refreshToken: refreshToken,
-                    replacingOtherAccounts: replacingOtherAccounts)
-                guard !clearProfile || clearInstalledProof(accounts, result.account),
-                      !select || accounts.select(result.account) else { throw AccountStoreError.writeFailed }
+                    replacingOtherAccounts: replacingOtherAccounts, clearSelectedProfile: select && clearProfile,
+                    clearProof: clearProfile ? clearInstalledProof : nil)
+                guard !select || accounts.select(result.account) else { throw AccountStoreError.writeFailed }
                 return try publish(result, previous)
             } catch AccountStoreError.credentialsChanged {
                 // Ownership checks refuse the write before any mutation.
                 throw AccountStoreError.credentialsChanged
             } catch {
-                restoreAccountSession(previous, for: serverID)
+                let restored = restoreAccountSession(previous, for: serverID)
+                if restored, select, clearProfile { defaults.set(profile, forKey: profileIdDefaultsKey) }
                 if accounts.selection() != selection {
                     let prior = selection.flatMap { try? accounts.account($0.localAccountId, onServer: $0.serverId) }
                     guard accounts.select(prior) else {
@@ -1948,7 +1950,15 @@ actor TokenStore {
                 if let account = try accounts.activeAccount(onServer: activeServerId),
                    account.isSignedIn, account.origin == origin {
                     activeAccount = account
-                    cachedProfileToken = accounts.profileToken(for: account.localAccountId, onServer: activeServerId)
+                    // Defaults can lag a Keychain write at process exit. Do
+                    // not use the previous epoch's selector before the cold
+                    // launch resolver has run, including on another TV user.
+                    let remembered = ProfileLaunchState.load(from: defaults).rememberedByAccountID[account.localAccountId]
+                    if let remembered, remembered.accountEpoch != account.epoch?.uuidString {
+                        defaults.removeObject(forKey: profileIdDefaultsKey)
+                    } else {
+                        cachedProfileToken = accounts.profileToken(for: account.localAccountId, onServer: activeServerId)
+                    }
                     // Keep the selection mirror that `AccountScope.current`
                     // reads in step with the account requests use.
                     accounts.select(account)
