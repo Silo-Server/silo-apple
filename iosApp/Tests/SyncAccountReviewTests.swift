@@ -146,8 +146,8 @@ final class SyncAccountReviewTests: XCTestCase {
             methods.append(method)
             throw URLError(.notConnectedToInternet)
         }
-        do { try await store.settleDepartures(); XCTFail("Receipt is offline") }
-        catch is URLError {}
+        // An offline receipt remains queued for a later settlement pass.
+        try await store.settleDepartures()
         XCTAssertFalse(store.canTurnOffSync)
         do { try await store.delete(expectedVersion: 1); XCTFail("Receipt still pending") }
         catch SyncFailure.changed {}
