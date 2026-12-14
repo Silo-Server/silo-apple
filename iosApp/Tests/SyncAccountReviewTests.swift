@@ -179,9 +179,14 @@ final class SyncAccountReviewTests: XCTestCase {
         let account = try SyncAccount(server: server, account: entry)
         let fields = ["account_id": "a", "person_key": replacement.rawRepresentation.syncEncoded,
                       "person_public_key": replacement.publicKey.x963Representation.syncEncoded]
-        let patch: SyncJSON = ["server_id": "s", "address": "https://example.org", "prior": time,
-            "reviewed": try JSONEncoder().encode(account).syncEncoded, "replace": false,
+        let legacy: SyncJSON = ["server_id": "s", "address": "https://example.org", "prior": time,
             "at": "2026-01-02T03:05:05.000Z", "fields": fields, "kid": "new"]
+        XCTAssertThrowsError(try SyncStore.verifiedReplacement(legacy, prior: account, held: "another-key"))
+        var rejoined = legacy
+        rejoined["prior"] = "2026-01-02T03:04:06.000Z"
+        let held = replacement.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+        XCTAssertThrowsError(try SyncStore.verifiedReplacement(rejoined, prior: account, held: held))
+        let patch = try SyncStore.verifiedReplacement(legacy, prior: account, held: held)
         state.pending[account.id] = try patch.syncData
         state.pending["unrelated"] = Data()
         let store = SyncStore(vault: state, persist: { _ in })

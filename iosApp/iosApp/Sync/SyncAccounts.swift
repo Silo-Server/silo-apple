@@ -472,6 +472,37 @@ extension SyncStore {
         return headers
     }
 
+    // An earlier build could save an accepted sign-in link before it
+    // noticed the old list key. Recover that patch only when the server
+    // still holds this exact replacement and the original join is current.
+    static func verifiedReplacement(_ patch: SyncJSON, prior: SyncAccount, held: String?) throws -> SyncJSON {
+        let fields = patch.mergeMap("fields")
+        guard patch.mergeText("server_id") == prior.server, fields.mergeText("account_id") == prior.account,
+              patch.mergeText("prior") == prior.join, fields["account_created_at"] as? String == prior.created,
+              let held else { throw SyncFailure.changed }
+        let person = try P256.Signing.PrivateKey(rawRepresentation: fields.syncBytes("person_key", 32))
+        let point = person.publicKey.x963Representation
+        guard try fields.syncBytes("person_public_key", 65) == point,
+              held == point.syncHash.prefix(16).syncEncoded else { throw SyncFailure.changed }
+        var repaired = patch
+        repaired["reviewed"] = try JSONEncoder().encode(prior).syncEncoded
+        repaired["replace"] = false
+        return repaired
+    }
+
+    private func pendingPatch(_ bytes: Data, scope: String) async throws -> SyncJSON {
+        let patch = try bytes.syncObject
+        guard patch["reviewed"] == nil, let key = patch.mergeMap("fields")["person_key"] as? String,
+              let prior = accounts.first(where: { $0.id == scope }),
+              let old = prior.person, old.syncEncoded != key else { return patch }
+        guard prior.join == patch.mergeText("prior"), var state = vault else { throw SyncFailure.changed }
+        state.requireKeyCheck(scope, join: prior.join)
+        try save(state)
+        let (server, auth) = try await removalSession(prior)
+        let listed = try await server.request("GET", "/api/v2/auth/keys", headers: auth)
+        return try Self.verifiedReplacement(patch, prior: prior, held: listed.mergeMap("person_key")["kid"] as? String)
+    }
+
     func flushPending(only target: String? = nil) async throws {
         guard let pending = vault?.pending else { return }
         var failure: Error?
@@ -479,7 +510,7 @@ extension SyncStore {
             try Task.checkCancellation()
             guard vault?.pending[scope] == bytes else { continue }
             do {
-                let patch = try bytes.syncObject
+                let patch = try await pendingPatch(bytes, scope: scope)
                 try await edit(offline: true) { list, state in
                     guard state.pending[scope] == bytes else { throw SyncFailure.changed }
                     try Self.applyAccount(patch, list: &list, device: state.id)
