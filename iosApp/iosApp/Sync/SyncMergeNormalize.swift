@@ -152,6 +152,7 @@ extension SyncMerge {
                 try checkTime(record.mergeText("at"))
                 if kind == "devices" { return try normalizedDevice(record, removed: true) }
                 var row = record
+                if kind == "accounts", row["server_signout_at"] != nil { try checkTime(row.mergeText("server_signout_at")) }
                 if kind == "accounts", row["person_key_ids"] != nil {
                     guard let ids = row["person_key_ids"] as? [String] else { throw SyncFailure.malformed }
                     row["person_key_ids"] = unique(ids)
@@ -268,6 +269,9 @@ extension SyncMerge {
         try checkTime(intent.mergeText("issued_at"))
         if intent["settled_at"] != nil { try checkTime(intent.mergeText("settled_at")) }
         if field == "tv_notices" {
+            if intent["delivered_position"] != nil, try intent.syncNumber("delivered_position") < 1 {
+                throw SyncFailure.malformed
+            }
             try checkTime(intent.mergeText("join_id"))
             _ = try intent.syncString("inbox_id")
             _ = try intent.syncString("tv_id")

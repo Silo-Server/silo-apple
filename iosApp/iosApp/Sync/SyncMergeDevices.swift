@@ -94,7 +94,7 @@ extension SyncMerge {
         let excluded: [String]
         switch kind {
         case "devices": excluded = deviceCombined
-        case "accounts": excluded = ["person_key_ids", "tv_notices"]
+        case "accounts": excluded = ["person_key_ids", "tv_notices", "server_signout_at"]
         case "apps": excluded = ["revocations"]
         default: excluded = []
         }
@@ -106,14 +106,20 @@ extension SyncMerge {
             out = deviceRecord(out, first ? b : a, entry: false)
             if left.utf8.elementsEqual(right.utf8), a.mergeText("kind") != b.mergeText("kind") { out["kind"] = nil }
         }
-        if kind == "accounts" { out.unionField("person_key_ids", a, b) }
+        if kind == "accounts" {
+            out.unionField("person_key_ids", a, b)
+            if x == y { out["server_signout_at"] = [a, b].compactMap { $0["server_signout_at"] as? String }.max() }
+        }
         if kind == "accounts" || kind == "apps" {
             let field = kind == "accounts" ? "tv_notices" : "revocations"
             if a[field] != nil || b[field] != nil {
                 let times = kind == "apps" ? ["settled_at", "reopened_at"] : ["settled_at"]
                 out[field] = entries(a.mergeRows(field) + b.mergeRows(field), by: { intentID($0, field) }) { i, j in
-                    let omit = times + ["issued_at"]
+                    let omit = times + (kind == "accounts" ? ["issued_at", "delivered_position"] : ["issued_at"])
                     var row = higher(i.filter { !omit.contains($0.key) }, j.filter { !omit.contains($0.key) })
+                    if kind == "accounts" {
+                        row["delivered_position"] = [i, j].compactMap { $0["delivered_position"] as? Int }.min()
+                    }
                     row["issued_at"] = min(i.mergeText("issued_at"), j.mergeText("issued_at"))
                     for key in times { row[key] = [i, j].compactMap { $0[key] as? String }.max() }
                     return row
