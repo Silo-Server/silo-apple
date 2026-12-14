@@ -47,6 +47,7 @@ extension SyncVault {
             unverified?[account.id] = nil
             restoration?[account.id] = nil
             keyChecks?[account.id] = nil
+            replacements?[account.id] = nil
             let key = keys.removeValue(forKey: account.id)
             guard let epoch = sessionEpochs?.removeValue(forKey: account.id) else { continue }
             var bindings = Set<String>()

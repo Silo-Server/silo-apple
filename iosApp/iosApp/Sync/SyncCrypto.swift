@@ -4,7 +4,7 @@ import Foundation
 
 enum SyncFailure: Error, Equatable {
     case malformed, tooLarge, unsupported, identity, storage, unavailable, approvalRequired, changed, cancelled, pairExpired
-    case signatureInvalid, serverKeyChanged
+    case signatureInvalid, serverKeyChanged, personKeyConflict
     case sessionCannotManageKeys, primaryRequired, profilePINRequired
     case providerUnavailable, providerRenewal, providerDenied, renewSignIn, approvalDenied, appCheckRequired
     case server(Int)

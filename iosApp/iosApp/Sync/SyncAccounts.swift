@@ -61,6 +61,27 @@ struct SyncAccount: Identifiable, Codable {
     }
 }
 
+/// Consent is specific to the key seen on this server, the selected
+/// login and the current membership. A new consent always makes a new key.
+struct SyncReplacement: Codable {
+    struct Review: Codable, Equatable {
+        let scope: String
+        let epoch: UUID
+        let join: String?
+        let serverKey: String
+    }
+    let review: Review
+    let key: Data
+
+    static func decision(_ held: String?, proposed: String, scope: String, epoch: UUID, join: String?,
+                         confirmed: Review?) throws -> Review? {
+        guard let held, held != proposed else { return nil }
+        let review = Review(scope: scope, epoch: epoch, join: join, serverKey: held)
+        guard confirmed == review else { throw SyncFailure.personKeyConflict }
+        return review
+    }
+}
+
 enum SyncSignIn {
     // The account can be signed in for playback without being allowed to
     // enroll a key. Only offer renewal when the server says it can help.
@@ -151,7 +172,7 @@ extension SyncStore {
     var accounts: [SyncAccount] { (try? SyncAccount.all(servers)) ?? [] }
 
     func newSession(link: SyncJoin? = nil, local: Account? = nil, synced: SyncAccount? = nil,
-                    pin: String = "") async throws {
+                    pin: String = "", replacePersonKey: Bool = false) async throws {
         markActivation("E01")
         try await refreshIfAvailable()
         guard var state = vault else { throw SyncFailure.storage }
@@ -191,10 +212,16 @@ extension SyncStore {
         if let known = registry?.verifiedServerId, known != server { throw SyncFailure.identity }
         let existing = synced ?? accounts.first { $0.server == server && $0.account == local?.serverUserId }
         let reset = existing.map { state.unverified?[$0.id] == $0.join } ?? false
-        let ownKey = reset ? nil : existing.flatMap { state.keys[$0.id] }
+        let scopeID = local.flatMap { $0.serverUserId }.map { server + "/" + $0 }
+        let previous = scopeID.flatMap { state.replacements?[$0] }
+        let recovering = previous != nil && previous?.review.epoch == local?.epoch && previous?.review.join == existing?.join
+        let needsReview = existing.map { local != nil && state.keyChecks?[$0.id] == $0.join } ?? false
+        let ownKey = reset || replacePersonKey || recovering || needsReview ? nil : existing.flatMap { state.keys[$0.id] }
         let device = try ownKey ?? SyncDeviceKey()
-        let person = try (reset ? nil : existing?.person).map { try P256.Signing.PrivateKey(rawRepresentation: $0) }
-            ?? P256.Signing.PrivateKey()
+        let scalar = recovering ? previous?.key : ((reset || replacePersonKey) ? nil : existing?.person)
+        let person = try scalar.map { try P256.Signing.PrivateKey(rawRepresentation: $0) } ?? P256.Signing.PrivateKey()
+        let personID = person.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+        if replacePersonKey && local == nil { throw SyncFailure.changed }
         var enrollment: Account?
         let purpose: String
         if let local {
@@ -223,6 +250,35 @@ extension SyncStore {
                 let auth = await Self.sessionHeaders(current, token: token)
                 guard let main = try await mainProfileHeaders(server: transport, session: auth, pin: pin)
                 else { throw SyncFailure.profilePINRequired }
+                guard let epoch = current.epoch, let scopeID else { throw SyncFailure.changed }
+                let listing = try await transport.request("GET", "/api/v2/auth/keys", headers: main)
+                let held = try (listing["person_key"] as? SyncJSON)?.syncString("kid")
+                if let held, held != personID {
+                    let review = SyncReplacement.Review(scope: scopeID, epoch: epoch, join: existing?.join, serverKey: held)
+                    let confirmed = replacePersonKey ? keyReview : nil
+                    keyReview = review
+                    guard try SyncReplacement.decision(held, proposed: personID, scope: scopeID, epoch: epoch,
+                                                       join: existing?.join, confirmed: confirmed) == review
+                    else { throw SyncFailure.changed }
+                    // A changed list or login expires confirmation, even if
+                    // the user is still looking at the same account label.
+                    try await refresh(force: true)
+                    guard let latest = vault, latest.listBytes == state.listBytes,
+                          try AccountStore.shared.account(current.localAccountId, onServer: current.serverId)?.epoch == epoch
+                    else { throw SyncFailure.changed }
+                    state = latest
+                    if state.replacements == nil { state.replacements = [:] }
+                    state.replacements?[scopeID] = SyncReplacement(review: review, key: person.rawRepresentation)
+                    try save(state)
+                    let checked = try await transport.request("GET", "/api/v2/auth/keys", headers: main)
+                    guard checked.mergeMap("person_key").mergeText("kid") == held else { throw SyncFailure.changed }
+                    let result = try await transport.request("PUT", "/api/v2/auth/keys/person", headers: main,
+                        body: ["person_key": person.publicKey.x963Representation.syncEncoded])
+                    guard try result.syncString("person_key_id") == personID else { throw SyncFailure.identity }
+                } else if replacePersonKey && !recovering {
+                    throw SyncFailure.changed
+                }
+                keyReview = nil
                 enrollment = current
                 markActivation("E04")
                 return main
@@ -291,18 +347,13 @@ extension SyncStore {
             state.forgetHoldings(prior)
         }
         markActivation("E06")
-        let personID = person.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
         let installed = reply["person_key_id"] as? String == personID
         if uncertain && !installed { throw SyncFailure.identity }
-        let replacement = purpose == "redeem" && installed && prior?.person != nil &&
+        let replacement = (purpose == "redeem" || purpose == "enroll") && installed && prior?.person != nil &&
             prior?.person != person.rawRepresentation
-        if !installed {
-            guard purpose == "redeem" || purpose == "sign-in" || purpose == "introduce" else {
-                throw SyncFailure.identity
-            }
-            // A live device key remains usable when a different device
-            // changed the person key. Never install an unconfirmed scalar.
-        }
+        // A live device key remains usable when another device has
+        // changed the person key. Never install an unconfirmed scalar.
+        if !installed && purpose == "enroll" { throw SyncFailure.identity }
 
         // Store the returned device session locally. The only private scalar in
         // this edit is the confirmed person key, never a bearer or a device key.
@@ -319,6 +370,9 @@ extension SyncStore {
         var patch: SyncJSON = ["server_id": server, "address": address, "name": credentials.fetchedName ?? transport.origin,
                                "fields": fields, "kid": kid, "at": now]
         patch["prior"] = prior?.join
+        if let confirmed = state.replacements?[scope], installed, confirmed.key == person.rawRepresentation {
+            patch["retired"] = confirmed.review.serverKey
+        }
         if let prior, uncertain || replacement {
             patch["reviewed"] = try JSONEncoder().encode(prior).syncEncoded
             patch["replace"] = replace
@@ -433,6 +487,7 @@ extension SyncStore {
                 guard var state = vault else { throw SyncFailure.storage }
                 if state.pending[scope] == bytes {
                     state.pending[scope] = nil
+                    state.replacements?[scope] = nil
                     state.unverified?[scope] = nil
                     try save(state)
                 }
@@ -526,6 +581,11 @@ extension SyncStore {
                   joined == patch["prior"] as? String || joined == now else { throw SyncFailure.changed }
             if let previous = accounts[j]["person_key"] as? String, let next = fields["person_key"] as? String,
                previous != next { throw SyncFailure.changed }
+        }
+        if let retired = patch["retired"] as? String {
+            var ids = Set(accounts[j].mergeStrings("retired_person_key_ids"))
+            ids.insert(retired)
+            accounts[j]["retired_person_key_ids"] = ids.sorted()
         }
         if fields["person_public_key"] != nil {
             let id = try fields.syncBytes("person_public_key", 65).syncHash.prefix(16).syncEncoded

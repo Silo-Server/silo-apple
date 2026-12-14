@@ -184,6 +184,22 @@ final class SyncAccountReviewTests: XCTestCase {
         XCTAssertNil(targets.first?.account)
     }
 
+    func testPersonReplacementConsentIsScopedToTheObservedKeyLoginAndJoin() throws {
+        let epoch = UUID()
+        let review = SyncReplacement.Review(scope: "s/a", epoch: epoch, join: "first", serverKey: "held")
+        XCTAssertNil(try SyncReplacement.decision("mine", proposed: "mine", scope: "s/a", epoch: epoch,
+                                                   join: "first", confirmed: nil))
+        XCTAssertEqual(try SyncReplacement.decision("held", proposed: "fresh", scope: "s/a", epoch: epoch,
+                                                     join: "first", confirmed: review), review)
+        for changed in [("new", "s/a", epoch, "first"), ("held", "s/b", epoch, "first"),
+                        ("held", "s/a", UUID(), "first"), ("held", "s/a", epoch, "later")] {
+            XCTAssertThrowsError(try SyncReplacement.decision(changed.0, proposed: "fresh", scope: changed.1,
+                                                                epoch: changed.2, join: changed.3, confirmed: review)) {
+                XCTAssertEqual($0 as? SyncFailure, .personKeyConflict)
+            }
+        }
+    }
+
     func testAccountLabelSeparatesOnlyNonemptyNames() throws {
         let origin = "https://example.org"
         XCTAssertEqual(SyncAccount.label(username: nil, server: origin), origin)

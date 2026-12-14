@@ -24,6 +24,7 @@ final class SyncStore {
     }
 
     var canReviewAccount = false
+    var keyReview: SyncReplacement.Review?
     var identityReview: SyncAccountReview?
     private var cleanupScheduled = false
     private var reconciling = false
@@ -484,6 +485,7 @@ final class SyncStore {
         list["apps"] = [SyncJSON]()
         list["wrap_secret"] = try Data.syncRandom().syncEncoded
         state.pendingPersonKeys = nil
+        state.replacements = nil
         state.skippedOpeners = nil
         state.tvOffers = nil
         state.tvNotes = nil
