@@ -27,7 +27,21 @@ struct TVLoginView: View {
     @State private var loginVM = LoginViewModel()
     @State private var qrVM = QRLoginViewModel()
     @State private var server = SignInServerModel()
-    @State private var syncIdentity: String?
+    private struct NearbyScope: Equatable {
+        let server: String
+        let url: String
+        let verified: String?
+        let account: AccountSignInRequest?
+    }
+
+    private var nearbyScope: NearbyScope? {
+        guard router.authState == route, !syncingTV, !navigatedAfterApproval,
+              let entry = ServerRegistry.shared.activeServer else { return nil }
+        return NearbyScope(server: entry.id, url: entry.url, verified: entry.verifiedServerId, account: router.accountSignIn)
+    }
+
+    @State private var nearbyGeneration = UUID()
+    @State private var syncIdentity: (scope: NearbyScope, identity: String)?
     @State private var syncingTV = false
     @State private var advertiser = TVPairingAdvertiser()
     @State private var receiver = ReceiverPairingCoordinator()
@@ -100,11 +114,11 @@ struct TVLoginView: View {
             guard !syncingTV, !navigatedAfterApproval else { return }
             await qrVM.begin(deviceName: Self.deviceName, devicePlatform: AppleDeviceIdentity.current.platform)
         }
-        .task(id: syncingTV) {
-            if !syncingTV, !navigatedAfterApproval { await startNearbyAdvertising() }
+        .task(id: nearbyScope) {
+            if let scope = nearbyScope { await startNearbyAdvertising(scope) }
         }
         .fullScreenCover(isPresented: $syncingTV) {
-            if let identity = syncIdentity {
+            if let identity = syncIdentity?.identity {
                 SyncTVView(requiredServer: identity) { _ in goToProfiles() }
             }
         }
@@ -232,8 +246,9 @@ struct TVLoginView: View {
             .focused($focusedField, equals: .stateAction)
         }
 
-        if !isUpdateRequired, syncIdentity != nil {
+        if !isUpdateRequired, let scope = syncIdentity?.scope, scope == nearbyScope {
             Button(.siloSyncShowQR) {
+                guard scope == nearbyScope else { return }
                 advertiser.stop()
                 qrVM.stop()
                 syncingTV = true
@@ -692,20 +707,28 @@ struct TVLoginView: View {
     /// nothing is advertised because no phone could match it. Nothing is
     /// advertised while the server offers no device sign-in or needs an
     /// update either: a phone could only end on a failure.
-    private func startNearbyAdvertising() async {
-        let route = route
-        guard PairingProtocol.advertisesSignInTVs,
-              let entry = ServerRegistry.shared.activeServer else { return }
-        let probed = await ServerIdentityResolver().fetchServerIdentity(serverURL: entry.url)
-        guard !Task.isCancelled,
-              let identity = ServerIdentity.usable(probed) ?? ServerIdentity.usable(entry.verifiedServerId) else { return }
-        syncIdentity = identity
+    private func startNearbyAdvertising(_ scope: NearbyScope) async {
+        guard PairingProtocol.advertisesSignInTVs, !Task.isCancelled else { return }
+        let generation = UUID()
+        nearbyGeneration = generation
+        syncIdentity = nil
+        defer { if nearbyGeneration == generation { nearbyGeneration = UUID() } }
+        let current: @MainActor () -> Bool = { nearbyGeneration == generation && scope == nearbyScope }
+        let probed = await ServerIdentityResolver().fetchServerIdentity(serverURL: scope.url)
+        guard !Task.isCancelled, current(),
+              let identity = ServerIdentity.usable(probed) ?? ServerIdentity.usable(scope.verified) else { return }
+        syncIdentity = (scope, identity)
         receiver.mode = .login(serverIdentity: identity, source: qrVM)
         await advertiser.advertise(state: .login, serverIdentity: identity,
-                                   while: { router.authState == route && qrVM.offersNearbySignIn }) { session, stream in
+                                   while: { current() && qrVM.offersNearbySignIn }) { session, stream in
             Task {
+                guard current(), qrVM.offersNearbySignIn else {
+                    if current() { advertiser.release() }
+                    await session.close()
+                    return
+                }
                 await receiver.run(session: session, stream: stream)
-                if case .idle = receiver.state { advertiser.release() }
+                if current(), case .idle = receiver.state { advertiser.release() }
             }
         }
     }

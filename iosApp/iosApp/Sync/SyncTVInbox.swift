@@ -2,7 +2,7 @@ import Foundation
 
 /// A TV slot owns just the sessions that pairing established. Both the
 /// join and the local credential epoch change on a subsequent sign-in.
-struct SyncTVSlot: Codable, Identifiable {
+struct SyncTVSlot: Codable, Identifiable, Equatable {
     struct Scope: Codable, Equatable {
         let server: String
         let account: String
@@ -23,7 +23,7 @@ struct SyncTVSlot: Codable, Identifiable {
         var epoch: UUID
     }
 
-    struct Offer: Codable, Identifiable {
+    struct Offer: Codable, Identifiable, Equatable {
         let scope: Scope
         let position: Int
         let name: String
@@ -56,7 +56,7 @@ struct SyncTVSlot: Codable, Identifiable {
     var pendingThrough: Int?
     var note = 0
     var pendingAck: String?
-    struct Retired: Codable {
+    struct Retired: Codable, Equatable {
         let secret: Data
         let until: Date
     }
@@ -69,7 +69,7 @@ struct SyncTVSlot: Codable, Identifiable {
     var logouts: [Logout]?
     var removedNames: [String]?
     var closed: Bool?
-    struct Logout: Codable {
+    struct Logout: Codable, Equatable {
         let origin: String
         var token: String
         let epoch: UUID
@@ -226,8 +226,13 @@ final class SyncTVInboxes {
     private var generation = [String: UUID]()
 
     private func load() throws {
-        guard let text = try keychain.getChecked(storage) else { slots = []; return }
-        slots = try JSONDecoder().decode([SyncTVSlot].self, from: Data(syncEncoded: text))
+        let loaded = try keychain.getChecked(storage).map {
+            try JSONDecoder().decode([SyncTVSlot].self, from: Data(syncEncoded: $0))
+        } ?? []
+        guard loaded != slots else { return }
+        generation = generation.filter { id, _ in loaded.contains { $0.id == id } }
+        for slot in loaded where !slots.contains(slot) { generation[slot.id] = UUID() }
+        slots = loaded
     }
 
     // A phone with a local list can pair several sessions without opening
@@ -329,12 +334,16 @@ final class SyncTVInboxes {
         return slot.secrets.keys.sorted()
     }
 
-    func refresh() async {
+    func refresh(pendingOnly: Bool = false) async {
+        let readAll = !pendingOnly || failures.contains("storage")
         do { try load(); try reconcileInstalls(); failures.remove("storage") }
         catch { failures.insert("storage"); return }
+        failures.formIntersection(slots.map(\.id))
         for id in slots.map(\.id) {
             if Task.isCancelled { return }
-            guard let slot = slots.first(where: { $0.id == id }), processing.insert(id).inserted else { continue }
+            guard let slot = slots.first(where: { $0.id == id }),
+                  readAll || failures.contains(id) || slot.hasPendingWork,
+                  processing.insert(id).inserted else { continue }
             await update(slot)
             processing.remove(id)
         }
@@ -357,11 +366,25 @@ final class SyncTVInboxes {
         if var latest = slots.first(where: { $0.id == slot.id }) { await retryLogouts(&latest) }
     }
 
+    // A late 404 can close a reader just as a late success can advance it.
+    // Check both outcomes against the reader that issued this request.
+    private func readerRequest(_ id: String, _ transport: SyncTransport, _ method: String, _ path: String,
+                               _ headers: [String: String], _ body: SyncJSON?) async throws -> SyncJSON {
+        let before = generation[id]
+        let response: SyncJSON
+        do { response = try await request(transport, method, path, headers, body) }
+        catch {
+            guard before == generation[id] else { throw SyncFailure.changed }
+            throw error
+        }
+        guard before == generation[id] else { throw SyncFailure.changed }
+        return response
+    }
+
     private func acknowledge(_ slot: inout SyncTVSlot, _ transport: SyncTransport) async throws {
         guard let note = slot.pendingAck, let through = slot.pendingThrough else { return }
-        let before = generation[slot.id]
-        _ = try await request(transport, "POST", slot.path + "/ack?v=2", slot.reader, ["through": through, "note": note])
-        guard before == generation[slot.id] else { throw SyncFailure.changed }
+        _ = try await readerRequest(slot.id, transport, "POST", slot.path + "/ack?v=2", slot.reader,
+                                    ["through": through, "note": note])
         slot.pendingAck = nil
         slot.pendingThrough = nil
         slot.lastAck = through
@@ -371,9 +394,7 @@ final class SyncTVInboxes {
     private func fetch(_ slot: inout SyncTVSlot) async throws {
         let transport = try SyncTransport(slot.store)
         try await acknowledge(&slot, transport)
-        let before = generation[slot.id]
-        let result = try await request(transport, "GET", slot.path + "?after=\(slot.after)&v=2", slot.reader, nil)
-        guard before == generation[slot.id] else { throw SyncFailure.changed }
+        let result = try await readerRequest(slot.id, transport, "GET", slot.path + "?after=\(slot.after)&v=2", slot.reader, nil)
         let hadExpired = slot.offers.contains { $0.expiry <= Date() }
         try slot.consume(result.syncObjects("entries"), now: Date())
         if hadExpired { offerEnded = true }
@@ -449,7 +470,7 @@ final class SyncTVInboxes {
             // Re-read only this reader before acting on a prompt that may be stale.
             do { try await fetch(&slot) }
             catch SyncFailure.server(404) { slot.closeReader(); try put(slot); return }
-            guard slot.offers.contains(where: { $0.id == offer.id && $0.scope == offer.scope }),
+            guard slot.offers.contains(offer),
                   offer.expiry > Date(), let secret = slot.secrets[offer.fingerprint] ?? slot.retired?[offer.id]?.secret else { return }
             if accept {
                 offerEnded = false
@@ -483,12 +504,12 @@ final class SyncTVInboxes {
     private func signIn(_ address: String, scope: SyncTVSlot.Scope, name: String?, deviceCode: String,
                        secret: Data, headers: [String: String], owner: String) async throws -> SyncTVSlot.Saved {
         let transport = try SyncTransport(address)
-        let check = try await request(transport, "GET", ServerIdentity.identityPath, [:], nil)
+        let check = try await readerRequest(owner, transport, "GET", ServerIdentity.identityPath, [:], nil)
         guard check["server_id"] as? String == scope.server else { throw SyncFailure.identity }
         do {
             let result: SyncJSON
             do {
-                result = try await request(transport, "POST", "/api/v2/auth/device/poll", headers,
+                result = try await readerRequest(owner, transport, "POST", "/api/v2/auth/device/poll", headers,
                     ["device_code": deviceCode, "binding_secret": secret.syncEncoded])
             } catch SyncFailure.server(404), SyncFailure.server(410) { throw OfferFailure.ended }
             if let status = result["status"] as? String, ["consumed", "denied", "expired", "canceled"].contains(status) {

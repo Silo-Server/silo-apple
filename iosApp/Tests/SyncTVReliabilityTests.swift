@@ -198,6 +198,52 @@ final class SyncTVReliabilityTests: XCTestCase {
 
 #if os(iOS) || os(tvOS)
 extension SyncTVReliabilityTests {
+    @MainActor func testRetryReadsOnlyFailedReaderUntilNextFullRefresh() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage) }
+        let idle = try slot("idle")
+        let retry = try slot("retry")
+        let encoded = try JSONEncoder().encode([idle, retry]).syncEncoded
+        XCTAssertTrue(keychain.set(encoded, for: storage))
+        var reads = [String]()
+        let inboxes = SyncTVInboxes(keychain: keychain) { _, _, path, _, _ in
+            reads.append(path.hasPrefix(idle.path) ? idle.id : retry.id)
+            if reads.count == 2 { throw URLError(.networkConnectionLost) }
+            return ["entries": [SyncJSON]()]
+        }
+        await inboxes.refresh()
+        XCTAssertTrue(inboxes.failed)
+        await inboxes.refresh(pendingOnly: true)
+        XCTAssertFalse(inboxes.hasPendingWork)
+        await inboxes.refresh(pendingOnly: true)
+        XCTAssertEqual(reads, ["idle", "retry", "retry"])
+        await inboxes.refresh()
+        XCTAssertEqual(reads.suffix(2).sorted(), ["idle", "retry"])
+    }
+
+    @MainActor func testLateNotFoundCannotCloseReplacedReader() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage) }
+        let original = try slot()
+        let replacement = try slot()
+        let encoded = try JSONEncoder().encode([original]).syncEncoded
+        XCTAssertTrue(keychain.set(encoded, for: storage))
+        weak var current: SyncTVInboxes?
+        let inboxes = SyncTVInboxes(keychain: keychain) { _, _, _, _, _ in
+            let changed = try JSONEncoder().encode([replacement]).syncEncoded
+            XCTAssertTrue(keychain.set(changed, for: storage))
+            await current?.refresh()
+            throw SyncFailure.server(404)
+        }
+        current = inboxes
+        await inboxes.refresh()
+        XCTAssertEqual(inboxes.slots, [replacement])
+        let data = try Data(syncEncoded: XCTUnwrap(keychain.getChecked(storage)))
+        XCTAssertEqual(try JSONDecoder().decode([SyncTVSlot].self, from: data), [replacement])
+    }
+
     @MainActor
     func testIndependentReadersAndExactNoteReplayAfterRestart() async throws {
         let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)

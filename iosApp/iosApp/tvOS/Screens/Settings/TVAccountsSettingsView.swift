@@ -90,6 +90,7 @@ struct TVAccountsSettingsView: View {
         .background(SettingsBackdrop())
         .defaultFocus($focusedRow, defaultRow)
         .onAppear { directory.reload() }
+        .task { await inboxes.refresh() }
         .fullScreenCover(isPresented: $services) { SyncServiceEditor { _ in } }
         .fullScreenCover(isPresented: $pairing) {
             SyncTVView { accounts in
