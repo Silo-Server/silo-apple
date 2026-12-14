@@ -13,6 +13,7 @@ extension ItemDetail {
 struct RequestOptionsView: View {
     let model: RequestDetailViewModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
     @State private var draft: RequestPlanDraft?
     @State private var editing: String?
     @State private var loading = false
@@ -176,8 +177,8 @@ struct RequestOptionsView: View {
     }
 
     @ViewBuilder private func seasonSummary(_ seasons: [Int]?) -> some View {
-        if let seasons, !seasons.isEmpty {
-            Text(.downloadsMonitorSeasonsList(seasons.map { LocaleFormat.integer($0) }.joined(separator: ", ")))
+        if let summary = RequestSeasonSummary.text(for: seasons, locale: locale) {
+            Text(summary)
         }
     }
 

@@ -122,6 +122,18 @@ struct RequestProgress: Equatable {
     }
 }
 
+enum RequestSeasonSummary {
+    static func text(for seasons: [Int]?, locale: Locale) -> String? {
+        guard let seasons, !seasons.isEmpty else { return nil }
+        let numbers = seasons.map { LocaleFormat.integer($0, locale: locale) }
+        if numbers.count == 1 {
+            return AppLanguage.string(.downloadsMonitorSeasonsSingle(numbers[0]), locale: locale)
+        }
+        let list = numbers.formatted(.list(type: .and).locale(locale))
+        return AppLanguage.string(.downloadsMonitorSeasonsList(list), locale: locale)
+    }
+}
+
 // MARK: - Per-quality targets
 
 extension RequestTarget {
