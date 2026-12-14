@@ -291,7 +291,8 @@ extension SyncMerge {
 
     private static func checkProfile(_ item: Row) throws {
         try checkEntry(item, strings: ["name", "picture", "max_content_rating"])
-        for field in ["is_child", "require_advisory_age", "requests_blocked"] where item[field] != nil {
+        if item["recovered_version"] != nil { _ = try item.syncNumber("recovered_version") }
+        for field in ["is_child", "require_advisory_age", "requests_blocked", "pin_recovery_required"] where item[field] != nil {
             guard ["true", "false"].contains(canonical(item[field])) else { throw SyncFailure.malformed }
         }
         if let age = item["max_advisory_age"], !(age is NSNull) { _ = try item.syncNumber("max_advisory_age") }
