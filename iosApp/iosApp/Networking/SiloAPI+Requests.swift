@@ -43,6 +43,30 @@ extension SiloAPI {
         }
     }
 
+    func requestOptions(mediaType: RequestMediaType, tmdbId: Int, seasons: [Int] = []) async throws -> RequestOffer {
+        try await reprobingWhenRequestsAreOff {
+            try await apiV2Client.requestOptions(mediaType: mediaType, tmdbId: tmdbId, seasons: seasons)
+        }
+    }
+
+    func pendingRequestOptions(id: String) async throws -> RequestOffer {
+        try await reprobingWhenRequestsAreOff {
+            try await apiV2Client.pendingRequestOptions(id: id)
+        }
+    }
+
+    func updateRequestOptions(id: String, settings: RequestSettings) async throws -> MediaRequest {
+        try await reprobingWhenRequestsAreOff {
+            try await apiV2Client.updateRequestOptions(id: id, settings: settings)
+        }
+    }
+
+    func followRequestSelection(id: String, following: Bool) async throws {
+        try await reprobingWhenRequestsAreOff {
+            try await apiV2Client.followRequestSelection(id: id, following: following)
+        }
+    }
+
     func createRequest(_ input: CreateRequestInput) async throws -> MediaRequest {
         try await reprobingWhenRequestsAreOff {
             try await apiV2Client.createRequest(input)
@@ -59,9 +83,9 @@ extension SiloAPI {
 
     /// Owner-cancel; the server only allows this while the request hasn't
     /// been submitted to an integration yet.
-    func cancelRequest(id: String, reason: String? = nil) async throws -> MediaRequest {
+    func cancelRequest(id: String, reason: String? = nil, selection: Bool = false) async throws -> MediaRequest {
         try await reprobingWhenRequestsAreOff {
-            try await apiV2Client.cancelRequest(id: id, reason: reason)
+            try await apiV2Client.cancelRequest(id: id, reason: reason, selection: selection)
         }
     }
 

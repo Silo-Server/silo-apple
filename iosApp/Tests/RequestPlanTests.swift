@@ -1,0 +1,157 @@
+import XCTest
+@testable import Silo
+
+final class RequestPlanTests: XCTestCase {
+    private func offer(_ json: String) throws -> RequestOffer {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(RequestOffer.self, from: Data(json.utf8))
+    }
+
+    func testAutomaticUsesOnlyValidOfferedDefaults() throws {
+        let source = try offer(#"""
+        {"offer":"automatic","options":[
+          {"key":"Field_A","label":"Location","default":"home","choices":[{"value":"home","label":"Home"}]},
+          {"key":"B","label":"Quality","default":"old","choices":[{"value":"new","label":"New"}]}
+        ]}
+        """#)
+        XCTAssertNil(source.settings())
+        let chosen = try XCTUnwrap(source.settings(picks: ["B": "new"]))
+        XCTAssertEqual(chosen.optionsOffer, "automatic")
+        XCTAssertEqual(chosen.options, ["Field_A": "home", "B": "new"])
+        XCTAssertNil(chosen.intent)
+        XCTAssertNil(source.settings(picks: ["B": "new", "stale": "old"]))
+    }
+
+    func testUpgradeRequiresAnExactOfferedVersionAndItsOwnSettings() throws {
+        let source = try offer(#"""
+        {"upgrade":true,"offer":"automatic","options":[],"versions":[
+          {"version":"uhd","includes":["standard"],"offer":"token","requires_approval":true,
+           "profiles":[{"version":"standard","editable":false,"label":"HD"}],
+           "options":[{"key":"copy","version":"uhd","label":"Quality","default":"high","choices":[{"value":"high","label":"High"}]}]}
+        ]}
+        """#)
+        XCTAssertNil(source.settings())
+        XCTAssertNil(source.settings(version: "both"))
+        let settings = try XCTUnwrap(source.settings(version: "uhd"))
+        XCTAssertEqual(settings.intent?.selection, "uhd")
+        XCTAssertEqual(settings.intent?.offer, "token")
+        XCTAssertEqual(settings.optionsOffer, "token")
+        XCTAssertEqual(settings.options, ["copy": "high"])
+        XCTAssertNil(try offer(#"{"automatic_unavailable":true,"offer":"","options":[]}"#).settings())
+    }
+
+    func testSeriesUpgradeCannotUseTitleOrOutdatedSeasonOffers() throws {
+        let title = try offer(#"""
+        {"upgrade":true,"offer":"","options":[],"versions":[
+          {"version":"uhd","available_seasons":[1,2],"offer":"preview","requires_approval":false,"options":[]}
+        ]}
+        """#)
+        let scoped = try offer(#"""
+        {"upgrade":true,"offer":"","options":[],"versions":[
+          {"version":"uhd","offer":"exact","requires_approval":false,"options":[]}
+        ]}
+        """#)
+        var draft = RequestPlanDraft(title: title, isSeries: true)
+        draft.chooseVersion("uhd")
+        XCTAssertNil(draft.settings)
+        draft.selectSeasons([1])
+        XCTAssertNil(draft.settings)
+        draft.install(scoped, for: [1])
+        XCTAssertEqual(draft.settings?.intent?.offer, "exact")
+        draft.selectSeasons([2])
+        draft.install(scoped, for: [1])
+        XCTAssertNil(draft.settings)
+        draft.selectSeasons([3])
+        draft.install(scoped, for: [3])
+        XCTAssertNil(draft.settings)
+    }
+
+    func testOnlyOriginalProfileCanWithdrawAnUnsentQueuedPlan() throws {
+        func queued(_ flag: Bool) throws -> MediaRequest {
+            let data = Data(#"""
+            {"id":"a","media_type":"movie","tmdb_id":1,"title":"Test","status":"queued","outcome":"active",
+            "requested_by_profile_id":"owner","can_withdraw_prepared":\#(flag),"created_at":0,"updated_at":0}
+            """#.utf8)
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(MediaRequest.self, from: data)
+        }
+        XCTAssertFalse(try queued(false).canWithdraw(profileId: "owner"))
+        XCTAssertFalse(try queued(true).canWithdraw(profileId: "other"))
+        XCTAssertTrue(try queued(true).canWithdraw(profileId: "owner"))
+    }
+
+    func testSelectionOwnershipAndCancellationAreIndependentForEachCopy() throws {
+        let source = try offer(#"""
+        {"offer":"","options":[],"selections":[
+          {"id":"a","version":"uhd","status":"queued","requested_by_viewer":true,"can_cancel":true,"following":true},
+          {"id":"b","version":"standard","status":"approved","requested_by_viewer":false,"can_cancel":false,"following":true}
+        ]}
+        """#)
+        let active = try XCTUnwrap(source.selections)
+        XCTAssertEqual(active.filter(\.canCancel).map(\.id), ["a"])
+        XCTAssertEqual(active.filter { !$0.requestedByViewer && $0.following }.map(\.id), ["b"])
+    }
+
+    func testCreateKeepsOpaqueKeysAndOmitsEmptySeasonScope() throws {
+        let source = try offer(#"""
+        {"offer":"token","options":[{"key":"profileID","label":"Quality","default":"A","choices":[{"value":"A","label":"High"}]}]}
+        """#)
+        var input = CreateRequestInput(mediaType: .movie, tmdbId: 1, tvdbId: nil, imdbId: nil,
+                                       title: "Test", year: nil, overview: nil, posterPath: nil, backdropPath: nil)
+        input.apply(try XCTUnwrap(source.settings()), seasons: [])
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(input)) as? [String: Any])
+        XCTAssertNil(body["seasons"])
+        XCTAssertNil(body["intent"])
+        XCTAssertEqual(body["options"] as? [String: String], ["profileID": "A"])
+        XCTAssertEqual(body["options_offer"] as? String, "token")
+    }
+
+    func testSessionRefreshReplaysOnlySelectionFollows() {
+        for method in ["PUT", "DELETE"] {
+            XCTAssertEqual(APIv2MutationCatalog.operation(method: method,
+                path: "/api/v2/requests/selections/one/follow")?.replaysAfterRefresh, true)
+        }
+        for path in ["/api/v2/requests/selections/one/cancel", "/api/v2/requests/one/options"] {
+            XCTAssertEqual(APIv2MutationCatalog.operation(method: "POST", path: path)?.replaysAfterRefresh, false)
+        }
+    }
+
+    func testExpiredExplicitChoiceCannotFallBackToAutomatic() throws {
+        let fresh = try offer(#"""
+        {"offer":"automatic","options":[],"versions":[
+          {"version":"standard","offer":"new","requires_approval":false,"options":[]}
+        ]}
+        """#)
+        var draft = RequestPlanDraft(title: fresh, isSeries: false, requireVersion: true)
+        XCTAssertNil(draft.settings)
+        draft.chooseVersion("standard")
+        XCTAssertEqual(draft.settings?.intent?.offer, "new")
+    }
+
+    func testAdministrativeClosureStaysDistinctFromAnOwnersCancellation() throws {
+        let data = Data(#"""
+        {"id":"a","media_type":"movie","tmdb_id":1,"title":"Test","status":"queued","outcome":"cancelled",
+         "targets":[{"status":"failed","closed":true,"variant":"4K"}],"created_at":0,"updated_at":0}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let record = try decoder.decode(MediaRequest.self, from: data)
+        XCTAssertTrue(record.wasClosed)
+        XCTAssertFalse(record.isRemovable)
+        XCTAssertFalse(record.canWithdraw(profileId: "owner"))
+    }
+
+    func testCopyLabelOmitsMatchingDestinationAndKeepsDistinctDestinations() {
+        let field = "Quality profile"
+        XCTAssertEqual(RequestOption.heading(version: "standard", displayVersion: "Standard", destination: "Standard",
+                                             label: field), "Standard · Quality profile")
+        XCTAssertEqual(RequestOption.heading(version: "uhd", displayVersion: "4K", destination: "UHD",
+                                             label: field), "4K · Quality profile")
+        XCTAssertEqual(RequestOption.heading(version: "uhd", displayVersion: "4K", destination: "Cinema",
+                                             label: field), "4K · Cinema · Quality profile")
+    }
+}

@@ -10,7 +10,7 @@ Every operation is profile scoped. A call needs a selected profile, sends `X-Pro
 
 ## Capability
 
-`GET /api/v2/requests/status` returns `FeatureStatus`. Entry points show only when `requests_enabled` is true, `allowed` is true, and `state` is `available`. A blocked account gets `requests_enabled: true` with `allowed: false`, so its entry points stay hidden. The contract requires `allowed`; a response without it reads as not allowed. A failed probe keeps the previous value, and an answer counts only if no newer probe has answered. `follow_supported` gates the follow action; a server that omits it does not offer follow. `remove_failed_supported` gates removing a failed request the same way.
+`GET /api/v2/requests/status` returns `FeatureStatus`. Entry points show only when `requests_enabled` is true, `allowed` is true, and `state` is `available`. A blocked account gets `requests_enabled: true` with `allowed: false`, so its entry points stay hidden. The contract requires `allowed`; a response without it reads as not allowed. A failed probe keeps the previous value, and an answer counts only if no newer probe has answered. `follow_supported` gates title-wide follows on older servers. Selection follows use `request_selections_supported`. `remove_failed_supported` gates removing a failed request the same way.
 
 ## Reads
 
@@ -20,6 +20,14 @@ Every operation is profile scoped. A call needs a selected profile, sends `X-Pro
 - My Requests follows `page.next_cursor` with a page size of 50. A failed page, a missing or repeated cursor, an owner change, or the 100-page bound fails the load instead of showing a partial list.
 
 Every read requires status 200.
+
+## Versions, settings and seasons
+
+With `request_options_supported`, `request_versions_supported` or `request_selections_supported`, the selected title loads `GET /api/v2/requests/options/{media_type}/{tmdb_id}`. Only selection support extends this read to existing work and library titles. The title's main movie action uses valid automatic defaults. Version choices use their own token for both `intent.offer` and `options_offer`. Upgrades and offers marked `automatic_unavailable` require an explicit choice. Profile summaries and saved settings are display labels. Only fields in `options` supply keys and values.
+
+When `season_requests_supported` is present, series requests can name seasons. Upgrade previews supply eligible seasons per version. A named set replaces the preview with an offer for the same comma-separated `seasons` sent in the create body. Changing the scope discards its settings. Validation failures refresh the choices and need a new confirmation.
+
+The initiating profile can read and replace settings on unsent pending work with `GET` and `POST /api/v2/requests/{id}/options`. The update requires 200 and never replays automatically. Selection follow and unfollow use `PUT` and `DELETE /api/v2/requests/selections/{id}/follow` and require 204. The selection's own flags decide who can follow or cancel. Selection cancellation uses `POST /api/v2/requests/selections/{id}/cancel`, requires 200 and never replays. In My Requests, a queued record must have `can_withdraw_prepared` to offer cancellation.
 
 ## Create and cancel
 
@@ -48,7 +56,7 @@ A removal is published on `RequestsEventBus.lastRemoval`, which drops the row fr
 
 ## Follow
 
-When someone else already requested a title, the detail page offers **Notify Me** instead of a second request. It shows only when `follow_supported` is true and the title's `request` has `reason: "already_requested"`, a request that reads as pending or on the way (the same display state the primary action uses), and `requested_by_viewer: false`. A title in the library, or one the viewer requested, has nothing to follow. The page does not use `/requests/mine` for this: that list covers the whole account, so another profile's request appears in it, and that profile's siblings can still follow. `following` decides the label: **Notify Me** or **Stop Notifying Me**.
+On servers without selection support, when someone else already requested a title, the detail page offers **Notify Me** instead of a second request. It shows only when `follow_supported` is true and the title's `request` has `reason: "already_requested"`, a request that reads as pending or on the way (the same display state the primary action uses), and `requested_by_viewer: false`. A title in the library, or one the viewer requested, has nothing to follow. The page does not use `/requests/mine` for this: that list covers the whole account, so another profile's request appears in it, and that profile's siblings can still follow. `following` decides the label: **Notify Me** or **Stop Notifying Me**.
 
 - `PUT /api/v2/requests/follows/{media_type}/{tmdb_id}` requires 200 and returns the title's request state, which replaces the page's.
 - `DELETE` on the same path requires 204 with no body; the page sets `following` to false.

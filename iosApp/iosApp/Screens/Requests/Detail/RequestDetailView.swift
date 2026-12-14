@@ -4,9 +4,9 @@ import SwiftUI
 /// surfaces as a library title: `PhoneDetailPageSurface` + `PhoneDetailHero`
 /// on iOS, `TVDetailPageSurface` + `TVDetailHero` on tvOS. One
 /// server-state-computed primary action, a status card with the stage track
-/// once a request exists, and a "More like this" rail. No confirmation
-/// dialog for requesting — the button is the confirmation and morphs into
-/// the status in place.
+/// once a request exists, and a "More like this" rail. The main movie
+/// action uses automatic defaults. Series and explicit version requests
+/// open the same settings form on all platforms.
 ///
 /// tvOS focus safety: the primary action is a single `Button` whose label
 /// and enabled state vary by `RequestPrimaryAction`. It is never swapped
@@ -41,6 +41,9 @@ struct RequestDetailView: View {
             } else {
                 loadingContent
             }
+        }
+        .sheet(isPresented: $viewModel.showsOptions) {
+            RequestOptionsView(model: viewModel)
         }
         .task(id: viewModel.tmdbId) {
             await viewModel.load()
@@ -173,6 +176,16 @@ struct RequestDetailView: View {
     private var phoneActions: some View {
         VStack(spacing: 14) {
             primaryActionButton
+            if viewModel.canShowOptions {
+                Button {
+                    viewModel.showsOptions = true
+                } label: {
+                    Label(RequestOptionsView.title, systemImage: "slider.horizontal.3")
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.isSubmitting)
+            }
 
             if let message = viewModel.actionErrorMessage {
                 Text(message)
@@ -291,6 +304,12 @@ struct RequestDetailView: View {
         HStack(spacing: 18) {
             primaryActionButton
                 .focused($primaryFocused)
+
+            if viewModel.canShowOptions {
+                TVSecondaryPillButton(icon: "slider.horizontal.3", title: AppLanguage.string(RequestOptionsView.title)) {
+                    if !viewModel.isSubmitting { viewModel.showsOptions = true }
+                }
+            }
 
             // Stays enabled while a toggle runs: a disabled button leaves
             // the focus graph and would drop focus. Only its label flips.

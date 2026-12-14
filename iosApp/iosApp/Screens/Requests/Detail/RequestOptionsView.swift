@@ -1,0 +1,293 @@
+import SwiftUI
+
+extension ItemDetail {
+    @MainActor var requestOptionsRoute: Route? {
+        guard RequestsFeatureStore.shared.selectionsSupported,
+              type == "movie" || type == "series", let tmdbId, let id = Int(tmdbId), id > 0 else { return nil }
+        return .requestDetail(mediaType: type == "movie" ? .movie : .series, tmdbId: id)
+    }
+}
+
+/// A single form owns the version, seasons and settings. Changing scope
+/// drops all picks before fetching the matching offer.
+struct RequestOptionsView: View {
+    let model: RequestDetailViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: RequestPlanDraft?
+    @State private var editing: String?
+    @State private var loading = false
+    @State private var failure: String?
+
+    static var title: LocalizedStringResource {
+        .settingsPickerOptionsLabel(AppLanguage.string(.requestsActionRequest))
+    }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            HStack {
+                Text(model.detail?.title ?? "").font(.title2.bold()).lineLimit(2)
+                Spacer()
+                Button(.commonDone) { dismiss() }
+                    .disabled(model.isSubmitting)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    if model.staleOptions {
+                        Text(.errorPreconditionFailed).foregroundStyle(.orange)
+                    } else if let message = model.actionErrorMessage {
+                        Text(message).foregroundStyle(.orange)
+                    }
+                    if editing == nil { existingRequests }
+                    if let draft {
+                        if editing != nil || model.primaryAction == .request || !draft.title.availableVersions.isEmpty {
+                            editor(draft)
+                        }
+                    }
+                    if loading || (draft == nil && failure == nil && model.usesOffers && model.primaryAction == .request) {
+                        ProgressView()
+                    }
+                    if let failure {
+                        Text(failure).foregroundStyle(.secondary)
+                        Button(.commonRetry) { Task { await model.load() } }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+                .disabled(model.isSubmitting)
+            }
+        }
+        .padding()
+        #if os(macOS)
+        .frame(minWidth: 450, minHeight: 480)
+        #elseif os(tvOS)
+        .frame(width: 1120, height: 860)
+        #endif
+        .interactiveDismissDisabled(model.isSubmitting)
+        .task(id: RequestEditorKey(revision: model.offerRevision, editing: editing)) {
+            guard let editing else { reset(); return }
+            draft = nil
+            await load(scope: [], editing: editing)
+        }
+        .task(id: draft?.seasons) {
+            guard let scope = draft?.seasons, !scope.isEmpty else { return }
+            await load(scope: scope, editing: nil)
+        }
+    }
+
+    private struct RequestEditorKey: Equatable {
+        let revision: Int
+        let editing: String?
+    }
+
+    private func reset() {
+        failure = model.offerFailed ? AppLanguage.string(.requestsErrorNetwork) : nil
+        loading = false
+        let source = model.usesOffers ? model.offer : .legacy
+        draft = source.map { RequestPlanDraft(title: $0, isSeries: model.canChooseSeasons, requireVersion: model.requireVersion) }
+    }
+
+    private func load(scope: [Int], editing: String?) async {
+        loading = true
+        failure = nil
+        defer { if !Task.isCancelled { loading = false } }
+        do {
+            let source = model.usesOffers ? try await model.readOptions(seasons: scope, editing: editing) : .legacy
+            try Task.checkCancellation()
+            if editing != nil {
+                draft = RequestPlanDraft(title: source, isSeries: false)
+            } else {
+                draft?.install(source, for: scope)
+            }
+        } catch {
+            if !Task.isCancelled { failure = RequestErrorCopy.message(for: error) }
+        }
+    }
+
+    @ViewBuilder private var existingRequests: some View {
+        if model.managesSelections {
+            ForEach(model.offer?.selections ?? []) { selection in
+                VStack(alignment: .leading, spacing: 10) {
+                    let display = RequestDisplayState(state: nil, status: selection.status, outcome: .active)
+                    Text(versionLabel(selection.version) + " · " + display.label).font(.headline)
+                    seasonSummary(selection.seasons)
+                    if let own = model.titleRecords.first(where: { $0.id == selection.id }) {
+                        recordDetails(own)
+                    }
+                    if selection.requestedByViewer {
+                        if selection.canCancel {
+                            Button(.requestsActionCancel, role: .destructive) {
+                                Task { await model.changeSelection(selection) }
+                            }
+                        }
+                    } else {
+                        Button(selection.following ? .requestsActionStopNotify : .requestsActionNotify) {
+                            Task { await model.changeSelection(selection) }
+                        }
+                    }
+                }
+                Divider()
+            }
+        }
+        ForEach(model.titleRecords) { record in
+            if !hasSelection(record) && (model.canEdit(record) || record.options?.isEmpty == false || record.targets?.isEmpty == false) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(versionLabel(record.requestedVersion, includes: record.includedVersions)
+                        + " · " + RequestProgress(record: record).shortLabel).font(.headline)
+                    seasonSummary(record.seasons)
+                    recordDetails(record)
+                }
+                Divider()
+            }
+        }
+    }
+
+    private func hasSelection(_ record: MediaRequest) -> Bool {
+        model.managesSelections && model.offer?.selections?.contains { $0.id == record.id } == true
+    }
+
+    @ViewBuilder private func recordDetails(_ record: MediaRequest) -> some View {
+        ForEach(Array((record.options ?? []).enumerated()), id: \.offset) { _, field in
+            let heading = RequestOption.heading(version: field.version, displayVersion: field.version.map { versionLabel($0) },
+                                                destination: field.destination, label: field.label)
+            Text(heading + " · " + field.valueLabel)
+        }
+        ForEach(Array((record.targets ?? []).enumerated()), id: \.offset) { _, target in
+            Text(target.summary)
+        }
+        if let reason = record.outcomeReason { Text(reason) }
+        if model.canEdit(record) {
+            Button(.settingsTitle) {
+                draft = nil
+                editing = record.id
+            }
+        }
+    }
+
+    @ViewBuilder private func seasonSummary(_ seasons: [Int]?) -> some View {
+        if let seasons, !seasons.isEmpty {
+            Text(.downloadsMonitorSeasonsList(seasons.map { LocaleFormat.integer($0) }.joined(separator: ", ")))
+        }
+    }
+
+    @ViewBuilder private func editor(_ plan: RequestPlanDraft) -> some View {
+        if editing != nil {
+            Text(versionLabel(plan.title.requestedVersion, includes: plan.title.includedVersions)).font(.headline)
+        } else {
+            versionChoices(plan)
+            if plan.isSeries { seasonChoices(plan) }
+        }
+        if let source = plan.current {
+            let selected = source.availableVersions.first { $0.version == plan.version }
+            if selected?.requiresApproval == true {
+                Text(LocalizedStringResource("requests.plan.needsApproval", defaultValue: "Requires approval"))
+                    .foregroundStyle(.secondary)
+            }
+            if let selected {
+                fields(selected.options, profiles: selected.profiles)
+            } else if plan.version == nil && !source.requiresVersion && !plan.requireVersion {
+                fields(source.options, profiles: source.profiles)
+            }
+            if editing != nil && source.options.isEmpty {
+                Text(.requestsShortUnavailable)
+            } else {
+                Button(editing == nil ? .requestsActionRequest : .commonSave) {
+                    guard let settings = plan.settings else { return }
+                    Task { await model.submit(settings: settings, seasons: plan.seasons, editing: editing) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(loading || plan.settings == nil || model.isSubmissionUnconfirmed)
+            }
+        }
+        if editing != nil {
+            Button(.commonBack) { editing = nil }
+        }
+    }
+
+    @ViewBuilder private func versionChoices(_ plan: RequestPlanDraft) -> some View {
+        let source = plan.title.upgrade == true ? plan.title : plan.current
+        if let source, !source.availableVersions.isEmpty {
+            Text(.detailVersion).font(.headline)
+            if !source.requiresVersion && !plan.requireVersion {
+                choice(versionLabel(nil), selected: plan.version == nil) { draft?.chooseVersion(nil) }
+            }
+            ForEach(source.availableVersions, id: \.version) { entry in
+                choice(versionLabel(entry.version, includes: entry.includes), selected: plan.version == entry.version) {
+                    if plan.title.upgrade == true {
+                        loading = false
+                        failure = nil
+                    }
+                    draft?.chooseVersion(entry.version)
+                }
+            }
+        } else if source?.requiresVersion == true || plan.requireVersion {
+            Text(.requestsShortUnavailable)
+        }
+    }
+
+    @ViewBuilder private func seasonChoices(_ plan: RequestPlanDraft) -> some View {
+        let seasons = (model.detail?.seasons ?? []).filter { season in
+            plan.upgradeSeasons?.contains(season.seasonNumber) ?? (!season.requested && season.availability != "available")
+        }
+        if !seasons.isEmpty {
+            Text(.requestsDetailSeasons(seasons.count)).font(.headline)
+            if plan.upgradeSeasons == nil {
+                choice(versionLabel(nil), selected: plan.seasons.isEmpty) { selectSeasons([]) }
+            }
+            ForEach(seasons) { season in
+                let selected = plan.seasons.contains(season.id)
+                choice(AppLanguage.string(.detailSeason(LocaleFormat.integer(season.id))), selected: selected) {
+                    let next = selected ? plan.seasons.filter { $0 != season.id } : plan.seasons + [season.id]
+                    selectSeasons(next)
+                }
+            }
+        }
+    }
+
+    private func selectSeasons(_ seasons: [Int]) {
+        failure = nil
+        loading = false
+        draft?.selectSeasons(seasons)
+    }
+
+    @ViewBuilder private func fields(_ options: [RequestOption], profiles: [RequestCopyProfile]?) -> some View {
+        ForEach((profiles ?? []).filter { !$0.editable }, id: \.version) { profile in
+            Label(versionLabel(profile.version) + " · " + (profile.label ?? AppLanguage.string(.detailTrackDefault)),
+                  systemImage: "lock.fill")
+        }
+        ForEach(options) { field in
+            let label = RequestOption.heading(version: field.version, displayVersion: field.version.map { versionLabel($0) },
+                                              destination: field.destination, label: field.label)
+            if field.singleProfile == true, let only = field.choices.first, field.default == only.value {
+                Label(label + " · " + only.label, systemImage: "lock.fill")
+            } else {
+                Text(label).font(.headline)
+                ForEach(field.choices, id: \.value) { item in
+                    choice(item.label, selected: (draft?.picks[field.key] ?? field.default) == item.value) {
+                        draft?.picks[field.key] = item.value
+                    }
+                }
+            }
+        }
+    }
+
+    private func choice(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(label, systemImage: selected ? "checkmark.circle.fill" : "circle")
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func versionLabel(_ version: String?, includes: [String]? = nil) -> String {
+        let standard = AppLanguage.string(.detailEditionStandard)
+        let label: String
+        switch version {
+        case "standard": label = standard
+        case "uhd": label = "4K"
+        case "both": label = standard + " + 4K"
+        default: label = AppLanguage.string(.playerSettingsAutomatic)
+        }
+        return ([label] + (includes ?? []).map { versionLabel($0) }).joined(separator: " + ")
+    }
+}

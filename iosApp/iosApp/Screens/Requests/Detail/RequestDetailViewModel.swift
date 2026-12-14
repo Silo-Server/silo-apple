@@ -66,9 +66,33 @@ final class RequestDetailViewModel {
     /// shows whether the request exists.
     private(set) var isSubmissionUnconfirmed = false
 
+    private(set) var titleRecords: [MediaRequest] = []
+    private(set) var offerRevision = 0
+    private(set) var offer: RequestOffer? {
+        didSet { offerRevision &+= 1 }
+    }
+    var usesOffers: Bool { features.offersSupported }
+    private(set) var offerFailed = false
+    var showsOptions = false
+    private(set) var staleOptions = false
+    private(set) var requireVersion = false
+    private var loadRevision = 0
+
+    var canChooseSeasons: Bool { mediaType == .series && features.seasonsSupported }
+    var managesSelections: Bool { features.selectionsSupported }
+    var canShowOptions: Bool {
+        guard hasFreshDetail, ownerIsCurrent else { return false }
+        if offerFailed || !(offer?.selections ?? []).isEmpty || !(offer?.availableVersions ?? []).isEmpty { return true }
+        if primaryAction == .request && (canChooseSeasons || !(offer?.options ?? []).isEmpty) { return true }
+        return titleRecords.contains { canEdit($0) || $0.options?.isEmpty == false || $0.targets?.isEmpty == false }
+            && features.offersSupported
+    }
+
     private let api: SiloAPI
     private let cache: RequestDetailCache
     private let features: RequestsFeatureStore
+    private let ownerGeneration: Int
+    private var ownerIsCurrent: Bool { ownerGeneration == features.generation }
     /// In-flight bus-triggered reload; cancelled and replaced on the next
     /// event so a slow earlier response can't overwrite a newer one.
     private var reloadTask: Task<Void, Never>?
@@ -89,7 +113,9 @@ final class RequestDetailViewModel {
         self.api = api
         let cache = cache ?? .shared
         self.cache = cache
-        self.features = features ?? .shared
+        let features = features ?? .shared
+        self.features = features
+        ownerGeneration = features.generation
         // First frame from what the app already knows — the finished page
         // when this title was read before, the tapped card or record
         // otherwise — and the status from the user's own records. `load()`
@@ -105,6 +131,9 @@ final class RequestDetailViewModel {
         // it only when no active request says otherwise (missing seasons on
         // their way, a failure).
         let state = RequestDisplayState(availability: detail.availability, request: detail.request)
+        if managesSelections, detail.availability == .available, let id = detail.libraryContentId, !id.isEmpty {
+            return .openInLibrary(contentId: id)
+        }
         if let contentId = state?.libraryItemToOpen(contentId: detail.libraryContentId) {
             return .openInLibrary(contentId: contentId)
         }
@@ -115,6 +144,7 @@ final class RequestDetailViewModel {
         // hasn't reached the library, and would offer a duplicate request;
         // the user's own record still knows it's on the way.
         if let recordState = activeRecordState { return .status(recordState) }
+        if usesOffers && offer == nil && !offerFailed { return .loading }
         return .request
     }
 
@@ -150,8 +180,8 @@ final class RequestDetailViewModel {
 
     /// Cancel is offered on the page while the request is still pending.
     var canCancel: Bool {
-        guard let record, !isCancelling, !isCancelUnconfirmed else { return false }
-        return RequestDisplayState(record: record).isCancelable
+        guard !managesSelections, let record, !isCancelling, !isCancelUnconfirmed else { return false }
+        return record.canWithdraw(profileId: AuthService.shared.profileId)
     }
 
     /// The user's record while it's still the latest word on the title. A
@@ -184,7 +214,7 @@ final class RequestDetailViewModel {
     /// of `isFollowing`, so the button stays on screen (and focused on tvOS)
     /// while its label flips.
     var canFollow: Bool {
-        guard features.followSupported, let detail else { return false }
+        guard !managesSelections, features.followSupported, let detail else { return false }
         let request = detail.request
         // `requested_by_viewer` must be present and false: a page built
         // from a card or record without it waits for the server's answer.
@@ -291,24 +321,43 @@ final class RequestDetailViewModel {
     }
 
     func load() async {
+        guard ownerIsCurrent else { return }
+        loadRevision &+= 1
+        let revision = loadRevision
         isLoading = detail == nil
         error = nil
         do {
             let fresh = try await readDetail()
+            guard revision == loadRevision, ownerIsCurrent else { return }
             detail = fresh
             hasFreshDetail = true
             cache.store(fresh)
             // The user's records follow the title; a failed read keeps the
             // previous value, so a slow list never blocks the page.
-            record = await loadOwnRecord()
+            if features.offersSupported && (fresh.request.requestable || managesSelections) {
+                let latest = try? await api.requestOptions(mediaType: mediaType, tmdbId: tmdbId)
+                guard revision == loadRevision, ownerIsCurrent else { return }
+                offerFailed = latest == nil
+                offer = latest
+            } else {
+                offerFailed = false
+                offer = nil
+            }
+            let own = await loadOwnRecord(revision: revision)
+            guard revision == loadRevision, ownerIsCurrent else { return }
+            record = own
             // The server's answer now decides the CTA; release the hold.
             if isSubmissionUnconfirmed {
                 isSubmissionUnconfirmed = false
                 actionErrorMessage = nil
             }
         } catch {
+            guard revision == loadRevision, ownerIsCurrent else { return }
             if detail == nil {
                 self.error = ErrorState(error)
+            } else if usesOffers {
+                offerFailed = true
+                offer = nil
             }
         }
         isLoading = false
@@ -328,8 +377,10 @@ final class RequestDetailViewModel {
     /// The user's current request for this title (see
     /// `RequestDetailCache.currentRecord`). A failed read keeps what the
     /// page has.
-    private func loadOwnRecord() async -> MediaRequest? {
+    private func loadOwnRecord(revision: Int) async -> MediaRequest? {
         guard let mine = try? await api.myRequests() else { return record }
+        guard revision == loadRevision else { return record }
+        titleRecords = mine.filter { $0.mediaType == mediaType && $0.tmdbId == tmdbId }
         cache.storeOwnRecords(mine)
         // The list now shows what the held cancel did.
         if isCancelUnconfirmed {
@@ -337,7 +388,7 @@ final class RequestDetailViewModel {
             if let shown = unconfirmedCancelText, actionErrorMessage == shown { actionErrorMessage = nil }
             unconfirmedCancelText = nil
         }
-        return RequestDetailCache.currentRecord(among: mine.filter { $0.mediaType == mediaType && $0.tmdbId == tmdbId })
+        return RequestDetailCache.currentRecord(among: titleRecords)
     }
 
     func cancel() async {
@@ -361,13 +412,67 @@ final class RequestDetailViewModel {
         isCancelling = false
     }
 
-    /// One tap, no confirmation dialog — the button is the confirmation.
-    func submitRequest() async {
-        guard let detail, !isSubmitting, primaryAction == .request else { return }
+    func canEdit(_ request: MediaRequest) -> Bool {
+        features.optionsSupported && request.status == .pending && request.outcome == .active
+            && (request.targets ?? []).isEmpty && request.requestedByProfileId != nil
+            && request.requestedByProfileId == AuthService.shared.profileId
+    }
+
+    func readOptions(seasons: [Int], editing: String?) async throws -> RequestOffer {
+        guard ownerIsCurrent else { throw HTTPError.requestIdentityChanged }
+        if let editing { return try await api.pendingRequestOptions(id: editing) }
+        return try await api.requestOptions(mediaType: mediaType, tmdbId: tmdbId, seasons: seasons)
+    }
+
+    func changeSelection(_ selection: RequestSelection) async {
+        guard ownerIsCurrent, managesSelections, !isSubmitting, let current = offer?.selections?.first(where: { $0.id == selection.id }),
+              current.requestedByViewer == selection.requestedByViewer,
+              current.requestedByViewer ? current.canCancel : current.following == selection.following else { return }
         isSubmitting = true
+        defer { isSubmitting = false }
         actionErrorMessage = nil
         do {
-            let record = try await api.createRequest(CreateRequestInput(
+            if current.requestedByViewer {
+                let updated = try await api.cancelRequest(id: current.id, selection: true)
+                RequestsEventBus.shared.publish(updated)
+            } else {
+                try await api.followRequestSelection(id: current.id, following: !current.following)
+                followToggledCount += 1
+            }
+        } catch {
+            actionErrorMessage = RequestErrorCopy.message(for: error)
+            if RequestMutationFailure.isOwnerChanged(error) { offer = nil; return }
+        }
+        offer = nil
+        await load()
+        if let detail {
+            RequestsEventBus.shared.publishTitleState(
+                RequestTitleStateUpdate(mediaType: mediaType, tmdbId: tmdbId, request: detail.request))
+        }
+    }
+
+    /// The main movie action submits validated automatic defaults in one tap.
+    func submitRequest() async {
+        guard ownerIsCurrent, !isSubmitting, primaryAction == .request else { return }
+        if canChooseSeasons || staleOptions {
+            showsOptions = true
+            return
+        }
+        if features.offersSupported {
+            guard let settings = offer?.settings() else { showsOptions = true; return }
+            await submit(settings: settings, seasons: [])
+        } else {
+            await submit(settings: nil, seasons: [])
+        }
+    }
+
+    func submit(settings: RequestSettings?, seasons: [Int], editing: String? = nil) async {
+        guard ownerIsCurrent, let detail, !isSubmitting, !isSubmissionUnconfirmed else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
+        actionErrorMessage = nil
+        do {
+            var input = CreateRequestInput(
                 mediaType: detail.mediaType,
                 tmdbId: detail.tmdbId,
                 tvdbId: detail.tvdbId,
@@ -377,8 +482,20 @@ final class RequestDetailViewModel {
                 overview: detail.overview,
                 posterPath: detail.posterPath,
                 backdropPath: detail.backdropPath
-            ))
+            )
+            if let settings { input.apply(settings, seasons: seasons) }
+            let record: MediaRequest
+            if let editing {
+                guard let settings, titleRecords.contains(where: { $0.id == editing && canEdit($0) }) else { return }
+                record = try await api.updateRequestOptions(id: editing, settings: settings)
+            } else {
+                record = try await api.createRequest(input)
+            }
             RequestsEventBus.shared.publish(record)
+            staleOptions = false
+            requireVersion = false
+            showsOptions = false
+            offer = nil
             submittedCount += 1
             // Re-fetch so `request` reflects authoritative server state
             // (id, status, quota effects) rather than a local guess.
@@ -386,6 +503,8 @@ final class RequestDetailViewModel {
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold the CTA and let a fresh read show whether
             // the server created the request.
+            showsOptions = false
+            offer = nil
             isSubmissionUnconfirmed = true
             isSubmitting = false
             // A read under a replaced owner says nothing about this create.
@@ -397,8 +516,16 @@ final class RequestDetailViewModel {
             }
         } catch {
             actionErrorMessage = RequestErrorCopy.message(for: error)
+            if case APIv2Error.problem(let problem) = error,
+               problem.identifier == "validation_failed" || problem.identifier == "conflict",
+               features.offersSupported {
+                staleOptions = true
+                requireVersion = settings?.intent != nil
+                offer = nil
+                await load()
+                showsOptions = true
+            }
         }
-        isSubmitting = false
     }
 
     /// Bus consumer: another surface mutated this title (e.g. cancel from

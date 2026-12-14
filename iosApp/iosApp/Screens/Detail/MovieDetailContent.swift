@@ -404,6 +404,13 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
     private var overflowMenuItems: some View {
+        if let route = detail.requestOptionsRoute {
+            Button {
+                router.navigate(to: route)
+            } label: {
+                Label(RequestOptionsView.title, systemImage: "slider.horizontal.3")
+            }
+        }
         #if os(iOS)
         WatchPartyMenuButton(contentId: detail.contentId, title: detail.title, type: detail.type,
             fileId: watchPartyFileId, preview: WatchPartySelectedItem(previewing: detail))

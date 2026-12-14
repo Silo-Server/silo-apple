@@ -26,6 +26,12 @@ final class RequestsFeatureStore {
     /// Whether the server lets a viewer follow a title someone else already
     /// requested ("Notify Me"). False whenever `isEnabled` is.
     private(set) var followSupported = false
+    private(set) var optionsSupported = false
+    private(set) var versionsSupported = false
+    private(set) var selectionsSupported = false
+    private(set) var seasonsSupported = false
+
+    var offersSupported: Bool { optionsSupported || versionsSupported || selectionsSupported }
 
     /// Whether the server lets a viewer remove their own failed request
     /// that delivered nothing. False whenever `isEnabled` is.
@@ -44,7 +50,7 @@ final class RequestsFeatureStore {
     /// Bumped on every `reset()` so a probe that finishes after a sign-out
     /// or profile switch discards its result instead of repopulating the
     /// next account's flag.
-    private var generation = 0
+    private(set) var generation = 0
 
     /// Probes are numbered as they start, and an answer counts only if no
     /// newer probe has answered yet: an older "available" can't undo a newer
@@ -75,6 +81,10 @@ final class RequestsFeatureStore {
         newestAnswer = ordinal
         // Follow and remove support first, so nothing that watches `isEnabled` reads a
         // stale value of it.
+        optionsSupported = status.isAvailable && status.requestOptionsSupported == true
+        versionsSupported = status.isAvailable && status.requestVersionsSupported == true
+        selectionsSupported = status.isAvailable && status.requestSelectionsSupported == true
+        seasonsSupported = status.isAvailable && status.seasonRequestsSupported == true
         followSupported = status.isAvailable && status.followSupported == true
         removeFailedSupported = status.isAvailable && status.removeFailedSupported == true
         isEnabled = status.isAvailable
@@ -84,6 +94,10 @@ final class RequestsFeatureStore {
     func reset() {
         generation &+= 1
         isEnabled = false
+        optionsSupported = false
+        versionsSupported = false
+        selectionsSupported = false
+        seasonsSupported = false
         followSupported = false
         removeFailedSupported = false
         isResolved = false

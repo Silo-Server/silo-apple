@@ -542,6 +542,13 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
     private var overflowMenuItems: some View {
+        if let route = detail.requestOptionsRoute {
+            Button {
+                router.navigate(to: route)
+            } label: {
+                Label(RequestOptionsView.title, systemImage: "slider.horizontal.3")
+            }
+        }
         if canShuffleSeries {
             Button {
                 shuffleLauncher.start(ShuffleScopeRequest(kind: .series, id: detail.seriesId ?? detail.contentId), router: router)

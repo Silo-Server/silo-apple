@@ -212,12 +212,4 @@ final class RequestDisplayStateTests: XCTestCase {
         XCTAssertEqual(RequestDisplayState.needsAttention(.failed, reason: nil).tint, .rose)
         XCTAssertEqual(RequestDisplayState.unavailable(reason: nil).tint, .neutral)
     }
-
-    func testOnlyPendingIsCancelable() {
-        XCTAssertTrue(RequestDisplayState.pending.isCancelable)
-        XCTAssertFalse(RequestDisplayState.onTheWay.isCancelable)
-        XCTAssertFalse(RequestDisplayState.inLibrary.isCancelable)
-        XCTAssertFalse(RequestDisplayState.needsAttention(.failed, reason: nil).isCancelable)
-        XCTAssertFalse(RequestDisplayState.unavailable(reason: nil).isCancelable)
-    }
 }

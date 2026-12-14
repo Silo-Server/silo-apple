@@ -3,8 +3,8 @@ import Foundation
 /// The three My Requests sections (and filters), derived purely from
 /// `RequestDisplayState` so bucketing and chip color can never disagree.
 /// Requests that need the user sit above finished ones.
-/// Cancelled requests (`.unavailable`) drop off the list entirely —
-/// cancelling is a terminal user action, not a state worth surfacing.
+/// A user's cancellation drops off the list. An administrator closing
+/// the outstanding copies leaves a record the requester can inspect.
 enum MyRequestsBucket: CaseIterable {
     case inMotion
     case needsAttention
@@ -40,7 +40,8 @@ enum MyRequestsBucket: CaseIterable {
     static func bucket(_ requests: [MediaRequest]) -> [(bucket: MyRequestsBucket, requests: [MediaRequest])] {
         var grouped: [MyRequestsBucket: [MediaRequest]] = [:]
         for request in requests {
-            guard let bucket = MyRequestsBucket(RequestDisplayState(record: request)) else { continue }
+            guard let bucket = request.wasClosed ? .needsAttention : MyRequestsBucket(RequestDisplayState(record: request))
+            else { continue }
             grouped[bucket, default: []].append(request)
         }
         return MyRequestsBucket.allCases.compactMap { bucket in

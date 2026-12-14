@@ -46,7 +46,8 @@ struct RequestProgress: Equatable {
         self.init(
             display: RequestDisplayState(record: record),
             state: record.state,
-            status: record.status
+            status: record.status,
+            closed: record.wasClosed
         )
     }
 
@@ -61,7 +62,7 @@ struct RequestProgress: Equatable {
 
     /// The display state decides the bucket and color; `state` and `status`
     /// only refine where on the track an in-flight request sits.
-    init(display: RequestDisplayState, state: RequestUserState?, status: RequestStatus?) {
+    init(display: RequestDisplayState, state: RequestUserState?, status: RequestStatus?, closed: Bool = false) {
         self.display = display
         switch display {
         case .pending:
@@ -93,8 +94,8 @@ struct RequestProgress: Equatable {
         case .unavailable:
             completedSteps = 0
             currentStep = nil
-            shortLabel = display.label
-            longLabel = display.detailTitle
+            shortLabel = closed ? RequestTarget.closedLabel : display.label
+            longLabel = closed ? RequestTarget.closedLabel : display.detailTitle
         }
     }
 
@@ -123,24 +124,37 @@ struct RequestProgress: Equatable {
 
 // MARK: - Per-quality targets
 
+extension RequestTarget {
+    static var closedLabel: String {
+        AppLanguage.string(LocalizedStringResource("requests.target.closed", defaultValue: "Closed"))
+    }
+
+    var summary: String {
+        let name = [variant, quality].compactMap { $0 }.first { !$0.isEmpty }
+            ?? AppLanguage.string(.playerSettingsAutomatic)
+        if closed == true {
+            return name + " · " + Self.closedLabel
+        }
+        switch status {
+        case .completed: return AppLanguage.string(.requestsTargetDone(name))
+        case .downloading: return AppLanguage.string(.requestsTargetDownloading(name))
+        case .queued, .approved: return AppLanguage.string(.requestsTargetQueued(name))
+        case .pending: return AppLanguage.string(.requestsTargetPending(name))
+        case .failed: return AppLanguage.string(.requestsTargetFailed(name))
+        case .unknown: return name
+        }
+    }
+}
+
 enum RequestTargetSummary {
     /// "1080p downloading · 4K queued" for a request fanned out to more than
     /// one quality. Nil for single-target requests, whose one state is
     /// already the request's own.
     static func text(for targets: [RequestTarget]?) -> String? {
         guard let targets, targets.count > 1 else { return nil }
-        let parts = targets.compactMap { target -> String? in
-            guard let quality = target.quality, !quality.isEmpty else { return nil }
-            // `quality` is the server's label, such as 1080p or 4K.
-            switch target.status {
-            case .completed: return AppLanguage.string(.requestsTargetDone(quality))
-            case .downloading: return AppLanguage.string(.requestsTargetDownloading(quality))
-            case .queued, .approved: return AppLanguage.string(.requestsTargetQueued(quality))
-            case .pending: return AppLanguage.string(.requestsTargetPending(quality))
-            case .failed: return AppLanguage.string(.requestsTargetFailed(quality))
-            case .unknown: return nil
-            }
-        }
+        let parts = targets.filter {
+            $0.status != .unknown && ($0.quality?.isEmpty == false || $0.variant?.isEmpty == false || $0.closed == true)
+        }.map(\.summary)
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
