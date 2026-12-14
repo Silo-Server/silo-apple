@@ -4,7 +4,23 @@ import SwiftUI
 /// Select each browser-facing field. No unknown list member, PIN, key,
 /// token or user-supplied profile image is ever sent through this projection.
 enum SyncPage {
-    static func pending(_ state: SyncVault) throws -> [SyncJSON] {
+    @MainActor static func receipts(_ state: SyncVault) async throws -> [String: Int] {
+        let list = try state.list
+        guard let remote = state.remote, let removed = list["removed"] as? SyncJSON else { return [:] }
+        let notices = try removed.syncObjects("accounts").flatMap { $0["tv_notices"] as? [SyncJSON] ?? [] }
+        let transport = try SyncTransport(remote.store)
+        var through = [String: Int]()
+        for tv in try list.syncObjects("devices") {
+            guard let inbox = tv["inbox"] as? SyncJSON, let id = try? inbox.syncBytes("id", 16).syncEncoded,
+                  notices.contains(where: { $0["inbox_id"] as? String == id && $0["delivered_position"] != nil }) else { continue }
+            let status = try? await transport.request("GET", "/v1/inboxes/" + id + "/status", headers: remote.headers)
+            try Task.checkCancellation()
+            through[id] = try? status?.syncNumber("acknowledged_through")
+        }
+        return through
+    }
+
+    static func pending(_ state: SyncVault, through: [String: Int] = [:]) throws -> [SyncJSON] {
         let list = try state.list
         guard let removed = list["removed"] as? SyncJSON else { throw SyncFailure.malformed }
         let servers = try list.syncObjects("servers")
@@ -24,22 +40,36 @@ enum SyncPage {
         }
         for app in try removed.syncObjects("apps") {
             for job in app["revocations"] as? [SyncJSON] ?? [] where !SyncDeviceWork.settled(job) {
-                add("app", job, name: app["id"] as? String)
+                add("app", job, name: (app["id"] as? String).map { String($0.prefix(8)) })
             }
         }
-        for (_, job) in state.departures ?? [:] {
+        var leaving = Set<String>()
+        for (_, job) in state.departures ?? [:] where leaving.insert(job.account.id).inserted {
             rows.append(["kind": "account", "server": job.account.name, "account": job.account.username])
         }
         for account in try removed.syncObjects("accounts") {
-            for job in account["tv_notices"] as? [SyncJSON] ?? [] where job["settled_at"] == nil {
+            let id = try account.syncString("id")
+            if account["server_signout_at"] == nil, account["at"] as? String != "0000-01-01T00:00:00.000Z",
+               !leaving.contains(id), let split = id.firstIndex(of: "/") {
+                add("account", ["server_id": String(id[..<split]), "account_id": String(id[id.index(after: split)...])])
+            }
+            for job in account["tv_notices"] as? [SyncJSON] ?? [] {
                 let tv = devices.first { $0["id"] as? String == job["tv_id"] as? String }
-                add("notice", job, name: tv?["name"] as? String)
+                if job["settled_at"] == nil {
+                    add("notice", job, name: tv?["name"] as? String)
+                } else if let position = job["delivered_position"] as? Int, let inbox = tv?["inbox"] as? SyncJSON,
+                          let id = inbox["id"] as? String, id == job["inbox_id"] as? String, position > (through[id] ?? 0) {
+                    add("ack", job, name: tv?["name"] as? String)
+                }
             }
         }
         for device in try removed.syncObjects("devices") {
             let settled = device["settled"] as? [String: String] ?? [:]
             let reopened = device["reopened"] as? [String: String] ?? [:]
             func owed(_ id: String) -> Bool { (settled[id] ?? "") <= (reopened[id] ?? "") }
+            if (device["reader_token_hashes"] as? [String] ?? []).contains(where: owed) {
+                add("inbox", [:], name: device["name"] as? String)
+            }
             for key in device["keys"] as? [SyncJSON] ?? [] {
                 if try owed(key.syncString("kid")) { add("device", key, name: device["name"] as? String) }
             }
@@ -51,7 +81,7 @@ enum SyncPage {
         return rows
     }
 
-    static func project(_ state: SyncVault) throws -> SyncJSON {
+    static func project(_ state: SyncVault, through: [String: Int] = [:]) throws -> SyncJSON {
         let list = try state.list
         let servers = try list.syncObjects("servers").map { row -> SyncJSON in
             var item: SyncJSON = ["serverId": try row.syncString("server_id")]
@@ -64,7 +94,7 @@ enum SyncPage {
                 result["name"] = account["name"] as? String
                 result["role"] = account["role"] as? String
                 result["usesProfiles"] = account["uses_profiles"] as? Bool == true && account["profile_detach"] as? Bool != true
-                result["profileSelection"] = account["profile_selection"] as? [String]
+                if result["usesProfiles"] as? Bool == true { result["profileSelection"] = account["profile_selection"] as? [String] }
                 result["canGrant"] = account["role"] as? String == "user" && row["sign_in"] as? String == "key"
                     && account["person_key"] != nil && account["person_public_key"] != nil
                 return result
@@ -96,13 +126,14 @@ enum SyncPage {
         }
         var view: SyncJSON = ["version": try list.syncNumber("version"), "servers": servers, "devices": devices,
                               "apps": apps, "profiles": profiles]
-        let work = try pending(state)
+        let work = try pending(state, through: through)
         if !work.isEmpty { view["pending"] = work }
         return view
     }
 
     @MainActor static func send(_ state: SyncVault, relay: SyncRelay) async throws {
-        let data = try project(state).syncData
+        let through = try await receipts(state)
+        let data = try project(state, through: through).syncData
         let count = (data.count + 8191) / 8192
         guard count <= 32 else { throw SyncFailure.tooLarge }
         for i in 0..<count {
@@ -242,8 +273,9 @@ struct SyncPageSession: View {
                 if let grants { try await channel.send("grants", ["id": id, "servers": grants]) }
                 else {
                     var result: SyncJSON = ["id": id, "status": status]
-                    if status == "done", !deleting, let current = store.vault, try !SyncPage.pending(current).isEmpty {
-                        result["pending"] = true
+                    if status == "done", !deleting, let current = store.vault {
+                        let through = try await SyncPage.receipts(current)
+                        if try !SyncPage.pending(current, through: through).isEmpty { result["pending"] = true }
                     }
                     try await channel.send("pageChangeResult", result)
                 }

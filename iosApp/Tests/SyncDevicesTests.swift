@@ -108,8 +108,8 @@ final class SyncDevicesTests: XCTestCase {
         XCTAssertTrue(try SyncStore.departingApps(accounts[1], in: list).isEmpty)
         state.listBytes = try list.syncData
         let pending = try SyncPage.project(state).syncObjects("pending")
-        XCTAssertEqual(pending.count, 1)
-        XCTAssertEqual(pending[0] as? [String: String], ["kind": "app", "name": "one", "server": "Home", "account": "a"])
+        XCTAssertEqual(pending.compactMap { $0["kind"] as? String }, ["app", "account"])
+        XCTAssertEqual(pending.first as? [String: String], ["kind": "app", "name": "one", "server": "Home", "account": "a"])
     }
 
     func testGrantReplyLimitAccountsForFrameOverhead() throws {
