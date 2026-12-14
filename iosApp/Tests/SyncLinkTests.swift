@@ -67,6 +67,11 @@ final class SyncLinkTests: XCTestCase {
                         relay: relay?["url"] as? String ?? "https://pair.siloserver.org",
                         page: row["page_origin"] as? String ?? "")
                     let grant = try SyncGrantRequest(input, services: services)
+                    let scanned = try SyncPairingView.appRequest(input, expected: nil, services: services)
+                    XCTAssertEqual(scanned?.name, grant.name, name)
+                    for purpose in [SyncPairIntent.tv, .device, .page] {
+                        XCTAssertNil(try SyncPairingView.appRequest(input, expected: purpose, services: services), name)
+                    }
                     XCTAssertEqual(grant.name, expected?["name"] as? String, name)
                     XCTAssertEqual(grant.callback?.absoluteString, expected?["return"] as? String, name)
                     XCTAssertEqual(grant.keys.map(\.syncEncoded), [expected?["key"] as? String ?? ""] +

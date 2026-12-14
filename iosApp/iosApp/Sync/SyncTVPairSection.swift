@@ -17,6 +17,7 @@ struct SyncPairingView: View {
     @State private var sending: Task<Void, Never>?
 
     private enum Step {
+        case grant(SyncGrantRequest)
         case connecting, pageReview(SyncRelay), page(SyncRelay), device(SyncDeviceOffer), sent, failed(SyncFailure)
         #if os(iOS)
         case tv(String, CompanionPairingCoordinator)
@@ -36,6 +37,8 @@ struct SyncPairingView: View {
     var body: some View {
         Group {
             switch step {
+            case .grant(let request):
+                SyncGrantView(request: request, store: store)
             case .page(let channel):
                 SyncPageSession(store: store, channel: channel)
             default:
@@ -155,8 +158,20 @@ struct SyncPairingView: View {
         }
     }
 
+    // Only a general scan may open a connected app request. A dedicated
+    // scanner must keep the purpose the person picked.
+    static func appRequest(_ input: String, expected: SyncPairIntent?,
+                           services: SyncServices = .selected) throws -> SyncGrantRequest? {
+        guard expected == nil, !input.hasPrefix(SyncRelay.prefix) else { return nil }
+        return try SyncGrantRequest(input, services: services)
+    }
+
     private func connect() async {
         do {
+            if let request = try Self.appRequest(input, expected: expected) {
+                step = .grant(request)
+                return
+            }
             let channel = try SyncRelay(scanned: input)
             pending = channel
             let hello = try await channel.select(expected?.rawValue)
