@@ -252,7 +252,7 @@ extension SyncTVReliabilityTests {
         XCTAssertTrue(keychain.set(initial, for: storage))
         var reads = 0
         var notes = 0
-        let inboxes = SyncTVInboxes(keychain: keychain) { _, method, path, _, _ in
+        let inboxes = SyncTVInboxes(keychain: keychain, request: { _, method, path, _, _ in
             if method == "GET" {
                 reads += 1
                 if reads > 2 { XCTAssertFalse(path.hasPrefix(idle.path)) }
@@ -261,7 +261,7 @@ extension SyncTVReliabilityTests {
             }
             notes += 1
             return [:]
-        }
+        })
         await inboxes.refresh()
         var waits = 0
         await inboxes.retryPending { delay in
@@ -298,7 +298,7 @@ extension SyncTVReliabilityTests {
         XCTAssertTrue(keychain.set(initial, for: storage))
         weak var current: SyncTVInboxes?
         var attempts = 0
-        let inboxes = SyncTVInboxes(keychain: keychain) { _, _, path, _, _ in
+        let inboxes = SyncTVInboxes(keychain: keychain, request: { _, _, path, _, _ in
             XCTAssertEqual(path, "/api/v2/auth/logout")
             attempts += 1
             if attempts == 1 {
@@ -307,7 +307,7 @@ extension SyncTVReliabilityTests {
                 throw URLError(.networkConnectionLost)
             }
             return [:]
-        }
+        })
         current = inboxes
         await inboxes.refresh(pendingOnly: true)
         XCTAssertEqual(attempts, 1)
@@ -375,11 +375,11 @@ extension SyncTVReliabilityTests {
         let encoded = try JSONEncoder().encode([idle, retry]).syncEncoded
         XCTAssertTrue(keychain.set(encoded, for: storage))
         var reads = [String]()
-        let inboxes = SyncTVInboxes(keychain: keychain) { _, _, path, _, _ in
+        let inboxes = SyncTVInboxes(keychain: keychain, request: { _, _, path, _, _ in
             reads.append(path.hasPrefix(idle.path) ? idle.id : retry.id)
             if reads.count == 2 { throw URLError(.networkConnectionLost) }
             return ["entries": [SyncJSON]()]
-        }
+        })
         await inboxes.refresh()
         XCTAssertTrue(inboxes.failed)
         await inboxes.refresh(pendingOnly: true)
@@ -399,12 +399,12 @@ extension SyncTVReliabilityTests {
         let encoded = try JSONEncoder().encode([original]).syncEncoded
         XCTAssertTrue(keychain.set(encoded, for: storage))
         weak var current: SyncTVInboxes?
-        let inboxes = SyncTVInboxes(keychain: keychain) { _, _, _, _, _ in
+        let inboxes = SyncTVInboxes(keychain: keychain, request: { _, _, _, _, _ in
             let changed = try JSONEncoder().encode([replacement]).syncEncoded
             XCTAssertTrue(keychain.set(changed, for: storage))
             await current?.refresh()
             throw SyncFailure.server(404)
-        }
+        })
         current = inboxes
         await inboxes.refresh()
         XCTAssertEqual(inboxes.slots, [replacement])

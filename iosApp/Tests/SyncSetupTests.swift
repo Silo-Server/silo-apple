@@ -175,7 +175,7 @@ final class SyncSetupTests: XCTestCase {
         removal["type"] = "removeServer"
         let frame = SyncFrame(key: slot.key, salt: slot.inbox, label: "entry", inbox: true)
         var reads = 0
-        let inboxes = SyncTVInboxes(keychain: keychain) { _, method, _, _, _ in
+        let inboxes = SyncTVInboxes(keychain: keychain, request: { _, method, _, _, _ in
             guard method == "GET" else { return [:] }
             reads += 1
             if reads == 1 { return ["entries": [SyncJSON]()] }
@@ -183,7 +183,7 @@ final class SyncSetupTests: XCTestCase {
             let number = reads == 2 ? 1 : 2
             let sealed = try frame.seal(number == 1 ? offer : removal, number: number)
             return ["entries": [["position": number, "entry": sealed.syncEncoded] as SyncJSON]]
-        }
+        })
         await inboxes.refresh()
         XCTAssertTrue(inboxes.canUpdateTablet)
         XCTAssertFalse(inboxes.hasPendingWork)
