@@ -322,6 +322,14 @@ final class AccountStore: @unchecked Sendable {
             }
             let owner = TVAccountOwnership.installing
             account.tvOwner = owner?.account == serverUserId ? owner : nil
+            // Identity transition acquisition may have suspended since the
+            // viewer approved this pairing. Compare inside the write lock.
+            if let approval = TVPairingWriteExpectation.approved, match?.epoch != approval.replacementEpoch {
+                throw AccountStoreError.credentialsChanged
+            }
+            if let isCurrent = TVPairingWriteExpectation.isCurrent, match?.isSignedIn == true || !isCurrent() {
+                throw AccountStoreError.credentialsChanged
+            }
             try writeRecord(account)
 
             let removed = replacingOtherAccounts

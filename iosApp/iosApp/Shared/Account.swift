@@ -23,6 +23,15 @@ struct TVAccountOwnership: Codable, Equatable, Sendable {
     @TaskLocal static var installing: TVAccountOwnership?
 }
 
+/// A bound pairing may replace only the login the viewer approved.
+/// An offer also has to belong to the reader that started redemption.
+struct TVPairingWriteExpectation: Sendable {
+    let replacementEpoch: UUID?
+
+    @TaskLocal static var approved: TVPairingWriteExpectation?
+    @TaskLocal static var isCurrent: (@Sendable () -> Bool)?
+}
+
 /// Snapshot of the exact paired login the person requested to renew.
 /// A replacement must come from a new binding for this membership.
 struct TVPairingRenewal: Equatable, Sendable {
