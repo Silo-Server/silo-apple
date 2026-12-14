@@ -44,6 +44,7 @@ struct MacPlayerControls: View {
     private var hud: some View {
         VStack(spacing: 12) {
             MacPlayerTimeline(viewModel: viewModel)
+                .disabled(!viewModel.canRequestSeek)
                 .mediaLayoutDirection()
 
             MacPlayerHUDRow(spacing: 24) {
@@ -156,6 +157,7 @@ struct MacPlayerControls: View {
                 Image(systemName: SeekIntervalLabel.symbolName(.backward, seconds: viewModel.skipIntervals.backward))
             }
             .buttonStyle(MacPlayerGlassDiscStyle())
+            .disabled(!viewModel.canRequestSeek)
             .help("\(SeekIntervalLabel.accessibilityLabel(.backward, seconds: viewModel.skipIntervals.backward)) (←)")
 
             Button {
@@ -165,6 +167,7 @@ struct MacPlayerControls: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(MacPlayerPlayDiscStyle())
+            .disabled(!viewModel.canRequestPlayPause)
             .help("\(AppLanguage.string(viewModel.isPlaying ? .playerControlsPause : .playerControlsPlay, locale: locale)) (Space)")
 
             Button {
@@ -173,6 +176,7 @@ struct MacPlayerControls: View {
                 Image(systemName: SeekIntervalLabel.symbolName(.forward, seconds: viewModel.skipIntervals.forward))
             }
             .buttonStyle(MacPlayerGlassDiscStyle())
+            .disabled(!viewModel.canRequestSeek)
             .help("\(SeekIntervalLabel.accessibilityLabel(.forward, seconds: viewModel.skipIntervals.forward)) (→)")
         }
         // Transport reads left to right in every language, like the timeline.

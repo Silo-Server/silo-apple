@@ -127,6 +127,12 @@ struct GeneralSettingsView: View {
     #if os(macOS)
     private var extraFeaturesSection: some View {
         Section {
+            Toggle(.settingsExperimentalWatchParty, isOn: Binding(
+                get: { WatchPartyEntry.isEnabled }, set: WatchPartyEntry.setEnabled
+            ))
+            .foregroundStyle(Color.siloOnSurface)
+            .tint(.siloSwitchOn)
+            .help(Text(.settingsExperimentalWatchPartySubtitle))
             Toggle(
                 .settingsExperimentalShowAudiobooks,
                 isOn: Binding(

@@ -367,11 +367,7 @@ struct ProfileAvatarMenu: View {
     }
 
     private var showsWatchParty: Bool {
-        #if os(iOS) || os(tvOS)
         WatchPartyEntry.isAvailable
-        #else
-        false
-        #endif
     }
 
     @ViewBuilder
@@ -383,7 +379,6 @@ struct ProfileAvatarMenu: View {
                 Label(.menuRequests, systemImage: "sparkles")
             }
         }
-        #if os(iOS) || os(tvOS)
         if showsWatchParty {
             Button(
                 WatchPartySession.shared.isEngaged
@@ -398,7 +393,6 @@ struct ProfileAvatarMenu: View {
                 }
             }
         }
-        #endif
     }
 
     @ViewBuilder

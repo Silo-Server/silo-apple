@@ -149,7 +149,9 @@ struct PlayerView: View {
         }
         .overlay(alignment: .top) {
             ZStack(alignment: .top) {
-                if let error = viewModel.error {
+                if let countdown = partyCountdown, viewModel.error == nil {
+                    WatchPartyCountdownView(session: .shared, transition: countdown)
+                } else if let error = viewModel.error {
                     errorView(error)
                         #if os(iOS)
                         // Centred in the player rather than pinned to the top
@@ -387,6 +389,9 @@ struct PlayerView: View {
                     #endif
 
                     loadingSpinner
+                    if watchPartyContext != nil, let activity = WatchPartySession.shared.activity {
+                        WatchPartyActivityView(activity: activity)
+                    }
 
                     // A party wait names its reason in the corner. The buffering
                     // pill, which already says playback is buffering, takes its
@@ -436,7 +441,9 @@ struct PlayerView: View {
         // Physical Play/Pause on the Siri remote always toggles playback
         // and brings the transport bar back.
         .onPlayPauseCommand {
-            if viewModel.showNextUpScreen {
+            if let countdown = partyCountdown {
+                WatchPartySession.shared.advance(countdown, playNow: true)
+            } else if viewModel.showNextUpScreen {
                 viewModel.playNextEpisodeNow()
             } else {
                 viewModel.togglePlayPause()
@@ -449,7 +456,12 @@ struct PlayerView: View {
         // `onExitCommand` handles the common case where focus is inside
         // it; this fallback keeps the user from getting stuck.
         .onExitCommand {
-            if viewModel.showNextUpScreen {
+            if let countdown = partyCountdown, WatchPartySession.shared.room?.selfCanManageRoom == true,
+               WatchPartySession.shared.room?.upNext != nil {
+                WatchPartySession.shared.advance(countdown, playNow: false)
+            } else if partyCountdown != nil {
+                dismissPlayer()
+            } else if viewModel.showNextUpScreen {
                 if !viewModel.keepWatchingCurrentEpisode() {
                     dismissPlayer()
                 }
@@ -656,6 +668,11 @@ struct PlayerView: View {
         .navigationBarHidden(true)
         #endif
         .preferredColorScheme(.dark)
+    }
+
+    private var partyCountdown: WatchPartyUpNext? {
+        guard let watchPartyContext, watchPartyContext == WatchPartySession.shared.playbackContext else { return nil }
+        return WatchPartySession.shared.countdown
     }
 
     private func dismissPlayer() {

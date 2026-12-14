@@ -407,15 +407,18 @@ struct EpisodeThumbCard: View {
     }
     #endif
 
+    @Environment(\.watchPartyCardRemoval) private var watchPartyCardRemoval
+
     private func withMenu(_ button: some View) -> some View {
-        button.mediaCardMenu(
+        let partyRemoval = watchPartyCardRemoval?(item.contentId, true)
+        return button.mediaCardMenu(
             hasStateActions: item.userState != nil || onSetWatched != nil,
             playTitle: contextPlayTitle,
             play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
-            removalTitle: HomeDismissal.menuTitle(for: item),
-            remove: onRemoveFromContinueWatching
+            removalTitle: partyRemoval == nil ? HomeDismissal.menuTitle(for: item) : .watchPartyNextHide,
+            remove: partyRemoval ?? onRemoveFromContinueWatching
         ) {
             #if os(tvOS)
             // The TV episode menu has neither collection nor Not interested actions.
