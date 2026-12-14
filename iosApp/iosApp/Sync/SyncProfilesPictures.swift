@@ -13,10 +13,23 @@ extension SyncProfilesAPI {
     /// An avatar URL can be a signed CDN URL. Never forward the account session.
     func picture(_ row: SyncJSON) async throws -> Data {
         let url = try avatarURL(row)
-        let (data, response) = try await SyncTransport.session.data(for: URLRequest(url: url))
+        return try await Self.downloadPicture(url, using: transport.avatarSession(for: url), limit: 8_388_608)
+    }
+
+    static func downloadPicture(_ url: URL, using session: URLSession, limit: Int) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == url,
-              http.mimeType?.hasPrefix("image/") == true, !data.isEmpty, data.count <= 8_388_608
-        else { throw SyncFailure.unavailable }
+              http.mimeType?.hasPrefix("image/") == true else { throw SyncFailure.unavailable }
+        guard http.expectedContentLength <= limit else { throw SyncFailure.tooLarge }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < limit else { throw SyncFailure.tooLarge }
+            data.append(byte)
+        }
+        guard !data.isEmpty else { throw SyncFailure.unavailable }
         return data
     }
 

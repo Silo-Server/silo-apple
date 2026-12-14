@@ -148,6 +148,77 @@ final class SyncProfilesTests: XCTestCase {
         XCTAssertEqual(Set(faces.filter { $0.shared == nil }.map(\.id)).count, 2)
     }
 
+    func testCaseVariantsKeepOldestSpellingAndReserveExistingSuffixes() throws {
+        let (account, list, held) = try fixture(active: true)
+        var draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+        draft.items[0]["name"] = "Sam"
+        draft.items[1]["name"] = "sam"
+        draft.items[1]["changed"] = ["name": "2026-01-02T00:00:00.000Z"]
+        draft.items.append(["sync_id": "third", "name": "SAM 2"])
+        draft.settleNames()
+        XCTAssertEqual(draft.items.map(\.profileName), ["Sam", "sam 3", "SAM 2"])
+        draft.settleNames()
+        XCTAssertEqual(draft.items.map(\.profileName), ["Sam", "sam 3", "SAM 2"])
+        draft.items.removeLast()
+        try draft.prepareChoice()
+        XCTAssertEqual(try draft.body().mergeMap("set").mergeRows("selected").map(\.profileName), ["Sam", "sam 3"])
+    }
+
+    func testRolesUseTheSameExactWireValuesAsTheAccountEndpoint() throws {
+        for raw in ["user", "admin", "USER", " user ", "unknown"] {
+            let row: SyncJSON = ["role": raw]
+            let value = try HTTPClient.makeJSONDecoder().decode(APIv2AccountRole.self, from: JSONEncoder().encode(raw))
+            XCTAssertEqual(row.syncAccountRole, value)
+            XCTAssertEqual(row.syncAccountRole == .user, raw == "user")
+        }
+        XCTAssertNil(SyncJSON().syncAccountRole)
+    }
+
+    func testAvatarUsesOnlyEffectiveServerOriginForPinnedTrust() throws {
+        let (account, _, _) = try fixture()
+        let route = try SyncTransport(serverAddress: "http://nas.example/media", pin: Data(count: 32), upgrade: true)
+        let api = SyncProfilesAPI(target: account, transport: route, headers: ["Authorization": "Bearer synthetic"], signed: true)
+        let relative = try api.avatarURL(["avatar_url": "/avatars/kids.webp"])
+        XCTAssertEqual(relative.absoluteString, "https://nas.example:80/media/avatars/kids.webp")
+        let session = route.avatarSession(for: relative)
+        XCTAssertTrue(session.delegate is SyncServerTrust)
+        XCTAssertTrue(session === route.avatarSession(for: try XCTUnwrap(URL(string: "https://NAS.example:80/picture"))))
+        for address in ["https://nas.example/picture", "https://nas.example.cdn.test:80/picture", "https://cdn.test/image?key=x"] {
+            let url = try api.avatarURL(["avatar_url": address])
+            XCTAssertTrue(route.avatarSession(for: url) === SyncTransport.session)
+        }
+        XCTAssertThrowsError(try api.avatarURL(["avatar_url": "https://user:pass@nas.example:80/image"]))
+        XCTAssertThrowsError(try api.avatarURL(["avatar_url": "http://cdn.test/image"]))
+    }
+
+    func testAvatarChecksDeclaredAndStreamedSizeWithoutSendingAccountCredentials() async throws {
+        let stub = StubURLProtocol.Handler()
+        let url = try XCTUnwrap(URL(string: "https://cdn.example/image"))
+        stub.expect(StubURLProtocol.any) { _ in
+            .init(status: 200, headers: ["Content-Type": "image/png"], body: Data(count: 4))
+        }
+        stub.expect(StubURLProtocol.any) { _ in
+            .init(status: 200, headers: ["Content-Type": "image/png", "Content-Length": "500"], body: Data(count: 1))
+        }
+        stub.expect(StubURLProtocol.any) { _ in
+            .init(status: 200, headers: ["Content-Type": "image/png"], body: Data(count: 5))
+        }
+        let session = stub.makeSession()
+        defer { session.invalidateAndCancel() }
+        let exact = try await SyncProfilesAPI.downloadPicture(url, using: session, limit: 4)
+        XCTAssertEqual(exact.count, 4)
+        for _ in 0..<2 {
+            do {
+                _ = try await SyncProfilesAPI.downloadPicture(url, using: session, limit: 4)
+                XCTFail("An oversized avatar must be refused")
+            } catch SyncFailure.tooLarge {}
+        }
+        XCTAssertEqual(stub.requests.count, 3)
+        XCTAssertTrue(stub.requests.allSatisfy {
+            $0.header("Authorization") == nil && $0.header("X-Profile-Token") == nil && $0.header("Cookie") == nil
+        })
+    }
+
     func testNameSuffixAndConsentStampSurviveClockSkew() throws {
         let (account, list, held) = try fixture(active: true)
         var draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)

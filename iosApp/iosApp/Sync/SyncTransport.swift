@@ -97,6 +97,16 @@ struct SyncTransport {
         }
     }
 
+    /// Only the effective HTTPS origin can use the server's certificate
+    /// trust. An upgraded HTTP address can keep its original port.
+    func avatarSession(for url: URL) -> URLSession {
+        guard let server, let endpoint = URL(string: destination),
+              endpoint.scheme == "https", url.scheme == endpoint.scheme,
+              url.host?.lowercased() == endpoint.host?.lowercased(),
+              (url.port ?? 443) == (endpoint.port ?? 443) else { return Self.session }
+        return server.session
+    }
+
     static func serverFailure(path: String, status: Int, bytes: Data) -> SyncFailure {
         guard path.hasPrefix("/api/v2/"), let problem = try? JSONDecoder().decode(APIv2Problem.self, from: bytes),
               problem.status == status else { return .server(status) }

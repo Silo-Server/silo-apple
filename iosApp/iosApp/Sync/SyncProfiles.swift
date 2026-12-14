@@ -315,23 +315,28 @@ struct SyncProfiles {
     /// The oldest name keeps its spelling. Reserve all existing names before
     /// choosing a suffix and include that suffix in the Unicode scalar limit.
     mutating func settleNames() {
-        let groups = Dictionary(grouping: items.indices, by: { items[$0].profileName })
+        let groups = Dictionary(grouping: items.indices) { items[$0].profileName.lowercased() }
         var taken = Set(groups.keys)
-        for name in groups.keys.sorted() {
-            guard let group = groups[name], group.count > 1 else { continue }
+        // Use the same comparison as submission, preserving original spellings
+        // and code point order for groups competing for the same suffix.
+        let names = items.map(\.profileName).sorted(by: SyncMerge.before)
+        var seen = Set<String>()
+        for name in names {
+            let key = name.lowercased()
+            guard seen.insert(key).inserted, let group = groups[key], group.count > 1 else { continue }
             let ordered = group.sorted { a, b in
                 let left = (items[a]["changed"] as? [String: String])?["name"] ?? ""
                 let right = (items[b]["changed"] as? [String: String])?["name"] ?? ""
                 return left == right ? items[a].sharedID < items[b].sharedID : left < right
             }
-            let base = name.replacingOccurrences(of: #" [0-9]+$"#, with: "", options: .regularExpression)
             for i in ordered.dropFirst() {
+                let base = items[i].profileName.replacingOccurrences(of: #" [0-9]+$"#, with: "", options: .regularExpression)
                 var next = 2
                 while true {
                     let suffix = " " + String(next)
                     let prefix = String(base.unicodeScalars.prefix(64 - suffix.utf8.count))
-                    let candidate = prefix + suffix
-                    if taken.insert(candidate).inserted {
+                    let candidate = prefix.trimmingCharacters(in: .whitespacesAndNewlines) + suffix
+                    if taken.insert(candidate.lowercased()).inserted {
                         items[i].markProfile("name", candidate)
                         break
                     }
