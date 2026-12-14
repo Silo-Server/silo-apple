@@ -16,6 +16,88 @@ final class AccountSessionPersistenceTests: XCTestCase {
         await store.setServerUrl("https://session.example")
         return (store, keychain, defaults, accounts)
     }
+    private func installPairing(_ store: TokenStore, revision: UUID? = nil) async throws -> TokenStore.PairingInstallation {
+        try await store.installPairing(serverID: "tv", origin: "https://tv.example", accessToken: "paired",
+                                       refreshToken: "paired-refresh", accountID: "viewer", username: nil,
+                                       replacingOtherAccounts: false, expectedRevision: revision ?? store.selectionRevision)
+    }
+
+    func testConditionalPairingRefusalPublishesNoSelectors() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("tv") }
+        let stale = store.selectionRevision
+        let login = try await store.installAccountSession(accessToken: "manual", refreshToken: "refresh", accountID: "12")
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("proof")
+        let revision = store.selectionRevision
+        do {
+            _ = try await installPairing(store, revision: stale)
+            XCTFail("A newer sign-in superseded this pairing")
+        } catch AccountStoreError.credentialsChanged {}
+        do {
+            let approved = TVPairingWriteExpectation(replacementEpoch: UUID())
+            _ = try await TVPairingWriteExpectation.$approved.withValue(approved) { try await installPairing(store) }
+            XCTFail("The approved login no longer exists")
+        } catch AccountStoreError.credentialsChanged {}
+        XCTAssertEqual(store.selectionRevision, revision)
+        XCTAssertEqual(accounts.selection()?.localAccountId, login.account.localAccountId)
+        XCTAssertTrue(try accounts.accounts(onServer: "tv").isEmpty)
+        let route = await store.getServerUrl()
+        let server = await store.getActiveServerId()
+        let proof = await store.getProfileToken()
+        XCTAssertEqual(route, "https://session.example")
+        XCTAssertEqual(server, "server")
+        XCTAssertEqual(proof, "proof")
+    }
+
+    func testPairingRollbackRestoresOnlyItsOwnSelection() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("tv") }
+        let earlier = try await store.installAccountSession(accessToken: "initial", refreshToken: "refresh", accountID: "12")
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("proof")
+        let first = try await installPairing(store)
+        let restored = await store.rollbackPairing(first)
+        XCTAssertTrue(restored)
+        XCTAssertTrue(try accounts.accounts(onServer: "tv").isEmpty)
+        XCTAssertEqual(accounts.selection()?.localAccountId, earlier.account.localAccountId)
+        let profile = await store.getProfileId()
+        let proof = await store.getProfileToken()
+        XCTAssertEqual(profile, "profile")
+        XCTAssertEqual(proof, "proof")
+
+        let second = try await installPairing(store)
+        let manual = try await store.installAccountSession(accessToken: "manual", refreshToken: "new", accountID: "viewer")
+        let rejected = await store.rollbackPairing(second)
+        XCTAssertFalse(rejected)
+        let current = await store.getAccessToken()
+        XCTAssertEqual(current, "manual")
+        XCTAssertEqual(try accounts.account(manual.account.localAccountId, onServer: "tv")?.epoch, manual.account.epoch)
+        let route = await store.getServerUrl()
+        XCTAssertEqual(route, "https://tv.example")
+    }
+
+    func testPairingRollbackAfterSwitchLeavesNewServerAndProofSelected() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("manual"); _ = try? accounts.removeServer("tv") }
+        let attempt = try await installPairing(store)
+        await store.setServerUrl("https://manual.example")
+        await store.switchActiveServer(serverId: "manual")
+        let login = try await store.installAccountSession(accessToken: "manual", refreshToken: "new", accountID: "viewer")
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("manual-proof")
+        let revision = store.selectionRevision
+        let restored = await store.rollbackPairing(attempt)
+        XCTAssertTrue(restored)
+        XCTAssertTrue(try accounts.accounts(onServer: "tv").isEmpty)
+        XCTAssertEqual(store.selectionRevision, revision)
+        XCTAssertEqual(accounts.selection()?.localAccountId, login.account.localAccountId)
+        let route = await store.getServerUrl()
+        let proof = await store.getProfileToken()
+        XCTAssertEqual(route, "https://manual.example")
+        XCTAssertEqual(proof, "manual-proof")
+    }
+
     func testPairingApprovalCannotReplaceANewerManualSignIn() async throws {
         let (store, _, _, accounts) = try await harness()
         defer { _ = try? accounts.removeServer("server") }

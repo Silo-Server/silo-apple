@@ -1268,11 +1268,18 @@ actor TokenStore {
             )
             throw error
         }
+        if clearProfile {
+            accounts.setProfileToken(nil, for: result.account.localAccountId, onServer: activeServerId)
+        }
+        publishInstalledAccount(result, clearProfile: clearProfile)
+        return result
+    }
+
+    private func publishInstalledAccount(_ result: AccountSignInResult, clearProfile: Bool) {
         runtimeBlockedServers.remove(activeServerId)
         accounts.select(result.account)
         if clearProfile {
             defaults.removeObject(forKey: profileIdDefaultsKey)
-            accounts.setProfileToken(nil, for: result.account.localAccountId, onServer: activeServerId)
             cachedProfileToken = nil
         } else {
             // The install marks the cache loaded below, so the profile proof
@@ -1287,7 +1294,89 @@ actor TokenStore {
         activeAccount = result.account
         loadedForServerId = activeServerId
         mirrorActiveTokensForExtension()
-        return result
+    }
+
+    struct PairingInstallation: Sendable {
+        let result: AccountSignInResult
+        fileprivate let previousServer: String
+        fileprivate let previousURL: String
+        fileprivate let previousProfile: String?
+        fileprivate let previousSelection: AccountSelection?
+        fileprivate let previousSession: AccountSessionSnapshot
+        fileprivate let installedSession: AccountSessionSnapshot
+        let revision: UUID
+    }
+
+    /// Keep the old route selected until the conditional account write succeeds.
+    /// A refusal therefore has no selector writes to undo after an actor hop.
+    func installPairing(serverID: String, origin: String, accessToken: String, refreshToken: String,
+                        accountID: String, username: String?, replacingOtherAccounts: Bool,
+                        expectedRevision: UUID) throws -> PairingInstallation {
+        try AccountStore.withCredentialLock {
+            guard temporaryScope == nil, selectionRevision == expectedRevision else {
+                throw AccountStoreError.credentialsChanged
+            }
+            let previousServer = activeServerId
+            let previousURL = getServerUrl()
+            let previousProfile = getProfileId()
+            let previousSelection = accounts.selection()
+            let previous = accountSessionSnapshot(for: serverID)
+            guard previous != .unreadable else { throw AccountStoreError.writeFailed }
+            let url = ServerRegistry.normalize(url: origin)
+            let result: AccountSignInResult
+            let installed: AccountSessionSnapshot
+            do {
+                result = try accounts.saveSignIn(serverId: serverID, origin: url, serverUserId: accountID,
+                                                username: username, accessToken: accessToken, refreshToken: refreshToken,
+                                                replacingOtherAccounts: replacingOtherAccounts)
+                guard accounts.setProfileToken(nil, for: result.account.localAccountId, onServer: serverID) else {
+                    throw AccountStoreError.writeFailed
+                }
+                installed = accountSessionSnapshot(for: serverID)
+                guard installed != .unreadable else { throw AccountStoreError.writeFailed }
+            } catch AccountStoreError.credentialsChanged {
+                throw AccountStoreError.credentialsChanged
+            } catch {
+                // No other credential writer can intervene before this restore.
+                restoreAccountSession(previous, for: serverID)
+                throw error
+            }
+            setServerUrl(url)
+            retargetActiveServer(serverId: serverID)
+            publishInstalledAccount(result, clearProfile: true)
+            return PairingInstallation(result: result, previousServer: previousServer, previousURL: previousURL,
+                                       previousProfile: previousProfile, previousSelection: previousSelection,
+                                       previousSession: previous, installedSession: installed, revision: selectionRevision)
+        }
+    }
+
+    /// The HTTP transition lease excludes competing registry switches. Direct
+    /// login, profile and credential writes can still supersede this attempt.
+    @discardableResult
+    func rollbackPairing(_ installation: PairingInstallation) -> Bool {
+        AccountStore.withCredentialLock {
+            let installed = installation.result.account
+            let ownsSelection = temporaryScope == nil && selectionRevision == installation.revision &&
+                activeServerId == installed.serverId && getServerUrl() == installed.origin && getProfileId() == nil &&
+                accounts.selection() == AccountSelection(serverId: installed.serverId, localAccountId: installed.localAccountId)
+            // A later switch can leave the untouched candidate on an inactive
+            // server. Undo just that write without changing the new selection.
+            guard ownsSelection || activeServerId != installed.serverId,
+                  accountSessionSnapshot(for: installed.serverId) == installation.installedSession else { return false }
+            let restored = restoreAccountSession(installation.previousSession, for: installed.serverId)
+            guard ownsSelection else { return restored }
+            let previous = installation.previousSelection.flatMap {
+                try? accounts.account($0.localAccountId, onServer: $0.serverId)
+            }
+            let selected = accounts.select(previous)
+            setServerUrl(installation.previousURL)
+            setProfileId(installation.previousProfile)
+            retargetActiveServer(serverId: installation.previousServer)
+            loadedForServerId = nil
+            ensureLoaded()
+            mirrorActiveTokensForExtension()
+            return restored && selected
+        }
     }
 
     /// Everything a server's accounts held at one moment, with this device
