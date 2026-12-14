@@ -313,6 +313,40 @@ final class SyncAccountReviewTests: XCTestCase {
         XCTAssertFalse(unknown)
     }
 
+    func testReplayedSettlementRejectsNewerDevicePastAndPlayerReopenings() throws {
+        let time = "2026-01-01T00:00:00.000Z"
+        let a = ["account_id": "a", "added_at": time]
+        let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](), "accounts": [a]]
+        let account = try SyncAccount(server: server, account: a)
+        let key = ["server_id": "s", "account_id": "a", "kid": "lost"]
+        let past = ["server_id": "s", "account_id": "a", "kid": "past", "added_at": time]
+        let grant = ["server_id": "s", "account_id": "a", "id": "app", "issued_at": time]
+        var list = try SyncVault.fresh().list
+        list["servers"] = [server]
+        list["devices"] = [["id": "phone", "past_keys": [past]] as SyncJSON]
+        var removed = list.mergeMap("removed")
+        removed["devices"] = [["id": "old", "at": time, "keys": [key]] as SyncJSON]
+        removed["apps"] = [["id": "app", "at": time, "revocations": [grant]] as SyncJSON]
+        list["removed"] = removed
+        let snapshot = try SyncDeviceWork(account, list: list)
+        let reopened = "2026-01-02T00:00:00.000Z"
+        removed["devices"] = [["id": "old", "at": time, "keys": [key], "reopened": ["lost": reopened]] as SyncJSON]
+        var peerPast = past
+        peerPast["reopened_at"] = reopened
+        list["devices"] = [["id": "phone", "past_keys": [peerPast]] as SyncJSON]
+        var peerGrant = grant
+        peerGrant["reopened_at"] = reopened
+        removed["apps"] = [["id": "app", "at": time, "revocations": [peerGrant]] as SyncJSON]
+        list["removed"] = removed
+        for kid in ["lost", "past", "app"] {
+            XCTAssertThrowsError(try snapshot.updateMarks(in: &list, ids: [kid], done: true))
+        }
+        let latest = try SyncDeviceWork(account, list: list)
+        XCTAssertTrue(latest.hasPending)
+        XCTAssertTrue(try latest.updateMarks(in: &list, ids: ["lost", "past", "app"], done: true))
+        XCTAssertFalse(try SyncDeviceWork(account, list: list).hasPending)
+    }
+
     @MainActor
     func testDepartureRepeatsGrantCheckAfterPeerReopensDuringRead() async throws {
         var state = try SyncVault.fresh()

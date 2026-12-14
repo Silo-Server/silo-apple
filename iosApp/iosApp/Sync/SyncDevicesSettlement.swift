@@ -12,6 +12,11 @@ struct SyncDeviceWork {
     var rotate = false
     var retired = Set<String>()
     var personID: String?
+    // An absence observation only covers the exact reopening read with
+    // the job. A missing stamp is distinct from a newly discovered job.
+    private var removedReopenings = [String: [String: String]]()
+    private var pastReopenings = [String: [String: String]]()
+    private var grantReopenings = [String: String]()
 
     init(_ account: SyncAccount, list: SyncJSON) throws {
         self.account = account
@@ -35,19 +40,24 @@ struct SyncDeviceWork {
                 keys.insert(kid)
                 let settled = (record["settled"] as? [String: String])?[kid] ?? ""
                 let reopened = (record["reopened"] as? [String: String])?[kid] ?? ""
+                removedReopenings[record.mergeText("id"), default: [:]][kid] = reopened
                 if settled <= reopened { hasPending = true }
             }
         }
         for device in try list.syncObjects("devices") {
             for item in device["past_keys"] as? [SyncJSON] ?? [] where matches(item) {
-                keys.insert(try item.syncString("kid"))
+                let kid = try item.syncString("kid")
+                keys.insert(kid)
+                pastReopenings[device.mergeText("id"), default: [:]][kid] = item.mergeText("reopened_at")
                 if !Self.settled(item) { hasPending = true }
             }
         }
         for record in try removed.syncObjects("apps") {
             for item in record["revocations"] as? [SyncJSON] ?? [] where matches(item) {
                 guard try item.syncString("id") == record.syncString("id") else { throw SyncFailure.identity }
-                grants[try item.syncString("id")] = try item.syncString("issued_at")
+                let id = try item.syncString("id")
+                grants[id] = try item.syncString("issued_at")
+                grantReopenings[id] = item.mergeText("reopened_at")
                 if !Self.settled(item) { hasPending = true }
             }
         }
@@ -109,6 +119,9 @@ struct SyncDeviceWork {
             for key in records[i]["keys"] as? [SyncJSON] ?? [] where matches(key) {
                 let kid = try key.syncString("kid")
                 guard ids.contains(kid), keys.contains(kid), (stamps[kid] ?? "") <= (opposite[kid] ?? "") else { continue }
+                if done, removedReopenings[records[i].mergeText("id")]?[kid] != (opposite[kid] ?? "") {
+                    throw SyncFailure.changed
+                }
                 stamps[kid] = try Self.stamp(after: opposite[kid])
                 changed = true
             }
@@ -122,6 +135,10 @@ struct SyncDeviceWork {
                     let id = try items[j].syncString(key)
                     guard ids.contains(id), done != Self.settled(items[j]) else { continue }
                     if key == "id", grants[id] != items[j]["issued_at"] as? String { continue }
+                    if done {
+                        let expected = key == "id" ? grantReopenings[id] : pastReopenings[rows[i].mergeText("id")]?[id]
+                        guard expected == items[j].mergeText("reopened_at") else { throw SyncFailure.changed }
+                    }
                     items[j][mark + "_at"] = try Self.stamp(after: items[j][other + "_at"] as? String)
                     changed = true
                 }
@@ -286,14 +303,20 @@ extension SyncStore {
             } catch { continue }
         }
         var unresolved = seen
+        var observed = work
         if !revoked.isEmpty {
+            // Include our own reopenings, then fence the readback against
+            // any further ones arriving during this GET or a write retry.
+            guard let list = try vault?.list else { throw SyncFailure.changed }
+            observed = try SyncDeviceWork(account, list: list)
             let after = try await server.request("GET", route, headers: headers)
-            unresolved = try Set(work.liveRevocations(in: after).map { try $0.syncString("kid") })
-            try await mark(work, ids: unresolved, done: false)
+            unresolved = try Set(observed.liveRevocations(in: after).map { try $0.syncString("kid") })
+            try await mark(observed, ids: unresolved, done: false)
+            settled = settled.filter { work.grants[$0] == observed.grants[$0] }
             settled.subtract(unresolved)
             settled.formUnion(revoked.subtracting(unresolved))
         }
-        try await mark(work, ids: settled, done: true)
+        try await mark(observed, ids: settled, done: true)
         if unresolved.isEmpty { try rememberRevocations(work, pending: false) }
     }
 
