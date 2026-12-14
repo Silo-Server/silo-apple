@@ -663,7 +663,7 @@ extension SyncStore {
     }
 
     func settleDepartures() async throws {
-        var failure: Error?
+        var storageFailed = false
         for scope in (vault?.departures ?? [:]).keys {
             try Task.checkCancellation()
             do {
@@ -673,9 +673,10 @@ extension SyncStore {
                 }
             }
             catch is CancellationError { throw CancellationError() }
-            catch { failure = failure ?? error }
+            catch SyncFailure.storage { storageFailed = true }
+            catch { continue } // Retry pending work without blocking independent departures.
         }
-        if let failure, failure as? SyncFailure == .storage { throw failure }
+        if storageFailed { throw SyncFailure.storage }
     }
 }
 #endif

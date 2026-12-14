@@ -171,6 +171,49 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testDepartureStorageFailureSurvivesPendingWorkAndAnOfflineRefresh() async throws {
+        var state = try hosted()
+        let time = "2026-01-02T03:04:05.000Z"
+        var jobs = [String: SyncDeparture]()
+        for id in ["one", "two", "three"] {
+            let account = try SyncAccount(server: ["server_id": "s", "addresses": [SyncJSON]()],
+                                          account: ["account_id": id, "added_at": time])
+            let job = SyncDeparture(account: account, epoch: UUID(), bindings: [], keys: [], own: "",
+                                    detached: true, confirmedAt: time)
+            jobs[job.id] = job
+        }
+        state.departures = jobs
+        // Assign failures by attempt so dictionary iteration order is irrelevant.
+        var attempts = 0
+        let store = SyncStore(vault: state, persist: { _ in
+            attempts += 1
+            switch attempts {
+            case 1: throw SyncFailure.changed
+            case 2: throw SyncFailure.storage
+            case 3: break
+            default: throw SyncFailure.changed
+            }
+        })
+        do {
+            try await store.settleDepartures()
+            XCTFail("Pending work masked the failed write")
+        } catch SyncFailure.storage {}
+        XCTAssertEqual(attempts, 3)
+        XCTAssertEqual(store.pendingSignOuts.count, 2)
+        try await store.settleDepartures()
+        XCTAssertEqual(attempts, 5)
+        XCTAssertEqual(store.pendingSignOuts.count, 2)
+
+        let offline = SyncStore(vault: state, persist: { _ in throw CocoaError(.fileWriteOutOfSpace) })
+        offline.recordRequest = { _, _, _, _ in throw URLError(.notConnectedToInternet) }
+        do {
+            try await offline.reconcile()
+            XCTFail("An offline refresh masked the failed write")
+        } catch SyncFailure.storage {}
+        XCTAssertEqual(offline.pendingSignOuts.count, 3)
+    }
+
+    @MainActor
     func testDeletionWaitsForConfirmedLogoutReceiptAfterRestart() async throws {
         var state = try hosted()
         let time = "2026-01-02T03:04:05.000Z"
