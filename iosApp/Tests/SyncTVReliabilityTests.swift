@@ -115,7 +115,28 @@ final class SyncTVReliabilityTests: XCTestCase {
         XCTAssertEqual(saved[1].token, other.token)
     }
 
-    func testRenewalCarriedOnlyForExplicitPairedSignIn() throws {
+    @MainActor
+    func testRenewalRejectsLegacyDiscoveryAndAnUnrelatedQRMemberBeforeConsent() async {
+        let owner = TVAccountOwnership(pairing: "old", server: "deployment", account: "a", join: issued)
+        let push = PairingMessage.pushServer(serverURL: "https://server.example", serverName: "Home",
+                                             serverIdentity: owner.server)
+        for sealed in [false, true] {
+            let receiver = ReceiverPairingCoordinator()
+            receiver.requiredServer = owner.server
+            receiver.renewal = TVPairingRenewal(serverId: "server", localAccountId: "local", owner: owner)
+            let channel = TVTranscriptChannel()
+            let input = AsyncThrowingStream<PairingMessage, Error>.makeStream()
+            let wrong = SyncLANHeader(seq: 2, ack: 1, accountId: "other", joinId: issued)
+            input.continuation.yield(sealed ? .found(wrong, push) : push)
+            input.continuation.finish()
+            await receiver.run(session: channel, stream: input.stream, sealed: sealed)
+            let cancel = PairingMessage.cancel(reason: "protocol_error")
+            XCTAssertEqual(channel.sent.last, sealed ? .found(.init(seq: 2, ack: 2), cancel) : cancel)
+            XCTAssertTrue(receiver.committedAccounts.isEmpty)
+        }
+    }
+
+    func testExpiredPairedLoginRequiresFreshBindingAndManualSignInIsIndependent() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { UserDefaults().removePersistentDomain(forName: suite) }
@@ -134,10 +155,26 @@ final class SyncTVReliabilityTests: XCTestCase {
         try accounts.markNeedsSignIn(expected: first.credentials, onServer: "server")
         let expired = try XCTUnwrap(accounts.account(first.localAccountId, onServer: "server"))
         XCTAssertEqual(expired.tvOwner, owner)
-        let renewed = try save(expired.tvOwner)
-        XCTAssertEqual(renewed.tvOwner, owner)
+        let request = AccountSignInRequest.renewal(SavedAccountSummary(expired))
+        let renewal = try XCTUnwrap(request.pairedRenewal)
+        XCTAssertTrue(renewal.accepts(server: "deployment", header: .init(seq: 2, ack: 1, accountId: "a", joinId: issued)))
+        XCTAssertFalse(renewal.accepts(server: "deployment", header: nil))
+        XCTAssertFalse(renewal.accepts(server: "other", header: .init(seq: 2, ack: 1, accountId: "a", joinId: issued)))
+        XCTAssertFalse(renewal.accepts(server: "deployment", header: .init(seq: 2, ack: 1, accountId: "b", joinId: issued)))
+        XCTAssertFalse(renewal.accepts(server: "deployment", header: .init(seq: 2, ack: 1, accountId: "a", joinId: expiry)))
+        let fresh = TVAccountOwnership(pairing: "fresh", server: "deployment", account: "a", join: issued)
+        let renewed = try TVPairingRenewal.$replacing.withValue(renewal) {
+            XCTAssertThrowsError(try save(nil))
+            XCTAssertThrowsError(try save(owner))
+            return try save(fresh)
+        }
+        XCTAssertEqual(renewed.tvOwner, fresh)
         XCTAssertNotEqual(renewed.epoch, first.epoch)
-        XCTAssertNil(try save(nil).tvOwner)
+        let manual = try save(nil)
+        XCTAssertNil(manual.tvOwner)
+        XCTAssertNil(AccountSignInRequest.renewal(SavedAccountSummary(manual)).pairedRenewal)
+        XCTAssertThrowsError(try TVPairingRenewal.$replacing.withValue(renewal) { try save(fresh) })
+        XCTAssertEqual(try accounts.account(first.localAccountId, onServer: "server")?.epoch, manual.epoch)
     }
 
     #if !os(tvOS)

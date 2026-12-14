@@ -252,17 +252,6 @@ final class SyncTVInboxes {
         else { throw SyncFailure.storage }
     }
 
-    #if os(tvOS)
-    func renewal(for request: AccountSignInRequest?) -> TVAccountOwnership? {
-        guard let request, let target = request.renewingAccountId,
-              let local = try? AccountStore.shared.account(target, onServer: request.serverId),
-              local.needsSignIn, let owner = local.tvOwner, owner.account == local.serverUserId,
-              ServerRegistry.shared.entry(matching: request.serverId)?.verifiedServerId == owner.server
-        else { return nil }
-        return owner
-    }
-    #endif
-
     func pairedEpoch(server: String, account: String, join: String) throws -> UUID? {
         try load()
         let groups = try localGroups()
@@ -277,7 +266,7 @@ final class SyncTVInboxes {
     }
 
     /// The account write is the commit point. Rebuild the reader's secondary
-    /// index after a relaunch or an explicit renewal, matching the pairing
+    /// index after a relaunch or a fresh pairing, matching the pairing
     /// stored with the credentials instead of inferring one from the username.
     private func reconcileInstalls() throws {
         var groups = try localGroups()

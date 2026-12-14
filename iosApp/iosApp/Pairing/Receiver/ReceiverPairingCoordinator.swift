@@ -188,6 +188,7 @@ final class ReceiverPairingCoordinator {
     private var pendingPush: PushedServer?
     var acceptDiscovery: (() -> Bool)?
     var requiredServer: String?
+    var renewal: TVPairingRenewal?
     private(set) var proposedStore: String?
     private var replacementEpoch: UUID?
     var replacing: Bool { replacementEpoch != nil }
@@ -273,6 +274,13 @@ final class ReceiverPairingCoordinator {
                 case let .pushServer(serverURL, serverName, serverIdentity, endpoints, accountName):
                     guard !session.v2 || (!awaitingResult && !inboxInstalled) else { throw SyncFailure.malformed }
                     if let requiredServer, requiredServer != serverIdentity { throw SyncFailure.identity }
+                    if let renewal {
+                        // A renewal cannot fall back to an unbound v1 code or
+                        // accept another account through a setup session.
+                        guard session.v2, signedInNames.isEmpty,
+                              renewal.accepts(server: serverIdentity, header: session.incoming)
+                        else { throw SyncFailure.identity }
+                    }
                     replacementEpoch = nil
                     if session.v2 {
                         if let store = session.incoming?.storeURL {
@@ -542,6 +550,14 @@ final class ReceiverPairingCoordinator {
             }
             state = .reaching(serverName: displayName)
             let loginURL = try await resolveLoginURL(push, pushedURL: pushedURL)
+            if let renewal {
+                let localID = ServerRegistry.serverId(for: loginURL)
+                guard let entry = ServerRegistry.shared.entry(matching: localID),
+                      entry.id == renewal.serverId, entry.verifiedServerId == renewal.owner.server,
+                      let saved = try AccountStore.shared.account(renewal.localAccountId, onServer: renewal.serverId),
+                      saved.tvOwner == renewal.owner, saved.serverUserId == renewal.owner.account
+                else { throw AttemptFailure.identityMismatch }
+            }
 
             // 1. Start device auth against the PENDING candidate (not
             //    persisted), bound to this session when the server supports
@@ -634,7 +650,9 @@ final class ReceiverPairingCoordinator {
                 accountID: tokens.user.id,
                 username: tokens.user.username
             )
-            let installed = await TVAccountOwnership.$installing.withValue(association) { await persist(credentials) }
+            let installed = await TVPairingRenewal.$replacing.withValue(renewal) {
+                await TVAccountOwnership.$installing.withValue(association) { await persist(credentials) }
+            }
             guard let committed = installed else {
                 // A cancellation before the first write is not a failure
                 // (the catch below returns quietly).
@@ -960,5 +978,12 @@ enum PairingSessionEnd: Equatable, Sendable {
             return
         }
         self = distinct.count == 1 ? .openPicker(first) : .changeAccount(first: first)
+    }
+}
+
+extension TVPairingRenewal {
+    func accepts(server: String?, header: SyncLANHeader?) -> Bool {
+        guard let header, header.v == 2 else { return false }
+        return owner.server == server && owner.account == header.accountId && owner.join == header.joinId
     }
 }

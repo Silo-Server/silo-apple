@@ -14,6 +14,7 @@ struct SyncTVView: View {
     @State private var route: Route?
     @State private var advanced = false
     var requiredServer: String? = nil
+    var renewal: TVPairingRenewal? = nil
     let onSuccess: ([ReceiverPairingCoordinator.CommittedAccount]) -> Void
 
     private enum Route { case found, scanned }
@@ -30,7 +31,7 @@ struct SyncTVView: View {
                 TVPairingReceiverView(coordinator: active) {
                     guard !advanced else { return }
                     advanced = true
-                    dismiss()
+                    if renewal == nil { dismiss() }
                     onSuccess(active.committedAccounts)
                 }
             } else {
@@ -44,7 +45,7 @@ struct SyncTVView: View {
                             if expired { Text(.siloSyncPairExpired) }
                             Text(.siloSyncPairHelp)
                             Label(.siloSyncPairing, systemImage: "iphone").foregroundStyle(.secondary)
-                            Button(.commonCancel) { dismiss() }
+                            Button(.commonCancel) { cancel() }
                         }
                     }
                     .frame(maxWidth: 680, alignment: .leading)
@@ -54,10 +55,12 @@ struct SyncTVView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SettingsBackdrop())
+        .onExitCommand(perform: renewal == nil ? nil : cancel)
         .onAppear { router.isReceivingCompanionSetup = true }
         .task(id: attempt) { await receive() }
         .task {
             discovery.requiredServer = requiredServer
+            discovery.renewal = renewal
             discovery.acceptDiscovery = {
                 if route == .found { return true }
                 guard route == nil else { return false }
@@ -91,6 +94,11 @@ struct SyncTVView: View {
         }
     }
 
+    private func cancel() {
+        if renewal != nil { router.leaveSignIn() }
+        else { dismiss() }
+    }
+
     private func restart() {
         route = nil
         attempt += 1
@@ -113,6 +121,7 @@ struct SyncTVView: View {
             try Task.checkCancellation()
             await discovery.cancel()
             scanned.requiredServer = requiredServer
+            scanned.renewal = renewal
             let channel = SyncLANReceiver(relay: relay, nonce: nonce)
             await scanned.run(session: channel, stream: channel.stream, sealed: true)
             if !Task.isCancelled, route == .scanned, scanned.state == .idle { restart() }

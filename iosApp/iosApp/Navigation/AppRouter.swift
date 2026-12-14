@@ -1478,9 +1478,7 @@ final class AppRouter {
             case .signIn(let renewing):
                 recordScreenBreadcrumb(target: "login", action: "sessionExpired")
                 loginNotice = .sessionExpired
-                accountSignIn = renewing.map {
-                    AccountSignInRequest(serverId: $0.serverId, username: $0.username, renewingAccountId: $0.localAccountId)
-                }
+                accountSignIn = renewing.map(AccountSignInRequest.renewal)
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }

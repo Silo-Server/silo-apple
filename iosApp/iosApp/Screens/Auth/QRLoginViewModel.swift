@@ -361,14 +361,12 @@ class QRLoginViewModel: NearbySignInCodeSource {
     /// How many nearby phones are waiting on an outcome. Read by tests.
     var nearbyWaiterCount: Int { nearbyWaiters.count }
 
-    var renewingOwner: TVAccountOwnership?
-
     private func startLoop() {
         guard loopTask == nil else { return }
         loopGeneration += 1
         let generation = loopGeneration
         loopTask = Task { @MainActor [weak self] in
-            await TVAccountOwnership.$installing.withValue(self?.renewingOwner) { await self?.run() }
+            await self?.run()
             if self?.loopGeneration == generation { self?.loopTask = nil }
         }
     }

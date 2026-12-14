@@ -60,7 +60,9 @@ struct SyncSharedTablet: View {
 
 /// This route advertises the TV intent. The personal list receiver uses
 /// a separate QR session and a different handshake.
-private struct SyncTabletReceiver: View {
+struct SyncTabletReceiver: View {
+    var renewal: TVPairingRenewal? = nil
+    var renewalRouter: AppRouter? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var coordinator = ReceiverPairingCoordinator()
@@ -79,8 +81,23 @@ private struct SyncTabletReceiver: View {
         .navigationTitle(.siloSyncSharedTablet)
         .navigationBarTitleDisplayMode(.inline)
         .task(id: attempt) { await receive() }
-        .onDisappear { Task { await coordinator.cancel() } }
-        .onChange(of: phase) { _, value in if value == .background { dismiss() } }
+        .toolbar {
+            if let renewalRouter {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(.commonCancel) { renewalRouter.leaveSignIn() }
+                }
+            }
+        }
+        .onAppear { renewalRouter?.isReceivingCompanionSetup = true }
+        .onDisappear {
+            renewalRouter?.isReceivingCompanionSetup = false
+            Task { await coordinator.cancel() }
+        }
+        .onChange(of: phase) { _, value in
+            if value == .background {
+                if let renewalRouter { renewalRouter.leaveSignIn() } else { dismiss() }
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -118,7 +135,9 @@ private struct SyncTabletReceiver: View {
         case .completed(let names):
             ForEach(Array(names.enumerated()), id: \.offset) { _, name in Text(verbatim: name) }
             Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle")
-            Button(.commonDone) { dismiss() }
+            Button(.commonDone) {
+                if let renewalRouter { renewalRouter.showProfileSelection() } else { dismiss() }
+            }
         case .failed(let name, _, let help):
             Text(verbatim: name)
             if let help { Text(verbatim: help) } else { Text(.siloSyncError) }
@@ -130,6 +149,8 @@ private struct SyncTabletReceiver: View {
         problem = nil
         code = nil
         let pairing = ReceiverPairingCoordinator()
+        pairing.requiredServer = renewal?.owner.server
+        pairing.renewal = renewal
         coordinator = pairing
         do {
             let relay = try SyncRelay()

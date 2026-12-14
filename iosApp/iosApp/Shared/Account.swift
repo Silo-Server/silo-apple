@@ -12,8 +12,8 @@ struct AccountProfile: Codable, Equatable, Sendable, Identifiable {
 }
 
 /// Stored alongside the credential so a disconnect between account install
-/// and inbox delivery cannot erase the association. Only explicit renewal
-/// may carry this value into a later credential epoch.
+/// and inbox delivery cannot erase the association. Only an approved,
+/// bound pairing exchange installs this value.
 struct TVAccountOwnership: Codable, Equatable, Sendable {
     let pairing: String
     let server: String
@@ -21,6 +21,24 @@ struct TVAccountOwnership: Codable, Equatable, Sendable {
     let join: String
 
     @TaskLocal static var installing: TVAccountOwnership?
+}
+
+/// Snapshot of the exact paired login the person requested to renew.
+/// A replacement must come from a new binding for this membership.
+struct TVPairingRenewal: Equatable, Sendable {
+    let serverId: String
+    let localAccountId: String
+    let owner: TVAccountOwnership
+
+    @TaskLocal static var replacing: TVPairingRenewal?
+
+    func permits(_ previous: Account?, replacement: TVAccountOwnership?) -> Bool {
+        guard let previous, let replacement else { return false }
+        return previous.serverId == serverId && previous.localAccountId == localAccountId &&
+            previous.serverUserId == owner.account && previous.tvOwner == owner &&
+            replacement.pairing != owner.pairing && replacement.account == owner.account &&
+            replacement.server == owner.server && replacement.join == owner.join
+    }
 }
 
 /// One sign-in on one server. Shared by every Apple TV user and stored in the

@@ -168,7 +168,7 @@ extension AppleDeviceIdentity {
     /// omitted rather than sent as blank headers.
     func applyHeaders(to request: inout URLRequest) {
         let headers: [(String, String)] = [
-            ("X-Silo-Device-Id", TVAccountOwnership.installing?.pairing ?? id),
+            ("X-Silo-Device-Id", id),
             ("X-Silo-Device-Name", name),
             ("X-Silo-Device-Platform", platform),
             ("X-Silo-Client-Family", clientFamily),

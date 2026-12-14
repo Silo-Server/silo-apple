@@ -294,6 +294,10 @@ final class AccountStore: @unchecked Sendable {
             let match = serverUserId.flatMap { id in
                 existing.first { $0.serverUserId == id && $0.origin == origin }
             }
+            if let renewal = TVPairingRenewal.replacing,
+               !renewal.permits(match, replacement: TVAccountOwnership.installing) {
+                throw AccountStoreError.credentialsChanged
+            }
             var account: Account
             if var refreshed = match {
                 refreshed.accessToken = accessToken

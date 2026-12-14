@@ -98,7 +98,6 @@ struct TVLoginView: View {
         }
         .task(id: syncingTV) {
             guard !syncingTV, !navigatedAfterApproval else { return }
-            qrVM.renewingOwner = SyncTVInboxes.shared.renewal(for: router.accountSignIn)
             await qrVM.begin(deviceName: Self.deviceName, devicePlatform: AppleDeviceIdentity.current.platform)
         }
         .task(id: syncingTV) {
@@ -625,7 +624,7 @@ struct TVLoginView: View {
         Task {
             defer { isSubmittingPassword = false }
             guard await qrVM.suspendForPasswordSignIn() else { return }
-            let succeeded = await TVAccountOwnership.$installing.withValue(qrVM.renewingOwner) { await loginVM.login(router: router) }
+            let succeeded = await loginVM.login(router: router)
             qrVM.finishPasswordSignIn(succeeded: succeeded)
             if !succeeded {
                 passwordFailures += 1
@@ -660,9 +659,7 @@ struct TVLoginView: View {
         Task {
             defer { isSubmittingNetwork = false }
             guard await qrVM.suspendForPasswordSignIn() else { return }
-            let succeeded = await TVAccountOwnership.$installing.withValue(qrVM.renewingOwner) {
-                await loginVM.signInWithNetworkIdentity(provider, router: router)
-            }
+            let succeeded = await loginVM.signInWithNetworkIdentity(provider, router: router)
             qrVM.finishPasswordSignIn(succeeded: succeeded)
         }
     }
