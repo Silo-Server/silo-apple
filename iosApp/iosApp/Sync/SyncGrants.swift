@@ -110,26 +110,36 @@ extension SyncStore {
         guard try (["servers": results] as SyncJSON).syncData.count <= 16_384 - 256 else { throw SyncFailure.tooLarge }
     }
 
-    static func recordAppRevocations(_ account: SyncAccount, in list: inout SyncJSON, at time: String) throws {
+    @discardableResult
+    nonisolated static func recordAppRevocations(_ account: SyncAccount, in list: inout SyncJSON, at time: String) throws -> Bool {
         let apps = try list.syncObjects("apps").filter {
             $0["account_id"] as? String == account.account && $0["servers"] as? [String] == [account.server]
         }
-        guard !apps.isEmpty else { return }
+        guard !apps.isEmpty else { return false }
         let members = try SyncAccount.all(list.syncObjects("servers"))
         for app in apps {
             let entry = try SyncAccessEntry(app, accounts: members, app: true)
-            try entry.disconnect(in: &list, now: max(time, app["added_at"] as? String ?? ""))
+            try entry.disconnect(in: &list, now: time)
         }
+        return true
     }
 
     /// A membership removed from the list can only use the retained departure session.
-    func settleDepartingApps(_ account: SyncAccount, server: SyncTransport, headers: [String: String]) async throws -> Bool {
+    func settleDepartingApps(_ work: SyncDeparture, server: SyncTransport, headers: [String: String]) async throws -> Bool {
+        try await settleDepartingApps(work) { method, path in
+            try await server.request(method, path, headers: headers)
+        }
+    }
+
+    func settleDepartingApps(_ work: SyncDeparture,
+                             request: (String, String) async throws -> SyncJSON) async throws -> Bool {
+        let account = work.account
         guard let list = try vault?.list else { throw SyncFailure.storage }
-        let pending = try Self.departingApps(account, in: list)
+        let pending = try work.pendingApps(in: list)
         guard !pending.isEmpty else { return true }
         let path = "/api/v2/auth/keys"
         func active() async throws -> [SyncJSON] {
-            let response = try await server.request("GET", path, headers: headers)
+            let response = try await request("GET", path)
             return try response.syncObjects("devices").filter { $0["status"] as? String != "revoked" }
         }
         let readStarted = Date()
@@ -146,7 +156,7 @@ extension SyncStore {
             }
             guard matches.count == 1, key["kind"] as? String == "app", key["enrolled_by"] as? String == "grant",
                   let id = key["id"] as? String, UUID(uuidString: id) != nil else { continue }
-            try await server.request("DELETE", path + "/devices/" + id, headers: headers)
+            _ = try await request("DELETE", path + "/devices/" + id)
             revoked.insert(kid)
         }
         if !revoked.isEmpty {
@@ -175,10 +185,10 @@ extension SyncStore {
             }
         }
         guard let current = try vault?.list else { throw SyncFailure.storage }
-        return try Self.departingApps(account, in: current).isEmpty
+        return try work.pendingApps(in: current).isEmpty
     }
 
-    static func departingApps(_ account: SyncAccount, in list: SyncJSON) throws -> [String: String] {
+    nonisolated static func departingApps(_ account: SyncAccount, in list: SyncJSON) throws -> [String: String] {
         guard let removed = list["removed"] as? SyncJSON else { throw SyncFailure.malformed }
         var pending = [String: String]()
         for app in try removed.syncObjects("apps") {

@@ -314,6 +314,105 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testOfflineDepartureRevokesLatePlayerBeforeAcceptingPeerSignout() async throws {
+        var state = try hosted()
+        let joined = "2026-01-01T00:00:00.000Z"
+        let removed = "2026-01-02T00:00:00.000Z"
+        let granted = SyncPlatform.now
+        let a = ["account_id": "a", "added_at": joined]
+        let b = ["account_id": "b", "added_at": joined]
+        var server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](), "accounts": [a, b]]
+        let account = try SyncAccount(server: server, account: a)
+        var peer = try state.list
+        peer["servers"] = [server]
+        let other: SyncJSON = ["id": "other", "servers": ["s"], "account_id": "b", "added_at": joined]
+        let legacy: SyncJSON = ["id": "legacy", "servers": ["s", "t"], "account_id": "a", "added_at": joined]
+        peer["apps"] = [other, legacy]
+        try state.adopt(peer, remote: state.remote)
+        var offline = peer
+        try SyncStore.recordRemoval(account, in: &offline, at: removed)
+        state.publication = .removal
+        try state.adopt(offline, remote: state.remote)
+        let scope = try XCTUnwrap(state.departures?.keys.first)
+        state.departures?[scope]?.sharedDone = true
+        state.departures?[scope]?.confirmedAt = removed
+        let previous = try XCTUnwrap(state.departures?[scope])
+        let late: SyncJSON = ["id": "late", "servers": ["s"], "account_id": "a", "added_at": granted]
+        peer["apps"] = [other, legacy, late]
+        let incoming = try response(state, list: peer)
+        let decoded = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        var saved = Data()
+        let store = SyncStore(vault: decoded, persist: { saved = try JSONEncoder().encode($0) })
+        store.recordRequest = { _, method, headers, _ in
+            if method == "GET" { return incoming }
+            XCTAssertEqual(method, "PUT")
+            XCTAssertEqual(headers["If-Match"], #""2""#)
+            return ["version": 3]
+        }
+        try await store.refresh()
+        XCTAssertFalse(store.hasUnpublishedChanges)
+        XCTAssertEqual(store.accounts.map(\.account), ["b"])
+        let work = try XCTUnwrap(store.vault?.departures?[scope])
+        XCTAssertFalse(work.sameWork(as: previous))
+        XCTAssertNil(work.sharedDone)
+        XCTAssertNil(work.confirmedAt)
+        XCTAssertEqual(work.grants, ["late": granted])
+        let early = try await store.settleDepartingApps(work) { method, _ in
+            XCTAssertEqual(method, "GET")
+            return ["devices": [SyncJSON]()]
+        }
+        XCTAssertFalse(early)
+
+        var restarted = try JSONDecoder().decode(SyncVault.self, from: saved)
+        func peerReceipt(_ list: SyncJSON) -> SyncJSON {
+            var copy = list
+            var history = copy.mergeMap("removed")
+            var marks = history.mergeRows("accounts")
+            marks[0]["server_signout_at"] = SyncPlatform.now
+            history["accounts"] = marks
+            copy["removed"] = history
+            return copy
+        }
+        var returned = try peerReceipt(restarted.list)
+        let newJoin = SyncDeviceWork.formatter.string(from: Date().addingTimeInterval(60))
+        server["accounts"] = [["account_id": "a", "added_at": newJoin], b]
+        returned["servers"] = [server]
+        let fresh: SyncJSON = ["id": "fresh", "servers": ["s"], "account_id": "a", "added_at": newJoin]
+        returned["apps"] = returned.mergeRows("apps") + [fresh]
+        try restarted.adopt(returned, remote: restarted.remote)
+        let pending = try XCTUnwrap(restarted.departures?[scope])
+        XCTAssertEqual(try pending.pendingApps(in: restarted.list), ["late": granted])
+        XCTAssertNil(try restarted.list.mergeMap("removed").mergeRows("accounts").first?["server_signout_at"])
+        let retry = SyncStore(vault: restarted, persist: { _ in })
+        retry.recordRequest = { remote, method, _, _ in
+            if method == "GET" { return [:] }
+            XCTAssertEqual(method, "PUT")
+            return ["version": remote.version + 1]
+        }
+        XCTAssertTrue(retry.hasUnpublishedChanges)
+        try await retry.refresh()
+        XCTAssertFalse(retry.hasUnpublishedChanges)
+        let id = UUID().uuidString
+        var calls = [String]()
+        let done = try await retry.settleDepartingApps(pending) { method, path in
+            calls.append(method)
+            if method == "DELETE" {
+                XCTAssertEqual(path, "/api/v2/auth/keys/devices/" + id)
+                return [:]
+            }
+            var keys = [["kid": "fresh", "id": UUID().uuidString, "kind": "app", "enrolled_by": "grant"]]
+            if calls.count == 1 { keys.append(["kid": "late", "id": id, "kind": "app", "enrolled_by": "grant"]) }
+            return ["devices": keys]
+        }
+        XCTAssertTrue(done)
+        XCTAssertEqual(calls, ["GET", "DELETE", "GET"])
+        var final = try XCTUnwrap(retry.vault)
+        XCTAssertEqual(try final.list.mergeRows("apps").map { $0.mergeText("id") }.sorted(), ["fresh", "legacy", "other"])
+        try final.adopt(peerReceipt(final.list), remote: final.remote)
+        XCTAssertNil(final.departures?[scope])
+    }
+
+    @MainActor
     func testRotatedTVStillBlocksLegacyDepartureAfterRestart() async throws {
         let at = "2026-01-01T00:00:00.000Z"
         let member = ["account_id": "user", "added_at": at]

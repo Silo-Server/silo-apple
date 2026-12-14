@@ -169,8 +169,11 @@ struct SyncVault: Codable {
     }
 
     mutating func adopt(_ list: SyncJSON, remote: Remote?) throws {
-        try captureDepartures(list)
         var result = list
+        if try captureDepartures(&result) {
+            result["version"] = try result.syncNumber("version") + 1
+            if remote != nil { publication = .removal }
+        }
         try completePendingNotices(&result)
         listBytes = try result.syncData
         self.remote = remote

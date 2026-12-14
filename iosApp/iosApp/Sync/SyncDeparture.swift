@@ -8,6 +8,7 @@ struct SyncDeparture: Codable {
     let epoch: UUID?
     var bindings: Set<String>
     var keys: Set<String>
+    var grants: [String: String]?
     var scopedTVs: Set<String>?
     var legacyTVs: [String: Set<String>]?
     let own: String
@@ -42,7 +43,14 @@ struct SyncDeparture: Codable {
 
     func sameWork(as other: Self) -> Bool {
         id == other.id && removedAt == other.removedAt && keys == other.keys &&
-            bindings == other.bindings && legacyTVs == other.legacyTVs
+            bindings == other.bindings && legacyTVs == other.legacyTVs && grants == other.grants
+    }
+
+    func pendingApps(in list: SyncJSON) throws -> [String: String] {
+        let pending = try SyncStore.departingApps(account, in: list)
+        // Older vaults predate the per-departure grant snapshot.
+        guard let grants else { return pending }
+        return pending.filter { grants[$0.key] != nil }
     }
 
     var legacyIDs: Set<String>? {
@@ -122,9 +130,11 @@ extension SyncVault {
         list["removed"] = removed
     }
 
-    mutating func captureDepartures(_ next: SyncJSON) throws {
-        guard let removed = next["removed"] as? SyncJSON else { return }
-        let gone = try removed.syncObjects("accounts")
+    /// Returns true when a conflict uncovered work that must be published.
+    mutating func captureDepartures(_ next: inout SyncJSON) throws -> Bool {
+        guard let removed = next["removed"] as? SyncJSON else { return false }
+        var changed = false
+        var gone = try removed.syncObjects("accounts")
         let deleted = try removed.syncObjects("servers")
         let previous = try list
         let current = try SyncAccount.all(next.syncObjects("servers"))
@@ -167,19 +177,43 @@ extension SyncVault {
 
         let devices = next.mergeRows("devices") + removed.mergeRows("devices")
         for (id, var work) in departures ?? [:] {
-            let mark = gone.first { $0.mergeText("id") == work.account.id }
-            if work.epoch == nil, mark?.departureTime == work.removedAt, mark?["server_signout_at"] != nil {
-                departures?[id] = nil
-                continue
+            let member = current.first { $0.id == work.account.id }
+            try work.learn(devices, rejoined: member != nil && member?.join != work.account.join)
+            if let at = work.removedAt, at != SyncMerge.earliest,
+               let index = gone.firstIndex(where: { $0.mergeText("id") == work.account.id && $0.departureTime == at }) {
+                // A peer may have approved a new player before learning of
+                // this removal. Active grants have no join ID, so never
+                // disconnect them once a replacement membership exists.
+                if member == nil, try SyncStore.recordAppRevocations(work.account, in: &next, at: at) {
+                    changed = true
+                }
+                let pending = try SyncStore.departingApps(work.account, in: next)
+                var grants = work.grants ?? [:]
+                for (kid, issued) in pending where member == nil || grants[kid] != nil || issued <= at {
+                    grants[kid] = issued
+                }
+                work.grants = grants
+                if grants.keys.contains(where: { pending[$0] != nil }) {
+                    work.sharedDone = nil
+                    work.confirmedAt = nil
+                    if gone[index].removeValue(forKey: "server_signout_at") != nil { changed = true }
+                } else if work.epoch == nil, gone[index]["server_signout_at"] != nil {
+                    departures?[id] = nil
+                    continue
+                }
             }
-            let rejoined = current.contains { $0.id == work.account.id && $0.join != work.account.join }
-            try work.learn(devices, rejoined: rejoined)
             if work.epoch == nil {
                 work.detached = true
                 work.manual = true
             }
             departures?[id] = work
         }
+        if changed {
+            var updated = next.mergeMap("removed")
+            updated["accounts"] = gone
+            next["removed"] = updated
+        }
+        return changed
     }
 }
 
@@ -326,7 +360,7 @@ extension SyncStore {
                                                legacy: work.legacyIDs) else { return }
                 }
                 try await revokeKeys(work.keys, server: server, headers: headers)
-                guard try await settleDepartingApps(work.account, server: server, headers: headers) else { return }
+                guard try await settleDepartingApps(work, server: server, headers: headers) else { return }
                 work.confirmedAt = SyncPlatform.now
                 work.manual = nil
                 try remember(work, scope: scope)
@@ -365,7 +399,7 @@ extension SyncStore {
                     if !confirmed { work.manual = true }
                 }
                 try await revokeKeys(work.keys.subtracting([work.own]), server: server, headers: headers)
-                guard try await settleDepartingApps(work.account, server: server, headers: headers) else { return }
+                guard try await settleDepartingApps(work, server: server, headers: headers) else { return }
                 work.sharedDone = true
             } catch SyncFailure.server(let code) where code == 403 || code == 401 {
                 work.manual = true
@@ -403,7 +437,9 @@ extension SyncStore {
             // A conflict may expose further obligations. Recheck them
             // before every conditional attempt to publish completion.
             try await edit(revoking: true) { list, state in
-                guard state.departures?[scope]?.sameWork(as: work) == true else { throw SyncFailure.changed }
+                guard state.departures?[scope]?.sameWork(as: work) == true,
+                      state.departures?[scope]?.confirmedAt == confirmed,
+                      try work.pendingApps(in: list).isEmpty else { throw SyncFailure.changed }
                 var removed = list.mergeMap("removed")
                 var accounts = removed.mergeRows("accounts")
                 guard let i = accounts.firstIndex(where: {
