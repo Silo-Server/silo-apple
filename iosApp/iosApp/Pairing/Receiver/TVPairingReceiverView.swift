@@ -14,18 +14,21 @@ struct TVPairingReceiverView: View {
     /// Leaves for the profiles. The host guards against moving on twice.
     var advance: () -> Void
 
-    /// Dwell on the success screen before advancing, so it isn't a flash.
-    private static let successDwell: Duration = .seconds(1.8)
-
     @Environment(\.locale) private var locale
     @FocusState private var focused: Control?
     private enum Control: Hashable { case primary, secondary, tertiary }
 
     var body: some View {
-        MarqueeTVScreen {
-            copy
-        } card: {
-            MarqueeTVCard { card }
+        Group {
+            if case .completed = coordinator.state, !coordinator.completionPending {
+                ProgressView().onAppear(perform: advance)
+            } else {
+                MarqueeTVScreen {
+                    copy
+                } card: {
+                    MarqueeTVCard { card }
+                }
+            }
         }
         .defaultFocus($focused, .primary, priority: .userInitiated)
         // Each state draws its own buttons, so the one that had focus is gone;
@@ -94,8 +97,7 @@ struct TVPairingReceiverView: View {
             // No Cancel here: this server's sign-in is already committed, so a
             // cancel button would promise an undo that doesn't exist.
         case let .completed(serverNames):
-            let pending = coordinator.completionPending
-            headline(Text(pending ? LocalizedStringResource.tvPairingSignedIn : .companionCompletedHeadline))
+            headline(Text(.tvPairingSignedIn))
             MarqueeTVBody(completedSummary(serverNames))
                 .padding(.top, 28)
             if coordinator.registrationPending { MarqueeTVBody(AppLanguage.string(.siloSyncStorageError)) }
@@ -109,14 +111,6 @@ struct TVPairingReceiverView: View {
                         .buttonStyle(.marquee(.glass, fullWidth: false))
                         .focused($focused, equals: .secondary)
                 }
-            }
-            .task(id: pending) {
-                guard !pending else { return }
-                // Auto-advance after a short dwell; the button skips the wait.
-                // A view torn down meanwhile (the host moved on) stays put.
-                do { try await Task.sleep(for: Self.successDwell) } catch { return }
-                guard !Task.isCancelled, !coordinator.completionPending else { return }
-                advance()
             }
         case let .reaching(serverName):
             chip(.companionReachingChip, spinner: true)

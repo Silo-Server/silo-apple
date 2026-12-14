@@ -19,6 +19,7 @@ import SwiftUI
 struct TVAccountsSettingsView: View {
     @Environment(AppRouter.self) private var router
     @State private var inboxes = SyncTVInboxes.shared
+    @State private var invitation: Invitation?
     @State private var services = false
     @State private var pairing = false
     @State private var registry = ServerRegistry.shared
@@ -28,12 +29,17 @@ struct TVAccountsSettingsView: View {
     @FocusState private var focusedRow: Row?
     @Environment(\.locale) private var locale
 
+    private struct Invitation {
+        let slot: String
+        let offer: SyncTVSlot.Offer
+    }
+
     private enum Row: Hashable {
         case account(String)
         case addAccount(String)
         case removeServer(String)
         case sync, check, services
-        case offer(String, Bool)
+        case offer(String, String)
         case addServer
     }
 
@@ -47,23 +53,14 @@ struct TVAccountsSettingsView: View {
                     serverSection(server)
                 }
 
-                row(.siloSyncServices, id: .services) { services = true }
-                row(.siloSyncShowQR, id: .sync) { pairing = true }
-                row(.siloSyncUpdate, id: .check) { Task { await inboxes.refresh() } }
-                if inboxes.failed { Text(.siloSyncError) }
-                if inboxes.offerEnded { Text(.siloSyncTvInviteRetry) }
-                ForEach(inboxes.removals, id: \.self) { name in
-                    Text(.siloSyncTvRemoved)
-                    Text(verbatim: name)
+                if inboxes.slots.contains(where: { !$0.offers.isEmpty }) {
+                    TVSettingsSectionHeader(.siloSyncTvInvitations)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 ForEach(inboxes.slots) { slot in
                     ForEach(slot.offers) { offer in
-                        Text(verbatim: offer.label + " · " + offer.endpoint)
-                        row(.siloSyncAccept, id: .offer(offer.id, true)) {
-                            Task { await inboxes.decide(slot.id, offer: offer, accept: true) }
-                        }
-                        row(.siloSyncDecline, id: .offer(offer.id, false)) {
-                            Task { await inboxes.decide(slot.id, offer: offer, accept: false) }
+                        row(.verbatim(offer.label), id: .offer(slot.id, offer.id)) {
+                            invitation = Invitation(slot: slot.id, offer: offer)
                         }
                     }
                 }
@@ -72,6 +69,18 @@ struct TVAccountsSettingsView: View {
                     router.navigate(to: .serverSetup)
                 }
                 .padding(.top, 18)
+
+                row(.siloSyncServices, id: .services) { services = true }
+                row(.siloSyncShowQR, id: .sync) { pairing = true }
+                if inboxes.failed {
+                    Text(.siloSyncError)
+                    row(.commonTryAgain, id: .check) { Task { await inboxes.refresh() } }
+                }
+                if inboxes.offerEnded { Text(.siloSyncTvInviteRetry) }
+                ForEach(inboxes.removals, id: \.self) { name in
+                    Text(.siloSyncTvRemoved)
+                    Text(verbatim: name)
+                }
 
                 Text(.settingsAccountsFooterAppleTv)
                     .font(.system(size: 20))
@@ -98,6 +107,23 @@ struct TVAccountsSettingsView: View {
                 router.showProfileSelection()
                 if accounts.count > 1 { router.showChangeAccount() }
             }
+        }
+        .confirmationDialog(
+            Text(verbatim: invitation.map { $0.offer.label + " · " + $0.offer.endpoint } ?? ""),
+            isPresented: Binding(get: { invitation != nil }, set: { if !$0 { invitation = nil } }),
+            titleVisibility: .visible,
+            presenting: invitation
+        ) { item in
+            Button(.siloSyncAccept) {
+                Task {
+                    await inboxes.decide(item.slot, offer: item.offer, accept: true)
+                    directory.reload()
+                }
+            }
+            Button(.siloSyncDecline, role: .destructive) {
+                Task { await inboxes.decide(item.slot, offer: item.offer, accept: false) }
+            }
+            Button(.siloSyncSetupLater, role: .cancel) {}
         }
         .confirmationDialog(
             expiredTarget.map { account in

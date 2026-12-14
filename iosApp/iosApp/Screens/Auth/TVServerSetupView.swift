@@ -1,14 +1,8 @@
 #if os(tvOS)
 import SwiftUI
 
-/// First-run server setup on tvOS. The screen advertises on the LAN the
-/// moment it appears, so the lead path is a nearby phone or tablet setting this TV up
-/// with nothing to type. Typing the address is one button away. When a phone
-/// connects, the same screen swaps in place to the pairing screens.
 struct TVServerSetupView: View {
     var router: AppRouter
-    /// The route this screen was built for. Nearby advertising stops once the
-    /// app leaves it (see `TVPairingAdvertiser.advertise`).
     private let route: AppRouter.AuthState
 
     init(router: AppRouter) {
@@ -17,14 +11,10 @@ struct TVServerSetupView: View {
     }
 
     @State private var viewModel = ServerSetupViewModel()
-    @State private var advertiser = TVPairingAdvertiser()
-    @State private var coordinator = ReceiverPairingCoordinator()
     @State private var discovery = ServerDiscovery()
     @State private var syncServices = false
-    @State private var syncSetup = false
-    @State private var isEnteringAddress = false
-    /// Set once the end of a phone's session has routed on, so Continue and
-    /// the auto-advance can't both run it.
+    private enum Page { case welcome, remote, address }
+    @State private var page = Page.welcome
     @State private var hasAdvanced = false
     @FocusState private var focusedField: Field?
     @Environment(\.locale) private var locale
@@ -32,21 +22,13 @@ struct TVServerSetupView: View {
     @State private var focusAfterKeyboard: Field?
 
     private enum Field: Hashable {
-        case sync
         case enterAddress
-        case backToProfiles
         case host
         case advanced
         case scheme(ServerSetupScheme)
         case port
         case connect
         case back
-    }
-
-    /// True once a phone is on the line; the screen hands over to the pairing screens.
-    private var isPairing: Bool {
-        if case .idle = coordinator.state { return false }
-        return true
     }
 
     private static var tvName: String {
@@ -56,45 +38,28 @@ struct TVServerSetupView: View {
 
     var body: some View {
         ZStack {
-            if isPairing {
-                TVPairingReceiverView(coordinator: coordinator, advance: { openPairedAccount(coordinator.committedAccounts) })
-                    .transition(.opacity)
-            } else if isEnteringAddress {
+            switch page {
+            case .welcome:
+                SyncTVView(
+                    setupRoute: route,
+                    useRemote: { page = .remote },
+                    backToProfiles: canReturnToPicker ? returnToPicker : nil,
+                    onSuccess: openPairedAccount
+                )
+            case .remote:
+                remote
+            case .address:
                 manualEntry
-                    .transition(.opacity)
-            } else {
-                phoneFirst
-                    .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.32), value: isPairing)
-        .animation(.easeOut(duration: 0.32), value: isEnteringAddress)
         .onAppear {
             MarqueeScene.shared.showGeneric()
             discovery.start()
         }
-        .task(id: syncSetup) {
-            if !syncSetup { await advertise() }
-        }
         .fullScreenCover(isPresented: $syncServices) { SyncServiceEditor { _ in } }
-        .fullScreenCover(isPresented: $syncSetup) {
-            SyncTVView(onSuccess: openPairedAccount)
-        }
-        .onChange(of: isPairing) { _, pairing in router.isReceivingCompanionSetup = pairing }
-        .onChange(of: coordinator.state) { _, state in
-            if case .linked = state { hasAdvanced = false }
-            // Only accept a new phone once the panel is back to the idle
-            // chooser. Releasing on terminal states (completed/failed) would
-            // let a second phone connect and clobber the summary the user is
-            // still reading.
-            if case .idle = state { advertiser.release() }
-        }
         .onDisappear {
-            router.isReceivingCompanionSetup = false
             discovery.stop()
             viewModel.cancelConnect()
-            advertiser.stop()
-            Task { await coordinator.cancel() }
         }
         .serverInsecurePromptAlert(viewModel, router: router)
     }
@@ -133,27 +98,14 @@ struct TVServerSetupView: View {
         }
     }
 
-    // MARK: - Set up with a phone (default)
-
-    private var phoneFirst: some View {
+    private var remote: some View {
         MarqueeTVScreen {
             MarqueeTVStatusChip(text: Self.tvName, systemImage: "appletv")
         } copy: {
-            MarqueeTVStatusChip(text: AppLanguage.string(.setupPhoneChip), showsSpinner: true)
-                .padding(.bottom, 36)
-            Text(.setupPhoneHeadline)
+            Text(.siloSyncConnectServer)
                 .font(.system(size: MarqueeMetrics.heroFont, weight: .heavy))
-                .kerning(-2)
                 .foregroundStyle(Color.siloOnSurface)
                 .accessibilityAddTraits(.isHeader)
-            MarqueeTVBody(AppLanguage.string(.setupPhoneBody), size: 32)
-                .padding(.top, 28)
-            Text(.setupPhoneAside)
-                .font(.system(size: 26))
-                .foregroundStyle(Color.siloOnSurface.opacity(0.4))
-                .padding(.top, 64)
-            // Servers found on this network or the tailnet connect with one
-            // press, above the way to type an address.
             DiscoveredServerList(
                 servers: discovery.servers,
                 isConnecting: viewModel.isLoading,
@@ -167,42 +119,31 @@ struct TVServerSetupView: View {
                     .frame(width: 760, alignment: .leading)
                     .padding(.top, 16)
             }
-            Button(.siloSyncShowQR) {
+            Button {
                 guard !viewModel.isLoading else { return }
-                advertiser.stop()
-                syncSetup = true
+                viewModel.clearError()
+                page = .address
+            } label: {
+                Label(.setupPhoneEnterAddress, systemImage: "globe")
             }
-            .buttonStyle(.marquee(.glass, fullWidth: false))
-            .focused($focusedField, equals: .sync)
-            .padding(.top, 18)
-            Button(.siloSyncServices) { syncServices = true }
-                .buttonStyle(.marquee(.plain, fullWidth: false))
-            HStack(spacing: 22) {
-                Button {
-                    // A found server may be connecting; leaving now would let
-                    // its result land behind manual entry.
-                    guard !viewModel.isLoading else { return }
-                    viewModel.clearError()
-                    isEnteringAddress = true
-                } label: {
-                    Label(.setupPhoneEnterAddress, systemImage: "globe")
-                }
-                .buttonStyle(.marquee(.glass, fullWidth: false))
-                .focused($focusedField, equals: .enterAddress)
+            .buttonStyle(.marquee(.primary, fullWidth: false))
+            .focused($focusedField, equals: .enterAddress)
+            .padding(.top, 28)
 
-                if canReturnToPicker {
-                    Button(.signInBackToProfiles) { returnToPicker() }
-                        .buttonStyle(.marquee(.plain, fullWidth: false))
-                        .focused($focusedField, equals: .backToProfiles)
-                }
+            Button(.siloSyncServices) {
+                guard !viewModel.isLoading else { return }
+                syncServices = true
             }
-            .padding(.top, 18)
+            .buttonStyle(.marquee(.plain, fullWidth: false))
+            .padding(.top, 14)
+            Button(.commonBack, action: leaveRemote)
+                .buttonStyle(.marquee(.plain, fullWidth: false))
         } card: {
-            MarqueeTVSetupSteps()
+            TVTypeOnPhoneCard()
         }
         .defaultFocus($focusedField, .enterAddress, priority: .userInitiated)
         .marqueeTVSeedFocus($focusedField, .enterAddress)
-        .onExitCommand(perform: phoneFirstExit)
+        .onExitCommand(perform: leaveRemote)
         .animation(.easeOut(duration: 0.32), value: discovery.servers)
         .animation(.easeInOut(duration: 0.2), value: viewModel.discoveryError)
     }
@@ -328,16 +269,16 @@ struct TVServerSetupView: View {
     }
 
     private func returnToPicker() {
-        // A found server may be connecting; its result would pull the app on.
-        guard !viewModel.isLoading else { return }
         router.returnToPicker()
     }
 
-    /// Menu on the phone-first page: it stops a found server's connect, and
-    /// is otherwise the way back, or the system's when this page has none.
-    private var phoneFirstExit: (() -> Void)? {
-        if viewModel.isLoading { return { viewModel.cancelConnect() } }
-        return canReturnToPicker ? returnToPicker : nil
+    private func leaveRemote() {
+        guard !viewModel.isLoading else {
+            viewModel.cancelConnect()
+            return
+        }
+        viewModel.clearError()
+        page = .welcome
     }
 
     /// Back and Menu on manual entry. Leaving mid-probe would let a late
@@ -349,28 +290,12 @@ struct TVServerSetupView: View {
             return
         }
         viewModel.clearError()
-        isEnteringAddress = false
+        page = .remote
     }
 
     private func connect() {
         guard !viewModel.isLoading else { return }
         viewModel.begin { await viewModel.connect(router: router) }
     }
-
-    // MARK: - Advertiser lifecycle
-
-    private func advertise() async {
-        let route = route
-        await advertiser.advertise(while: { router.authState == route }) { session, stream in
-            Task {
-                await coordinator.run(session: session, stream: stream)
-                // If the session ended back at the idle chooser, accept a new
-                // phone immediately. Terminal states release via onChange once
-                // the user leaves them.
-                if case .idle = coordinator.state { advertiser.release() }
-            }
-        }
-    }
 }
-
 #endif

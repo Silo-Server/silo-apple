@@ -1,48 +1,145 @@
 #if os(tvOS)
 import SwiftUI
 
+/// A hello alone does not reserve the TV. Keep the code available while a
+/// nearby phone chooses its account. Retired codes can never claim a retry.
+struct TVPairingChoice {
+    enum Route { case found, scanned, leaving }
+    private(set) var route: Route?
+    private(set) var attempt = 0
+
+    mutating func claim(_ candidate: Route, attempt: Int) -> Bool {
+        guard self.attempt == attempt, route == nil else { return false }
+        route = candidate
+        if candidate != .scanned { self.attempt += 1 }
+        return true
+    }
+
+    mutating func restart() {
+        route = nil
+        attempt += 1
+    }
+}
+
+struct TVSetupWelcome: View {
+    let name: String
+    let code: String?
+    let unavailable: Bool
+    let retry: () -> Void
+    let useRemote: () -> Void
+    var backToProfiles: (() -> Void)?
+    @FocusState private var focus: Control?
+    private enum Control { case remote }
+
+    var body: some View {
+        MarqueeTVScreen {
+            MarqueeTVStatusChip(text: name, systemImage: "appletv")
+        } copy: {
+            MarqueeTVStatusChip(text: AppLanguage.string(.setupPhoneChip), showsSpinner: true)
+                .padding(.bottom, 36)
+            Text(.setupPhoneHeadline)
+                .font(.system(size: MarqueeMetrics.heroFont, weight: .heavy))
+                .kerning(-2)
+                .foregroundStyle(Color.siloOnSurface)
+                .accessibilityAddTraits(.isHeader)
+            MarqueeTVBody(AppLanguage.string(unavailable
+                ? LocalizedStringResource.siloSyncTvCodeUnavailable : .siloSyncTvSetupHelp), size: 32)
+                .padding(.top, 28)
+            Button(action: useRemote) {
+                Label(.siloSyncUseRemote, systemImage: "appletvremote.gen4")
+            }
+            .buttonStyle(.marquee(.glass, fullWidth: false))
+            .focused($focus, equals: .remote)
+            .padding(.top, 52)
+            if unavailable {
+                Button(.commonTryAgain, action: retry)
+                    .buttonStyle(.marquee(.plain, fullWidth: false))
+                    .padding(.top, 14)
+            }
+            if let backToProfiles {
+                Button(.signInBackToProfiles, action: backToProfiles)
+                    .buttonStyle(.marquee(.plain, fullWidth: false))
+                    .padding(.top, 14)
+            }
+        } card: {
+            if unavailable {
+                MarqueeTVSetupSteps()
+            } else {
+                MarqueeTVCard {
+                    if let code {
+                        QRCodeView(content: code, size: 468)
+                            .padding(32)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 24))
+                            .privacySensitive()
+                            .accessibilityHidden(true)
+                    } else {
+                        ProgressView().frame(width: 532, height: 532)
+                    }
+                }
+            }
+        }
+        .defaultFocus($focus, .remote, priority: .userInitiated)
+        .marqueeTVSeedFocus($focus, .remote)
+        .onExitCommand(perform: backToProfiles)
+    }
+}
+
 struct SyncTVView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var code: String?
     @State private var error = false
-    @State private var expired = false
-    @State private var attempt = 0
+    @State private var choice = TVPairingChoice()
     @State private var advertiser = TVPairingAdvertiser()
     @State private var discovery = ReceiverPairingCoordinator()
     @State private var scanned = ReceiverPairingCoordinator()
-    @State private var route: Route?
     @State private var advanced = false
+    @State private var visible = false
     var requiredServer: String? = nil
     var renewal: TVPairingRenewal? = nil
+    var setupRoute: AppRouter.AuthState? = nil
+    var useRemote: (() -> Void)? = nil
+    var backToProfiles: (() -> Void)? = nil
     let onSuccess: ([ReceiverPairingCoordinator.CommittedAccount]) -> Void
 
-    private enum Route { case found, scanned }
+    private var current: Bool {
+        visible && !advanced && (setupRoute == nil || setupRoute == router.authState)
+    }
 
     private var active: ReceiverPairingCoordinator? {
-        if route == .scanned { return scanned.state == .idle ? nil : scanned }
-        if discovery.state == .idle || discovery.state == .linked { return nil }
-        return discovery
+        switch choice.route {
+        case .found: discovery
+        case .scanned: scanned
+        default: nil
+        }
     }
 
     var body: some View {
-        Group {
-            if let active {
+        ZStack {
+            if let active, active.state != .idle {
                 TVPairingReceiverView(coordinator: active) {
-                    guard !advanced else { return }
+                    guard current else { return }
                     advanced = true
-                    if renewal == nil { dismiss() }
+                    if setupRoute == nil && renewal == nil { dismiss() }
                     onSuccess(active.committedAccounts)
                 }
+            } else if choice.route != nil {
+                ProgressView()
+            } else if let useRemote {
+                TVSetupWelcome(
+                    name: AppleDeviceIdentity.current.name, code: code, unavailable: error,
+                    retry: retryCode,
+                    useRemote: { leave(useRemote) },
+                    backToProfiles: backToProfiles.map { action in { leave(action) } }
+                )
             } else {
                 HStack(spacing: 96) {
                     VStack(alignment: .leading, spacing: 32) {
                         Text(.siloSyncShowQR).font(.title)
                         if error {
                             Text(.siloSyncError)
-                            Button(.siloSyncUpdate) { attempt += 1 }
+                            Button(.commonTryAgain, action: retryCode)
                         } else {
-                            if expired { Text(.siloSyncPairExpired) }
                             Text(.siloSyncPairHelp)
                             Label(.siloSyncPairing, systemImage: "iphone").foregroundStyle(.secondary)
                             Button(.commonCancel) { cancel() }
@@ -54,39 +151,42 @@ struct SyncTVView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(SettingsBackdrop())
+        .background { if setupRoute == nil { SettingsBackdrop() } }
         .onExitCommand(perform: renewal == nil ? nil : cancel)
-        .onAppear { router.isReceivingCompanionSetup = true }
-        .task(id: attempt) { await receive() }
+        .onAppear {
+            visible = true
+            if setupRoute == nil { router.isReceivingCompanionSetup = true }
+        }
+        .task(id: current ? choice.attempt : nil) { [attempt = choice.attempt, current] in
+            if current { await receive(attempt) }
+        }
         .task {
             discovery.requiredServer = requiredServer
             discovery.renewal = renewal
-            discovery.acceptDiscovery = {
-                if route == .found { return true }
-                guard route == nil else { return false }
-                route = .found
-                code = nil
-                attempt += 1
-                return true
-            }
+            discovery.acceptDiscovery = { current && choice.route == .found }
             await advertiser.advertise(state: requiredServer == nil ? .setup : .login, serverIdentity: requiredServer,
-                                       while: { route == nil }) { session, stream in
+                                       while: { current && choice.route == nil }) { session, stream in
                 Task {
-                    guard route == nil else { await session.close(); return }
+                    guard current, choice.route == nil else { await session.close(); return }
                     await discovery.run(session: session, stream: stream)
+                    if discovery.state == .idle { advertiser.release() }
                 }
             }
         }
         .onChange(of: discovery.state) { _, state in
             if state == .idle {
                 advertiser.release()
-                if route == .found { restart() }
+                if choice.route == .found { restart() }
+            } else if state != .linked, current, choice.claim(.found, attempt: choice.attempt) {
+                router.isReceivingCompanionSetup = true
+                code = nil
             }
         }
         .onChange(of: scanned.state) { _, state in
-            if state == .idle, route == .scanned { restart() }
+            if state == .idle, choice.route == .scanned { restart() }
         }
         .onDisappear {
+            visible = false
             router.isReceivingCompanionSetup = false
             advertiser.stop()
             discovery.acceptDiscovery = nil
@@ -94,41 +194,55 @@ struct SyncTVView: View {
         }
     }
 
+    private func retryCode() {
+        guard current, choice.route == nil else { return }
+        choice.restart()
+    }
+
     private func cancel() {
         if renewal != nil { router.leaveSignIn() }
         else { dismiss() }
     }
 
-    private func restart() {
-        route = nil
-        attempt += 1
+    private func leave(_ action: () -> Void) {
+        guard current, choice.claim(.leaving, attempt: choice.attempt) else { return }
+        advertiser.stop()
+        action()
     }
 
-    private func receive() async {
-        guard route == nil else { return }
+    private func restart() {
+        if setupRoute != nil { router.isReceivingCompanionSetup = false }
+        choice.restart()
+    }
+
+    private func receive(_ attempt: Int) async {
+        guard current, choice.route == nil, attempt == choice.attempt else { return }
         code = nil
         error = false
         do {
             let relay = try SyncRelay()
-            code = try await relay.start()
+            let link = try await relay.start()
+            guard !Task.isCancelled, current, choice.attempt == attempt else { return }
+            code = link
             let nonce = try await relay.acceptSelection {
-                guard route == nil, !Task.isCancelled else { return false }
-                route = .scanned
+                guard current, !Task.isCancelled, choice.claim(.scanned, attempt: attempt) else { return false }
+                router.isReceivingCompanionSetup = true
                 code = nil
-                advertiser.stop()
                 return true
             }
             try Task.checkCancellation()
             await discovery.cancel()
+            try Task.checkCancellation()
+            guard current, choice.route == .scanned, choice.attempt == attempt else { return }
             scanned.requiredServer = requiredServer
             scanned.renewal = renewal
             let channel = SyncLANReceiver(relay: relay, nonce: nonce)
             await scanned.run(session: channel, stream: channel.stream, sealed: true)
-            if !Task.isCancelled, route == .scanned, scanned.state == .idle { restart() }
+            if !Task.isCancelled, choice.route == .scanned, scanned.state == .idle { restart() }
         } catch SyncFailure.pairExpired {
-            if !Task.isCancelled { expired = true; restart() }
+            if !Task.isCancelled, choice.attempt == attempt { restart() }
         } catch {
-            if !Task.isCancelled { code = nil; self.error = true }
+            if !Task.isCancelled, choice.attempt == attempt { code = nil; self.error = true }
         }
     }
 }

@@ -770,3 +770,63 @@ extension SyncTVReliabilityTests {
     }
 }
 #endif
+
+#if os(tvOS)
+import SwiftUI
+
+final class TVSetupWelcomeTests: XCTestCase {
+    func testNearbyConsentAndScanExcludeOneAnother() {
+        var choice = TVPairingChoice()
+        let first = choice.attempt
+        XCTAssertTrue(choice.claim(.found, attempt: first))
+        XCTAssertFalse(choice.claim(.scanned, attempt: first))
+        choice.restart()
+        let next = choice.attempt
+        XCTAssertFalse(choice.claim(.scanned, attempt: first))
+        XCTAssertTrue(choice.claim(.scanned, attempt: next))
+        XCTAssertFalse(choice.claim(.found, attempt: next))
+        XCTAssertFalse(choice.claim(.leaving, attempt: next))
+        XCTAssertEqual(choice.route, .scanned)
+    }
+
+    func testRemoteRetiresBothRoutesAndExpiredCodeStaysRetired() {
+        var choice = TVPairingChoice()
+        let expired = choice.attempt
+        choice.restart()
+        XCTAssertFalse(choice.claim(.scanned, attempt: expired))
+        let current = choice.attempt
+        XCTAssertTrue(choice.claim(.leaving, attempt: current))
+        XCTAssertFalse(choice.claim(.scanned, attempt: current))
+        XCTAssertFalse(choice.claim(.found, attempt: choice.attempt))
+    }
+
+    @MainActor
+    func testWelcomeWithSyntheticCodeAndUnavailableRelay() async throws {
+        let window = try makeTestWindow(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        for unavailable in [false, true] {
+            let welcome = TVSetupWelcome(
+                name: "Office TV",
+                code: unavailable ? nil : "https://example.invalid/pair#" + String(repeating: "fixture", count: 19),
+                unavailable: unavailable, retry: {}, useRemote: {}
+            )
+            .background(MarqueeBackdrop())
+            .environment(\.colorScheme, .dark)
+            window.rootViewController = UIHostingController(rootView: welcome)
+            window.isHidden = false
+            window.layoutIfNeeded()
+            await Task.yield()
+            let screenshot = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+            }
+            let attachment = XCTAttachment(image: screenshot)
+            attachment.name = unavailable ? "tv-welcome-unavailable" : "tv-welcome"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}
+#endif
