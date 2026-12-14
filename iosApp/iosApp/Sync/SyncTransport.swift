@@ -94,12 +94,19 @@ struct SyncTransport {
         request.httpMethod = method
         request.allHTTPHeaderFields = headers
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.httpBody = try body.syncData
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
+        let payload = try body?.syncData
+        if payload != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if path == ServerIdentity.identityPath { request.timeoutInterval = ServerIdentity.probeTimeout }
-        let (bytes, response) = try await send(request)
+        let bytes: Data
+        let response: URLResponse
+        if server == nil, let payload, body?["sealed_list"] != nil {
+            // A padded Sync record is a large, single-use upload. Give URLSession
+            // its bytes directly and keep them out of the URLRequest body.
+            (bytes, response) = try await Self.session.upload(for: request, from: payload)
+        } else {
+            request.httpBody = payload
+            (bytes, response) = try await send(request)
+        }
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncFailure.identity }
         if http.statusCode == 304 { return [:] }
         guard (200...299).contains(http.statusCode) else {

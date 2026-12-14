@@ -136,7 +136,17 @@ struct SyncSettings: View {
             } message: { Text(.siloSyncReplaceWarning) }
             .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
                 Button(.commonDone) { store.failure = nil }
-            } message: { Text(Self.error(store.failure)) }
+            } message: {
+                #if DEBUG
+                if let code = store.activationDiagnostic {
+                    Text(verbatim: AppLanguage.string(Self.error(store.failure)) + "\n" + code)
+                } else {
+                    Text(Self.error(store.failure))
+                }
+                #else
+                Text(Self.error(store.failure))
+                #endif
+            }
             #if os(iOS)
             .sheet(isPresented: $scanning) {
                 NavigationStack {

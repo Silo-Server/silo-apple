@@ -157,6 +157,16 @@ final class AppleSyncTests: XCTestCase {
     }
 
     #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    func testActivationDiagnosticExcludesURLsAndMessages() {
+        let error = NSError(domain: NSURLErrorDomain, code: -1005, userInfo: [
+            NSLocalizedDescriptionKey: "private details",
+            NSURLErrorFailingURLStringErrorKey: "https://example.invalid/private"
+        ])
+        XCTAssertEqual(SyncStore.activationCode("07", error: error), "SYNC-07-URL-1005")
+        XCTAssertEqual(SyncStore.activationCode("02", error: SyncFailure.server(429)), "SYNC-02-HTTP429")
+    }
+
     /// Set TEST_RUNNER_SILO_SYNC_DEV_E2E=1 for an explicit development run.
     /// No login session, disk vault or personal account participates.
     @MainActor

@@ -20,6 +20,30 @@ final class SyncStore {
     var busy = false
     var acceptImport = false
     var failure: SyncFailure?
+    #if DEBUG
+    // Only a stage and a numeric error code. Never include URLs, request bodies or system error descriptions.
+    private var activationStep: String?
+    private(set) var activationDiagnostic: String?
+
+    static func activationCode(_ step: String, error: Error) -> String {
+        if let failure = error as? SyncFailure {
+            if case let .server(status) = failure { return "SYNC-\(step)-HTTP\(status)" }
+            return "SYNC-\(step)"
+        }
+        let value = error as NSError
+        let type = switch value.domain {
+        case NSURLErrorDomain: "URL"
+        case NSCocoaErrorDomain: "IO"
+        case NSOSStatusErrorDomain: "OS"
+        default: "E"
+        }
+        var code = "SYNC-\(step)-\(type)\(value.code)"
+        if let cause = value.userInfo[NSUnderlyingErrorKey] as? NSError, cause.code != value.code {
+            code += "/\(cause.code)"
+        }
+        return code
+    }
+    #endif
     var incomingLink: String?
     var recoveryCode: String?
     var succeeded = false
@@ -38,6 +62,10 @@ final class SyncStore {
     func run(_ operation: () async throws -> Void) async {
         guard !busy else { return }
         busy = true
+        #if DEBUG
+        activationStep = nil
+        activationDiagnostic = nil
+        #endif
         failure = nil
         succeeded = false
         defer { busy = false }
@@ -48,6 +76,9 @@ final class SyncStore {
         } catch is CancellationError {
             return
         } catch {
+            #if DEBUG
+            if let activationStep { activationDiagnostic = Self.activationCode(activationStep, error: error) }
+            #endif
             failure = error as? SyncFailure ?? .unavailable
         }
     }
@@ -57,11 +88,20 @@ final class SyncStore {
         vault = state
     }
 
+    private func markActivation(_ step: String?) {
+        #if DEBUG
+        activationStep = step
+        #endif
+    }
+
     func enable(at base: String) async throws {
+        markActivation("01")
         guard var state = vault, state.remote == nil else { throw SyncFailure.changed }
         guard base == SyncServices.selected.store else { throw SyncFailure.identity }
         let transport = try SyncTransport(base)
+        markActivation("02")
         let options = try await transport.request("POST", "/v1/records/options", body: [:])
+        markActivation("03")
         let id = try options.syncBytes("record_id", 16)
         let challenge = try options.syncString("challenge")
         let secret = try Data.syncRandom()
@@ -73,10 +113,12 @@ final class SyncStore {
                                           listKey: .syncRandom(), epoch: 1, version: 1, appSecret: secret)
         var list = try state.list
         let wrapSecret = try list.syncBytes("wrap_secret", 32)
+        markActivation("04")
         let (opener, registration) = try remote.makeOpener(
             type: "app-key", id: point.syncHash.prefix(16).syncEncoded, secret: secret, wrapSecret: wrapSecret,
             proof: ["challenge": challenge, "public_key": point.syncEncoded,
                     "sig": signing.signature(for: proof).rawRepresentation.syncEncoded], device: state.id)
+        markActivation("05")
         var devices = try list.syncObjects("devices")
         let own = devices.first { $0["id"] as? String == state.id }
         devices.removeAll { $0["id"] as? String == state.id }
@@ -84,16 +126,22 @@ final class SyncStore {
         list["devices"] = devices
         list["openers"] = [opener]
         list["version"] = try list.syncNumber("version") + 1
+        markActivation("06")
         let body: SyncJSON = try ["record_id": id.syncEncoded, "opener": registration, "sealed_list": remote.seal(list),
                                   "device": remote.deviceCopy(wrapSecret)]
+        markActivation("07")
         let created = try await Self.createRecord(at: base, challenge: options.syncBytes("challenge"),
                                                   body: body) { request in
             try await transport.request("POST", "/v1/records", body: request)
         }
+        markActivation("08")
         guard try created.syncBytes("record_id", 16) == id, try created.syncNumber("version") == 1,
               try created.syncNumber("key_epoch") == 1 else { throw SyncFailure.identity }
+        markActivation("09")
         try state.adopt(list, remote: remote)
+        markActivation("10")
         try save(state)
+        markActivation(nil)
     }
 
     func refresh(force: Bool = false, settle: Bool = true) async throws {
