@@ -314,6 +314,31 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testPaginationDiscardsMatchesWhenDepartureAuthorityChanges() async throws {
+        let account = try SyncAccount(server: ["server_id": "s", "addresses": [SyncJSON]()],
+                                      account: ["account_id": "a"])
+        let work = SyncDeparture(account: account, epoch: UUID(), bindings: ["pair"], keys: [], own: "", access: "old")
+        var state = try SyncVault.fresh()
+        state.departures = [work.id: work]
+        let authority = try SyncPairingAuthority(state: state, account: account,
+                                                 headers: ["Authorization": "Bearer old"], departure: work)
+        var calls = [String]()
+        do {
+            _ = try await SyncStore.checkPairing(bindings: work.bindings, legacy: nil,
+                                                 validate: { try authority.validate(state) }) { method, path in
+                calls.append(method)
+                if path.contains("?cursor=") {
+                    state.departures?[work.id]?.access = "new"
+                    return ["items": [SyncJSON]()]
+                }
+                return ["items": [["binding": "pair", "id": UUID().uuidString]], "page": ["next_cursor": "more"]]
+            }
+            XCTFail("A stale read cannot settle")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(calls, ["GET", "GET"])
+    }
+
+    @MainActor
     func testSettledHistoryStaysIdleUntilKeyReadOrLocalRecheck() throws {
         var state = try SyncVault.fresh()
         var list = try state.list

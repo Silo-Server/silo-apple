@@ -8,7 +8,6 @@ class ProfileSelectionViewModel {
     var tvFaces = [SyncTVFace]()
     var offlineServers = [String]()
     private var localProfiles: [UserProfile]?
-    private var pickerGeneration = UUID()
 
     func tileID(for remembered: String?) -> String? {
         guard localProfiles != nil else { return remembered }
@@ -18,6 +17,7 @@ class ProfileSelectionViewModel {
         }?.id
     }
     #endif
+    private var pickerGeneration = UUID()
     var isLoading: Bool = false
     var isRefreshing: Bool = false
     var error: ErrorState?
@@ -70,6 +70,14 @@ class ProfileSelectionViewModel {
     /// Fetch the open account's profiles from the server. When it can't be
     /// reached, the account's cached list stays on screen.
     func loadProfiles() async {
+        let generation = UUID()
+        pickerGeneration = generation
+        let revision = TokenStore.shared.selectionRevision
+        let epoch = auth.activeAccount?.epoch
+        func current() -> Bool {
+            !Task.isCancelled && generation == pickerGeneration &&
+                revision == TokenStore.shared.selectionRevision && epoch == auth.activeAccount?.epoch
+        }
         if profiles.isEmpty {
             isLoading = true
         } else {
@@ -77,16 +85,16 @@ class ProfileSelectionViewModel {
         }
         error = nil
         defer {
-            isLoading = false
-            isRefreshing = false
+            if generation == pickerGeneration {
+                isLoading = false
+                isRefreshing = false
+            }
         }
 
         do {
             #if os(tvOS)
-            let generation = UUID()
-            pickerGeneration = generation
             if let active = auth.activeAccount, let snapshot = try await SyncTVProfiles.shared.load(active: active) {
-                guard pickerGeneration == generation else { return }
+                guard current() else { return }
                 tvFaces = snapshot.faces
                 offlineServers = snapshot.offline
                 localProfiles = snapshot.local
@@ -94,13 +102,16 @@ class ProfileSelectionViewModel {
                 if profiles.isEmpty { self.error = ErrorState(SyncFailure.unavailable) }
                 return
             }
+            guard current() else { return }
             tvFaces = []
             localProfiles = nil
             offlineServers = []
             #endif
             let fresh = try await StartupContentPrefetcher.fetchProfiles()
+            guard current() else { return }
             profiles = fresh
         } catch {
+            guard current() else { return }
             if Self.handsOffToPasswordChange(error) {
                 requiresPasswordChange = true
             } else if profiles.isEmpty {
@@ -114,7 +125,9 @@ class ProfileSelectionViewModel {
     private(set) var accountName: String?
 
     func loadAccount() async {
-        if let username = try? await SiloAPI.shared.currentUser().username {
+        let revision = TokenStore.shared.selectionRevision
+        if let username = try? await SiloAPI.shared.currentUser().username,
+           !Task.isCancelled, revision == TokenStore.shared.selectionRevision {
             accountName = username
         }
     }

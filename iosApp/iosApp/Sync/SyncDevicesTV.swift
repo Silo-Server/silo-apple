@@ -52,6 +52,54 @@ struct SyncTVRemoval: Identifiable {
     }
 }
 
+/// A detached departure owns its own token. A live membership or an
+/// observer must still have the exact login that authorized the read.
+@MainActor
+struct SyncPairingAuthority {
+    let account: SyncAccount
+    let departure: SyncDeparture?
+    let login: Account?
+    let revision: UUID
+    let record: String
+    let list: Data
+
+    init(state: SyncVault, account: SyncAccount, headers: [String: String], departure: SyncDeparture? = nil) throws {
+        self.account = account
+        self.departure = departure
+        record = state.id
+        list = state.listBytes
+        revision = TokenStore.shared.selectionRevision
+        if let token = departure?.access {
+            guard headers["Authorization"] == "Bearer " + token else { throw SyncFailure.changed }
+            login = nil
+        } else {
+            guard let current = try AccountStore.shared.accounts().first(where: {
+                $0.isSignedIn && account.contains($0.origin) && $0.serverUserId == account.account &&
+                    $0.accessToken.map { "Bearer " + $0 } == headers["Authorization"]
+            }), current.epoch != nil else { throw SyncFailure.changed }
+            let currentJoin = try SyncAccount.all(state.list.syncObjects("servers")).first { $0.id == account.id }?.join
+            guard currentJoin == (departure == nil ? account.join : nil) else { throw SyncFailure.changed }
+            login = current
+        }
+    }
+
+    func validate(_ state: SyncVault?) throws {
+        try Task.checkCancellation()
+        guard let state, state.id == record, state.listBytes == list,
+              TokenStore.shared.selectionRevision == revision else { throw SyncFailure.changed }
+        if let departure {
+            guard let current = state.departures?[departure.id], current.sameWork(as: departure),
+                  current.access == departure.access, state.publication == nil else { throw SyncFailure.changed }
+        }
+        if let login {
+            guard let current = try AccountStore.shared.account(login.id, onServer: login.serverId),
+                  current.credentials == login.credentials, current.origin == login.origin,
+                  current.serverUserId == account.account, state.unverified?[account.id] != account.join
+            else { throw SyncFailure.changed }
+        }
+    }
+}
+
 extension SyncStore {
     func legacyReviewNeeded(_ id: String) -> Bool {
         vault?.legacyTVReviews?.contains(id) == true
@@ -90,6 +138,7 @@ extension SyncStore {
         try await rekey()
         for removal in pendingTVRemovals {
             try Task.checkCancellation()
+            var authorities = [SyncPairingAuthority]()
             var done = Set<String>()
             var manual = false
             if let remote = vault?.remote {
@@ -112,7 +161,11 @@ extension SyncStore {
                     do {
                         let (transport, headers) = try await removalSession(account)
                         let legacy: Set<String>? = bindings.isEmpty ? removal.deviceIDs : nil
-                        let confirmed = try await endPairing(server: transport, headers: headers, bindings: bindings, legacy: legacy)
+                        guard let state = vault else { throw SyncFailure.changed }
+                        let authority = try SyncPairingAuthority(state: state, account: account, headers: headers)
+                        let confirmed = try await endPairing(server: transport, headers: headers, bindings: bindings,
+                                                             legacy: legacy, authority: authority)
+                        authorities.append(authority)
                         if !confirmed {
                             manual = true
                             complete = false
@@ -131,6 +184,7 @@ extension SyncStore {
                 }
                 if complete { done.formUnion(marks) }
             }
+            for authority in authorities { try authority.validate(vault) }
             if var state = vault {
                 var reviews = state.legacyTVReviews ?? []
                 if manual { reviews.insert(removal.id) }
@@ -141,7 +195,8 @@ extension SyncStore {
                 }
             }
             if !done.isEmpty {
-                try await edit(revoking: true) { list, _ in
+                try await edit(revoking: true) { list, state in
+                    for authority in authorities { try authority.validate(state) }
                     guard var removed = list["removed"] as? SyncJSON else { throw SyncFailure.malformed }
                     var records = try removed.syncObjects("devices")
                     guard let i = records.firstIndex(where: { $0["id"] as? String == removal.id })
@@ -163,13 +218,14 @@ extension SyncStore {
     /// A missing ID means an old pairing cannot be distinguished from a
     /// manual login. An ID match alone never authorizes a session deletion.
     func endPairing(server: SyncTransport, headers: [String: String], bindings: Set<String>,
-                    legacy: Set<String>? = nil) async throws -> Bool {
-        try await Self.checkPairing(bindings: bindings, legacy: legacy) { method, path in
+                    legacy: Set<String>? = nil, authority: SyncPairingAuthority) async throws -> Bool {
+        try await Self.checkPairing(bindings: bindings, legacy: legacy, validate: { try authority.validate(self.vault) }) { method, path in
             try await server.request(method, path, headers: headers)
         }
     }
 
     static func checkPairing(bindings: Set<String>, legacy: Set<String>?,
+                             validate: () throws -> Void = {},
                              request: (String, String) async throws -> SyncJSON) async throws -> Bool {
         let approvals = "/api/v2/auth/device/preapprovals"
         let sessions = "/api/v2/auth/sessions"
@@ -182,7 +238,9 @@ extension SyncStore {
                 guard visited.insert(cursor).inserted, visited.count <= 1024 else { throw SyncFailure.malformed }
                 let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
                 let url = cursor.isEmpty ? path : path + "?cursor=" + encoded
+                try validate()
                 let page = try await request("GET", url)
+                try validate()
                 let items = try page.syncObjects("items")
                 ids.formUnion(try SyncTVRemoval.matchingIDs(items, bindings: bindings))
                 if path == sessions, let legacy, items.contains(where: {
@@ -201,8 +259,10 @@ extension SyncStore {
             var result = try await matching(path)
             if !result.ids.isEmpty {
                 for id in result.ids {
+                    try validate()
                     do { _ = try await request("DELETE", path + "/" + id) }
                     catch SyncFailure.server(404) {}
+                    try validate()
                 }
                 result = try await matching(path)
                 guard result.ids.isEmpty else { throw SyncFailure.changed }

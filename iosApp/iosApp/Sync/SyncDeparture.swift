@@ -383,8 +383,10 @@ extension SyncStore {
                    work.account.contains($0.origin) }) {
                 let (server, headers) = try await removalSession(work.account)
                 if !work.bindings.isEmpty || work.legacyIDs != nil {
+                    guard let state = vault else { throw SyncFailure.changed }
+                    let authority = try SyncPairingAuthority(state: state, account: work.account, headers: headers, departure: work)
                     guard try await endPairing(server: server, headers: headers, bindings: work.bindings,
-                                               legacy: work.legacyIDs) else { return }
+                                               legacy: work.legacyIDs, authority: authority) else { return }
                 }
                 try await revokeKeys(work.keys, server: server, headers: headers)
                 guard try await settleDepartingApps(work, server: server, headers: headers) else { return }
@@ -431,8 +433,10 @@ extension SyncStore {
         if work.sharedDone != true {
             do {
                 if !work.bindings.isEmpty || work.legacyIDs != nil {
+                    guard let state = vault else { throw SyncFailure.changed }
+                    let authority = try SyncPairingAuthority(state: state, account: work.account, headers: headers, departure: work)
                     let confirmed = try await endPairing(server: server, headers: headers, bindings: work.bindings,
-                                                          legacy: work.legacyIDs)
+                                                          legacy: work.legacyIDs, authority: authority)
                     if !confirmed { work.manual = true }
                 }
                 try await revokeKeys(work.keys.subtracting([work.own]), server: server, headers: headers)

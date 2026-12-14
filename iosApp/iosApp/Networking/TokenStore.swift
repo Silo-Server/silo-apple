@@ -228,7 +228,14 @@ actor TokenStore {
     /// ID and proof. Every activation, deactivation, or direct profile write
     /// replaces it, so selecting the same profile again with the same proof
     /// (or with none) is still a new selection.
-    private var profileSelectionGeneration = UUID()
+    private var profileSelectionGeneration = UUID() {
+        didSet { readGeneration.withLock { $0 = UUID() } }
+    }
+
+    /// Invalidate suspended reads on any owner, temporary scope or selection
+    /// transition, even if a second transition restores identical values.
+    private let readGeneration = Mutex(UUID())
+    nonisolated var selectionRevision: UUID { readGeneration.withLock { $0 } }
     /// Playback-scoped credentials received by a TV through remote handoff.
     /// They are process-only and never written into normal per-server slots.
     private var temporaryScope: TemporaryAuthScope? {
@@ -1573,6 +1580,7 @@ actor TokenStore {
     }
 
     private func publishOwnerMirror() {
+        readGeneration.withLock { $0 = UUID() }
         let persistent = persistentCredentialGenerationID
         let temporary = temporaryScope.map { (generation: $0.credentialGenerationID, profileId: $0.profileId) }
         ownerMirror.withLock { $0 = (persistentGeneration: persistent, temporary: temporary) }
