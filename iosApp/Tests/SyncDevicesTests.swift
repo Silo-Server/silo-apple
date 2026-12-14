@@ -371,6 +371,96 @@ final class SyncDevicesTests: XCTestCase {
     }
 
     @MainActor
+    private func rekeyFixture() throws -> (SyncVault, SyncAccessEntry, SyncAccount) {
+        var state = try SyncVault.fresh()
+        let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),
+            token: .syncRandom(), wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation,
+            listKey: .syncRandom(), epoch: 1, version: 4)
+        let member: SyncJSON = ["account_id": "a", "added_at": time]
+        let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](), "accounts": [member]]
+        let account = try SyncAccount(server: server, account: member)
+        let peer: SyncJSON = ["id": "peer", "kind": "phone", "added_at": time]
+        var list = try state.list
+        list["servers"] = [server]
+        list["devices"] = try [remote.device(state.id), peer]
+        try state.adopt(list, remote: remote)
+        return try (state, SyncAccessEntry(peer, accounts: [account], app: false), account)
+    }
+
+    @MainActor
+    func testAcceptedRekeyRetainsConcurrentKeyCheckAndOfflineTVBinding() async throws {
+        for pairing in [false, true] {
+            let (state, target, account) = try rekeyFixture()
+            var saved: SyncVault?
+            let store = SyncStore(vault: state, persist: { saved = $0 })
+            let owner = try SyncLANOwner(tvID: "living-room", name: "TV", platform: "tv")
+            let binding = try Data.syncRandom(32).syncEncoded
+            store.recordRequest = { _, method, _, _ in
+                XCTAssertEqual(method, "PUT")
+                throw SyncFailure.server(503)
+            }
+            var acceptedKey = Data()
+            try await store.performRekey(removing: target) { rotated, _ in
+                acceptedKey = rotated.listKey
+                var latest = try XCTUnwrap(store.vault)
+                latest.requireKeyCheck(account.id, join: account.join)
+                try store.save(latest)
+                if pairing {
+                    try await owner.record(in: store, account: account, binding: binding)
+                }
+                return ["version": 5, "key_epoch": 2, "skipped_openers": [SyncJSON]()]
+            }
+            let durable = try XCTUnwrap(saved)
+            XCTAssertEqual(durable.keyChecks?[account.id], account.join)
+            XCTAssertTrue(durable.remote?.listKey == acceptedKey)
+            XCTAssertEqual(durable.remote?.epoch, 2)
+            XCTAssertEqual(durable.remote?.version, 5)
+            let list = try durable.list
+            XCTAssertFalse(list.mergeRows("devices").contains { $0.mergeText("id") == target.id })
+            XCTAssertTrue(list.mergeMap("removed").mergeRows("devices").contains { $0.mergeText("id") == target.id })
+            guard pairing else {
+                XCTAssertNil(durable.publication)
+                continue
+            }
+            XCTAssertEqual(durable.publication, .ordinary)
+            let restarted = SyncStore(vault: durable, persist: { _ in })
+            var requests = [String]()
+            restarted.recordRequest = { remote, method, headers, body in
+                requests.append(method)
+                if method == "GET" { return [:] }
+                XCTAssertEqual(headers["If-Match"], "\"5\"")
+                let sealed = try XCTUnwrap(body).syncBytes("sealed_list")
+                let padded = try SyncCrypto.open(sealed, key: acceptedKey, aad: SyncCrypto.aad("list", remote.record, 2))
+                let sent = try SyncMerge.decode(SyncListCodec.unpad(padded))
+                let row = try XCTUnwrap(sent.mergeRows("devices").first { $0.mergeText("id") == owner.id })
+                XCTAssertTrue(row.mergeRows("tv_bindings").first?.mergeText("binding") == binding)
+                XCTAssertTrue(sent.mergeMap("removed").mergeRows("devices").contains { $0.mergeText("id") == target.id })
+                return ["version": 6]
+            }
+            try await restarted.refresh()
+            XCTAssertEqual(requests, ["GET", "PUT"])
+            XCTAssertNil(restarted.vault?.publication)
+            XCTAssertEqual(restarted.vault?.remote?.version, 6)
+        }
+    }
+
+    @MainActor
+    func testLateRekeyCannotReplaceAnotherRecord() async throws {
+        let (state, target, _) = try rekeyFixture()
+        let store = SyncStore(vault: state, persist: { _ in })
+        let (replacement, _, _) = try rekeyFixture()
+        do {
+            try await store.performRekey(removing: target) { _, _ in
+                try store.save(replacement)
+                return ["version": 5, "key_epoch": 2, "skipped_openers": [SyncJSON]()]
+            }
+            XCTFail("A rekey receipt belongs to the original record")
+        } catch SyncFailure.changed {}
+        XCTAssertTrue(store.vault?.remote?.record == replacement.remote?.record)
+        XCTAssertEqual(store.vault?.remote?.version, 4)
+    }
+
+    @MainActor
     func testRekeyRequiresConfirmedMembershipAndAccountScope() async throws {
         var state = try SyncVault.fresh()
         var list = try state.list

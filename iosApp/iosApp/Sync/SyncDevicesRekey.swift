@@ -140,6 +140,15 @@ extension SyncVault.Remote {
 extension SyncStore {
     func rekey(removing target: SyncAccessEntry? = nil, opener: String? = nil,
                adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))? = nil) async throws {
+        try await performRekey(removing: target, opener: opener, adding: adding) { remote, body in
+            try await SyncTransport(remote.store).request("POST", remote.path + "/rekey",
+                                                         headers: remote.headerForWrite, body: body)
+        }
+    }
+
+    func performRekey(removing target: SyncAccessEntry?, opener: String? = nil,
+                      adding: ((SyncVault.Remote, Data) throws -> (SyncJSON, SyncJSON))? = nil,
+                      post: @MainActor (SyncVault.Remote, SyncJSON) async throws -> SyncJSON) async throws {
         var removing = target
         var replacing = opener
         var addition = adding
@@ -166,8 +175,7 @@ extension SyncStore {
                 let body = try remote.rotate(&list, adding: addition)
                 let response: SyncJSON
                 do {
-                    response = try await SyncTransport(remote.store).request("POST", remote.path + "/rekey",
-                        headers: remote.headerForWrite, body: body)
+                    response = try await post(remote, body)
                 } catch SyncFailure.server(let status) where status == 409 || status == 412 {
                     continue
                 }
@@ -176,10 +184,28 @@ extension SyncStore {
                 let skipped = try response.syncObjects("skipped_openers").map(SyncDeviceRemoval.openerID)
                 let requested = try Set(list.syncObjects("openers").map(SyncDeviceRemoval.openerID))
                 guard Set(skipped).isSubset(of: requested) else { throw SyncFailure.identity }
-                remote.version += 1
-                state.skippedOpeners = skipped.isEmpty ? nil : skipped
-                state.remote = remote
-                state.publication = nil
+                // Only install the rotation on the record that authorized it.
+                // While the request was in flight, other work could have saved
+                // key checks, pairing bindings or an offline list edit.
+                guard let original = state.remote, let current = vault, current.id == state.id,
+                      var live = current.remote, live.record == original.record, live.store == original.store,
+                      live.version == original.version, live.epoch == original.epoch, live.listKey == original.listKey,
+                      live.token == original.token, live.wrappingKey == original.wrappingKey else { throw SyncFailure.changed }
+                let edited = current.listBytes != state.listBytes
+                state = current
+                if edited {
+                    let merged = try SyncMerge.combine(local: current.list, remote: list)
+                    state.publication = try merged.syncData == list.syncData ? nil : (current.publication ?? .ordinary)
+                    list = merged
+                } else {
+                    state.publication = nil
+                }
+                live.listKey = remote.listKey
+                live.epoch = remote.epoch
+                live.version += 1
+                let outstanding = Set(current.skippedOpeners ?? []).subtracting(skip).union(skipped)
+                state.skippedOpeners = outstanding.isEmpty ? nil : outstanding.sorted()
+                state.remote = live
             } else {
                 guard removing != nil, skip.isEmpty, addition == nil else { throw SyncFailure.changed }
                 _ = try SyncListCodec.pad(list.syncData, revoking: true)
