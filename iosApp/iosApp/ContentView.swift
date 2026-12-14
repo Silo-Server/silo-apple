@@ -205,6 +205,9 @@ struct ContentView: View {
             playDeepLinkTask = nil
         }
         .onAppear {
+            #if !os(tvOS)
+            router.syncAudioStore = audioStore
+            #endif
             drainIncomingDeepLink()
             // Reachability recovery edge for a sticky update-required verdict
             // (see `ConnectionMonitor.onContractRecheckNeeded`). Idempotent,

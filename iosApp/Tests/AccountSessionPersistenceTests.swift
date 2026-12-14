@@ -23,6 +23,33 @@ final class AccountSessionPersistenceTests: XCTestCase {
                                        replacingOtherAccounts: false, expectedRevision: revision ?? store.selectionRevision)
     }
 
+    #if !os(tvOS)
+    func testPersonalIntroductionsKeepPlayingAccountAndItsProfileSelected() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("other") }
+        let current = try await store.installAccountSession(accessToken: "current", refreshToken: "refresh", accountID: "a")
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("proof")
+        let revision = store.selectionRevision
+        for (server, origin) in [("server", "https://session.example"), ("other", "https://other.example")] {
+            try await store.saveSyncSession(serverID: server, origin: origin, accessToken: "added",
+                refreshToken: "added-refresh", accountID: "b", username: nil, expectedRevision: revision)
+            XCTAssertEqual(accounts.selection()?.localAccountId, current.account.id)
+            XCTAssertEqual(store.selectionRevision, revision)
+            XCTAssertTrue(try accounts.accounts(onServer: server).contains { $0.serverUserId == "b" && $0.isSignedIn })
+        }
+        do {
+            try await store.saveSyncSession(serverID: "server", origin: current.account.origin, accessToken: "replacement",
+                refreshToken: "replacement-refresh", accountID: "a", username: nil, expectedRevision: revision)
+            XCTFail("Overwrote a playing account")
+        } catch AccountStoreError.credentialsChanged {}
+        let auth = await store.captureOrdinaryRequestAuth()
+        XCTAssertEqual(auth?.profileId, "profile")
+        XCTAssertEqual(auth?.profileToken, "proof")
+        XCTAssertEqual(auth?.accessToken, "current")
+    }
+    #endif
+
     func testConditionalPairingRefusalPublishesNoSelectors() async throws {
         let (store, _, _, accounts) = try await harness()
         defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("tv") }

@@ -1234,6 +1234,32 @@ actor TokenStore {
         }
     }
 
+    #if !os(tvOS)
+    /// A personal transfer can introduce several accounts on one server.
+    /// Only the final picker choice may change the active identity.
+    func saveSyncSession(serverID: String, origin: String, accessToken: String, refreshToken: String,
+                         accountID: String, username: String?, expectedRevision: UUID) throws {
+        try AccountStore.withCredentialLock {
+            guard temporaryScope == nil, selectionRevision == expectedRevision else {
+                throw AccountStoreError.credentialsChanged
+            }
+            let existing = try accounts.accounts(onServer: serverID).first {
+                $0.serverUserId == accountID && $0.origin == origin
+            }
+            if let existing {
+                guard existing.tvOwner == nil,
+                      !(existing.isSignedIn && existing.localAccountId == accounts.selection()?.localAccountId),
+                      existing.localAccountId != activeAccount?.localAccountId else {
+                    throw AccountStoreError.credentialsChanged
+                }
+            }
+            try commitSignIn(serverID: serverID, origin: origin, accessToken: accessToken,
+                             refreshToken: refreshToken, accountID: accountID, username: username,
+                             replacingOtherAccounts: false, clearProfile: true, select: false) { _, _ in }
+        }
+    }
+    #endif
+
     /// Explicit receiver targets are persisted without changing the active owner.
     /// Comparison and checked keychain publication occur in one actor turn.
     @discardableResult

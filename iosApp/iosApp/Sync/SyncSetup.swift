@@ -30,6 +30,19 @@ extension SyncJoin {
 }
 
 extension SyncStore {
+    var connectedRestorations: [SyncAccount] {
+        let batch = restoringAccounts
+        guard !batch.contains(where: { vault?.restoration?[$0.id]?.status == .pending }) else { return [] }
+        return batch.filter { vault?.restoration?[$0.id]?.status == .connected }
+    }
+
+    var hasAutomaticRestoration: Bool {
+        restoringAccounts.contains {
+            let status = vault?.restoration?[$0.id]?.status
+            return status == .pending || status == .connected
+        }
+    }
+
     func availableLogins(_ saved: [Account]) -> [Account] {
         let existing = accounts
         return saved.filter { local in
@@ -41,6 +54,14 @@ extension SyncStore {
                          vault?.restoration?[remote.id]?.status == .manual)
             }
         }
+    }
+
+    func firstRestoredLogin(_ candidates: [SyncAccount], saved: [Account],
+                            verifiedServer: (Account) -> String?) -> Account? {
+        for account in candidates {
+            if let login = restoredLogin(account, saved: saved, verifiedServer: verifiedServer) { return login }
+        }
+        return nil
     }
 
     func restoredLogin(_ account: SyncAccount, saved: [Account], verifiedServer: (Account) -> String?) -> Account? {
@@ -78,13 +99,71 @@ struct SyncLoginSelection: Identifiable, Equatable, Sendable {
         epoch = login.epoch
     }
 
-    func matches(_ login: Account) -> Bool { sameAccount(login) && login.epoch == epoch }
+    func matches(_ login: Account) -> Bool { sameAccount(login) && login.isSignedIn && login.epoch == epoch }
 
-    func acceptsRenewal(_ login: Account) -> Bool { sameAccount(login) && login.epoch != epoch }
+    // A rejected refresh can clear the original credentials before the
+    // person taps Sign In Again. The saved identity must still match.
+    func canBeginRenewal(_ login: Account) -> Bool {
+        matches(login) || (sameAccount(login) && login.needsSignIn && login.epoch == nil)
+    }
+
+    func acceptsRenewal(_ login: Account) -> Bool { sameAccount(login) && login.isSignedIn && login.epoch != epoch }
 
     private func sameAccount(_ login: Account) -> Bool {
         login.localAccountId == id && login.serverId == server && user != nil && login.serverUserId == user &&
-            login.tvOwner == nil && login.isSignedIn
+            login.tvOwner == nil
+    }
+}
+
+/// Keep the result visible after profile review, but never offer a TV
+/// invitation for a removed or replaced membership.
+struct SyncJoinReview {
+    let id: String
+    let join: String
+
+    init(_ account: SyncAccount) {
+        id = account.id
+        join = account.join
+    }
+
+    func current(in verified: [SyncAccount]) -> SyncAccount? {
+        verified.first { $0.id == id && $0.join == join }
+    }
+}
+
+struct SyncEnrollmentFailure {
+    let label: String
+    let renewal: SyncLoginSelection?
+
+    init(_ login: Account, error: Error) {
+        label = SyncAccount.label(username: login.username, server: login.origin)
+        switch error as? SyncFailure {
+        case .sessionCannotManageKeys, .renewSignIn: renewal = SyncLoginSelection(login)
+        default: renewal = nil
+        }
+    }
+}
+
+/// Renewal leaves the settings sheet. Carry only identities through sign-in,
+/// including the membership version of each outstanding profile decision.
+struct SyncEnrollmentResume: Identifiable, Equatable {
+    let login: SyncLoginSelection
+    let remaining: [SyncLoginSelection]
+    let profiles: [String: String]
+    var id: String { login.id }
+
+    func renewed(with signedIn: Account) -> Self? {
+        guard login.acceptsRenewal(signedIn) else { return nil }
+        return Self(login: SyncLoginSelection(signedIn), remaining: remaining, profiles: profiles)
+    }
+
+    func choices(in available: [Account]) -> Set<String> {
+        let selected = [login] + remaining
+        return Set(available.filter { account in selected.contains { $0.matches(account) } }.map(\.id))
+    }
+
+    func pendingProfiles(in accounts: [SyncAccount]) -> [SyncAccount] {
+        accounts.filter { profiles[$0.id] == $0.join && $0.consent == nil }
     }
 }
 
@@ -93,9 +172,9 @@ struct SyncSetup: View {
     let available: [Account]
     let verifying: Account?
     @Binding var pin: String
+    @Binding var chosen: Set<String>
     let confirm: ([Account]) -> Void
     let cancel: () -> Void
-    @State private var chosen = Set<String>()
 
     var body: some View {
         Section {

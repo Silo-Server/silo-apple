@@ -280,7 +280,7 @@ final class ServerRegistry {
     /// entry's place, since the person just chose it; without a proof it is
     /// saved as its own entry. Returns the saved entry.
     @discardableResult
-    func addOrUpdate(_ entry: ServerEntry) -> ServerEntry? {
+    func addOrUpdate(_ entry: ServerEntry, deferMerging: Bool = false) -> ServerEntry? {
         let previousEntries = entries
         let update = staging(entry)
         entries = update.entries
@@ -297,7 +297,7 @@ final class ServerRegistry {
             return nil
         }
         registerDiagnosticsSensitiveHosts([update.entry])
-        return finishSaving(update.entry, isExistingEntry: update.existing)
+        return finishSaving(update.entry, isExistingEntry: update.existing, deferMerging: deferMerging)
     }
 
     /// Build the proposed registry without publishing or writing any of it.
@@ -325,7 +325,7 @@ final class ServerRegistry {
     }
 
     @discardableResult
-    private func finishSaving(_ merged: ServerEntry, isExistingEntry: Bool) -> ServerEntry? {
+    private func finishSaving(_ merged: ServerEntry, isExistingEntry: Bool, deferMerging: Bool = false) -> ServerEntry? {
         // Emitted after host registration, not before: this line carries no
         // hostname, but on the very first add there is a window where the
         // redactor does not yet know this host, and no diagnostics line should
@@ -343,6 +343,9 @@ final class ServerRegistry {
             // Saved again at an address merged away earlier: its own server now.
             accounts.forgetMergedServer(merged.id)
         }
+        // A Sync introduction saves a route without choosing it. Let the
+        // normal launch merge handle aliases without moving a running session.
+        if deferMerging { return merged }
         let survivors = mergeDuplicateServersAfterLaunch(preferring: isExistingEntry ? nil : merged.id)
         scheduleDuplicateServerProof()
         return self.entry(with: survivors[merged.id] ?? merged.id)

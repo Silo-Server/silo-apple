@@ -152,7 +152,7 @@ struct ServerSetupView: View {
                     Button(transferLabel) { destination = .transfer }
                         .buttonStyle(.marquee(.primary))
                 }
-                if !store.enabled {
+                if !store.enabled && store.restoringAccounts.isEmpty {
                     Button(.siloSyncUseAnotherDevice) { destination = .receive }
                         .buttonStyle(.marquee(transferLabel == nil ? .primary : .glass))
                 } else {

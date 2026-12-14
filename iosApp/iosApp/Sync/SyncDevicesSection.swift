@@ -241,7 +241,8 @@ struct SyncDeviceReceiver: View {
     }
 
     private func receive() async {
-        await store.run {
+        await store.runWhenIdle {
+            guard store.canReceiveDevice else { throw SyncFailure.changed }
             let relay = try SyncRelay()
             do {
                 code = try await relay.start()

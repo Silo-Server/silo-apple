@@ -77,7 +77,7 @@ final class SyncStore {
     }
     #endif
     var incomingLink: String?
-    var renewedLogin: SyncLoginSelection?
+    var renewedLogin: SyncEnrollmentResume?
     var recoveryCode: String?
     var succeeded = false
 
@@ -90,6 +90,16 @@ final class SyncStore {
 
     func load() throws {
         if vault == nil { vault = try SyncVault.load() }
+    }
+
+    /// Foreground reconciliation may already own the store when a sheet
+    /// appears. Wait only for the lifetime of the requesting view task.
+    func runWhenIdle(_ operation: () async throws -> Void) async {
+        while busy {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        guard !Task.isCancelled else { return }
+        await run(operation)
     }
 
     func run(_ operation: () async throws -> Void) async {

@@ -197,6 +197,7 @@ extension SyncStore {
     @discardableResult
     func newSession(link: SyncJoin? = nil, local: Account? = nil, synced: SyncAccount? = nil,
                     pin: String = "", replacePersonKey: Bool = false) async throws -> String? {
+        let selection = TokenStore.shared.selectionRevision
         markActivation("E01")
         try await refreshIfAvailable()
         guard var state = vault else { throw SyncFailure.storage }
@@ -435,7 +436,20 @@ extension SyncStore {
                 guard rotated else { throw SyncFailure.changed }
                 AccountDirectory.shared.reload()
             } else if local == nil {
-                guard await ReceiverPairingCoordinator.persistServer(credentials) != nil else { throw SyncFailure.storage }
+                let registry = ServerRegistry.shared
+                let id = ServerRegistry.serverId(for: credentials.url)
+                let saved = registry.entry(matching: id)
+                guard saved?.verifiedServerId == nil || saved?.verifiedServerId == server else { throw SyncFailure.identity }
+                let route = ServerEntry(id: saved?.id ?? id, url: saved?.url ?? credentials.url,
+                                        fetchedName: saved?.fetchedName ?? credentials.fetchedName,
+                                        lastUsedAt: saved?.lastUsedAt ?? Date(), verifiedServerId: server)
+                guard registry.addOrUpdate(route, deferMerging: true) != nil else { throw SyncFailure.storage }
+                do {
+                    try await TokenStore.shared.saveSyncSession(serverID: route.id, origin: route.url,
+                        accessToken: credentials.accessToken, refreshToken: credentials.refreshToken,
+                        accountID: credentials.accountID, username: credentials.username, expectedRevision: selection)
+                } catch AccountStoreError.credentialsChanged { throw SyncFailure.changed }
+                catch { throw SyncFailure.storage }
                 AccountDirectory.shared.reload()
             }
         }

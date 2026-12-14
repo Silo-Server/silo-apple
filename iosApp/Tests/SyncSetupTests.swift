@@ -32,6 +32,122 @@ final class SyncSetupTests: XCTestCase {
         XCTAssertFalse(selection.acceptsRenewal(login))
     }
 
+    func testRenewalRetainsOnlyUnfinishedChoicesWithCurrentIdentities() throws {
+        let b = Account(serverId: "server", origin: "https://example.org", serverUserId: "b",
+                        accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        var c = Account(serverId: "server", origin: b.origin, serverUserId: "c",
+                        accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        let a = try SyncAccount(server: ["server_id": "s", "addresses": [["url": b.origin]]],
+                                account: ["account_id": "a", "added_at": "earlier"])
+        let request = SyncEnrollmentResume(login: SyncLoginSelection(b), remaining: [SyncLoginSelection(c)],
+                                           profiles: [a.id: a.join])
+        var expired = b
+        expired.needsSignIn = true
+        expired.epoch = nil
+        expired.accessToken = nil
+        XCTAssertTrue(request.login.canBeginRenewal(expired))
+        XCTAssertNil(request.renewed(with: expired))
+        XCTAssertNil(request.renewed(with: b))
+        XCTAssertNil(request.renewed(with: c))
+        var renewed = b
+        renewed.epoch = UUID()
+        let resume = try XCTUnwrap(request.renewed(with: renewed))
+        XCTAssertEqual(resume.choices(in: [c, renewed]), [b.id, c.id])
+        c.epoch = UUID()
+        XCTAssertEqual(resume.choices(in: [c, renewed]), [b.id])
+        XCTAssertEqual(resume.pendingProfiles(in: [a]).map(\.id), [a.id])
+        let replacement = try SyncAccount(server: ["server_id": "s", "addresses": [["url": b.origin]]],
+                                          account: ["account_id": "a", "added_at": "later"])
+        XCTAssertTrue(resume.pendingProfiles(in: [replacement]).isEmpty)
+    }
+
+    func testDeniedEnrollmentNamesLoginWithoutOfferingForbiddenRenewal() {
+        let login = Account(serverId: "server", origin: "https://example.org", serverUserId: "b",
+                            username: "Sam", accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        let denial = SyncEnrollmentFailure(login, error: SyncFailure.server(403))
+        XCTAssertEqual(denial.label, "Sam · https://example.org")
+        XCTAssertNil(denial.renewal)
+        let expired = SyncEnrollmentFailure(login, error: SyncFailure.renewSignIn)
+        XCTAssertEqual(expired.renewal, SyncLoginSelection(login))
+    }
+
+    func testJoinReviewKeepsReturnedIdentityThroughProfileDecisionAndRejectsRejoin() throws {
+        let server: SyncJSON = ["server_id": "s", "name": "Studio", "addresses": [["url": "https://example.org"]]]
+        var row: SyncJSON = ["account_id": "a", "name": "Sam", "added_at": "first"]
+        let joined = try SyncAccount(server: server, account: row)
+        let review = SyncJoinReview(joined)
+        XCTAssertEqual(review.current(in: [joined])?.displayLabel, "Sam · Studio")
+        row["uses_profiles"] = false
+        let declined = try SyncAccount(server: server, account: row)
+        XCTAssertEqual(review.current(in: [declined])?.consent, false)
+        row["added_at"] = "replacement"
+        let replacement = try SyncAccount(server: server, account: row)
+        XCTAssertNil(review.current(in: [replacement]))
+        XCTAssertNil(review.current(in: []))
+    }
+
+    @MainActor
+    func testBusyStoreDefersOneUnlockActionAndCancelsDismissedAction() async throws {
+        let store = SyncStore(vault: try .fresh(), persist: { _ in })
+        var starts = 0
+        store.busy = true
+        let pending = Task { await store.runWhenIdle { starts += 1 } }
+        let dismissed = Task { await store.runWhenIdle { starts += 100 } }
+        await Task.yield()
+        XCTAssertEqual(starts, 0)
+        dismissed.cancel()
+        store.busy = false
+        await dismissed.value
+        await pending.value
+        XCTAssertEqual(starts, 1)
+        XCTAssertFalse(store.busy)
+    }
+
+    @MainActor
+    func testAccountsCannotAutoRestoreFromHomeOrSwitchDuringPlayback() {
+        let router = AppRouter()
+        router.authState = .authenticated
+        XCTAssertFalse(router.canResumeSyncSetup)
+        router.presentPlayer(contentId: "synthetic")
+        XCTAssertFalse(router.canOpenSyncAccount)
+    }
+
+    @MainActor
+    func testLocalTransferRestartsAndPicksFirstConnectedAccountInListOrder() throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let person = P256.Signing.PrivateKey()
+        let logins = ["a", "b"].map { id in
+            Account(serverId: id, origin: "https://\(id).example.org", serverUserId: id,
+                    accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        }
+        list["servers"] = logins.map { login -> SyncJSON in
+            let account: SyncJSON = ["account_id": login.serverId, "person_key": person.rawRepresentation.syncEncoded,
+                                     "person_public_key": person.publicKey.x963Representation.syncEncoded]
+            return ["server_id": login.serverId, "accounts": [account], "addresses": [["url": login.origin]]]
+        }
+        try state.adopt(list, remote: nil)
+        try state.queueIntroductions()
+        let restored = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        let store = SyncStore(vault: restored, persist: { _ in })
+        XCTAssertFalse(store.enabled)
+        XCTAssertTrue(store.hasAutomaticRestoration)
+        XCTAssertEqual(store.restoringAccounts.map(\.id), ["a/a", "b/b"])
+        XCTAssertTrue(store.connectedRestorations.isEmpty)
+        state.sessionEpochs = ["a/a": try XCTUnwrap(logins[0].epoch), "b/b": try XCTUnwrap(logins[1].epoch)]
+        state.restoration?["a/a"] = .init(join: SyncMerge.earliest, status: .connected)
+        try store.save(state)
+        XCTAssertTrue(store.connectedRestorations.isEmpty, "B still has an introduction in flight")
+        state.restoration?["b/b"] = .init(join: SyncMerge.earliest, status: .connected)
+        try store.save(state)
+        let first = store.firstRestoredLogin(store.connectedRestorations, saved: Array(logins.reversed())) { $0.serverId }
+        XCTAssertEqual(first?.id, logins[0].id)
+        state.restoration?["a/a"] = .init(join: SyncMerge.earliest, status: .offline)
+        try store.save(state)
+        let fallback = store.firstRestoredLogin(store.connectedRestorations, saved: logins) { $0.serverId }
+        XCTAssertEqual(fallback?.id, logins[1].id)
+    }
+
     @MainActor
     func testRestoreSkipsMissingSessionAndRejectsDifferentServerOrReplacedLogin() throws {
         var state = try hosted()

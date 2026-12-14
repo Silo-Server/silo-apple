@@ -87,7 +87,7 @@ struct SyncLinks: ViewModifier {
                 SyncSettings(link: store.incomingLink ?? "")
             }
             .sheet(item: $store.renewedLogin) { login in
-                SyncSettings(destination: store.enabled ? .accounts : .enroll, selected: login)
+                SyncSettings(destination: store.enabled ? .accounts : .enroll, resume: login)
             }
             .task(id: phase) {
                 guard phase == .active else { return }
@@ -131,6 +131,10 @@ struct SyncSettings: View {
     @State private var receiving = false
     @State private var received = false
     @State private var automaticAction = true
+    @State private var unlockAttempt: UUID? = UUID()
+    @State private var chosen = Set<String>()
+    @State private var enrollmentFailure: SyncEnrollmentFailure?
+    private let resume: SyncEnrollmentResume?
     private let selected: SyncLoginSelection?
     private let root: SyncDestination
     private let localID: String?
@@ -141,7 +145,6 @@ struct SyncSettings: View {
     @State private var scanKit = false
     @State private var transferred: SyncPlatformTransfer.Item?
     @State private var serviceMismatch = false
-    @State private var offerTV: SyncAccount?
     @State private var profileQueue = [SyncAccount]()
     @State private var passkeyProblem = false
     @State private var turningOff = false
@@ -149,7 +152,6 @@ struct SyncSettings: View {
     @State private var unlocked = false
     @State private var saved = [Account]()
     @State private var verifying: Account?
-    @State private var renewAccount: Account?
     @State private var mainPIN = ""
     @State private var profileChoice: SyncAccount?
     @State private var removing: SyncAccount?
@@ -159,10 +161,11 @@ struct SyncSettings: View {
     @State private var pairing = ""
     @State private var relay: SyncPageLink?
     @State private var reviewingRelay = false
-    @State private var joined: SyncAccount?
+    @State private var joined: SyncJoinReview?
 
     init(link: String = "", destination: SyncDestination = .settings,
-         selected: SyncLoginSelection? = nil, localID: String? = nil) {
+         selected: SyncLoginSelection? = nil, resume: SyncEnrollmentResume? = nil, localID: String? = nil) {
+        self.resume = resume
         self.localID = localID
         _link = State(initialValue: link)
         _destination = State(initialValue: link.isEmpty ? destination : .join)
@@ -203,6 +206,9 @@ struct SyncSettings: View {
         .frame(minWidth: 470, minHeight: 570)
         #endif
         .interactiveDismissDisabled(store.busy || offeredKit)
+        .onChange(of: store.failure) { _, failure in
+            if failure == nil { enrollmentFailure = nil }
+        }
         .onChange(of: store.enabled) { _, enabled in
             if !enabled {
                 offeredKit = false
@@ -211,7 +217,7 @@ struct SyncSettings: View {
             }
         }
         .syncAccountReview(store: store, unlocked: unlocked)
-        .task { await unlock() }
+        .task(id: unlockAttempt) { if unlockAttempt != nil { await unlock() } }
         #if os(iOS)
         .task(id: unlocked) {
             if unlocked && UIDevice.current.userInterfaceIdiom == .pad {
@@ -220,11 +226,14 @@ struct SyncSettings: View {
         }
         #endif
         .onDisappear {
+            automaticAction = false
             store.recoveryCode = nil
             if !receiving { store.acceptImport = false }
         }
         .onChange(of: phase) { _, value in
             if value == .background {
+                automaticAction = false
+                unlockAttempt = nil
                 unlocked = false
                 mainPIN = ""
                 verifying = nil
@@ -251,7 +260,7 @@ struct SyncSettings: View {
                 }
                 #endif
             } else {
-                Button(.siloSyncUnlock) { Task { await unlock() } }
+                Button(.siloSyncUnlock) { unlockAttempt = UUID() }
             }
         }
         .formStyle(.grouped)
@@ -304,6 +313,7 @@ struct SyncSettings: View {
             if let localID {
                 localAccount(localID)
             } else {
+                joinedSection
                 restoreSection
                 accountsSection
                 SyncProfilesPicker(store: store)
@@ -330,10 +340,11 @@ struct SyncSettings: View {
         case .join:
             joinSection
         case .options, .transfer, .receive:
-            if store.enabled {
+            if store.enabled || !store.restoringAccounts.isEmpty {
                 restoreSection
                 accountsSection
-            } else {
+            }
+            if !store.enabled {
                 importConsent
                 Section {
                     if store.canReceiveDevice {
@@ -350,7 +361,7 @@ struct SyncSettings: View {
         case .enroll:
             Text(.siloSyncIntro).foregroundStyle(.secondary)
             if canCreate {
-                SyncSetup(store: store, available: available, verifying: verifying, pin: $mainPIN, confirm: enable) {
+                SyncSetup(store: store, available: available, verifying: verifying, pin: $mainPIN, chosen: $chosen, confirm: enable) {
                     destination = root == .accounts ? .accounts : .settings
                     verifying = nil
                     mainPIN = ""
@@ -426,7 +437,11 @@ struct SyncSettings: View {
             .sheet(isPresented: $receiving, onDismiss: {
                 if received {
                     received = false
-                    perform { try await finishRestore() }
+                    Task { await store.runWhenIdle {
+                        guard unlocked, phase != .background else { throw CancellationError() }
+                        try await finishRestore()
+                        saved = try Self.personalLogins()
+                    } }
                 }
             }) {
                 SyncDeviceReceiver(completed: { received = true }, store: store, base: base)
@@ -453,21 +468,24 @@ struct SyncSettings: View {
     private var alerts: some View {
         destinations
             .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
-                if let local = renewAccount, store.failure == .sessionCannotManageKeys || store.failure == .renewSignIn {
+                if let local = enrollmentFailure?.renewal {
                     Button(.accountSignInAgain) {
                         store.failure = nil
-                        renewAccount = nil
+                        enrollmentFailure = nil
                         dismiss()
-                        router.beginSignIn(onServer: local.serverId, renewing: local.localAccountId, resumeSync: true)
+                        let remaining = available.filter { chosen.contains($0.id) && $0.id != local.id }
+                        let profiles = Dictionary(profileQueue.map { ($0.id, $0.join) }, uniquingKeysWith: { _, last in last })
+                        router.beginSyncRenewal(.init(login: local,
+                            remaining: remaining.map(SyncLoginSelection.init), profiles: profiles))
                     }
-                    Button(.commonCancel, role: .cancel) { renewAccount = nil; store.failure = nil }
+                    .disabled(!router.canOpenSyncAccount)
+                    Button(.commonCancel, role: .cancel) { enrollmentFailure = nil; store.failure = nil }
                 } else {
                     Button(.commonDone) { store.failure = nil }
                 }
             } message: {
-                if let local = renewAccount ?? verifying {
-                    Text(verbatim: SyncAccount.label(username: local.username, server: local.origin)
-                        + "\n" + AppLanguage.string(errorMessage))
+                if let enrollmentFailure {
+                    Text(verbatim: enrollmentFailure.label + "\n" + AppLanguage.string(errorMessage))
                 } else { Text(errorMessage) }
             }
     }
@@ -549,17 +567,19 @@ struct SyncSettings: View {
     }
 
     private func enable(_ choices: [Account]) {
-        perform {
-            for login in choices { try await enroll(login, queueChoice: true) }
-            verifying = nil
-            mainPIN = ""
-            try await store.enable(at: base)
-            transferred = try? SyncPlatformTransfer.read()
-            destination = .recovery
-            offeredKit = true
-            UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
-            showNextProfile()
-        }
+        perform { try await enableSync(choices) }
+    }
+
+    private func enableSync(_ choices: [Account]) async throws {
+        for login in choices { try await enroll(login, queueChoice: true) }
+        verifying = nil
+        mainPIN = ""
+        try await store.enable(at: base)
+        transferred = try? SyncPlatformTransfer.read()
+        destination = .recovery
+        offeredKit = true
+        UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
+        showNextProfile()
     }
 
     @ViewBuilder private var openingChoices: some View {
@@ -606,11 +626,10 @@ struct SyncSettings: View {
 
     private func finishRestore() async throws {
         UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
+        let setup = router.canResumeSyncSetup
         try await store.introducePending()
         destination = .accounts
-        if router.authState == .needsServerSetup || router.authState == .needsLogin {
-            try await open(store.restoringAccounts.filter { store.vault?.restoration?[$0.id]?.status == .connected })
-        }
+        if setup && router.canResumeSyncSetup { try await open(store.connectedRestorations) }
     }
 
     private var restoreSection: some View {
@@ -619,6 +638,7 @@ struct SyncSettings: View {
                 if try await store.introduce(account) == nil { try await open([account]) }
             }
         }
+        .disabled(!router.canOpenSyncAccount)
     }
 
     private var joinSection: some View {
@@ -702,23 +722,27 @@ struct SyncSettings: View {
                 ForEach(available) { local in addLogin(local) }
             }
         }
-        #if os(iOS)
-        if let account = offerTV, !store.pairedTVs.isEmpty, store.accounts.contains(where: {
-            $0.id == account.id && $0.join == account.join
-        }) {
-            Section(.siloSyncAlsoInvite) {
+    }
+
+    @ViewBuilder private var joinedSection: some View {
+        if let account = joined?.current(in: store.verifiedAccounts) {
+            Section(.siloSyncAccountAdded) {
                 Text(verbatim: account.displayLabel)
-                SyncTVInviteMenu(store: store, account: account)
-                Button(.siloSyncSetupLater) { offerTV = nil }
+                #if os(iOS)
+                if !store.pairedTVs.isEmpty { SyncTVInviteMenu(store: store, account: account) }
+                #endif
+                Button(.siloSyncConnect) { perform { try await open([account]) } }
+                    .disabled(!router.canOpenSyncAccount)
+                Button(.siloSyncSetupLater) { self.joined = nil }
             }
         }
-        #endif
     }
 
     private func serverAccount(_ account: SyncAccount, password: Bool) -> some View {
         let needsSignIn = store.vault?.unverified?[account.id] == account.join
         return DisclosureGroup {
             Button(.siloSyncDirectSignIn) { directSignIn(account) }
+                .disabled(!router.canOpenSyncAccount)
             if !needsSignIn {
                 if !password {
                     Button(.siloSyncConnect) {
@@ -729,6 +753,7 @@ struct SyncSettings: View {
                             try await open([account])
                         }
                     }
+                    .disabled(!router.canOpenSyncAccount)
                     if saved.contains(where: { $0.serverUserId == account.account && account.contains($0.origin) }) {
                         NavigationLink { SyncApprovalView(store: store, account: account) } label: {
                             Label(.siloSyncPendingSignIns, systemImage: "person.badge.clock")
@@ -766,12 +791,9 @@ struct SyncSettings: View {
                 link = ""
                 appCode = ""
                 typedAddress = ""
-                offerTV = account
+                joined = SyncJoinReview(account)
                 destination = .accounts
-                if account.consent == nil && hasProfiles {
-                    joined = account
-                    profileChoice = account
-                } else { try await open([account]) }
+                if account.consent == nil && hasProfiles { profileChoice = account }
             }
         }
     }
@@ -780,21 +802,19 @@ struct SyncSettings: View {
         let pin = verifying?.id == local.id ? mainPIN : ""
         mainPIN = ""
         verifying = nil
-        renewAccount = nil
+        enrollmentFailure = nil
         do {
             try await store.newSession(local: local, pin: pin, replacePersonKey: replacing)
             try store.connected(local)
-        } catch let failure as SyncFailure where failure == .sessionCannotManageKeys || failure == .renewSignIn {
-            renewAccount = local
-            throw failure
-        } catch SyncFailure.profilePINRequired {
-            verifying = local
-            throw SyncFailure.profilePINRequired
         } catch SyncFailure.personKeyConflict {
             verifying = local
             mainPIN = pin
             replacedLogin = local
             throw CancellationError()
+        } catch {
+            enrollmentFailure = SyncEnrollmentFailure(local, error: error)
+            if error as? SyncFailure == .profilePINRequired { verifying = local }
+            throw error
         }
         guard let account = store.accounts.first(where: {
             $0.account == local.serverUserId && $0.contains(local.origin) && $0.consent == nil
@@ -805,11 +825,6 @@ struct SyncSettings: View {
     }
 
     private func showNextProfile() {
-        if let joined {
-            self.joined = nil
-            perform { try await open([joined]) }
-            return
-        }
         guard !profileQueue.isEmpty else { return }
         profileChoice = profileQueue.removeFirst()
     }
@@ -820,23 +835,19 @@ struct SyncSettings: View {
     }
 
     private func open(_ accounts: [SyncAccount]) async throws {
-        guard unlocked, router.presentedPlayer == nil else { return }
+        guard unlocked, phase == .active, router.canOpenSyncAccount, !Task.isCancelled else { return }
         let logins = try Self.personalLogins()
-        for account in accounts {
-            guard let local = store.restoredLogin(account, saved: logins, verifiedServer: {
-                guard let entry = ServerRegistry.shared.entry(matching: $0.serverId),
-                      entry.url == $0.origin else { return nil }
-                return entry.verifiedServerId
-            }) else { continue }
-            do {
-                try await router.openAccount(local.localAccountId, onServer: local.serverId)
-                if AuthService.shared.openAccount?.epoch == local.epoch {
-                    dismiss()
-                    return
-                }
-            } catch is CancellationError { throw CancellationError() }
-            catch { continue }
-        }
+        guard !accounts.isEmpty else { return }
+        guard let local = store.firstRestoredLogin(accounts, saved: logins, verifiedServer: {
+            guard let entry = ServerRegistry.shared.entry(matching: $0.serverId),
+                  entry.url == $0.origin else { return nil }
+            return entry.verifiedServerId
+        }) else { throw SyncFailure.changed }
+        router.isReceivingCompanionSetup = true
+        defer { router.isReceivingCompanionSetup = false }
+        try await router.openAccount(local.localAccountId, onServer: local.serverId)
+        guard AuthService.shared.openAccount?.epoch == local.epoch else { throw SyncFailure.changed }
+        dismiss()
     }
 
     static func personalLogins() throws -> [Account] {
@@ -862,8 +873,9 @@ struct SyncSettings: View {
             return
             #endif
         }
-        do {
-            try store.load()
+        guard !Task.isCancelled, phase != .background else { return }
+        await store.runWhenIdle {
+            guard phase != .background else { throw CancellationError() }
             saved = try Self.personalLogins()
             try store.reconcileRestoreSignIns(saved) { login in
                 guard let entry = ServerRegistry.shared.entry(matching: login.serverId),
@@ -877,27 +889,38 @@ struct SyncSettings: View {
             if link.hasPrefix(SyncRelay.prefix) {
                 routeRelay()
             } else if initial, destination == .transfer, store.canReceiveDevice, let transferred, transferred.store == base {
-                perform { try await store.openTransferred(transferred); try await finishRestore() }
+                try await store.openTransferred(transferred)
+                try await finishRestore()
             } else if initial, destination == .receive, store.canReceiveDevice {
-                if !store.busy { receiving = true }
-            } else if initial, let selected, let login = available.first(where: selected.matches) {
-                if destination == .enroll && canCreate && !store.hasLocalData && available.count == 1 {
-                    enable([login])
-                } else if destination == .accounts && store.enabled {
-                    perform { try await enroll(login) }
+                receiving = true
+            } else if initial, let resume {
+                chosen = resume.choices(in: available)
+                profileQueue = resume.pendingProfiles(in: store.verifiedAccounts)
+                guard let login = available.first(where: resume.login.matches) else { throw SyncFailure.changed }
+                if destination == .accounts && store.enabled {
+                    try await enroll(login)
+                } else if destination == .enroll && canCreate && !store.hasLocalData && available.count == 1 &&
+                            resume.remaining.isEmpty {
+                    try await enableSync([login])
                 }
-            } else if destination == .accounts && localID == nil && store.restoringAccounts.contains(where: {
-                let status = store.vault?.restoration?[$0.id]?.status
-                return status == .pending || (status == .connected && router.authState == .needsServerSetup)
-            }) {
-                perform { try await finishRestore() }
-            } else if store.shouldReadOnOpen, destination == .settings, !store.busy {
-                perform { try await store.reconcile() }
+            } else if initial, let selected {
+                guard let login = available.first(where: selected.matches) else { throw SyncFailure.changed }
+                chosen = [login.id]
+                if destination == .enroll && canCreate && !store.hasLocalData && available.count == 1 {
+                    try await enableSync([login])
+                }
+            } else if initial, destination == .accounts, localID == nil, router.canResumeSyncSetup,
+                      store.hasAutomaticRestoration {
+                try await finishRestore()
+            } else if store.shouldReadOnOpen, destination == .settings {
+                try await store.reconcile()
             }
-        } catch { store.failure = .storage }
+            saved = try Self.personalLogins()
+        }
     }
 
     private func directSignIn(_ account: SyncAccount) {
+        guard router.canOpenSyncAccount else { return }
         let registry = ServerRegistry.shared
         do {
             let logins = try AccountStore.shared.accounts()
@@ -924,8 +947,10 @@ struct SyncSettings: View {
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
         passkeyProblem = false
         serviceMismatch = false
+        enrollmentFailure = nil
         Task {
             await store.run {
+                guard unlocked else { throw CancellationError() }
                 try await action()
                 saved = try Self.personalLogins()
             }

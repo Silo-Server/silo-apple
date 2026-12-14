@@ -488,6 +488,30 @@ final class AppRouter {
 
     // MARK: - Player Presentation
 
+    #if !os(tvOS)
+    @ObservationIgnored weak var syncAudioStore: AudioPlaybackStore?
+
+    var canResumeSyncSetup: Bool {
+        (authState == .needsServerSetup || authState == .needsLogin) && canOpenSyncAccount &&
+            AuthService.shared.openAccount == nil
+    }
+
+    var canOpenSyncAccount: Bool {
+        guard !isReceivingCompanionSetup, presentedPlayer == nil,
+              syncAudioStore?.player.hasActiveSession != true, syncAudioStore?.player.isLoading != true else { return false }
+        #if os(iOS)
+        return !PictureInPictureCoordinator.shared.isEngaged && !isRoutingRemotePlayback && isRemotePlaybackEngaged?() != true
+        #else
+        return !visiblePushedRoutes.contains { route in
+            switch route {
+            case .player, .playerWithFile, .offlinePlayer: true
+            default: false
+            }
+        }
+        #endif
+    }
+    #endif
+
     var presentedPlayer: PlayerPresentation?
 
     /// The iOS detail sheet that owns a newly presented player; nil elsewhere.
