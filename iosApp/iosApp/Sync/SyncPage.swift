@@ -4,6 +4,53 @@ import SwiftUI
 /// Select each browser-facing field. No unknown list member, PIN, key,
 /// token or user-supplied profile image is ever sent through this projection.
 enum SyncPage {
+    static func pending(_ state: SyncVault) throws -> [SyncJSON] {
+        let list = try state.list
+        guard let removed = list["removed"] as? SyncJSON else { throw SyncFailure.malformed }
+        let servers = try list.syncObjects("servers")
+        let devices = try list.syncObjects("devices")
+        var rows = [SyncJSON]()
+        func add(_ kind: String, _ job: SyncJSON, name: String? = nil) {
+            let serverID = job["server_id"] as? String
+            let accountID = job["account_id"] as? String
+            let server = servers.first { $0["server_id"] as? String == serverID }
+            let members = server?["accounts"] as? [SyncJSON] ?? []
+            let account = members.first { $0["account_id"] as? String == accountID }
+            var row: SyncJSON = ["kind": kind]
+            row["name"] = name
+            row["server"] = server?["name"] as? String ?? serverID
+            row["account"] = account?["name"] as? String ?? accountID
+            rows.append(row)
+        }
+        for app in try removed.syncObjects("apps") {
+            for job in app["revocations"] as? [SyncJSON] ?? [] where !SyncDeviceWork.settled(job) {
+                add("app", job, name: app["id"] as? String)
+            }
+        }
+        for (_, job) in state.departures ?? [:] {
+            rows.append(["kind": "account", "server": job.account.name, "account": job.account.username])
+        }
+        for account in try removed.syncObjects("accounts") {
+            for job in account["tv_notices"] as? [SyncJSON] ?? [] where job["settled_at"] == nil {
+                let tv = devices.first { $0["id"] as? String == job["tv_id"] as? String }
+                add("notice", job, name: tv?["name"] as? String)
+            }
+        }
+        for device in try removed.syncObjects("devices") {
+            let settled = device["settled"] as? [String: String] ?? [:]
+            let reopened = device["reopened"] as? [String: String] ?? [:]
+            func owed(_ id: String) -> Bool { (settled[id] ?? "") <= (reopened[id] ?? "") }
+            for key in device["keys"] as? [SyncJSON] ?? [] {
+                if try owed(key.syncString("kid")) { add("device", key, name: device["name"] as? String) }
+            }
+            for ref in device["tv_bindings"] as? [SyncJSON] ?? [] {
+                let mark = try ref.syncString("server_id") + "/binding/" + ref.syncString("binding")
+                if owed(mark) { add("tv", ref, name: device["name"] as? String) }
+            }
+        }
+        return rows
+    }
+
     static func project(_ state: SyncVault) throws -> SyncJSON {
         let list = try state.list
         let servers = try list.syncObjects("servers").map { row -> SyncJSON in
@@ -16,6 +63,8 @@ enum SyncPage {
                 var result: SyncJSON = ["accountId": try account.syncString("account_id")]
                 result["name"] = account["name"] as? String
                 result["role"] = account["role"] as? String
+                result["usesProfiles"] = account["uses_profiles"] as? Bool == true && account["profile_detach"] as? Bool != true
+                result["profileSelection"] = account["profile_selection"] as? [String]
                 result["canGrant"] = account["role"] as? String == "user" && row["sign_in"] as? String == "key"
                     && account["person_key"] != nil && account["person_public_key"] != nil
                 return result
@@ -45,8 +94,11 @@ enum SyncPage {
             if let picture = row["picture"] as? String, ProfileAvatarPresets.contains(reference: picture) { item["picture"] = picture }
             return item
         }
-        return ["version": try list.syncNumber("version"), "servers": servers, "devices": devices,
-                "apps": apps, "profiles": profiles]
+        var view: SyncJSON = ["version": try list.syncNumber("version"), "servers": servers, "devices": devices,
+                              "apps": apps, "profiles": profiles]
+        let work = try pending(state)
+        if !work.isEmpty { view["pending"] = work }
+        return view
     }
 
     @MainActor static func send(_ state: SyncVault, relay: SyncRelay) async throws {
@@ -91,6 +143,7 @@ struct SyncPageSession: View {
     @State private var decision: CheckedContinuation<Bool, Never>?
     @State private var granting = false
     @State private var deleting = false
+    @State private var sharesAccount = false
 
     var body: some View {
         NavigationStack {
@@ -100,7 +153,8 @@ struct SyncPageSession: View {
                 } else if decision != nil {
                     if granting {
                         Label(.siloSyncThirdParty, systemImage: "app.badge")
-                        Text(.siloSyncAppWarning)
+                        Text(.siloSyncAppAccessSummary)
+                        if sharesAccount { Text(.siloSyncAppPermissions) }
                     }
                     Text(title).font(.headline)
                     Text(verbatim: details)
@@ -160,6 +214,7 @@ struct SyncPageSession: View {
                     if granting {
                         let request = try SyncGrantRequest(frame: frame)
                         targets = try SyncPage.selected(frame.syncObjects("accounts"), options: SyncGrantTarget.choices(store.servers))
+                        sharesAccount = targets.contains { $0.account != nil }
                         title = .siloSyncAllowApp
                         details = ([request.name] + targets.map {
                             [$0.name, $0.username ?? AppLanguage.string(.siloSyncShareAddresses)] + $0.addresses
@@ -177,6 +232,7 @@ struct SyncPageSession: View {
                         if granting {
                             grants = try await store.grantList(SyncGrantRequest(frame: frame), targets: targets)
                         } else {
+                            if deleting, store.vault?.remote?.version != state.remote?.version { throw SyncFailure.changed }
                             try await store.applyPageChange(change)
                         }
                         status = "done"
@@ -184,7 +240,13 @@ struct SyncPageSession: View {
                 } catch is CancellationError { return }
                 catch { status = "failed" }
                 if let grants { try await channel.send("grants", ["id": id, "servers": grants]) }
-                else { try await channel.send("pageChangeResult", ["id": id, "status": status]) }
+                else {
+                    var result: SyncJSON = ["id": id, "status": status]
+                    if status == "done", !deleting, let current = store.vault, try !SyncPage.pending(current).isEmpty {
+                        result["pending"] = true
+                    }
+                    try await channel.send("pageChangeResult", result)
+                }
                 if grants != nil || (deleting && status == "done") {
                     try await channel.closeAfterPageDone()
                     relay = nil
