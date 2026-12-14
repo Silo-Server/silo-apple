@@ -199,7 +199,25 @@ enum WatchPartyPrimaryAction: Equatable, Sendable {
     case none
 }
 
+/// A local choice takes precedence over a cached or in-flight picker response
+/// for the lifetime of this picker only.
+struct WatchPartyPersonalVisibility {
+    private var changes: [String: Bool] = [:]
+
+    mutating func setHidden(_ hidden: Bool, id: String) {
+        changes[id] = hidden
+    }
+
+    func isHidden(_ id: String, in picker: WatchPartyPicker?) -> Bool {
+        changes[id] ?? (picker?.hiddenPersonal?.contains(id) == true)
+    }
+}
+
 enum WatchPartyLobbyPolicy {
+    static func canResume(_ type: String) -> Bool {
+        SiloMediaType.isMovieLibrary(type) || SiloMediaType.isEpisode(type)
+    }
+
     /// Include the deployment path: two Silo servers may share a public origin.
     static func sameServer(_ lhs: String, _ rhs: String) -> Bool {
         guard let left = authority(lhs), let right = authority(rhs) else { return false }

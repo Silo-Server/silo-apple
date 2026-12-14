@@ -251,7 +251,8 @@ struct WatchPartyMediaPicker: View {
     @State private var recentSeries: [BrowseItem] = []
     @State private var resumeItems: [SectionItem] = []
     @State private var hiddenIDs: Set<String> = []
-    @State private var hiddenPersonal: Set<String> = []
+    // The picker response can predate the most recent Hide or Undo.
+    @State private var personalVisibility = WatchPartyPersonalVisibility()
     @State private var undoItem: (id: String, personal: Bool)?
     #if os(tvOS)
     private enum ChromeFocus: Hashable { case search, close, undo }
@@ -313,14 +314,14 @@ struct WatchPartyMediaPicker: View {
         guard session.hasUpgrades else { return nil }
         if personal {
             guard resumeItems.contains(where: { $0.contentId == contentId }),
-                  !hiddenPersonal.contains(contentId) else { return nil }
+                  !personalVisibility.isHidden(contentId, in: session.picker) else { return nil }
         } else {
             guard session.picker?.sharedHistory?.contains(where: { $0.id == contentId }) == true,
                   !hiddenIDs.contains(contentId) else { return nil }
         }
         return {
             if session.setHidden(true, contentId: contentId, personal: personal) {
-                if personal { hiddenPersonal.insert(contentId) } else { hiddenIDs.insert(contentId) }
+                if personal { personalVisibility.setHidden(true, id: contentId) } else { hiddenIDs.insert(contentId) }
                 undoItem = (contentId, personal)
                 destination = nil
             }
@@ -332,7 +333,7 @@ struct WatchPartyMediaPicker: View {
         if let undoItem {
             Button {
                 if session.setHidden(false, contentId: undoItem.id, personal: undoItem.personal) {
-                    if undoItem.personal { hiddenPersonal.remove(undoItem.id) } else { hiddenIDs.remove(undoItem.id) }
+                    if undoItem.personal { personalVisibility.setHidden(false, id: undoItem.id) } else { hiddenIDs.remove(undoItem.id) }
                     self.undoItem = nil
                 }
             } label: {
@@ -379,8 +380,7 @@ struct WatchPartyMediaPicker: View {
             }
         }
         let privatePicks = resumeItems.filter { item in
-            !hiddenPersonal.contains(item.contentId) &&
-            session.picker?.hiddenPersonal?.contains(item.contentId) != true &&
+            !personalVisibility.isHidden(item.contentId, in: session.picker) &&
             sections.first?.items.contains(where: {
                 $0.contentId == item.contentId && ($0.positionSeconds ?? 0) == (item.positionSeconds ?? 0)
             }) != true
@@ -416,7 +416,7 @@ struct WatchPartyMediaPicker: View {
     }
 
     private func isPlayable(_ item: BrowseItem) -> Bool {
-        SiloMediaType.isMovieLibrary(item.type) || SiloMediaType.isSeries(item.type) || item.type == "episode"
+        SiloMediaType.isSeries(item.type) || WatchPartyLobbyPolicy.canResume(item.type)
     }
 
     private func browseItem(for contentId: String) -> BrowseItem? {
@@ -436,7 +436,7 @@ struct WatchPartyMediaPicker: View {
         case Self.togetherSectionID: false
         default: nil
         }
-        if item.type == "episode" {
+        if SiloMediaType.isEpisode(item.type) {
             destination = .choice(WatchPartyMediaChoice(episode: item), personal: personal)
         } else if personal != nil, !SiloMediaType.isSeries(item.type) {
             destination = .choice(WatchPartyMediaChoice(item: BrowseItem(sectionItem: item)), personal: personal)
@@ -712,6 +712,8 @@ struct WatchPartyMediaPicker: View {
             } else {
                 destination = .series(item)
             }
+        } else if SiloMediaType.isEpisode(item.type) {
+            destination = .choice(WatchPartyMediaChoice(episode: SectionItem(browseItem: item)))
         } else {
             destination = .choice(WatchPartyMediaChoice(item: item))
         }
@@ -809,7 +811,7 @@ struct WatchPartyMediaPicker: View {
         resumeItems = response.sections
             .filter { ["continue_watching", "in_progress", "next_up"].contains($0.sectionType.lowercased()) }
             .flatMap(\.items)
-            .filter { (SiloMediaType.isMovieLibrary($0.type) || $0.type == "episode") && seen.insert($0.contentId).inserted }
+            .filter { WatchPartyLobbyPolicy.canResume($0.type) && seen.insert($0.contentId).inserted }
         homeSections = response.sections
             .filter { !Self.skippedHomeSectionTypes.contains($0.sectionType.lowercased()) }
             .compactMap { section in
@@ -914,6 +916,7 @@ private struct WatchPartyEpisodePicker: View {
     let onComplete: () -> Void
     @State private var seasons: [Season] = []
     @State private var episodes: [EpisodeListItem] = []
+    @State private var seasonHistory: WatchPartyMemberState?
     @State private var seasonNumber: Int?
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -945,7 +948,9 @@ private struct WatchPartyEpisodePicker: View {
             .task(id: episodes.map(\.contentId)) {
                 guard !episodes.isEmpty, session.capabilities?.memberState == true else { return }
                 // Read once for the season. Moving focus never sends a request.
-                await session.refreshMemberState(contentIds: [resumeEpisode?.contentId].compactMap { $0 } + episodes.map(\.contentId))
+                let ids = [resumeEpisode?.contentId].compactMap { $0 } + episodes.map(\.contentId)
+                let history = await session.readMemberState(contentIds: ids)
+                if !Task.isCancelled { seasonHistory = history }
             }
             .alert(Text(.watchPartyTitle), isPresented: Binding(
                 get: { selectionError != nil }, set: { if !$0 { selectionError = nil } }
@@ -988,7 +993,7 @@ private struct WatchPartyEpisodePicker: View {
     }
 
     private func memberSummary(for episode: EpisodeListItem) -> String? {
-        guard let item = session.memberState?.items.first(where: { $0.contentId == episode.contentId }) else { return nil }
+        guard let item = seasonHistory?.items.first(where: { $0.contentId == episode.contentId }) else { return nil }
         return (session.room?.members ?? []).map { member in
             let state = item.members.first { $0.userId == member.userId && $0.profileId == member.profileId }
             return AppLanguage.isolated(member.displayName) + " · " + AppLanguage.string(watchPartyHistoryLabel(state))
@@ -1337,6 +1342,8 @@ private struct WatchPartyMediaChoiceView: View {
     let onComplete: () -> Void
     var onHide: (() -> Void)? = nil
     @State private var browsedSeries: BrowseItem?
+    @State private var choiceHistory: WatchPartyMemberState?
+    @State private var isLoadingHistory = false
     /// The app language, so a switch re-renders the resolved labels.
     @Environment(\.locale) private var locale
     #if os(tvOS)
@@ -1421,11 +1428,11 @@ private struct WatchPartyMediaChoiceView: View {
                     if session.capabilities?.memberState == true {
                         VStack(alignment: .leading, spacing: 10) {
                             WatchPartyEyebrow(text: .watchPartyWhoSeenTitle)
-                            if session.isLoadingMemberState {
+                            if isLoadingHistory {
                                 Text(.watchPartyWhoSeenChecking)
                                     .font(.system(size: WatchPartyMetrics.caption))
                                     .foregroundStyle(Color.siloSecondaryText)
-                            } else if let item = session.memberState?.items.first(where: { $0.contentId == choice.contentId }) {
+                            } else if let item = choiceHistory?.items.first(where: { $0.contentId == choice.contentId }) {
                                 ForEach(session.room?.members ?? []) { member in
                                     let state = item.members.first { $0.userId == member.userId && $0.profileId == member.profileId }
                                     HStack {
@@ -1464,9 +1471,12 @@ private struct WatchPartyMediaChoiceView: View {
                                     onComplete: onComplete)
         }
         .task(id: choice.contentId) {
-            if session.capabilities?.memberState == true {
-                await session.refreshMemberState(contentIds: [choice.contentId])
-            }
+            guard session.capabilities?.memberState == true else { return }
+            isLoadingHistory = true
+            let history = await session.readMemberState(contentIds: [choice.contentId])
+            guard !Task.isCancelled else { return }
+            choiceHistory = history
+            isLoadingHistory = false
         }
     }
 

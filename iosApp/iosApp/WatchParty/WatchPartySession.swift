@@ -24,9 +24,7 @@ final class WatchPartySession {
     /// rating restriction). The member cannot ready up or play it.
     private(set) var selectedItemUnavailable = false
     private(set) var picker: WatchPartyPicker?
-    private(set) var memberState: WatchPartyMemberState?
     private(set) var isLoadingPicker = false
-    private(set) var isLoadingMemberState = false
     private(set) var playbackContext: WatchPartyPlaybackContext?
     private(set) var activity: WatchPartyActivity?
     private(set) var countdown: WatchPartyUpNext?
@@ -34,7 +32,7 @@ final class WatchPartySession {
     @ObservationIgnored private var changingTitleForTransition: String?
     @ObservationIgnored private var seenActivity: [String] = []
     @ObservationIgnored private var activityTask: Task<Void, Never>?
-    @ObservationIgnored private var activatedSessionId: String?
+    @ObservationIgnored private var startNotice = WatchPartyStartNotice()
     var hasUpgrades: Bool { capabilities?.partyUpgrades == true }
     func secondsRemaining(_ advance: WatchPartyUpNext, at date: Date) -> Int {
         advance.secondsRemaining(serverNow: date.addingTimeInterval(serverOffset))
@@ -45,7 +43,7 @@ final class WatchPartySession {
     /// Independent of `isBusy` so the lobby's button layout does not change
     /// while an unrelated request runs; `mutate` still refuses a second call.
     var canStartPlayback: Bool {
-        guard room?.selfCanManageRoom == true, room?.phase == .lobby else { return false }
+        guard room?.selfCanManageRoom == true, room?.phase == .lobby, room?.preparationPending != true else { return false }
         if room?.selectionMode == .vote { return voteWinner != nil }
         return capabilities?.stagedSelection == true && !(room?.selectedContentId?.isEmpty ?? true)
     }
@@ -82,7 +80,6 @@ final class WatchPartySession {
     /// Positive local playback belongs to the current selected content/library.
     @ObservationIgnored private var locallyStartedPosition: Double?
     @ObservationIgnored private var pickerRequestID = UUID()
-    @ObservationIgnored private var memberStateRequestID = UUID()
     @ObservationIgnored private weak var adapter: WatchPartyPlaybackAdapter?
     @ObservationIgnored private var commands = WatchPartyCommandState()
     @ObservationIgnored private var applyingCommand: String?
@@ -267,7 +264,6 @@ final class WatchPartySession {
             selectedItem = nil
             selectedItemUnavailable = false
             picker = nil
-            memberState = nil
             wasReplaced = false
             roomToken = response.roomAccessToken
             accept(response.room)
@@ -298,7 +294,6 @@ final class WatchPartySession {
         selectionPreview = nil
         selectedItemUnavailable = false
         picker = nil
-        memberState = nil
         roomToken = ""
         auth = nil
         capabilities = nil
@@ -425,7 +420,7 @@ final class WatchPartySession {
         countdown = nil
         wantsTitlePicker = false
         changingTitleForTransition = nil
-        activatedSessionId = nil
+        startNotice = WatchPartyStartNotice()
         connectionID = UUID()
         connectionTask?.cancel(); connectionTask = nil
         reportTask?.cancel(); reportTask = nil
@@ -434,9 +429,7 @@ final class WatchPartySession {
         suggestionsTaskID = UUID()
         selectedItemTask?.cancel(); selectedItemTask = nil
         pickerRequestID = UUID()
-        memberStateRequestID = UUID()
         isLoadingPicker = false
-        isLoadingMemberState = false
         socket?.close(); socket = nil
         adapter?.cancelCorrection()
         adapter?.releaseHeldSeek()
@@ -635,7 +628,7 @@ final class WatchPartySession {
             activityTask?.cancel()
             activity = nil
             countdown = incoming.upNext
-            activatedSessionId = nil
+            startNotice = WatchPartyStartNotice()
             resetCommandState()
             stall.reset()
             adapter?.stop()
@@ -722,8 +715,11 @@ final class WatchPartySession {
     private func notifyStartedIfNeeded(_ adapter: WatchPartyPlaybackAdapter) {
         guard room?.upNext == nil, room?.playbackState == .playing, connection == .connected,
               attachmentConfirmed, let id = adapter.startedPreparationSessionId,
-              id == adapter.snapshot.sessionId, activatedSessionId != id else { return }
-        if send(WatchPartyClientMessage(type: "party_started", sessionId: id)) { activatedSessionId = id }
+              id == adapter.snapshot.sessionId,
+              let attempt = startNotice.begin(session: id, connection: connectionID) else { return }
+        send(WatchPartyClientMessage(type: "party_started", sessionId: id)) { [weak self] delivered in
+            self?.startNotice.finish(attempt, delivered: delivered)
+        }
     }
 
     /// Returns whether the request was sent; a dropped one never reaches the room.
@@ -952,14 +948,17 @@ final class WatchPartySession {
         }
     }
 
-    /// Returns false when there is no socket to send on.
+    /// The return value indicates queueing. Completion runs after the socket
+    /// write, including when the queued message becomes stale before dispatch.
     @discardableResult
-    private func send(_ message: WatchPartyClientMessage) -> Bool {
+    private func send(_ message: WatchPartyClientMessage, completion: ((Bool) -> Void)? = nil) -> Bool {
         let owner = engagement
         let socketID = connectionID
-        guard let socket, let room else { return false }
+        guard let socket, let room else { completion?(false); return false }
         let sessionId = adapter?.snapshot.sessionId
         Task { [weak self] in
+            var delivered = false
+            defer { completion?(delivered) }
             guard let self, await self.validateIdentity(), owner == self.engagement, socketID == self.connectionID,
                   self.room?.roomId == room.roomId, self.room?.selectionRevision == room.selectionRevision,
                   self.room?.phase == room.phase else { return }
@@ -971,7 +970,10 @@ final class WatchPartySession {
             }
             if let transition = message.transitionId, self.room?.upNext?.transitionId != transition { return }
             if message.type == "party_start", self.room?.selectedContentId != room.selectedContentId { return }
-            do { try await socket.send(message) } catch { socket.close() }
+            do {
+                try await socket.send(message)
+                delivered = true
+            } catch { socket.close() }
         }
         return true
     }
@@ -1232,27 +1234,25 @@ final class WatchPartySession {
         return false
     }
 
-    func refreshMemberState(contentIds: [String]) async {
-        guard capabilities?.memberState == true, await validateIdentity(), isEngaged, let room, let auth else { return }
+    /// Each screen owns the result of its read. A confirmation above a season
+    /// can load one episode without replacing that season’s watch states.
+    func readMemberState(contentIds: [String]) async -> WatchPartyMemberState? {
+        guard capabilities?.memberState == true, await validateIdentity(), isEngaged, let room, let auth else { return nil }
         let maximum = capabilities?.maxMemberStateIds ?? 200
         let ids = WatchPartyLobbyPolicy.memberStateIDs(contentIds, maximum: maximum > 0 ? maximum : 200)
+        guard !ids.isEmpty else { return nil }
         let owner = engagement
-        let requestID = UUID()
-        memberStateRequestID = requestID
-        memberState = nil
-        guard !ids.isEmpty else { isLoadingMemberState = false; return }
-        isLoadingMemberState = true
-        defer { if memberStateRequestID == requestID { isLoadingMemberState = false } }
         do {
             let result = try await api.watchPartyMemberState(roomId: room.roomId, token: roomToken, contentIds: ids, auth: auth)
-            guard await validateIdentity(), owner == engagement, memberStateRequestID == requestID, isEngaged else { return }
-            memberState = result
+            guard !Task.isCancelled, await validateIdentity(), owner == engagement, isEngaged else { return nil }
+            return result
         } catch is CancellationError {
         } catch {
-            if owner == engagement, memberStateRequestID == requestID, !Task.isCancelled {
+            if owner == engagement, !Task.isCancelled {
                 errorMessage = AppLanguage.string(.watchPartyWhoSeenError(error.localizedDescription))
             }
         }
+        return nil
     }
 
     private func refreshSelectedItem(_ room: WatchPartyRoom) {

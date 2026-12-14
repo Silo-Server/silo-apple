@@ -135,6 +135,7 @@ struct WatchPartyRoom: Codable, Equatable, Sendable, Identifiable {
     var autoAdvance = true
     var resumePositionSeconds: Double?
     var upNext: WatchPartyUpNext?
+    var preparationPending = false
 
     var permitsSeeking: Bool { upNext == nil && (selfCanSeek ?? (selfRole == .host)) }
     var permitsPlayPause: Bool { upNext == nil && selfCanControlTransport }
@@ -180,6 +181,7 @@ extension WatchPartyRoom {
         autoAdvance = try c.decodeIfPresent(Bool.self, forKey: .autoAdvance) ?? true
         resumePositionSeconds = try c.decodeIfPresent(Double.self, forKey: .resumePositionSeconds)
         upNext = try c.decodeIfPresent(WatchPartyUpNext.self, forKey: .upNext)
+        preparationPending = try c.decodeIfPresent(Bool.self, forKey: .preparationPending) ?? false
         selfCanManageRoom = try c.decode(Bool.self, forKey: .selfCanManageRoom)
         selfIgnoreWait = try c.decode(Bool.self, forKey: .selfIgnoreWait)
         attachedSessionId = try c.decodeIfPresent(String.self, forKey: .attachedSessionId)

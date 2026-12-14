@@ -37,38 +37,47 @@ struct WatchPartyCountdownView: View {
                 .ignoresSafeArea()
             LinearGradient(colors: [.clear, .black.opacity(0.82)], startPoint: .center, endPoint: .bottom)
                 .ignoresSafeArea()
-            VStack(alignment: .leading, spacing: bodySize * 0.65) {
-                Text(.watchPartyNextTitle)
-                    .font(.system(size: bodySize * 0.72, weight: .semibold))
-                    .textCase(.uppercase)
-                    .tracking(bodySize * 0.08)
-                    .foregroundStyle(.white.opacity(0.75))
-                if let item = session.selectedItem {
-                    Text(item.title)
-                        .font(.system(size: titleSize, weight: .bold))
-                        .lineLimit(2).minimumScaleFactor(0.65)
-                    if let subtitle = item.subtitle {
-                        Text(subtitle).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
-                    }
+            GeometryReader { space in
+                ScrollView(.vertical) {
+                    details.frame(minHeight: space.size.height, alignment: .leading)
                 }
-                TimelineView(.periodic(from: .now, by: 0.25)) { context in
-                    let seconds = session.secondsRemaining(transition, at: context.date)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(status(seconds))
-                            .fontWeight(.semibold).monospacedDigit()
-                        Text(.watchPartyNextReady(LocaleFormat.integer(transition.readyCount, locale: locale),
-                                                  LocaleFormat.integer(transition.participantCount, locale: locale)))
-                            .foregroundStyle(.white.opacity(0.8))
-                    }
-                }
-                .padding(.vertical, bodySize * 0.4)
-                controls
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .font(.system(size: bodySize))
-            .foregroundStyle(.white)
-            .padding(inset)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: bodySize * 0.65) {
+            Text(.watchPartyNextTitle)
+                .font(.system(size: bodySize * 0.72, weight: .semibold))
+                .textCase(.uppercase)
+                .tracking(bodySize * 0.08)
+                .foregroundStyle(.white.opacity(0.75))
+            if let item = session.selectedItem {
+                Text(item.title)
+                    .font(.system(size: titleSize, weight: .bold))
+                    .lineLimit(2).minimumScaleFactor(0.65)
+                if let subtitle = item.subtitle {
+                    Text(subtitle).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                }
+            }
+            TimelineView(.periodic(from: .now, by: 0.25)) { context in
+                let seconds = session.secondsRemaining(transition, at: context.date)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(status(seconds))
+                        .fontWeight(.semibold).monospacedDigit()
+                    Text(.watchPartyNextReady(LocaleFormat.integer(transition.readyCount, locale: locale),
+                                              LocaleFormat.integer(transition.participantCount, locale: locale)))
+                        .foregroundStyle(.white.opacity(0.8))
+                }
+            }
+            .padding(.vertical, bodySize * 0.4)
+            controls
+        }
+        .font(.system(size: bodySize))
+        .foregroundStyle(.white)
+        .padding(inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func status(_ seconds: Int) -> LocalizedStringResource {

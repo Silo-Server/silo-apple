@@ -25,6 +25,45 @@ final class WatchPartyStateTests: XCTestCase {
             contentId: "movie:123", contentType: "movie", title: "Movie", voteCount: count, votedByMe: voted, createdAt: now)
     }
 
+    func testPreparationStartRetriesFailureAndReconnectWithoutDuplicatingFrames() throws {
+        var notice = WatchPartyStartNotice()
+        let first = UUID(), replacement = UUID()
+        let attempt = try XCTUnwrap(notice.begin(session: "episode", connection: first))
+        XCTAssertNil(notice.begin(session: "episode", connection: first))
+        notice.finish(attempt, delivered: false)
+        let retry = try XCTUnwrap(notice.begin(session: "episode", connection: first))
+        notice.finish(retry, delivered: true)
+        XCTAssertNil(notice.begin(session: "episode", connection: first))
+
+        let reattached = try XCTUnwrap(notice.begin(session: "episode", connection: replacement))
+        notice.finish(retry, delivered: false)
+        XCTAssertNil(notice.begin(session: "episode", connection: replacement))
+        notice.finish(reattached, delivered: true)
+        XCTAssertNotNil(notice.begin(session: "different", connection: replacement))
+    }
+
+    func testPersonalUndoOverridesAnOlderPickerWithoutRestoringOtherTitles() {
+        var visibility = WatchPartyPersonalVisibility()
+        let cached = WatchPartyPicker(members: [], continueTogether: [],
+                                      hiddenPersonal: ["episode", "other"], watchlistUnion: [])
+        visibility.setHidden(true, id: "episode")
+        XCTAssertTrue(visibility.isHidden("episode", in: nil))
+        visibility.setHidden(false, id: "episode")
+        XCTAssertFalse(visibility.isHidden("episode", in: cached))
+        XCTAssertTrue(visibility.isHidden("other", in: cached))
+        visibility.setHidden(true, id: "episode")
+        XCTAssertTrue(visibility.isHidden("episode", in: cached))
+    }
+
+    func testResumePickerAcceptsMovieAndEpisodeAliasesButExcludesOtherMedia() {
+        for value in ["episode", "  EpIsOdEs ", "film", "Movies"] {
+            XCTAssertTrue(WatchPartyLobbyPolicy.canResume(value), value)
+        }
+        for value in ["series", "audiobook", "book", "mixed"] {
+            XCTAssertFalse(WatchPartyLobbyPolicy.canResume(value), value)
+        }
+    }
+
     func testSocketReadinessSurvivesAnOlderSameGenerationHTTPRead() {
         var state = WatchPartyRoomState()
         XCTAssertTrue(state.accept(room()))

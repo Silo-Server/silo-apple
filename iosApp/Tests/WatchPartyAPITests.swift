@@ -115,6 +115,29 @@ final class WatchPartyAPITests: XCTestCase {
         XCTAssertFalse(legacy.permitsSeeking)
     }
 
+    func testProvisionalLobbyDoesNotTearDownAPreparedRoomOnReconnect() throws {
+        let decoder = HTTPClient.makeJSONDecoder()
+        var original = roomObject()
+        original["phase"] = "playing"
+        original["playback_state"] = "waiting"
+        original["up_next"] = ["transition_id": "next", "starts_at": "2026-09-21T15:30:10.500Z",
+                               "ready_count": 1, "participant_count": 2]
+        let preparing = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: original))
+        var placeholder = roomObject()
+        placeholder["preparation_pending"] = true
+        let pending = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: placeholder))
+
+        var state = WatchPartyRoomState()
+        XCTAssertTrue(state.accept(pending), "A new viewer still needs a room to connect to")
+        XCTAssertTrue(state.accept(preparing))
+        XCTAssertFalse(state.accept(pending, requestReceipt: state.receipt))
+        XCTAssertFalse(state.accept(pending))
+        XCTAssertEqual(state.room?.upNext?.transitionId, "next")
+        let lobby = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: roomObject()))
+        XCTAssertTrue(state.accept(lobby), "Cancellation and servers without the new field still update the lobby")
+        XCTAssertFalse(state.room?.isPlaying ?? true)
+    }
+
     func testPreparedPlayerReadinessHasASoftBufferTargetAndHardPlaybackChecks() {
         let deadline = Date()
         let transition = WatchPartyUpNext(transitionId: "one", startsAt: deadline, readyCount: 0, participantCount: 2)
