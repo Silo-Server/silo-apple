@@ -11,6 +11,18 @@ struct AccountProfile: Codable, Equatable, Sendable, Identifiable {
     let isChild: Bool
 }
 
+/// Stored alongside the credential so a disconnect between account install
+/// and inbox delivery cannot erase the association. Only explicit renewal
+/// may carry this value into a later credential epoch.
+struct TVAccountOwnership: Codable, Equatable, Sendable {
+    let pairing: String
+    let server: String
+    let account: String
+    let join: String
+
+    @TaskLocal static var installing: TVAccountOwnership?
+}
+
 /// One sign-in on one server. Shared by every Apple TV user and stored in the
 /// user-independent keychain under `SharedStorage.accountRecordAccount`.
 ///
@@ -36,6 +48,7 @@ struct Account: Codable, Equatable, Sendable, Identifiable {
     /// Changes on every sign-in. Durable work and remembered profiles are
     /// bound to it, so they never carry over to a later sign-in.
     var epoch: UUID?
+    var tvOwner: TVAccountOwnership?
     var cachedProfiles: [AccountProfile]
     /// How many profiles the account may have, as the server said with the
     /// list `cachedProfiles` came from. Nil when it didn't say, and in

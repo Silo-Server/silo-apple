@@ -7,6 +7,7 @@ struct SyncLANHeader: Codable, Equatable, Sendable {
     var binding: String?
     var accountId: String?
     var joinId: String?
+    var storeURL: String?
 }
 
 struct SyncLANInbox: Codable, Equatable, Sendable {
@@ -29,6 +30,7 @@ final class SyncLANFound: PairingChannel {
     private var binding: String?
     private var account: String?
     private var join: String?
+    private var storeURL: String?
 
     init(_ channel: any PairingChannel, sealed: Bool = false) {
         self.channel = channel
@@ -39,7 +41,8 @@ final class SyncLANFound: PairingChannel {
         }
     }
 
-    func scope(account: String, join: String) {
+    func scope(account: String, join: String, storeURL: String? = nil) {
+        self.storeURL = storeURL
         self.account = account
         self.join = join
     }
@@ -78,8 +81,8 @@ final class SyncLANFound: PairingChannel {
     private func frame(_ message: PairingMessage) -> PairingMessage {
         sent += 1
         guard v2 else { return message }
-        defer { binding = nil; account = nil; join = nil }
-        return .found(SyncLANHeader(seq: sent, ack: received, binding: binding, accountId: account, joinId: join), message)
+        defer { binding = nil; account = nil; join = nil; storeURL = nil }
+        return .found(SyncLANHeader(seq: sent, ack: received, binding: binding, accountId: account, joinId: join, storeURL: storeURL), message)
     }
 
     func send(_ message: PairingMessage) async throws { try await channel.send(frame(message)) }

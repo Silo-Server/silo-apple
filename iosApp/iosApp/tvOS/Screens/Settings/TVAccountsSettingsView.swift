@@ -51,9 +51,14 @@ struct TVAccountsSettingsView: View {
                 row(.siloSyncShowQR, id: .sync) { pairing = true }
                 row(.siloSyncUpdate, id: .check) { Task { await inboxes.refresh() } }
                 if inboxes.failed { Text(.siloSyncError) }
+                if inboxes.offerEnded { Text(.siloSyncTvInviteRetry) }
+                ForEach(inboxes.removals, id: \.self) { name in
+                    Text(.siloSyncTvRemoved)
+                    Text(verbatim: name)
+                }
                 ForEach(inboxes.slots) { slot in
                     ForEach(slot.offers) { offer in
-                        Text(verbatim: offer.name + " · " + offer.endpoint)
+                        Text(verbatim: offer.label + " · " + offer.endpoint)
                         row(.siloSyncAccept, id: .offer(offer.id, true)) {
                             Task { await inboxes.decide(slot.id, offer: offer, accept: true) }
                         }
@@ -87,7 +92,11 @@ struct TVAccountsSettingsView: View {
         .onAppear { directory.reload() }
         .fullScreenCover(isPresented: $services) { SyncServiceEditor { _ in } }
         .fullScreenCover(isPresented: $pairing) {
-            SyncTVView { directory.reload(); router.showProfileSelection() }
+            SyncTVView { accounts in
+                directory.reload()
+                router.showProfileSelection()
+                if accounts.count > 1 { router.showChangeAccount() }
+            }
         }
         .confirmationDialog(
             expiredTarget.map { account in

@@ -57,7 +57,7 @@ struct TVServerSetupView: View {
     var body: some View {
         ZStack {
             if isPairing {
-                TVPairingReceiverView(coordinator: coordinator, advance: openPairedAccount)
+                TVPairingReceiverView(coordinator: coordinator, advance: { openPairedAccount(coordinator.committedAccounts) })
                     .transition(.opacity)
             } else if isEnteringAddress {
                 manualEntry
@@ -78,7 +78,7 @@ struct TVServerSetupView: View {
         }
         .fullScreenCover(isPresented: $syncServices) { SyncServiceEditor { _ in } }
         .fullScreenCover(isPresented: $syncSetup) {
-            SyncTVView { openPairedAccount() }
+            SyncTVView(onSuccess: openPairedAccount)
         }
         .onChange(of: isPairing) { _, pairing in router.isReceivingCompanionSetup = pairing }
         .onChange(of: coordinator.state) { _, state in
@@ -105,10 +105,10 @@ struct TVServerSetupView: View {
     /// one is active now), then show Change Account over its picker: the
     /// rail starts on the active server, so on that account's server, and
     /// focus on its card, which is the current one. Back opens its picker.
-    private func openPairedAccount() {
+    private func openPairedAccount(_ accounts: [ReceiverPairingCoordinator.CommittedAccount]) {
         guard !hasAdvanced else { return }
         hasAdvanced = true
-        switch PairingSessionEnd(committed: coordinator.committedAccounts) {
+        switch PairingSessionEnd(committed: accounts) {
         case .nothingSignedIn, .openPicker:
             router.skipsSingleProfilePicker = true
             router.showProfileSelection()

@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct SyncTVView: View {
+    @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var code: String?
     @State private var error = false
@@ -13,7 +14,7 @@ struct SyncTVView: View {
     @State private var route: Route?
     @State private var advanced = false
     var requiredServer: String? = nil
-    let onSuccess: () -> Void
+    let onSuccess: ([ReceiverPairingCoordinator.CommittedAccount]) -> Void
 
     private enum Route { case found, scanned }
 
@@ -30,7 +31,7 @@ struct SyncTVView: View {
                     guard !advanced else { return }
                     advanced = true
                     dismiss()
-                    onSuccess()
+                    onSuccess(active.committedAccounts)
                 }
             } else {
                 HStack(spacing: 96) {
@@ -53,10 +54,12 @@ struct SyncTVView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(SettingsBackdrop())
+        .onAppear { router.isReceivingCompanionSetup = true }
         .task(id: attempt) { await receive() }
         .task {
             discovery.requiredServer = requiredServer
             discovery.acceptDiscovery = {
+                if route == .found { return true }
                 guard route == nil else { return false }
                 route = .found
                 code = nil
@@ -81,6 +84,7 @@ struct SyncTVView: View {
             if state == .idle, route == .scanned { restart() }
         }
         .onDisappear {
+            router.isReceivingCompanionSetup = false
             advertiser.stop()
             discovery.acceptDiscovery = nil
             Task { await discovery.cancel(); await scanned.cancel() }
@@ -128,6 +132,12 @@ struct SyncTVInboxLifecycle: ViewModifier {
             if phase == .active {
                 await SyncTVInboxes.shared.refresh()
                 await SyncTVProfiles.shared.refreshOpenSession()
+            }
+        }
+        .task(id: phase == .active && SyncTVInboxes.shared.hasPendingWork) {
+            while !Task.isCancelled, phase == .active, SyncTVInboxes.shared.hasPendingWork {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                await SyncTVInboxes.shared.refresh()
             }
         }
     }

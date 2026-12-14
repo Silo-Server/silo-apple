@@ -1,4 +1,4 @@
-#if os(tvOS)
+#if os(tvOS) || os(iOS)
 import Foundation
 
 /// Translate between the TV coordinator and a QR session that has already
@@ -23,6 +23,9 @@ final class SyncLANReceiver: PairingChannel {
         object["seq"] = nil
         if case .hello = body {
             object["intent"] = "tv"
+            #if os(iOS)
+            object["tvPlatform"] = "ios"
+            #endif
             object["selectNonce"] = nonce.syncEncoded
         }
         try await relay.send(object.syncString("type"), object)

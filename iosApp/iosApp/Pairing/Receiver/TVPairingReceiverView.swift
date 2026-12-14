@@ -57,6 +57,11 @@ struct TVPairingReceiverView: View {
             headline(Text(isSignIn ? LocalizedStringResource.tvPairingConsentTitleSignin : .tvPairingConsentTitle))
             MarqueeTVBody(Self.consentDetail(serverName: serverName, accountName: accountName))
                 .padding(.top, 28)
+            if let store = coordinator.proposedStore, store != SyncServices.selected.store {
+                Text(.siloSyncUseTVStore)
+                Text(verbatim: store).lineLimit(3).minimumScaleFactor(0.5)
+            }
+            if coordinator.replacing { Text(.siloSyncReplaceTVSession) }
             actions {
                 Button { coordinator.allowPendingServer() } label: { Text(.tvPairingAllow) }
                     .buttonStyle(.marquee(.primary, fullWidth: false))

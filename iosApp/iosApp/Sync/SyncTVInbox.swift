@@ -16,11 +16,11 @@ struct SyncTVSlot: Codable, Identifiable {
         }
     }
 
-    struct Saved: Codable {
+    struct Saved: Codable, Equatable {
         let scope: Scope
         let server: String
         let account: String
-        let epoch: UUID
+        var epoch: UUID
     }
 
     struct Offer: Codable, Identifiable {
@@ -31,14 +31,17 @@ struct SyncTVSlot: Codable, Identifiable {
         let code: String
         let fingerprint: String
         let expiry: Date
+        var accountName: String?
+        var alternatives: [String]?
+        var label: String { name + " · " + (accountName ?? scope.account) }
         var id: String { fingerprint }
     }
 
     let id: String
     var store: String
     let inbox: Data
-    let key: Data
-    let token: Data
+    var key: Data
+    var token: Data
     var sessions: [Saved]
     var secrets: [String: Data]
     var offers = [Offer]()
@@ -53,6 +56,91 @@ struct SyncTVSlot: Codable, Identifiable {
     var pendingThrough: Int?
     var note = 0
     var pendingAck: String?
+    struct Retired: Codable {
+        let secret: Data
+        let until: Date
+    }
+
+    // Another phone may still have an in-flight entry for a refreshed
+    // fingerprint. Keep it for redemption only, never advertise it again.
+    var retired: [String: Retired]?
+    var declined: [String]?
+    var needsNote: Bool?
+    var logouts: [Logout]?
+    var removedNames: [String]?
+    var closed: Bool?
+    struct Logout: Codable {
+        let origin: String
+        var token: String
+        let epoch: UUID
+        var refresh: String?
+    }
+
+    var hasPendingWork: Bool {
+        !offers.isEmpty || pendingAck != nil || needsNote == true || logouts?.isEmpty == false ||
+            sessions.contains { removed.contains($0.scope) }
+    }
+
+    mutating func retire(_ offer: Offer, declinedByViewer: Bool = false) {
+        offers.removeAll { $0.id == offer.id }
+        secrets[offer.fingerprint] = nil
+        retired?[offer.fingerprint] = nil
+        needsNote = true
+        if declinedByViewer {
+            declined = Array(((declined ?? []).filter { $0 != offer.id } + [offer.id]).suffix(16))
+        }
+    }
+
+    mutating func closeReader() {
+        closed = true
+        offers.removeAll()
+        secrets.removeAll()
+        retired = nil
+        key.removeAll()
+        token.removeAll()
+        pendingThrough = nil
+        pendingAck = nil
+        needsNote = nil
+    }
+
+    mutating func consume(_ entries: [SyncJSON], now: Date) throws {
+        let codec = SyncFrame(key: key, salt: inbox, label: "entry", inbox: true)
+        var refresh = Set<String>()
+        for entry in entries {
+            let position = try entry.syncNumber("position")
+            guard position > after else { continue }
+            after = position
+            guard let (number, object) = try? codec.open(entry.syncBytes("entry", 2040)), number > highest else { continue }
+            if object["type"] as? String == "refreshFingerprints" {
+                guard let hashes = object["fingerprints"] as? [String], (1...16).contains(hashes.count),
+                      Set(hashes).count == hashes.count, hashes.allSatisfy({ (try? Data(syncEncoded: $0, length: 32)) != nil }),
+                      let issued = try? Self.parseTime(object.syncString("issuedAt")),
+                      let expiry = try? Self.parseTime(object.syncString("expiresAt")),
+                      expiry > issued, expiry > now, expiry.timeIntervalSince(issued) <= 2_592_000 else { continue }
+                refresh.formUnion(hashes)
+                needsNote = true
+            } else {
+                do { try process(object, now: now) } catch { continue }
+            }
+            highest = number
+        }
+        for offer in offers where offer.expiry <= now { retire(offer) }
+        let held = Set(offers.map(\.id))
+        var previous = (retired ?? [:]).filter { held.contains($0.key) || $0.value.until > now }
+        for fingerprint in refresh.subtracting(held) {
+            guard let secret = secrets.removeValue(forKey: fingerprint) else { continue }
+            previous[fingerprint] = Retired(secret: secret, until: now.addingTimeInterval(2_592_000))
+        }
+        let oldest = previous.filter { !held.contains($0.key) }.sorted { $0.value.until < $1.value.until }
+        for item in oldest.prefix(max(0, previous.count - 64)) { previous[item.key] = nil }
+        retired = previous.isEmpty ? nil : previous
+    }
+
+    var noteBody: SyncJSON {
+        var body: SyncJSON = ["type": "fingerprints", "fingerprints": secrets.keys.sorted()]
+        body["declined"] = declined
+        return body
+    }
 
     static func parseTime(_ text: String) throws -> Date {
         if text == "0000-01-01T00:00:00.000Z" { return .distantPast }
@@ -85,35 +173,57 @@ struct SyncTVSlot: Codable, Identifiable {
         switch try object.syncString("type") {
         case "removeServer":
             if !removed.contains(scope) { removed.append(scope) }
-            offers.removeAll { $0.scope == scope }
+            for offer in offers where offer.scope == scope { retire(offer) }
         case "addServer":
             let expiry = try Self.parseTime(object.syncString("expiresAt"))
             let fingerprint = try object.syncBytes("fingerprint", 32).syncEncoded
             guard expiry > issued, expiry.timeIntervalSince(issued) <= 30 * 86400, expiry > now,
-                  secrets[fingerprint] != nil, !removed.contains(scope),
+                  secrets[fingerprint] != nil || (retired?[fingerprint]?.until ?? .distantPast) > now,
+                  !removed.contains(scope),
                   !sessions.contains(where: { $0.scope == scope }),
-                  !offers.contains(where: { $0.id == fingerprint || $0.scope == scope }) else { return }
+                  !offers.contains(where: { $0.id == fingerprint }) else { return }
             let endpoints = try object.syncObjects("endpoints").compactMap { $0["url"] as? String }
-            guard let address = endpoints.first(where: { (try? SyncTransport($0)) != nil })
-            else { throw SyncFailure.malformed }
-            offers.append(try Offer(scope: scope, position: after, name: object.syncString("serverName"), endpoint: address,
-                                    code: object.syncString("deviceCode"), fingerprint: fingerprint, expiry: expiry))
+                .filter { (try? SyncTransport($0)) != nil }
+            guard let address = endpoints.first else { throw SyncFailure.malformed }
+            let next = try Offer(scope: scope, position: after, name: object.syncString("serverName"), endpoint: address,
+                                 code: object.syncString("deviceCode"), fingerprint: fingerprint, expiry: expiry,
+                                 accountName: ServerIdentity.usable(object["accountName"] as? String),
+                                 alternatives: Array(endpoints.dropFirst()))
+            for prior in offers where prior.scope == scope { retire(prior, declinedByViewer: true) }
+            offers.append(next)
         default: throw SyncFailure.malformed
         }
     }
 }
 
-#if os(tvOS)
+#if os(tvOS) || os(iOS)
 import SwiftUI
 
 @MainActor @Observable
 final class SyncTVInboxes {
     static let shared = SyncTVInboxes()
-    private let keychain = SharedKeychain().withAudience(.userIndependent)
+    typealias Request = @MainActor (SyncTransport, String, String, [String: String], SyncJSON?) async throws -> SyncJSON
+    private let keychain: SharedKeychain
+    private let request: Request
+
+    init(keychain: SharedKeychain = SharedKeychain().withAudience(.userIndependent),
+         request: @escaping Request = { transport, method, path, headers, body in
+             try await transport.request(method, path, headers: headers, body: body)
+         }) {
+        self.keychain = keychain
+        self.request = request
+    }
+
     private let storage = "silo.sync.tv.inboxes"
     private(set) var slots = [SyncTVSlot]()
-    private(set) var working = false
-    var failed = false
+    private var processing = Set<String>()
+    var working: Bool { !processing.isEmpty }
+    private var failures = Set<String>()
+    var failed: Bool { !failures.isEmpty }
+    private(set) var offerEnded = false
+    var removals: [String] { Set(slots.flatMap { $0.removedNames ?? [] }).sorted() }
+    var hasPendingWork: Bool { failed || slots.contains(where: \.hasPendingWork) }
+    private var generation = [String: UUID]()
 
     private func load() throws {
         guard let text = try keychain.getChecked(storage) else { slots = []; return }
@@ -130,17 +240,75 @@ final class SyncTVInboxes {
     }
 
     func registerLocalGroup(id: String, sessions: [SyncTVSlot.Saved]) throws {
-        let live = Set(try AccountStore.shared.accounts().compactMap(\.epoch))
-        var groups = try localGroups().mapValues { $0.filter { live.contains($0.epoch) } }.filter { !$0.value.isEmpty }
-        groups[id] = sessions
+        let accounts = try AccountStore.shared.accounts()
+        var groups = try localGroups().mapValues { group in
+            group.filter { session in
+                accounts.contains { $0.serverId == session.server && $0.localAccountId == session.account &&
+                    ($0.epoch == session.epoch || $0.needsSignIn) }
+            }
+        }.filter { !$0.value.isEmpty }
+        groups[id] = sessions.isEmpty ? nil : sessions
         guard try keychain.set(JSONEncoder().encode(groups).syncEncoded, for: localGroupsKey)
         else { throw SyncFailure.storage }
     }
 
+    #if os(tvOS)
+    func renewal(for request: AccountSignInRequest?) -> TVAccountOwnership? {
+        guard let request, let target = request.renewingAccountId,
+              let local = try? AccountStore.shared.account(target, onServer: request.serverId),
+              local.needsSignIn, let owner = local.tvOwner, owner.account == local.serverUserId,
+              ServerRegistry.shared.entry(matching: request.serverId)?.verifiedServerId == owner.server
+        else { return nil }
+        return owner
+    }
+    #endif
+
+    func pairedEpoch(server: String, account: String, join: String) throws -> UUID? {
+        try load()
+        let groups = try localGroups()
+        let known = slots.flatMap { slot in slot.sessions.filter { !slot.removed.contains($0.scope) } } + groups.values.flatMap { $0 }
+        for row in try AccountStore.shared.accounts() where row.isSignedIn && row.serverUserId == account {
+            guard let epoch = row.epoch, ServerRegistry.shared.entry(matching: row.serverId)?.verifiedServerId == server else { continue }
+            if let owner = row.tvOwner, owner.server == server, owner.account == account, owner.join == join { return epoch }
+            if known.contains(where: { $0.epoch == epoch && $0.scope.server == server && $0.scope.account == account &&
+                $0.scope.join == join }) { return epoch }
+        }
+        return nil
+    }
+
+    /// The account write is the commit point. Rebuild the reader's secondary
+    /// index after a relaunch or an explicit renewal, matching the pairing
+    /// stored with the credentials instead of inferring one from the username.
+    private func reconcileInstalls() throws {
+        var groups = try localGroups()
+        for row in try AccountStore.shared.accounts() where row.isSignedIn {
+            guard let owner = row.tvOwner, let epoch = row.epoch, owner.account == row.serverUserId,
+                  ServerRegistry.shared.entry(matching: row.serverId)?.verifiedServerId == owner.server else { continue }
+            let scope = try SyncTVSlot.Scope(["serverId": owner.server, "accountId": owner.account, "joinId": owner.join])
+            let saved = SyncTVSlot.Saved(scope: scope, server: row.serverId, account: row.localAccountId, epoch: epoch)
+            if var slot = slots.first(where: { $0.id == owner.pairing }) {
+                guard !slot.sessions.contains(saved) else { continue }
+                slot.sessions.removeAll { $0.scope == scope }
+                slot.sessions.append(saved)
+                for offer in slot.offers where offer.scope == scope { slot.retire(offer) }
+                try put(slot)
+            } else if groups[owner.pairing]?.contains(saved) != true {
+                var next = groups[owner.pairing] ?? []
+                next.removeAll { $0.scope == scope }
+                next.append(saved)
+                try registerLocalGroup(id: owner.pairing, sessions: next)
+                groups[owner.pairing] = next
+            }
+        }
+    }
+
     func profileMembers() throws -> [SyncTVMember] {
         try load()
+        try reconcileInstalls()
         let accounts = try AccountStore.shared.accounts()
-        return try SyncTVMember.members(slots: slots, local: localGroups(), accounts: accounts).filter {
+        let hosted = Set(slots.map(\.id))
+        let local = try localGroups().filter { !hosted.contains($0.key) }
+        return SyncTVMember.members(slots: slots, local: local, accounts: accounts).filter {
             $0.origin.hasPrefix("https://") && ServerRegistry.shared.entry(matching: $0.server)?.verifiedServerId == $0.scope.server
         }
     }
@@ -151,73 +319,124 @@ final class SyncTVInboxes {
         guard try keychain.set(JSONEncoder().encode(updated).syncEncoded, for: storage)
         else { throw SyncFailure.storage }
         slots = updated
+        generation[slot.id] = UUID()
     }
 
-    func register(_ message: SyncJSON, id: String, sessions: [SyncTVSlot.Saved]) throws -> [String] {
-        guard !working, !sessions.isEmpty else { throw SyncFailure.changed }
+    func register(_ message: SyncJSON, id: String, sessions: [SyncTVSlot.Saved], approvedStore: String?) throws -> [String] {
+        guard !sessions.isEmpty else { throw SyncFailure.changed }
         try load()
         var slot = try SyncTVSlot(id: id, store: message.syncString("storeURL"), inbox: message.syncBytes("inboxId", 32),
                                   key: message.syncBytes("inboxKey", 32), token: message.syncBytes("readerToken", 32),
                                   sessions: sessions, secrets: [:])
         _ = try SyncTransport(slot.store)
-        guard slot.store == SyncServices.selected.store else { throw SyncFailure.identity }
+        guard slot.store == (approvedStore ?? SyncServices.selected.store) else { throw SyncFailure.identity }
         guard !slots.contains(where: { $0.id == id || $0.inbox == slot.inbox }) else { throw SyncFailure.changed }
         try slot.refill()
+        slot.needsNote = true
         try put(slot)
+        try registerLocalGroup(id: id, sessions: [])
         return slot.secrets.keys.sorted()
     }
 
     func refresh() async {
-        guard !working else { return }
-        working = true
-        failed = false
-        defer { working = false }
-        do { try load() } catch { failed = true; return }
-        for slot in slots {
-            do { try await fetch(slot) } catch { failed = true }
+        do { try load(); try reconcileInstalls(); failures.remove("storage") }
+        catch { failures.insert("storage"); return }
+        for id in slots.map(\.id) {
+            if Task.isCancelled { return }
+            guard let slot = slots.first(where: { $0.id == id }), processing.insert(id).inserted else { continue }
+            await update(slot)
+            processing.remove(id)
         }
+    }
+
+    private func update(_ original: SyncTVSlot) async {
+        var slot = original
+        do {
+            // A committed removal has priority over another mailbox request.
+            try await removeSessions(&slot)
+            if slot.closed != true {
+                do { try await fetch(&slot) }
+                catch SyncFailure.server(404) {
+                    slot.closeReader()
+                    try put(slot)
+                }
+            }
+            failures.remove(slot.id)
+        } catch { failures.insert(slot.id) }
+        if var latest = slots.first(where: { $0.id == slot.id }) { await retryLogouts(&latest) }
     }
 
     private func acknowledge(_ slot: inout SyncTVSlot, _ transport: SyncTransport) async throws {
         guard let note = slot.pendingAck, let through = slot.pendingThrough else { return }
-        try await transport.request("POST", slot.path + "/ack?v=2", headers: slot.reader,
-                                    body: ["through": through, "note": note])
+        let before = generation[slot.id]
+        _ = try await request(transport, "POST", slot.path + "/ack?v=2", slot.reader, ["through": through, "note": note])
+        guard before == generation[slot.id] else { throw SyncFailure.changed }
         slot.pendingAck = nil
         slot.pendingThrough = nil
         slot.lastAck = through
         try put(slot)
     }
 
-    private func fetch(_ original: SyncTVSlot) async throws {
-        var slot = original
+    private func fetch(_ slot: inout SyncTVSlot) async throws {
         let transport = try SyncTransport(slot.store)
         try await acknowledge(&slot, transport)
-        let result = try await transport.request("GET", slot.path + "?after=\(slot.after)&v=2", headers: slot.reader)
-        let entries = try result.syncObjects("entries")
-        let codec = SyncFrame(key: slot.key, salt: slot.inbox, label: "entry", inbox: true)
-        for entry in entries {
-            let position = try entry.syncNumber("position")
-            guard position > slot.after else { continue }
-            slot.after = position
-            guard let (number, object) = try? codec.open(entry.syncBytes("entry", 2040)), number > slot.highest else { continue }
-            try? slot.process(object, now: Date())
-            slot.highest = number
-        }
-        slot.offers.removeAll { $0.expiry <= Date() }
-        // Persist the tombstones and cursor before side effects. If sign-out
-        // fails the next foreground still retries it, even on an empty read.
+        let before = generation[slot.id]
+        let result = try await request(transport, "GET", slot.path + "?after=\(slot.after)&v=2", slot.reader, nil)
+        guard before == generation[slot.id] else { throw SyncFailure.changed }
+        let hadExpired = slot.offers.contains { $0.expiry <= Date() }
+        try slot.consume(result.syncObjects("entries"), now: Date())
+        if hadExpired { offerEnded = true }
         try put(slot)
+        try await removeSessions(&slot)
+        if slot.through > slot.lastAck || slot.needsNote == true {
+            try await sendNote(&slot, transport)
+        }
+    }
+
+    private func removeSessions(_ slot: inout SyncTVSlot) async throws {
         for session in slot.sessions where slot.removed.contains(session.scope) {
             if let saved = try AccountStore.shared.account(session.account, onServer: session.server),
                saved.epoch == session.epoch, saved.serverUserId == session.scope.account {
+                if let token = saved.accessToken, !(slot.logouts ?? []).contains(where: { $0.epoch == session.epoch }) {
+                    var jobs = slot.logouts ?? []
+                    jobs.append(.init(origin: saved.origin, token: token, epoch: session.epoch, refresh: saved.refreshToken))
+                    slot.logouts = jobs
+                    let name = (saved.username ?? session.scope.account) + " · " + saved.origin
+                    slot.removedNames = Array(((slot.removedNames ?? []) + [name]).suffix(16))
+                    try put(slot)
+                }
+                let before = generation[slot.id]
                 let result = await AccountSessions.signOut(account: session.account, onServer: session.server)
-                if case .refused = result { throw SyncFailure.storage }
+                guard before == generation[slot.id], result != .refused, result != .localOnly else { throw SyncFailure.storage }
             }
-            slot.sessions.removeAll { $0.scope == session.scope }
+            slot.sessions.removeAll { $0.epoch == session.epoch }
             try put(slot)
         }
-        if slot.through > slot.lastAck {
-            try await sendNote(&slot, transport)
+    }
+
+    private func retryLogouts(_ slot: inout SyncTVSlot) async {
+        for var job in slot.logouts ?? [] {
+            var before = generation[slot.id]
+            do {
+                let transport = try SyncTransport(SyncWireAddress.typed(job.origin))
+                do {
+                    if let refresh = job.refresh, MediaAccessTokenExpiry.isExpired(job.token, now: Date()) {
+                        let pair = try await request(transport, "POST", "/api/v2/auth/refresh", slot.headers,
+                                                     ["refresh_token": refresh])
+                        guard before == generation[slot.id],
+                              let index = slot.logouts?.firstIndex(where: { $0.epoch == job.epoch }) else { return }
+                        job.token = try pair.syncString("access_token")
+                        job.refresh = try pair.syncString("refresh_token")
+                        slot.logouts?[index] = job
+                        try put(slot)
+                        before = generation[slot.id]
+                    }
+                    _ = try await request(transport, "POST", "/api/v2/auth/logout", ["Authorization": "Bearer " + job.token], nil)
+                } catch SyncFailure.server(401) {}
+                guard before == generation[slot.id] else { return }
+                slot.logouts?.removeAll { $0.epoch == job.epoch }
+                try put(slot)
+            } catch { failures.insert(slot.id) }
         }
     }
 
@@ -226,43 +445,63 @@ final class SyncTVInboxes {
         slot.note += 1
         slot.pendingThrough = slot.through
         let note = SyncFrame(key: slot.key, salt: slot.inbox, label: "note", inbox: true)
-        slot.pendingAck = try note.seal(["type": "fingerprints", "fingerprints": slot.secrets.keys.sorted()],
-                                        number: slot.note).syncEncoded
+        slot.pendingAck = try note.seal(slot.noteBody, number: slot.note).syncEncoded
+        slot.needsNote = false
         try put(slot)
         try await acknowledge(&slot, transport)
     }
 
     func decide(_ id: String, offer: SyncTVSlot.Offer, accept: Bool) async {
-        guard !working else { return }
-        await refresh()
-        guard !failed, var slot = slots.first(where: { $0.id == id }),
-              slot.offers.contains(where: { $0.id == offer.id && $0.scope == offer.scope }), offer.expiry > Date(),
-              let secret = slot.secrets[offer.fingerprint] else { return }
-        working = true
-        defer { working = false }
+        guard var slot = slots.first(where: { $0.id == id && $0.closed != true }), processing.insert(id).inserted else { return }
+        defer { processing.remove(id) }
         do {
+            // Re-read only this reader before acting on a prompt that may be stale.
+            do { try await fetch(&slot) }
+            catch SyncFailure.server(404) { slot.closeReader(); try put(slot); return }
+            guard slot.offers.contains(where: { $0.id == offer.id && $0.scope == offer.scope }),
+                  offer.expiry > Date(), let secret = slot.secrets[offer.fingerprint] ?? slot.retired?[offer.id]?.secret else { return }
             if accept {
-                let saved = try await Self.signIn(offer.endpoint, scope: offer.scope, name: offer.name,
-                                                   deviceCode: offer.code, secret: secret, headers: slot.headers)
-                slot.sessions.append(saved)
+                offerEnded = false
+                let before = generation[id]
+                do {
+                    let saved = try await redeem(offer, slot: slot, secret: secret)
+                    guard before == generation[id] else { throw SyncFailure.changed }
+                    slot.sessions.append(saved)
+                } catch OfferFailure.ended { offerEnded = true }
             }
-            slot.offers.removeAll { $0.id == offer.id }
-            slot.secrets[offer.fingerprint] = nil
+            slot.retire(offer, declinedByViewer: !accept)
+            try put(slot)
             try await sendNote(&slot, SyncTransport(slot.store))
-        } catch { failed = true }
+            failures.remove(id)
+        } catch { failures.insert(id) }
     }
 
-    static func signIn(_ address: String, scope: SyncTVSlot.Scope, name: String?, deviceCode: String,
-                       secret: Data, headers: [String: String]) async throws -> SyncTVSlot.Saved {
+    private enum OfferFailure: Error { case ended }
+
+    private func redeem(_ offer: SyncTVSlot.Offer, slot: SyncTVSlot, secret: Data) async throws -> SyncTVSlot.Saved {
+        for url in [offer.endpoint] + (offer.alternatives ?? []) {
+            do {
+                return try await signIn(url, scope: offer.scope, name: offer.name, deviceCode: offer.code, secret: secret,
+                                        headers: slot.headers, owner: slot.id)
+            } catch is URLError { continue }
+            catch SyncFailure.server(let status) where status >= 500 { continue }
+        }
+        throw SyncFailure.unavailable
+    }
+
+    private func signIn(_ address: String, scope: SyncTVSlot.Scope, name: String?, deviceCode: String,
+                       secret: Data, headers: [String: String], owner: String) async throws -> SyncTVSlot.Saved {
         let transport = try SyncTransport(address)
-        let check = try await transport.request("GET", ServerIdentity.identityPath)
+        let check = try await request(transport, "GET", ServerIdentity.identityPath, [:], nil)
         guard check["server_id"] as? String == scope.server else { throw SyncFailure.identity }
-        for _ in 0..<60 {
-            let result = try await transport.request("POST", "/api/v2/auth/device/poll", headers: headers,
-                body: ["device_code": deviceCode, "binding_secret": secret.syncEncoded])
-            if result["status"] as? String == "pending" {
-                try await Task.sleep(for: .seconds(min(10, max(1, result["poll_after"] as? Int ?? 3))))
-                continue
+        do {
+            let result: SyncJSON
+            do {
+                result = try await request(transport, "POST", "/api/v2/auth/device/poll", headers,
+                    ["device_code": deviceCode, "binding_secret": secret.syncEncoded])
+            } catch SyncFailure.server(404), SyncFailure.server(410) { throw OfferFailure.ended }
+            if let status = result["status"] as? String, ["consumed", "denied", "expired", "canceled"].contains(status) {
+                throw OfferFailure.ended
             }
             guard result["status"] as? String == "approved", result["temporary"] as? Bool != true,
                   let tokens = result["tokens"] as? SyncJSON, let user = tokens["user"] as? SyncJSON,
@@ -275,12 +514,15 @@ final class SyncTVInboxes {
             let credentials = try ReceiverPairingCoordinator.PersistedPairing(
                 url: address, fetchedName: name, verifiedServerId: scope.server, accessToken: tokens.syncString("access_token"),
                 refreshToken: tokens.syncString("refresh_token"), accountID: scope.account, username: user.syncString("username"))
-            guard let committed = await ReceiverPairingCoordinator.persistServer(credentials),
+            let association = TVAccountOwnership(pairing: owner, server: scope.server, account: scope.account, join: scope.join)
+            let installed = await TVAccountOwnership.$installing.withValue(association) {
+                await ReceiverPairingCoordinator.persistServer(credentials)
+            }
+            guard let committed = installed,
                   let epoch = try AccountStore.shared.account(committed.localAccountId, onServer: committed.serverId)?.epoch
             else { throw SyncFailure.storage }
             return SyncTVSlot.Saved(scope: scope, server: committed.serverId, account: committed.localAccountId, epoch: epoch)
         }
-        throw SyncFailure.unavailable
     }
 }
 #endif

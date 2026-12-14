@@ -98,6 +98,7 @@ struct TVLoginView: View {
         }
         .task(id: syncingTV) {
             guard !syncingTV, !navigatedAfterApproval else { return }
+            qrVM.renewingOwner = SyncTVInboxes.shared.renewal(for: router.accountSignIn)
             await qrVM.begin(deviceName: Self.deviceName, devicePlatform: AppleDeviceIdentity.current.platform)
         }
         .task(id: syncingTV) {
@@ -105,7 +106,7 @@ struct TVLoginView: View {
         }
         .fullScreenCover(isPresented: $syncingTV) {
             if let identity = syncIdentity {
-                SyncTVView(requiredServer: identity) { goToProfiles() }
+                SyncTVView(requiredServer: identity) { _ in goToProfiles() }
             }
         }
         .task { await loginVM.loadSignInOptions() }
@@ -144,6 +145,7 @@ struct TVLoginView: View {
         }
         .onChange(of: receiver.state) { _, state in
             if case .idle = state { advertiser.release() }
+            router.isReceivingCompanionSetup = state != .idle
         }
         .onChange(of: scenePhase) { _, phase in
             qrVM.setActive(phase == .active)
@@ -155,6 +157,7 @@ struct TVLoginView: View {
             Task { await loginVM.loadSignInOptions(showsLoading: false) }
         }
         .onDisappear {
+            router.isReceivingCompanionSetup = false
             advertiser.stop()
             Task { await receiver.cancel() }
             qrVM.stop()
@@ -622,7 +625,7 @@ struct TVLoginView: View {
         Task {
             defer { isSubmittingPassword = false }
             guard await qrVM.suspendForPasswordSignIn() else { return }
-            let succeeded = await loginVM.login(router: router)
+            let succeeded = await TVAccountOwnership.$installing.withValue(qrVM.renewingOwner) { await loginVM.login(router: router) }
             qrVM.finishPasswordSignIn(succeeded: succeeded)
             if !succeeded {
                 passwordFailures += 1
@@ -657,7 +660,9 @@ struct TVLoginView: View {
         Task {
             defer { isSubmittingNetwork = false }
             guard await qrVM.suspendForPasswordSignIn() else { return }
-            let succeeded = await loginVM.signInWithNetworkIdentity(provider, router: router)
+            let succeeded = await TVAccountOwnership.$installing.withValue(qrVM.renewingOwner) {
+                await loginVM.signInWithNetworkIdentity(provider, router: router)
+            }
             qrVM.finishPasswordSignIn(succeeded: succeeded)
         }
     }

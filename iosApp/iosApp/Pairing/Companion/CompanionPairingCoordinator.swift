@@ -605,7 +605,8 @@ final class CompanionPairingCoordinator {
                let account = local.serverUserId, let identity = server.verifiedServerId {
                 try SyncStore.shared.load()
                 syncAccount = SyncStore.shared.accounts.first { $0.server == identity && $0.account == account }
-                channel.scope(account: account, join: syncAccount?.join ?? "0000-01-01T00:00:00.000Z")
+                channel.scope(account: account, join: syncAccount?.join ?? "0000-01-01T00:00:00.000Z",
+                              storeURL: SyncStore.shared.vault?.remote?.store)
             }
             try await channel.send(.pushServer(
                 serverURL: server.url,

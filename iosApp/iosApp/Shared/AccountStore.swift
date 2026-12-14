@@ -294,7 +294,7 @@ final class AccountStore: @unchecked Sendable {
             let match = serverUserId.flatMap { id in
                 existing.first { $0.serverUserId == id && $0.origin == origin }
             }
-            let account: Account
+            var account: Account
             if var refreshed = match {
                 refreshed.accessToken = accessToken
                 refreshed.refreshToken = refreshToken
@@ -316,6 +316,8 @@ final class AccountStore: @unchecked Sendable {
                     lastUsedAt: now
                 )
             }
+            let owner = TVAccountOwnership.installing
+            account.tvOwner = owner?.account == serverUserId ? owner : nil
             try writeRecord(account)
 
             let removed = replacingOtherAccounts

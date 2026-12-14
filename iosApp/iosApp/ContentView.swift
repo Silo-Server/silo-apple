@@ -89,6 +89,7 @@ struct ContentView: View {
         // flow; the flow's root is rebuilt for the account that opens
         // (`profileFlowRoot`) rather than the whole stack mid-switch.
         if router.authState == .needsProfile { return "profileSelection" }
+        if router.isReceivingCompanionSetup { return router.companionRoot }
         return serverRegistry.activeServerId
     }
 

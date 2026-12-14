@@ -188,6 +188,9 @@ final class ReceiverPairingCoordinator {
     private var pendingPush: PushedServer?
     var acceptDiscovery: (() -> Bool)?
     var requiredServer: String?
+    private(set) var proposedStore: String?
+    private var replacementEpoch: UUID?
+    var replacing: Bool { replacementEpoch != nil }
     private var pairingID = ""
     private var savedSessions = [SyncTVSlot.Saved]()
     private var inboxInstalled = false
@@ -227,6 +230,8 @@ final class ReceiverPairingCoordinator {
     /// spec).
     func run(session raw: any PairingChannel, stream: AsyncThrowingStream<PairingMessage, Error>, sealed: Bool = false) async {
         let session = SyncLANFound(raw, sealed: sealed)
+        proposedStore = nil
+        replacementEpoch = nil
         pairingID = UUID().uuidString
         savedSessions = []
         inboxInstalled = false
@@ -257,9 +262,9 @@ final class ReceiverPairingCoordinator {
                 case .select: continue
                 case let .tvInbox(inbox):
                     guard session.v2, !awaitingResult, !inboxInstalled else { throw SyncFailure.malformed }
-                    #if os(tvOS)
+                    #if os(tvOS) || os(iOS)
                     let fields = try JSONEncoder().encode(inbox).syncObject
-                    let fingerprints = try SyncTVInboxes.shared.register(fields, id: pairingID, sessions: savedSessions)
+                    let fingerprints = try SyncTVInboxes.shared.register(fields, id: pairingID, sessions: savedSessions, approvedStore: proposedStore)
                     inboxInstalled = true
                     try await session.send(.tvFingerprints(fingerprints))
                     #else
@@ -268,12 +273,25 @@ final class ReceiverPairingCoordinator {
                 case let .pushServer(serverURL, serverName, serverIdentity, endpoints, accountName):
                     guard !session.v2 || (!awaitingResult && !inboxInstalled) else { throw SyncFailure.malformed }
                     if let requiredServer, requiredServer != serverIdentity { throw SyncFailure.identity }
+                    replacementEpoch = nil
                     if session.v2 {
+                        if let store = session.incoming?.storeURL {
+                            _ = try SyncTransport(store)
+                            guard proposedStore == nil || proposedStore == store else { throw SyncFailure.identity }
+                            if proposedStore == nil && store != SyncServices.selected.store { consented = false }
+                            proposedStore = store
+                        }
                         if case let .login(expected, _) = mode, expected != serverIdentity { throw SyncFailure.identity }
                         if let header = session.incoming, header.accountId != nil || header.joinId != nil {
                             guard header.accountId?.isEmpty == false, let join = header.joinId,
                                   serverIdentity != nil else { throw SyncFailure.malformed }
                             _ = try SyncTVSlot.parseTime(join)
+                            #if os(tvOS) || os(iOS)
+                            if let serverIdentity, let account = header.accountId {
+                                replacementEpoch = try SyncTVInboxes.shared.pairedEpoch(server: serverIdentity, account: account, join: join)
+                                if replacing { consented = false }
+                            }
+                            #endif
                         }
                         awaitingResult = true
                     }
@@ -371,7 +389,7 @@ final class ReceiverPairingCoordinator {
     /// same phone may push more servers without being re-asked.
     func allowPendingServer() {
         guard case .consentRequested = state, let push = pendingPush, let session = activeSession else { return }
-        guard acceptDiscovery?() ?? true else { return }
+        guard !consented, !signedInNames.isEmpty || (acceptDiscovery?() ?? true) else { return }
         consented = true
         pendingPush = nil
         beginAttempt(push, session: session)
@@ -594,7 +612,7 @@ final class ReceiverPairingCoordinator {
                 let localID = ServerRegistry.serverId(for: loginURL)
                 let savedID = ServerRegistry.shared.entry(matching: localID)?.id ?? localID
                 guard try !AccountStore.shared.accounts(onServer: savedID).contains(where: {
-                    $0.isSignedIn && $0.serverUserId == tokens.user.id
+                    $0.isSignedIn && $0.serverUserId == tokens.user.id && $0.epoch != replacementEpoch
                 }) else { throw SyncFailure.changed }
                 if let account = found?.incoming?.accountId, let join = found?.incoming?.joinId,
                    let server = push.serverIdentity {
@@ -606,7 +624,8 @@ final class ReceiverPairingCoordinator {
             // stays silent when the attempt was cancelled (whoever
             // cancelled owns state) and otherwise shows the failure
             // and tells the phone, so neither device waits it out.
-            guard let committed = await persist(PersistedPairing(
+            let association = scope.map { TVAccountOwnership(pairing: pairingID, server: $0.server, account: $0.account, join: $0.join) }
+            let credentials = PersistedPairing(
                 url: loginURL,
                 fetchedName: push.serverName,
                 verifiedServerId: push.serverIdentity,
@@ -614,7 +633,9 @@ final class ReceiverPairingCoordinator {
                 refreshToken: tokens.refreshToken,
                 accountID: tokens.user.id,
                 username: tokens.user.username
-            )) else {
+            )
+            let installed = await TVAccountOwnership.$installing.withValue(association) { await persist(credentials) }
+            guard let committed = installed else {
                 // A cancellation before the first write is not a failure
                 // (the catch below returns quietly).
                 try Task.checkCancellation()
@@ -624,6 +645,9 @@ final class ReceiverPairingCoordinator {
                 guard let epoch = try AccountStore.shared.account(committed.localAccountId, onServer: committed.serverId)?.epoch
                 else { throw AttemptFailure.saveFailed }
                 savedSessions.append(.init(scope: scope, server: committed.serverId, account: committed.localAccountId, epoch: epoch))
+                #if os(tvOS) || os(iOS)
+                try SyncTVInboxes.shared.registerLocalGroup(id: pairingID, sessions: savedSessions)
+                #endif
             }
             if !committedAccounts.contains(committed) { committedAccounts.append(committed) }
             if binding != nil { hasBoundSignIn = true }
