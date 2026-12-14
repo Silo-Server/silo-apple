@@ -31,7 +31,7 @@ struct RequestOptionsView: View {
                     .disabled(model.isSubmitting)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: formSpacing) {
                     if model.staleOptions {
                         Text(.errorPreconditionFailed).foregroundStyle(.orange)
                     } else if let message = model.actionErrorMessage {
@@ -63,6 +63,8 @@ struct RequestOptionsView: View {
         .frame(minWidth: 450, minHeight: 480)
         #elseif os(tvOS)
         .frame(width: 1120, height: 860)
+        .font(.system(size: 28, weight: .medium))
+        .buttonStyle(TVPillButtonStyle(kind: .secondary, focusTreatment: .compact, stabilizesFocusMotion: true))
         #endif
         .interactiveDismissDisabled(model.isSubmitting)
         .task(id: RequestEditorKey(revision: model.offerRevision, editing: editing)) {
@@ -74,6 +76,14 @@ struct RequestOptionsView: View {
             guard let scope = draft?.seasons, !scope.isEmpty else { return }
             await load(scope: scope, editing: nil)
         }
+    }
+
+    private var formSpacing: CGFloat {
+        #if os(tvOS)
+        10
+        #else
+        18
+        #endif
     }
 
     private struct RequestEditorKey: Equatable {
@@ -207,6 +217,8 @@ struct RequestOptionsView: View {
                 }
                 #if os(iOS)
                 .buttonStyle(.plain)
+                #elseif os(tvOS)
+                .buttonStyle(SiloPrimaryButtonStyle())
                 #else
                 .buttonStyle(.borderedProminent)
                 #endif
@@ -293,7 +305,7 @@ struct RequestOptionsView: View {
         #if os(iOS)
         .buttonStyle(SiloSecondaryButtonStyle())
         .background(Capsule().fill(selected ? Color.siloChromeSelectedFill : Color.clear))
-        #else
+        #elseif os(macOS)
         .buttonStyle(.bordered)
         #endif
         .accessibilityAddTraits(selected ? .isSelected : [])
