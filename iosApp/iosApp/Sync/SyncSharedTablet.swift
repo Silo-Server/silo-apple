@@ -22,13 +22,15 @@ struct SyncTabletInboxLifecycle: ViewModifier {
 }
 
 struct SyncSharedTablet: View {
+    @Environment(AppRouter.self) private var router
+    @Environment(\.dismiss) private var dismiss
     @State private var inboxes = SyncTVInboxes.shared
 
     var body: some View {
         if UIDevice.current.userInterfaceIdiom == .pad {
             Section(.siloSyncInbox) {
                 NavigationLink {
-                    SyncTabletReceiver()
+                    SyncTabletReceiver(router: router) { dismiss() }
                 } label: { Label(.siloSyncSharedTablet, systemImage: "ipad") }
                 Text(.siloSyncSharedTabletHelp).foregroundStyle(.secondary)
                 if inboxes.canUpdateTablet {
@@ -55,11 +57,59 @@ struct SyncSharedTablet: View {
     }
 }
 
+/// Every account write can activate another server. Keep the presenting
+/// route until the phone has finished the batch and the reader is saved.
+@MainActor
+final class SyncTabletSetup {
+    private var router: AppRouter?
+
+    init(router: AppRouter) {
+        self.router = router
+        router.isReceivingCompanionSetup = true
+    }
+
+    func end() {
+        router?.isReceivingCompanionSetup = false
+        router = nil
+    }
+
+    func finish(_ pairing: ReceiverPairingCoordinator, allowPending: Bool = false) -> Bool {
+        guard let router, case .completed = pairing.state,
+              allowPending || !pairing.completionPending else { return false }
+        let chooseAccount: Bool
+        switch PairingSessionEnd(committed: pairing.committedAccounts) {
+        case .nothingSignedIn: return false
+        case .openPicker: chooseAccount = false
+        case .changeAccount: chooseAccount = true
+        }
+        router.skipsSingleProfilePicker = !chooseAccount
+        router.pickerRequestedByPerson = chooseAccount
+        router.showProfileSelection(choosingAccountFirst: chooseAccount)
+        end()
+        return true
+    }
+}
+
 /// This route advertises the TV intent. The personal list receiver uses
 /// a separate QR session and a different handshake.
 struct SyncTabletReceiver: View {
-    var renewal: TVPairingRenewal? = nil
-    var renewalRouter: AppRouter? = nil
+    private let renewal: TVPairingRenewal?
+    private let router: AppRouter
+    private let closeSettings: () -> Void
+    @State private var setup: SyncTabletSetup?
+
+    init(router: AppRouter, closeSettings: @escaping () -> Void) {
+        self.router = router
+        self.closeSettings = closeSettings
+        renewal = nil
+    }
+
+    init(renewal: TVPairingRenewal, renewalRouter: AppRouter) {
+        self.renewal = renewal
+        router = renewalRouter
+        closeSettings = {}
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var coordinator = ReceiverPairingCoordinator()
@@ -80,20 +130,21 @@ struct SyncTabletReceiver: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: attempt) { await receive() }
         .toolbar {
-            if let renewalRouter {
+            if renewal != nil {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(.commonCancel) { renewalRouter.leaveSignIn() }
+                    Button(.commonCancel) { router.leaveSignIn() }
                 }
             }
         }
-        .onAppear { renewalRouter?.isReceivingCompanionSetup = true }
+        .onAppear { setup = SyncTabletSetup(router: router) }
         .onDisappear {
-            renewalRouter?.isReceivingCompanionSetup = false
-            Task { await coordinator.cancel() }
+            setup?.end()
+            setup = nil
+            Task { [coordinator] in await coordinator.cancel() }
         }
         .onChange(of: phase) { _, value in
             if value == .background {
-                if let renewalRouter { renewalRouter.leaveSignIn() } else { dismiss() }
+                if renewal != nil { router.leaveSignIn() } else { dismiss() }
             }
         }
     }
@@ -137,16 +188,23 @@ struct SyncTabletReceiver: View {
                   systemImage: "checkmark.circle")
             if coordinator.registrationPending {
                 Text(.siloSyncStorageError)
-                Button(.commonTryAgain) { coordinator.retryRegistration() }
+                Button(.commonTryAgain) {
+                    coordinator.retryRegistration()
+                    if setup?.finish(coordinator) == true { closeSettings() }
+                }
             }
             if coordinator.inboxPending { Label(.siloSyncError, systemImage: "exclamationmark.triangle") }
             Button(.commonDone) {
-                if let renewalRouter { renewalRouter.showProfileSelection() } else { dismiss() }
+                if setup?.finish(coordinator, allowPending: true) == true { closeSettings() }
             }
         case .failed(let name, _, let help):
             Text(verbatim: name)
             if let help { Text(verbatim: help) } else { Text(.siloSyncError) }
-            Button(.commonTryAgain) { attempt += 1 }
+            // A later server can fail while the phone is still registering
+            // earlier successes. Let it finish before replacing the receiver.
+            if coordinator.committedAccounts.isEmpty {
+                Button(.commonTryAgain) { attempt += 1 }
+            } else { ProgressView() }
         }
     }
 
@@ -165,7 +223,9 @@ struct SyncTabletReceiver: View {
             code = nil
             let channel = SyncLANReceiver(relay: relay, nonce: nonce)
             await pairing.run(session: channel, stream: channel.stream, sealed: true)
-            if !Task.isCancelled && pairing.state == .idle { problem = .siloSyncPairExpired }
+            guard !Task.isCancelled, coordinator === pairing else { return }
+            if pairing.state == .idle { problem = .siloSyncPairExpired }
+            if setup?.finish(pairing) == true { closeSettings() }
         } catch {
             if !Task.isCancelled { problem = SyncSettings.error(error as? SyncFailure) }
         }

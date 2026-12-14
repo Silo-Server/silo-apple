@@ -698,6 +698,61 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         XCTAssertEqual(recorder.persisted.count, 2)
     }
 
+    #if os(iOS)
+    func testSharedTabletWaitsForBothAccountsAndRegistrationBeforeChangeAccount() async {
+        let router = AppRouter()
+        router.resetToServerSetup()
+        let setup = SyncTabletSetup(router: router)
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.pollResponse = approvedPoll
+        let identity = Self.identity
+        var registrations = [Int]()
+        var allowRegistration = false
+        let coordinator = ReceiverPairingCoordinator(api: api, identityProbe: { _ in .identity(identity) },
+            registerGroup: { _, sessions in
+                XCTAssertTrue(router.isReceivingCompanionSetup)
+                registrations.append(sessions.count)
+                if !allowRegistration { throw SyncFailure.storage }
+            }, persist: { pairing in
+                XCTAssertTrue(router.isReceivingCompanionSetup)
+                return .init(serverId: "home", localAccountId: pairing.accountID, epoch: UUID())
+            })
+        let run = Task { await coordinator.run(session: channel, stream: channel.stream, sealed: true) }
+        let join = "2026-11-24T03:50:00.123Z"
+        channel.deliver(.found(.init(seq: 2, ack: 1, accountId: "account-1", joinId: join), pushWithIdentity()))
+        await expectEventually("consent") { coordinator.state == .consentRequested(serverName: "Home") }
+        coordinator.allowPendingServer()
+        await expectEventually("first result") { channel.sent.count == 3 }
+        XCTAssertFalse(setup.finish(coordinator))
+        XCTAssertTrue(router.isReceivingCompanionSetup)
+        XCTAssertEqual(router.authState, .needsServerSetup)
+
+        api.pollResponse = devicePoll("approved", tokens: APIv2LoginTokens(
+            accessToken: "SECOND", refreshToken: "SECOND-REFRESH", expiresIn: 3600,
+            user: APIv2Account(id: "account-2", username: "Sam", email: "sam@example.test",
+                              role: .user, permissions: [], downloadAllowed: true, impersonation: nil)))
+        channel.deliver(.found(.init(seq: 3, ack: 3, accountId: "account-2", joinId: join), pushWithIdentity()))
+        await expectEventually("second result") { channel.sent.count == 5 }
+        XCTAssertFalse(setup.finish(coordinator))
+        channel.deliver(.found(.init(seq: 4, ack: 5), .done))
+        await run.value
+        XCTAssertEqual(channel.lastSent, .found(.init(seq: 6, ack: 4), .done))
+        XCTAssertFalse(setup.finish(coordinator))
+        XCTAssertTrue(router.isReceivingCompanionSetup)
+        XCTAssertEqual(router.authState, .needsServerSetup)
+        allowRegistration = true
+        coordinator.retryRegistration()
+        XCTAssertEqual(registrations, [1, 2, 2, 2])
+        XCTAssertTrue(setup.finish(coordinator))
+        XCTAssertFalse(router.isReceivingCompanionSetup)
+        XCTAssertTrue(router.showsChangeAccountRoot)
+        XCTAssertFalse(router.skipsSingleProfilePicker)
+        XCTAssertFalse(setup.finish(coordinator))
+    }
+    #endif
+
     func testCommittedPairingSurvivesMissingEpochAndInboxInterruption() async {
         await exercisePostCommitFailure(epoch: nil, disconnect: true)
     }
@@ -707,6 +762,11 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
     }
 
     private func exercisePostCommitFailure(epoch: UUID?, disconnect: Bool) async {
+        #if os(iOS)
+        let router = AppRouter()
+        router.resetToServerSetup()
+        let setup = SyncTabletSetup(router: router)
+        #endif
         let channel = FakePairingChannel()
         let api = FakePairingAPI()
         api.supportsBinding = true
@@ -762,6 +822,18 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         coordinator.retryRegistration()
         XCTAssertEqual(coordinator.registrationPending, epoch == nil)
         XCTAssertEqual(coordinator.completionPending, disconnect || epoch == nil)
+        #if os(iOS)
+        if coordinator.completionPending {
+            XCTAssertFalse(setup.finish(coordinator))
+            XCTAssertTrue(router.isReceivingCompanionSetup)
+            XCTAssertTrue(setup.finish(coordinator, allowPending: true))
+        } else {
+            XCTAssertTrue(setup.finish(coordinator))
+        }
+        XCTAssertFalse(router.isReceivingCompanionSetup)
+        XCTAssertTrue(router.skipsSingleProfilePicker)
+        XCTAssertEqual(router.authState, .needsProfile)
+        #endif
         XCTAssertEqual(registrations, disconnect ? 0 : 3)
         XCTAssertEqual(commits, 1)
         XCTAssertEqual(api.startedServers.count, 1)
