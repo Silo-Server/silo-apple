@@ -25,6 +25,7 @@ struct SyncDeparture: Codable {
     var confirmedAt: String?
     var logoutDone: Bool?
     var supersededReceipt: String?
+    var reopenings: [String: String]?
 
     mutating func captureCredentials(_ local: Account) {
         credentialOrigin = local.origin
@@ -54,7 +55,77 @@ struct SyncDeparture: Codable {
 
     func sameWork(as other: Self) -> Bool {
         id == other.id && removedAt == other.removedAt && keys == other.keys &&
-            bindings == other.bindings && legacyTVs == other.legacyTVs && grants == other.grants
+            bindings == other.bindings && legacyTVs == other.legacyTVs && grants == other.grants &&
+            reopenings == other.reopenings
+    }
+
+    // A peer's timestamp alone cannot say which work it saw. Require a
+    // matching settlement for every saved reference, including references
+    // no longer present on the peer's copy. A new reopening also invalidates
+    // local completion and any server pass that started before this adoption.
+    mutating func peerCoverage(in list: SyncJSON) -> Bool {
+        let removed = list.mergeMap("removed")
+        var missingKeys = keys
+        var missingBindings = bindings
+        var missingLegacy = legacyTVs ?? [:]
+        var missingApps = grants ?? [:]
+        var reopened = reopenings ?? [:]
+        var pending = false
+        func matches(_ row: SyncJSON) -> Bool {
+            row.mergeText("server_id") == account.server && row.mergeText("account_id") == account.account
+        }
+        func check(_ scope: [String], _ settled: String, _ retry: String) {
+            if settled <= retry { pending = true }
+            if !retry.isEmpty {
+                let key = SyncMerge.canonical(scope)
+                reopened[key] = max(reopened[key] ?? "", retry)
+            }
+        }
+        for device in removed.mergeRows("devices") {
+            let id = device.mergeText("id")
+            func mark(_ key: String) {
+                check(["removed", id, key], device.mergeMap("settled").mergeText(key),
+                      device.mergeMap("reopened").mergeText(key))
+            }
+            for row in device.mergeRows("keys") where matches(row) && keys.contains(row.mergeText("kid")) {
+                missingKeys.remove(row.mergeText("kid"))
+                mark(row.mergeText("kid"))
+            }
+            guard device.mergeStrings("servers").contains(account.server) else { continue }
+            for ref in device.mergeRows("tv_bindings") where matches(ref) && ref.mergeText("join_id") == account.join {
+                let binding = ref.mergeText("binding")
+                if bindings.contains(binding) {
+                    missingBindings.remove(binding)
+                    mark(account.server + "/binding/" + binding)
+                }
+            }
+            if let ids = missingLegacy[id], !ids.isEmpty, ids.isSubset(of: device.mergeStrings("tv_device_ids")) {
+                for value in ids { mark(account.server + "/" + value) }
+                missingLegacy[id] = nil
+            }
+        }
+        for device in list.mergeRows("devices") {
+            for row in device.mergeRows("past_keys") where matches(row) && keys.contains(row.mergeText("kid")) {
+                let kid = row.mergeText("kid")
+                missingKeys.remove(kid)
+                check(["past", device.mergeText("id"), kid], row.mergeText("settled_at"), row.mergeText("reopened_at"))
+            }
+        }
+        for app in removed.mergeRows("apps") {
+            let id = app.mergeText("id")
+            for job in app.mergeRows("revocations") where matches(job) && job.mergeText("id") == id &&
+                grants?[id] == job.mergeText("issued_at") {
+                missingApps[id] = nil
+                check(["app", id], job.mergeText("settled_at"), job.mergeText("reopened_at"))
+            }
+        }
+        if reopened != (reopenings ?? [:]) {
+            reopenings = reopened
+            sharedDone = nil
+            keyDone = nil
+            confirmedAt = nil
+        }
+        return !pending && missingKeys.isEmpty && missingBindings.isEmpty && missingLegacy.isEmpty && missingApps.isEmpty
     }
 
     func pendingApps(in list: SyncJSON) throws -> [String: String] {
@@ -220,10 +291,8 @@ extension SyncVault {
         for (id, var work) in departures ?? [:] {
             let member = current.first { $0.id == work.account.id }
             let rejoined = member != nil && member?.join != work.account.join
-            let prior = work
             try work.learn(next.mergeRows("devices"), rejoined: rejoined)
             try work.learn(removed.mergeRows("devices"), rejoined: rejoined, removed: true)
-            let learned = !prior.sameWork(as: work)
             if let at = work.removedAt, at != SyncMerge.earliest,
                let index = gone.firstIndex(where: { $0.mergeText("id") == work.account.id && $0.departureTime == at }) {
                 // A peer may have approved a new player before learning of
@@ -238,17 +307,21 @@ extension SyncVault {
                     grants[kid] = issued
                 }
                 work.grants = grants
-                if learned, let receipt = gone[index]["server_signout_at"] as? String {
-                    work.supersededReceipt = max(receipt, work.supersededReceipt ?? "")
-                }
-                let stale = (gone[index]["server_signout_at"] as? String).map { $0 <= (work.supersededReceipt ?? "") } ?? false
-                if stale || grants.keys.contains(where: { pending[$0] != nil }) {
+                let covered = work.peerCoverage(in: next)
+                let appsPending = grants.keys.contains { pending[$0] != nil }
+                if appsPending {
                     work.sharedDone = nil
                     work.confirmedAt = nil
-                    if gone[index].removeValue(forKey: "server_signout_at") != nil { changed = true }
-                } else if work.canObserve, gone[index]["server_signout_at"] != nil {
-                    departures?[id] = nil
-                    continue
+                }
+                if let receipt = gone[index]["server_signout_at"] as? String {
+                    if appsPending || (work.confirmedAt == nil && !covered) {
+                        work.supersededReceipt = max(receipt, work.supersededReceipt ?? "")
+                        gone[index]["server_signout_at"] = nil
+                        changed = true
+                    } else if work.canObserve {
+                        departures?[id] = nil
+                        continue
+                    }
                 }
             }
             if work.epoch == nil {

@@ -57,6 +57,67 @@ final class SyncDevicesTests: XCTestCase {
         history["accounts"] = [["id": work.account.id, "at": time, "server_signout_at": "2026-12-14T00:00:00.000Z"]]
         list["removed"] = history
         try state.adopt(list, remote: nil)
+        XCTAssertNotNil(state.departures?[work.id])
+        let paid: SyncJSON = ["id": "screen", "at": time, "kind": "tv", "tv_bindings": [ref],
+                              "servers": ["s"], "settled": ["s/binding/" + binding: time]]
+        history["devices"] = [paid]
+        list["devices"] = [SyncJSON]()
+        list["removed"] = history
+        try state.adopt(list, remote: nil)
+        XCTAssertNil(state.departures?[work.id])
+    }
+
+    func testLaterPeerReceiptNeedsEverySavedReferenceAcrossRestartAndReopening() throws {
+        var (state, work) = try departure(epoch: nil)
+        var list = try state.list
+        let binding = Data(count: 32).syncEncoded
+        let ref = ["server_id": "s", "account_id": "a", "join_id": time, "binding": binding]
+        let key = ["server_id": "s", "account_id": "a", "kid": "old"]
+        let tv: SyncJSON = ["id": "tv", "kind": "tv", "tv_bindings": [ref]]
+        let legacy: SyncJSON = ["id": "legacy", "kind": "tv", "tv_device_ids": ["screen"]]
+        let phone: SyncJSON = ["id": "phone", "keys": [key]]
+        list["devices"] = [tv, legacy, phone]
+        try state.adopt(list, remote: nil)
+        state = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        let stale = "2026-12-14T00:00:00.000Z"
+        var history = list.mergeMap("removed")
+        history["accounts"] = [["id": work.account.id, "at": time, "server_signout_at": stale]]
+        list["removed"] = history
+        list["devices"] = [SyncJSON]()
+        try state.adopt(list, remote: nil)
+        work = try XCTUnwrap(state.departures?[work.id])
+        XCTAssertEqual(work.keys, ["old"])
+        XCTAssertEqual(work.bindings, [binding])
+        XCTAssertEqual(work.legacyIDs, ["screen"])
+        XCTAssertNil(try state.list.mergeMap("removed").mergeRows("accounts").first?["server_signout_at"])
+
+        let bindingMark = "s/binding/" + binding
+        var rows = [tv, legacy, phone]
+        for i in rows.indices {
+            rows[i]["servers"] = ["s"]
+            rows[i]["at"] = time
+        }
+        rows[0]["settled"] = [bindingMark: time]
+        rows[1]["settled"] = ["s/screen": time]
+        history["devices"] = rows
+        list["removed"] = history
+        try state.adopt(list, remote: nil)
+        XCTAssertNotNil(state.departures?[work.id])
+        state.departures?[work.id]?.confirmedAt = time
+        state.departures?[work.id]?.sharedDone = true
+        rows[2]["settled"] = ["old": time]
+        rows[0]["reopened"] = [bindingMark: time]
+        history["devices"] = rows
+        list["removed"] = history
+        try state.adopt(list, remote: nil)
+        let reopened = try XCTUnwrap(state.departures?[work.id])
+        XCTAssertNil(reopened.confirmedAt)
+        XCTAssertNil(reopened.sharedDone)
+        XCTAssertFalse(work.sameWork(as: reopened))
+        rows[0]["settled"] = [bindingMark: stale]
+        history["devices"] = rows
+        list["removed"] = history
+        try state.adopt(list, remote: nil)
         XCTAssertNil(state.departures?[work.id])
     }
 
