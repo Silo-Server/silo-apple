@@ -27,6 +27,23 @@ final class LoginViewModel {
         self.auth = auth
     }
 
+    private func savedLoginIDs() -> Set<String>? {
+        #if os(tvOS)
+        nil
+        #else
+        try? Set((AccountStore.shared.loadIndex()?.entries ?? []).map(\.localAccountId))
+        #endif
+    }
+
+    private func finishLogin(_ router: AppRouter, previous: Set<String>?) {
+        StartupContentPrefetcher.prefetchProfiles()
+        router.skipsSingleProfilePicker = true
+        #if !os(tvOS)
+        router.prepareSyncOffer(previous: previous)
+        #endif
+        router.showProfileSelection()
+    }
+
     var signInOptions: SignInOptions? { discovery.options }
 
     /// Whether the username and password form is offered: not while
@@ -131,10 +148,9 @@ final class LoginViewModel {
         defer { isLoading = false }
 
         do {
+            let previous = savedLoginIDs()
             try await auth.login(username: username, password: password)
-            StartupContentPrefetcher.prefetchProfiles()
-            router.skipsSingleProfilePicker = true
-            router.showProfileSelection()
+            finishLogin(router, previous: previous)
             return true
         } catch let loginError {
             self.error = FormError(Self.message(for: loginError, browserProviders: browserProviders,
@@ -156,11 +172,10 @@ final class LoginViewModel {
         networkSignInError = nil
         defer { providerInFlight = nil }
         do {
+            let previous = savedLoginIDs()
             try await auth.signInWithNetworkIdentity(provider)
             guard router.authState == route else { return true }
-            StartupContentPrefetcher.prefetchProfiles()
-            router.skipsSingleProfilePicker = true
-            router.showProfileSelection()
+            finishLogin(router, previous: previous)
             return true
         } catch {
             networkSignInError = NetworkSignIn.signInMessage(for: error, provider: provider).map(FormError.init)
@@ -184,11 +199,10 @@ final class LoginViewModel {
         networkSignInError = nil
         defer { providerInFlight = nil }
         do {
+            let previous = savedLoginIDs()
             try await ExternalSignInService.live.signIn(with: provider, selectAccount: selectAccount)
             prompt.clear(serverId: serverId)
-            StartupContentPrefetcher.prefetchProfiles()
-            router.skipsSingleProfilePicker = true
-            router.showProfileSelection()
+            finishLogin(router, previous: previous)
         } catch {
             self.error = Self.browserSignInMessage(for: error).map(FormError.init)
         }

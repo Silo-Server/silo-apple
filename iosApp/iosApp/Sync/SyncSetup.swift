@@ -208,11 +208,12 @@ struct SyncSetup: View {
 
 struct SyncRestoreSection: View {
     let store: SyncStore
+    var members: [SyncAccount]? = nil
     let direct: (SyncAccount) -> Void
     let retry: (SyncAccount) -> Void
 
     var body: some View {
-        let outstanding = store.restoringAccounts.filter { store.vault?.restoration?[$0.id]?.status != .connected }
+        let outstanding = (members ?? store.restoringAccounts).filter { store.vault?.restoration?[$0.id]?.status != .connected }
         if !outstanding.isEmpty {
             Section(.siloSyncRestoreAccounts) {
                 ForEach(outstanding) { account in

@@ -489,6 +489,7 @@ final class AppRouter {
     // MARK: - Player Presentation
 
     #if !os(tvOS)
+    var syncLoginCandidate: SyncLoginSelection?
     @ObservationIgnored weak var syncAudioStore: AudioPlaybackStore?
 
     var canResumeSyncSetup: Bool {

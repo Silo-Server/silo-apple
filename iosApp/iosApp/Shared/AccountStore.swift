@@ -487,6 +487,38 @@ final class AccountStore: @unchecked Sendable {
         }
     }
 
+    #if !os(tvOS)
+    /// Commit the reviewed sign-outs in one index write. Never delete files
+    /// or proofs for a stale review, including a login renewed under the same ID.
+    func signOutReviewed(_ ids: Set<String>, snapshot: [Account]) throws -> [Account] {
+        try locked {
+            guard var index = try loadIndex(), index.entries.count == snapshot.count,
+                  !ids.isEmpty, Set(snapshot.map(\.id)).count == snapshot.count else {
+                throw AccountStoreError.credentialsChanged
+            }
+            let current = try accounts()
+            guard current.count == snapshot.count, current.allSatisfy({ account in
+                snapshot.contains { old in
+                    old.id == account.id && old.serverId == account.serverId && old.origin == account.origin &&
+                    old.serverUserId == account.serverUserId && old.epoch == account.epoch &&
+                    old.tvOwner == account.tvOwner && old.needsSignIn == account.needsSignIn
+                }
+            }) else { throw AccountStoreError.credentialsChanged }
+            let removed = current.filter { ids.contains($0.id) }
+            guard removed.count == ids.count, removed.allSatisfy({ $0.tvOwner == nil }),
+                  current.contains(where: { !ids.contains($0.id) && $0.tvOwner == nil && $0.isSignedIn }) else {
+                throw AccountStoreError.credentialsChanged
+            }
+            let entries = index.entries.filter { ids.contains($0.localAccountId) }
+            index.entries.removeAll { ids.contains($0.localAccountId) }
+            index.legacyDataOwners = index.legacyDataOwners.filter { !ids.contains($0.value) }
+            try saveIndex(index)
+            entries.forEach(removeRecord)
+            return removed
+        }
+    }
+    #endif
+
     /// Signs out of every account on `serverId` and returns their IDs.
     @discardableResult
     func removeServer(_ serverId: String) throws -> [String] {

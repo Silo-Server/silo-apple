@@ -24,6 +24,35 @@ final class AccountSessionPersistenceTests: XCTestCase {
     }
 
     #if !os(tvOS)
+    func testDeviceMatchCommitsOnlyReviewedInactiveAccountsTogether() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server") }
+        let selected = try await store.installAccountSession(accessToken: "current", refreshToken: "refresh", accountID: "a").account
+        for id in ["b", "c"] {
+            try await store.saveSyncSession(serverID: selected.serverId, origin: selected.origin, accessToken: "temporary",
+                refreshToken: "temporary-refresh", accountID: id, username: nil, expectedRevision: store.selectionRevision)
+        }
+        let saved = try accounts.accounts()
+        let remove = Set(saved.map(\.id)).subtracting([selected.id])
+        XCTAssertEqual(remove.count, 2)
+        try await store.saveSyncSession(serverID: selected.serverId, origin: selected.origin, accessToken: "renewed",
+            refreshToken: "renewed-refresh", accountID: "c", username: nil, expectedRevision: store.selectionRevision)
+        do {
+            _ = try await store.signOutForSyncMatch(remove, snapshot: saved, keeping: selected)
+            XCTFail("Removed a replacement session")
+        } catch AccountStoreError.credentialsChanged {}
+        let fresh = try accounts.accounts()
+        XCTAssertEqual(fresh.count, 3)
+        do {
+            _ = try await store.signOutForSyncMatch([selected.id], snapshot: fresh, keeping: selected)
+            XCTFail("Signed out the active account")
+        } catch AccountStoreError.credentialsChanged {}
+        let removed = try await store.signOutForSyncMatch(remove, snapshot: fresh, keeping: selected)
+        XCTAssertEqual(Set(removed.map(\.id)), remove)
+        XCTAssertEqual(try accounts.accounts().map(\.id), [selected.id])
+        XCTAssertEqual(accounts.selection()?.localAccountId, selected.id)
+    }
+
     func testPersonalIntroductionsKeepPlayingAccountAndItsProfileSelected() async throws {
         let (store, _, _, accounts) = try await harness()
         defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("other") }

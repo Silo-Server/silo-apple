@@ -1696,6 +1696,18 @@ actor TokenStore {
         return AccountSignOutResult(serverId: serverId, localAccountId: localAccountId, durable: true)
     }
 
+    #if !os(tvOS)
+    func signOutForSyncMatch(_ ids: Set<String>, snapshot: [Account], keeping login: Account) throws -> [Account] {
+        guard temporaryScope == nil, activeServerId == login.serverId,
+              let activeAccount, activeAccount.id == login.id, activeAccount.epoch == login.epoch,
+              activeAccount.isSignedIn, activeAccount.tvOwner == nil, !ids.contains(login.id),
+              accounts.selection()?.localAccountId == login.id else { throw AccountStoreError.credentialsChanged }
+        let removed = try accounts.signOutReviewed(ids, snapshot: snapshot)
+        for account in removed { removeDisplayTargets(registeredBy: account.serverId, account: account.id) }
+        return removed
+    }
+    #endif
+
     /// Delete every account on an arbitrary server. Used by the registry
     /// when removing a server.
     @discardableResult

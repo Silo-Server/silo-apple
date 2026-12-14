@@ -78,7 +78,9 @@ final class SyncActivationTests: XCTestCase {
 
         try await store.enable(at: "https://syncstore.dev.siloserver.org")
         do {
-            try await store.refresh(force: true)
+            let review = try await store.readDeviceMatch()
+            XCTAssertEqual(review.add.map(\.id), [scope])
+            XCTAssertFalse(review.canRemove)
             XCTAssertEqual(store.accounts.map(\.id), [scope])
             XCTAssertTrue(store.accounts.first?.person == person.rawRepresentation)
             let keys = try XCTUnwrap(store.devices.first).syncObjects("keys")

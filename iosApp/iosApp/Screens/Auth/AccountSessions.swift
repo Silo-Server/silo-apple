@@ -124,6 +124,47 @@ enum AccountSessions {
         return .completed
     }
 
+    #if !os(tvOS)
+    /// Match only this installation. A paired tablet login belongs to its
+    /// pairing and never enters the local sign-out set.
+    static func matchSync(_ ids: Set<String>, snapshot: [Account], keeping login: Account,
+                          validate: @MainActor () async throws -> Void) async throws {
+        let legacy = Set(snapshot.filter { LegacyLocalDataOwner.localAccountId(forServer: $0.serverId) == $0.id }.map(\.id))
+        let tokens = TokenStore.shared
+        #if os(iOS)
+        var retired = Set<String>()
+        for id in Set(snapshot.filter { ids.contains($0.id) }.map(\.serverId)) where id != login.serverId {
+            if let holder = await tokens.savedSessionAccount(for: id), ids.contains(holder.localAccountID) {
+                await ApplePushRegistrationCoordinator.shared.unregister(serverID: id, signingOutActiveAccount: true)
+                retired.insert(id)
+            }
+        }
+        #endif
+        let removed: [Account]
+        do {
+            try Task.checkCancellation()
+            try await validate()
+            removed = try await tokens.signOutForSyncMatch(ids, snapshot: snapshot, keeping: login)
+        } catch {
+            #if os(iOS)
+            for id in retired { await ApplePushRegistrationCoordinator.shared.restore(serverID: id) }
+            #endif
+            throw error
+        }
+        AccountDirectory.shared.reload()
+        for account in removed {
+            ProfileLaunchPreferences.shared.clearRememberedProfile(forAccount: account.id)
+            revoke(account)
+            await deleteLocalData(of: account, ownedLegacyData: legacy.contains(account.id))
+        }
+        for id in Set(removed.map(\.serverId)) where hasNoAccounts(onServer: id) {
+            _ = await ServerRegistry.shared.remove(serverId: id, onlyIf: {
+                ServerRegistry.shared.activeServerId != id && hasNoAccounts(onServer: id)
+            })
+        }
+    }
+    #endif
+
     /// Removes a saved server: every account on it is signed out (its
     /// downloads and local data deleted, its session revoked), then the
     /// server and its credentials are forgotten. `onlyIf` is checked again
