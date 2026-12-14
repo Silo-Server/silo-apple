@@ -62,6 +62,17 @@ struct SyncAccount: Identifiable, Codable {
 }
 
 enum SyncSignIn {
+    // The account can be signed in for playback without being allowed to
+    // enroll a key. Only offer renewal when the server says it can help.
+    static func requireEnrollmentAccess(_ access: SyncJSON) throws {
+        guard let manage = access["manage"] as? NSNumber, CFGetTypeID(manage) == CFBooleanGetTypeID(),
+              let renew = access["sign_in_again"] as? NSNumber, CFGetTypeID(renew) == CFBooleanGetTypeID()
+        else { throw SyncFailure.malformed }
+        guard manage.boolValue else {
+            throw renew.boolValue ? SyncFailure.sessionCannotManageKeys : SyncFailure.server(403)
+        }
+    }
+
     static func accountTime(_ value: String?) throws -> String? {
         guard let value else { return nil }
         guard value.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$"#, options: .regularExpression) != nil,
@@ -73,7 +84,7 @@ enum SyncSignIn {
 
     static func request(_ transport: SyncTransport, server: String, purpose: String,
                         person: P256.Signing.PrivateKey?, device: SyncDeviceKey, code: String? = nil,
-                        headers: [String: String] = [:]) async throws -> SyncJSON {
+                        authorization: () async throws -> [String: String] = { [:] }) async throws -> SyncJSON {
         let capability = try await transport.request("GET", "/api/v2/auth/keys/capability")
         let operation = purpose == "redeem" ? "app_codes" : purpose.replacingOccurrences(of: "-", with: "_")
         if ["sign-in", "introduce"].contains(purpose), capability["state"] as? String == "disabled" {
@@ -84,6 +95,7 @@ enum SyncSignIn {
               (capability["sealed_reply_suites"] as? [String])?.contains("P256-HKDF-SHA256-AES256GCM") == true
         else { throw SyncFailure.unsupported }
         if let claimed = capability["server_id"] as? String, claimed != server { throw SyncFailure.identity }
+        let headers = try await authorization()
         let challenge = try await transport.request("POST", "/api/v2/auth/keys/challenge", body: [:])
         guard try challenge.syncString("server_id") == server else { throw SyncFailure.identity }
         let timestamp = try challenge.syncNumber("server_time")
@@ -179,24 +191,12 @@ extension SyncStore {
         let device = try ownKey ?? SyncDeviceKey()
         let person = try (reset ? nil : existing?.person).map { try P256.Signing.PrivateKey(rawRepresentation: $0) }
             ?? P256.Signing.PrivateKey()
-        var headers = [String: String]()
         var enrollment: Account?
         let purpose: String
         if let local {
             guard local.isSignedIn, local.serverUserId != nil,
                   registry?.id == local.serverId, local.origin == registry?.url else { throw SyncFailure.identity }
             purpose = ownKey == nil ? "enroll" : "sign-in"
-            if purpose == "enroll" {
-                if case .first = transport.proof { throw SyncFailure.identity }
-                markActivation("E03")
-                let current = try await Self.enrollmentAccount(local)
-                guard let token = current.accessToken else { throw SyncFailure.renewSignIn }
-                enrollment = current
-                let auth = await Self.sessionHeaders(current, token: token)
-                guard let main = try await mainProfileHeaders(server: transport, session: auth, pin: pin)
-                else { throw SyncFailure.profilePINRequired }
-                headers = main
-            }
         } else if link != nil {
             purpose = "redeem"
         } else {
@@ -207,7 +207,22 @@ extension SyncStore {
         do {
             markActivation("E04")
             reply = try await SyncSignIn.request(transport, server: server, purpose: purpose, person: person,
-                                                 device: device, code: link?.code, headers: headers)
+                                                 device: device, code: link?.code) {
+                guard let local, purpose == "enroll" else { return [:] }
+                if case .first = transport.proof { throw SyncFailure.identity }
+                markActivation("E03")
+                let current = try await Self.enrollmentAccount(local)
+                guard let token = current.accessToken else { throw SyncFailure.renewSignIn }
+                let access = try await transport.request("GET", "/api/v2/auth/keys/session",
+                                                         headers: ["Authorization": "Bearer " + token])
+                try SyncSignIn.requireEnrollmentAccess(access)
+                let auth = await Self.sessionHeaders(current, token: token)
+                guard let main = try await mainProfileHeaders(server: transport, session: auth, pin: pin)
+                else { throw SyncFailure.profilePINRequired }
+                enrollment = current
+                markActivation("E04")
+                return main
+            }
         } catch SyncFailure.signatureInvalid {
             if let existing, purpose == "sign-in" || purpose == "introduce" {
                 try await rejectKey(existing)

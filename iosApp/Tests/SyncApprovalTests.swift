@@ -3,6 +3,22 @@ import XCTest
 @testable import Silo
 
 final class SyncApprovalTests: XCTestCase {
+    func testSavedAccountEnrollmentUsesSessionAccessBeforeProfileApproval() throws {
+        // approve describes the selected profile, not the login's authority to enroll.
+        try SyncSignIn.requireEnrollmentAccess(["manage": true, "approve": false, "sign_in_again": false])
+        XCTAssertThrowsError(try SyncSignIn.requireEnrollmentAccess(["manage": false, "sign_in_again": true])) {
+            XCTAssertEqual($0 as? SyncFailure, .sessionCannotManageKeys)
+        }
+        XCTAssertThrowsError(try SyncSignIn.requireEnrollmentAccess(["manage": false, "sign_in_again": false])) {
+            XCTAssertEqual($0 as? SyncFailure, .server(403))
+        }
+        for invalid: SyncJSON in [[:], ["manage": 1, "sign_in_again": false], ["manage": false, "sign_in_again": "yes"]] {
+            XCTAssertThrowsError(try SyncSignIn.requireEnrollmentAccess(invalid)) {
+                XCTAssertEqual($0 as? SyncFailure, .malformed)
+            }
+        }
+    }
+
     func testEnrollmentDistinguishesSessionDenialFromProfileVerification() {
         func failure(_ identifier: String, path: String = "/api/v2/auth/keys/enroll") -> SyncFailure {
             let body = #"{"type":"/problems/\#(identifier)","status":403,"title":"Refused","detail":"Test"}"#
