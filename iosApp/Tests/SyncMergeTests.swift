@@ -59,7 +59,7 @@ final class SyncMergeTests: XCTestCase {
 
     func testSharedTwoCopyVectors() throws {
         let cases = try vectors().filter { $0.mergeText("type") == "list-merge" }
-        XCTAssertEqual(cases.count, 485)
+        XCTAssertEqual(cases.count, 487)
         for v in cases {
             let name = v.mergeText("name")
             func merge() throws -> SyncJSON {
