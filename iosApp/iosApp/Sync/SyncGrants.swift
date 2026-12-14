@@ -78,7 +78,7 @@ struct SyncGrantTarget: Identifiable {
             }
             guard server["sign_in"] as? String == "key" else { continue }
             for entry in try server.syncObjects("accounts") {
-                guard entry["role"] as? String == "user" else { continue }
+                guard entry.syncAccountRole == .user else { continue }
                 let account = try SyncAccount(server: server, account: entry)
                 guard let key = account.person, unverified?[account.id] != account.join else { continue }
                 choices.append(Self(server: id, name: name, account: account.account, username: account.username,

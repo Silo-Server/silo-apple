@@ -2,6 +2,14 @@
 import CryptoKit
 import Foundation
 
+extension Dictionary where Key == String, Value == Any {
+    // Match GET /account/me and the grant protocol. Unknown wire roles
+    // cannot authorize signed writes or third-party grants.
+    var syncAccountRole: APIv2AccountRole? {
+        (self["role"] as? String).map(APIv2AccountRole.init(wireValue:))
+    }
+}
+
 extension SyncAccount {
     var skippedSettingsKey: String {
         "sync.profile.skipped." + Data((id + "/" + join).utf8).syncHash.syncEncoded
@@ -30,7 +38,7 @@ struct SyncProfilesAPI {
         let headers = ["Authorization": "Bearer " + token]
         let me = try await transport.request("GET", "/api/v2/account/me", headers: headers)
         guard me["id"] as? String == target.account else { throw SyncFailure.identity }
-        let signed = target.person != nil && me["role"] as? String == "user" &&
+        let signed = target.person != nil && me.syncAccountRole == .user &&
             info["state"] as? String == "available" && info["profile_set"] as? Bool == true
         return Self(target: target, transport: transport, headers: headers, signed: signed)
     }

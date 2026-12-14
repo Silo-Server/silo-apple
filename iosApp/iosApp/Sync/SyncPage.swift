@@ -96,7 +96,7 @@ enum SyncPage {
                 result["usesProfiles"] = account["uses_profiles"] as? Bool == true && account["profile_detach"] as? Bool != true
                 if result["usesProfiles"] as? Bool == true { result["profileSelection"] = account["profile_selection"] as? [String] }
                 let membership = try row.syncString("server_id") + "/" + account.syncString("account_id")
-                result["canGrant"] = account["role"] as? String == "user" && row["sign_in"] as? String == "key"
+                result["canGrant"] = account.syncAccountRole == .user && row["sign_in"] as? String == "key"
                     && account["person_key"] != nil && account["person_public_key"] != nil
                     && state.unverified?[membership] != (account["added_at"] as? String ?? SyncMerge.earliest)
                 return result
