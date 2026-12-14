@@ -41,6 +41,36 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         )
     }
 
+    func testUnsetAudioLanguageReadsOriginalLanguage() {
+        XCTAssertEqual(
+            SettingPresentationMetadata.unsetLabel(for: .playbackAudioLanguage, fallback: "", language: "en"),
+            "Original language"
+        )
+    }
+
+    func testOriginalAudioChoiceUsesTranslatedManifestLabel() {
+        XCTAssertEqual(SettingPresentationMetadata.audioLanguageUnsetLabel(language: "es"), "Idioma original")
+    }
+
+    /// The audio picker's unset row is "Original language", so the sentinel
+    /// in any spelling is that row and never a second one in the list.
+    func testOriginalLanguageSentinelIsNotAnAudioLanguageRow() {
+        for spelling in ["x-silo-original", "original", "X-Silo-Original"] {
+            let options = PlaybackLanguageOption.options(
+                for: .playbackAudioLanguage,
+                currentValue: spelling,
+                runtimeValues: [spelling]
+            ).map { $0.code.lowercased() }
+
+            XCTAssertFalse(options.contains("x-silo-original"), spelling)
+            XCTAssertFalse(options.contains("original"), spelling)
+        }
+        XCTAssertEqual(
+            PlaybackLanguageOption.label(forCode: "x-silo-original", locale: Locale(identifier: "en")),
+            "Original language"
+        )
+    }
+
     func testCurrentAliasReplacesTheContractWireValue() {
         let options = PlaybackLanguageOption.options(
             for: .playbackAudioLanguage,

@@ -924,6 +924,15 @@ final class PlayerSettingsFlushTests: XCTestCase {
         XCTAssertEqual(snapshot[.playbackMaxBitrateKbps], .int(3_000))
     }
 
+    func testLegacyOriginalAudioLanguageMigratesAsTheContractSentinel() throws {
+        let harness = try PlayerSettingsHarness()
+        harness.defaults.set("original", forKey: "preferredAudioLanguage")
+
+        let snapshot = harness.settings.legacySnapshot()
+
+        XCTAssertEqual(snapshot[.playbackAudioLanguage], .string("x-silo-original"))
+    }
+
     func testLegacy328pAliasesMigrateTo480pWithTheir700KbpsCap() throws {
         for legacyId in ["328p", "420p"] {
             let harness = try PlayerSettingsHarness()

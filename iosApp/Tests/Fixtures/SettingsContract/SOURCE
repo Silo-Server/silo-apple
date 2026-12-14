@@ -1,6 +1,6 @@
 repository=https://github.com/Silo-Server/silo-server
 path=contracts/settings/v1
-manifest_revision=33
+manifest_revision=35
 fixture_version=1
 
 Both files are byte-identical copies of the server's canonical settings
@@ -14,12 +14,14 @@ vendored manifest's revision, and the generated SettingKey.revision stop
 agreeing, which is the whole point of carrying the pair rather than the
 fixture alone.
 
-conformance.json commit=b680c6d4c8da3982483b105583d97ce708a954e9
-manifest.json    commit=b680c6d4c8da3982483b105583d97ce708a954e9
-copied from      commit=b680c6d4c8da3982483b105583d97ce708a954e9 (Silo-Server/silo-server#4503)
-generated with   commit=b680c6d4c8da3982483b105583d97ce708a954e9 (cmd/settingsgen -lang swift)
+conformance.json commit=ed881c6597163a7ba83ae6ba71d013cb6660305c
+manifest.json    commit=ed881c6597163a7ba83ae6ba71d013cb6660305c
+copied from      commit=ed881c6597163a7ba83ae6ba71d013cb6660305c (Silo-Server/silo-server#6283)
+generated with   commit=ed881c6597163a7ba83ae6ba71d013cb6660305c (cmd/settingsgen -lang swift)
 
-Revision 33 adds playback.next_up_enabled for profiles and devices.
+Revision 35 makes unset playback.audio_language prefer the original language.
+Revision 34 added episode counts for unstarted shows.
+Revision 33 added playback.next_up_enabled for profiles and devices.
 Revision 32 added playback.subtitle_brightness (per-dynamic-range SDR, HDR, and
 Dolby Vision subtitle luminance scaling at profile and profile_device scopes).
 Revision 31 added client-local playback.connection_path. Revision 28 added
@@ -42,4 +44,4 @@ contract rather than by a hand-copied table.
 
 Android vendors the same pair at
 shared/src/commonTest/resources/settings/v1/ in silo-android; the two SOURCE
-notes are meant to stay in step. This copy is revision 33.
+notes are meant to stay in step. This copy is revision 35.
