@@ -135,6 +135,11 @@ struct SyncTabletReceiver: View {
         case .completed(let names):
             ForEach(Array(names.enumerated()), id: \.offset) { _, name in Text(verbatim: name) }
             Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle")
+            if coordinator.registrationPending {
+                Text(.siloSyncStorageError)
+                Button(.commonTryAgain) { coordinator.retryRegistration() }
+            }
+            if coordinator.inboxPending { Text(.siloSyncTvInboxPending) }
             Button(.commonDone) {
                 if let renewalRouter { renewalRouter.showProfileSelection() } else { dismiss() }
             }

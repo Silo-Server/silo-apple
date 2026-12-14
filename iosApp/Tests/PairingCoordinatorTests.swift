@@ -654,6 +654,76 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         XCTAssertEqual(recorder.persisted.count, 2)
     }
 
+    func testCommittedPairingSurvivesMissingEpochAndInboxInterruption() async {
+        await exercisePostCommitFailure(epoch: nil, disconnect: true)
+    }
+
+    func testLocalRegistrationRetryDoesNotRepeatTheSignInOrResult() async {
+        await exercisePostCommitFailure(epoch: UUID(), disconnect: false)
+    }
+
+    private func exercisePostCommitFailure(epoch: UUID?, disconnect: Bool) async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.pollResponse = approvedPoll
+        let identity = Self.identity
+        let join = "2026-11-24T03:50:00.123Z"
+        let stored = ReceiverPairingCoordinator.CommittedAccount(serverId: "synthetic", localAccountId: UUID().uuidString,
+                                                                  epoch: epoch)
+        var commits = 0
+        var registrations = 0
+        var allowRegistration = false
+        var owner: TVAccountOwnership?
+        let coordinator = ReceiverPairingCoordinator(api: api, identityProbe: { _ in .identity(identity) },
+            registerGroup: { pairing, sessions in
+                registrations += 1
+                XCTAssertEqual(owner?.pairing, pairing)
+                XCTAssertEqual(sessions.count, 1)
+                XCTAssertEqual(sessions.first?.epoch, epoch)
+                XCTAssertEqual(sessions.first?.account, stored.localAccountId)
+                XCTAssertEqual(sessions.first?.scope.join, join)
+                if !allowRegistration { throw SyncFailure.storage }
+            }, persist: { _ in
+                commits += 1
+                owner = TVAccountOwnership.installing
+                return stored
+            })
+        let run = Task { await coordinator.run(session: channel, stream: channel.stream) }
+        channel.deliver(.found(.init(seq: 1, ack: 1), .select))
+        channel.deliver(.found(.init(seq: 2, ack: 1, accountId: "account-1", joinId: join,
+                                     storeURL: disconnect ? SyncPlatform.store : nil), pushWithIdentity()))
+        await expectEventually("consent") { coordinator.state == .consentRequested(serverName: "Home") }
+        coordinator.allowPendingServer()
+        await expectEventually("result") { channel.sent.count >= 3 }
+        XCTAssertEqual(coordinator.state, .signedIn(serverCount: 1))
+        XCTAssertEqual(coordinator.committedAccounts, [stored])
+        XCTAssertEqual(owner?.server, identity)
+        XCTAssertEqual(owner?.account, "account-1")
+        XCTAssertTrue(coordinator.registrationPending)
+        if disconnect {
+            channel.dropConnection()
+        } else {
+            channel.deliver(.found(.init(seq: 3, ack: 3), .done))
+        }
+        await run.value
+        XCTAssertEqual(coordinator.state, .completed(serverNames: ["Home"]))
+        XCTAssertEqual(coordinator.inboxPending, disconnect)
+        XCTAssertTrue(coordinator.registrationPending)
+        if !disconnect { XCTAssertEqual(channel.lastSent, .found(.init(seq: 4, ack: 3), .done)) }
+        allowRegistration = true
+        coordinator.retryRegistration()
+        XCTAssertEqual(coordinator.registrationPending, epoch == nil)
+        XCTAssertEqual(registrations, disconnect ? 0 : 3)
+        XCTAssertEqual(commits, 1)
+        XCTAssertEqual(api.startedServers.count, 1)
+        let results = channel.sent.compactMap { frame -> PairingServerStatus? in
+            guard case let .found(_, .serverResult(_, status, _)) = frame else { return nil }
+            return status
+        }
+        XCTAssertEqual(results, [.signedIn])
+    }
+
     private func allowPush(_ channel: FakePairingChannel, _ coordinator: ReceiverPairingCoordinator) async {
         channel.deliver(.pushServer(serverURL: "https://home.example", serverName: "Home"))
         await expectEventually("consent prompt") {

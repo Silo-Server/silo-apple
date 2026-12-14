@@ -136,6 +136,8 @@ final class ReceiverPairingCoordinator {
     struct CommittedAccount: Equatable, Sendable {
         let serverId: String
         let localAccountId: String
+        // The same account write stores both this epoch and its TV owner.
+        var epoch: UUID?
     }
 
     private enum AlternateChoice: Sendable {
@@ -193,7 +195,10 @@ final class ReceiverPairingCoordinator {
     private var replacementEpoch: UUID?
     var replacing: Bool { replacementEpoch != nil }
     private var pairingID = ""
-    private var savedSessions = [SyncTVSlot.Saved]()
+    private var scopedAccounts: [(CommittedAccount, SyncTVSlot.Scope)] = []
+    private let registerGroup: @MainActor (String, [SyncTVSlot.Saved]) throws -> Void
+    private(set) var registrationPending = false
+    var inboxPending: Bool { proposedStore != nil && !inboxInstalled && !scopedAccounts.isEmpty }
     private var inboxInstalled = false
     private var awaitingResult = false
     /// The TV user's pending choice while `state` is `.unreachable`.
@@ -216,8 +221,14 @@ final class ReceiverPairingCoordinator {
         identityProbe: @escaping @Sendable (String) async -> ServerIdentityProbeResult = { url in
             await ServerIdentityResolver().probeIdentity(serverURL: url)
         },
+        registerGroup: @escaping @MainActor (String, [SyncTVSlot.Saved]) throws -> Void = { id, sessions in
+            #if os(tvOS) || os(iOS)
+            try SyncTVInboxes.shared.registerLocalGroup(id: id, sessions: sessions)
+            #endif
+        },
         persist: @escaping @MainActor (PersistedPairing) async -> CommittedAccount? = ReceiverPairingCoordinator.persistServer
     ) {
+        self.registerGroup = registerGroup
         self.api = api
         self.identityProbe = identityProbe
         self.persist = persist
@@ -234,7 +245,8 @@ final class ReceiverPairingCoordinator {
         proposedStore = nil
         replacementEpoch = nil
         pairingID = UUID().uuidString
-        savedSessions = []
+        scopedAccounts = []
+        registrationPending = false
         inboxInstalled = false
         awaitingResult = false
         isCancelling = false
@@ -265,8 +277,10 @@ final class ReceiverPairingCoordinator {
                     guard session.v2, !awaitingResult, !inboxInstalled else { throw SyncFailure.malformed }
                     #if os(tvOS) || os(iOS)
                     let fields = try JSONEncoder().encode(inbox).syncObject
-                    let fingerprints = try SyncTVInboxes.shared.register(fields, id: pairingID, sessions: savedSessions, approvedStore: proposedStore)
+                    let fingerprints = try SyncTVInboxes.shared.register(
+                        fields, id: pairingID, sessions: ownedSessions(), approvedStore: proposedStore)
                     inboxInstalled = true
+                    registrationPending = false
                     try await session.send(.tvFingerprints(fingerprints))
                     #else
                     throw SyncFailure.unsupported
@@ -324,11 +338,7 @@ final class ReceiverPairingCoordinator {
                 case .done:
                     if session.v2 {
                         guard !awaitingResult else { throw SyncFailure.malformed }
-                        #if os(tvOS)
-                        if !inboxInstalled, !savedSessions.isEmpty {
-                            try SyncTVInboxes.shared.registerLocalGroup(id: pairingID, sessions: savedSessions)
-                        }
-                        #endif
+                        if registrationPending { retryRegistration() }
                         try await session.send(.done)
                     }
                     // An in-flight server has no committed result; abandon it.
@@ -659,15 +669,18 @@ final class ReceiverPairingCoordinator {
                 try Task.checkCancellation()
                 throw AttemptFailure.saveFailed
             }
-            if let scope {
-                guard let epoch = try AccountStore.shared.account(committed.localAccountId, onServer: committed.serverId)?.epoch
-                else { throw AttemptFailure.saveFailed }
-                savedSessions.append(.init(scope: scope, server: committed.serverId, account: committed.localAccountId, epoch: epoch))
-                #if os(tvOS) || os(iOS)
-                try SyncTVInboxes.shared.registerLocalGroup(id: pairingID, sessions: savedSessions)
-                #endif
+            // Persistence is the commit point. All remaining work is
+            // nonthrowing: secondary index failures cannot change the result.
+            if let index = committedAccounts.firstIndex(where: { $0.localAccountId == committed.localAccountId }) {
+                committedAccounts[index] = committed
+            } else {
+                committedAccounts.append(committed)
             }
-            if !committedAccounts.contains(committed) { committedAccounts.append(committed) }
+            if let scope {
+                scopedAccounts.removeAll { $0.0.localAccountId == committed.localAccountId }
+                scopedAccounts.append((committed, scope))
+                retryRegistration()
+            }
             if binding != nil { hasBoundSignIn = true }
             signedInNames.append(displayName)
             state = .signedIn(serverCount: signedInNames.count)
@@ -692,6 +705,37 @@ final class ReceiverPairingCoordinator {
             state = .failed(serverName: displayName, code: code, help: failure?.help(for: push))
             awaitingResult = false
             try? await session.send(.serverResult(serverURL: pushedURL, status: .failed, error: code.wireValue))
+        }
+    }
+
+    private func ownedSessions() throws -> [SyncTVSlot.Saved] {
+        try scopedAccounts.map { committed, scope in
+            let epoch: UUID
+            if let installed = committed.epoch {
+                epoch = installed
+            } else {
+                // A recovery read may only adopt the credential this
+                // pairing owns. A later manual sign-in is independent.
+                let owner = TVAccountOwnership(pairing: pairingID, server: scope.server, account: scope.account, join: scope.join)
+                guard let row = try AccountStore.shared.account(committed.localAccountId, onServer: committed.serverId),
+                      row.isSignedIn, row.tvOwner == owner, row.serverUserId == scope.account,
+                      let current = row.epoch else { throw SyncFailure.storage }
+                epoch = current
+            }
+            return SyncTVSlot.Saved(scope: scope, server: committed.serverId, account: committed.localAccountId, epoch: epoch)
+        }
+    }
+
+    /// Retry only the local index. The credentials and ownership survive
+    /// independently, so foreground reconciliation can also recover them.
+    func retryRegistration() {
+        guard !inboxInstalled, !scopedAccounts.isEmpty else { return }
+        do {
+            try registerGroup(pairingID, ownedSessions())
+            registrationPending = false
+        } catch {
+            registrationPending = true
+            Self.logger.error("paired account saved, local group registration pending")
         }
     }
 
@@ -957,7 +1001,7 @@ final class ReceiverPairingCoordinator {
         )
         await HTTPClient.shared.endIdentityTransition(transitionLease)
         await ServerRegistry.shared.refreshFeaturesAfterGatedServerSwitch()
-        return CommittedAccount(serverId: id, localAccountId: installed.account.localAccountId)
+        return CommittedAccount(serverId: id, localAccountId: installed.account.localAccountId, epoch: installed.account.epoch)
     }
 }
 

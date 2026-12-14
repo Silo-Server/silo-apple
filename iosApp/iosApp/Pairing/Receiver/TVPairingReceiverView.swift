@@ -97,12 +97,20 @@ struct TVPairingReceiverView: View {
             headline(Text(.companionCompletedHeadline))
             MarqueeTVBody(completedSummary(serverNames))
                 .padding(.top, 28)
+            if coordinator.registrationPending { MarqueeTVBody(AppLanguage.string(.siloSyncStorageError)) }
+            if coordinator.inboxPending { MarqueeTVBody(AppLanguage.string(.siloSyncTvInboxPending)) }
             actions {
                 Button { advance() } label: { Text(.tvPairingContinue) }
                     .buttonStyle(.marquee(.primary, fullWidth: false))
                     .focused($focused, equals: .primary)
+                if coordinator.registrationPending {
+                    Button { coordinator.retryRegistration() } label: { Text(.commonTryAgain) }
+                        .buttonStyle(.marquee(.glass, fullWidth: false))
+                        .focused($focused, equals: .secondary)
+                }
             }
             .task {
+                guard !coordinator.registrationPending, !coordinator.inboxPending else { return }
                 // Auto-advance after a short dwell; the button skips the wait.
                 // A view torn down meanwhile (the host moved on) stays put.
                 do { try await Task.sleep(for: Self.successDwell) } catch { return }

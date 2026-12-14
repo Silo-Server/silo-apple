@@ -323,7 +323,9 @@ final class SyncTVInboxes {
         try slot.refill()
         slot.needsNote = true
         try put(slot)
-        try registerLocalGroup(id: id, sessions: [])
+        // The reader is durable. A redundant local index is filtered by
+        // profileMembers and must not suppress the fingerprint reply.
+        try? registerLocalGroup(id: id, sessions: [])
         return slot.secrets.keys.sorted()
     }
 
@@ -507,9 +509,7 @@ final class SyncTVInboxes {
             let installed = await TVAccountOwnership.$installing.withValue(association) {
                 await ReceiverPairingCoordinator.persistServer(credentials)
             }
-            guard let committed = installed,
-                  let epoch = try AccountStore.shared.account(committed.localAccountId, onServer: committed.serverId)?.epoch
-            else { throw SyncFailure.storage }
+            guard let committed = installed, let epoch = committed.epoch else { throw SyncFailure.storage }
             return SyncTVSlot.Saved(scope: scope, server: committed.serverId, account: committed.localAccountId, epoch: epoch)
         }
     }
