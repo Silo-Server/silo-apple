@@ -11,7 +11,7 @@ enum SyncPage {
         let transport = try SyncTransport(remote.store)
         var through = [String: Int]()
         for tv in try list.syncObjects("devices") {
-            guard let inbox = tv["inbox"] as? SyncJSON, let id = try? inbox.syncBytes("id", 16).syncEncoded,
+            guard let inbox = tv["inbox"] as? SyncJSON, let id = try? inbox.syncBytes("id", 32).syncEncoded,
                   notices.contains(where: { $0["inbox_id"] as? String == id && $0["delivered_position"] != nil }) else { continue }
             let status = try? await transport.request("GET", "/v1/inboxes/" + id + "/status", headers: remote.headers)
             try Task.checkCancellation()
