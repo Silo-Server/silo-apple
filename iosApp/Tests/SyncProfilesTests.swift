@@ -268,6 +268,53 @@ final class SyncProfilesTests: XCTestCase {
         }
     }
 
+    func testThirdRecoveryPreservesStricterChildRatingAndSettingResetInOutgoingSet() throws {
+        let (account, initial, _) = try fixture()
+        var list = initial
+        list["profiles"] = ["version": 0, "items": [SyncJSON]()] as SyncJSON
+        let original = "2026-01-01T00:00:00.000Z"
+        let edit = "2026-01-02T00:00:00.000Z"
+        for version in [3, 9, 12] {
+            let primary = recovered(main, local: "9", name: "Parent")
+            var child = recovered(kids, local: "10", name: "Kids \(version)")
+            child["max_content_rating"] = "PG-13"
+            child["settings"] = ["quality": version, "language": "en"] as SyncJSON
+            let held: SyncJSON = ["version": version, "participating": true, "max_profiles": 4, "edits_token": "",
+                                  "items": [primary, child], "local_only": [SyncJSON](), "deleted_here": [SyncJSON]()]
+            var draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+            if version == 3 {
+                var imported = draft.items[1]
+                XCTAssertEqual(imported.stamp("recovered.settings.quality"), imported.stamp("settings.quality"))
+                XCTAssertFalse(imported.stamp("recovered.settings.quality").isEmpty)
+                // Simulate a legacy import and a subsequent rating edit plus
+                // an explicit reset. Both changes predate the next source.
+                imported["changed"] = [
+                    "recovered_version": original, "max_content_rating": edit,
+                    "settings.language": edit, "settings.quality": original, "name": original
+                ]
+                imported["max_content_rating"] = "G"
+                imported["settings"] = ["quality": "3", "language": ""]
+                draft.items[1] = imported
+            }
+            try draft.prepareChoice()
+            try draft.commit(to: &list)
+            if version > 3 {
+                let item = draft.items[1]
+                XCTAssertEqual(item["recovered_version"] as? Int, version)
+                XCTAssertEqual(item.stamp("recovered.max_content_rating"), original)
+                XCTAssertEqual(item.stamp("max_content_rating"), edit)
+                XCTAssertEqual(item.stamp("recovered.settings.language"), original)
+                XCTAssertEqual(item.stamp("settings.language"), edit)
+                XCTAssertEqual(item.stamp("recovered.settings.quality"), item.stamp("settings.quality"))
+                let sent = try XCTUnwrap(draft.body().mergeMap("set").mergeRows("selected").last)
+                XCTAssertEqual(sent.profileName, "Kids \(version)")
+                XCTAssertEqual(sent["max_content_rating"] as? String, "G")
+                XCTAssertEqual(sent["settings"] as? [String: Int], ["quality": version])
+                XCTAssertEqual(sent["settings_reset"] as? [String], ["language"])
+            }
+        }
+    }
+
     func testBringingChildRequiresSourceDigestAndRetainsLimitsAndPortableSettings() throws {
         let (account, list, held) = try fixture(active: true)
         var draft = try SyncProfiles(account: account, list: list, held: held, excluded: ["local"], review: true)

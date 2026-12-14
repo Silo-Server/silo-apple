@@ -202,18 +202,46 @@ struct SyncProfiles {
         var item: SyncJSON = ["sync_id": id, "added_at": SyncPlatform.now]
         for field in profileFields { item.markProfile(field, source[field]) }
         item.setSharedPIN(source["has_pin"] as? Bool == true ? ["keep": true] : ["clear": true])
-        if !source.sharedID.isEmpty { item.markProfile("recovered_version", base) }
         let values = (source["settings"] as? SyncJSON ?? [:]).filter { !overrides.contains("settings." + $0.key) }
         try foldSettings(into: &item, from: values, keys: Array(values.keys), raw: source["_setting_texts"] as? [String: String])
+        if !source.sharedID.isEmpty { finishRecovery(&item, preserving: [:]) }
         items.append(item)
         selection.insert(id)
         if source.sharedID.isEmpty { matches[id] = source.localID }
     }
 
+    private static func recoveryField(_ key: String) -> Bool {
+        profileFields.contains(key) || key == "pin" || key == "pin_recovery_required" || key.hasPrefix("settings.")
+    }
+
+    /// Older imports have just one source timestamp. Remember it per field
+    /// before the next import advances it, so a third source still recognizes
+    /// the person's edit. Never move that edit ahead of a concurrent edit.
+    private func retainedEdits(_ item: SyncJSON) -> [String: String] {
+        let stamps = item["changed"] as? [String: String] ?? [:]
+        var retained = [String: String]()
+        for (field, time) in stamps where Self.recoveryField(field) {
+            if let source = stamps["recovered." + field] ?? stamps["recovered_version"], time > source {
+                retained[field] = source
+            }
+        }
+        return retained
+    }
+
+    private func finishRecovery(_ item: inout SyncJSON, preserving retained: [String: String]) {
+        item.markProfile("recovered_version", base)
+        var stamps = item["changed"] as? [String: String] ?? [:]
+        for (field, time) in stamps where Self.recoveryField(field) {
+            stamps["recovered." + field] = retained[field] ?? time
+        }
+        item["changed"] = stamps
+    }
+
     private mutating func recover(_ member: SyncJSON, at index: Int) throws {
         var item = items[index]
         try Self.validateSource(member)
-        let heldBack = blockedFields(member).union(member.profileChanges)
+        let retained = retainedEdits(item)
+        let heldBack = blockedFields(member).union(member.profileChanges).union(retained.keys)
         for field in profileFields where !heldBack.contains(field) {
             guard let value = member[field] else { throw SyncFailure.malformed }
             item.markProfile(field, value)
@@ -225,7 +253,7 @@ struct SyncProfiles {
         let values = member["settings"] as? SyncJSON ?? [:]
         let keys = values.keys.filter { !heldBack.contains("settings." + $0) }
         try foldSettings(into: &item, from: values, keys: keys, raw: member["_setting_texts"] as? [String: String])
-        item.markProfile("recovered_version", base)
+        finishRecovery(&item, preserving: retained)
         items[index] = item
     }
 
