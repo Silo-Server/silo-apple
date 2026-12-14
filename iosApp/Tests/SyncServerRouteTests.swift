@@ -129,6 +129,21 @@ final class SyncServerRouteTests: XCTestCase {
         XCTAssertEqual(SyncRefresh.Renewal.failure(SyncSignIn.CapabilityError.passwordOnly), .ineligible)
     }
 
+    func testDevelopmentIdentityAuthenticatesStreamingRequests() async throws {
+        let env = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(env["SILO_SYNC_DEV_E2E"] == "1" && env["SILO_SYNC_DEV_SERVER"] != nil)
+        let url = try XCTUnwrap(env["SILO_SYNC_DEV_SERVER"])
+        let endpoint = SyncAddress(url, reached: true)
+        for _ in 0..<2 {
+            let (route, id) = try await endpoint.connect(pin: nil, key: true)
+            XCTAssertFalse(id.isEmpty)
+            XCTAssertEqual(route.proof, .validated)
+            let capability = try await route.request("GET", "/api/v2/auth/keys/capability")
+            XCTAssertTrue(try capability.syncString("server_id") == id)
+            XCTAssertEqual(route.proof, .validated)
+        }
+    }
+
     func testSyncResponseLimitAppliesBeforeSuccessAndErrorParsing() async throws {
         let stub = StubURLProtocol.Handler()
         let request = URLRequest(url: try XCTUnwrap(URL(string: base)))

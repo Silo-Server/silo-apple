@@ -141,7 +141,9 @@ struct SyncTransport {
     }
 
     static func receive(_ request: URLRequest, on session: URLSession) async throws -> (Data, URLResponse) {
-        let (bytes, response) = try await session.bytes(for: request)
+        // The streaming API may deliver trust and redirect challenges to
+        // the task delegate. Keep the same policy as the owning session.
+        let (bytes, response) = try await session.bytes(for: request, delegate: session.delegate as? URLSessionTaskDelegate)
         defer { bytes.task.cancel() }
         guard response.expectedContentLength <= responseLimit else { throw SyncFailure.tooLarge }
         var data = Data()
