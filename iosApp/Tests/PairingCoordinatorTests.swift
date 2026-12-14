@@ -620,6 +620,40 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         }
     }
 
+    func testDiscoveryV2ConsentReplayFreshBindingsAndDone() async {
+        let channel = FakePairingChannel()
+        let api = FakePairingAPI()
+        api.supportsBinding = true
+        api.pollResponse = approvedPoll
+        let recorder = PersistRecorder()
+        let coordinator = makeCoordinator(api: api, recorder: recorder, identities: [Self.pushedURL: .identity(Self.identity)])
+        let run = Task { await coordinator.run(session: channel, stream: channel.stream) }
+        await expectEventually("dual version hello") {
+            if case let .hello(_, _, .setup, versions) = channel.sent.first { return versions == [1, 2] }
+            return false
+        }
+        channel.deliver(.found(.init(seq: 1, ack: 1), .select))
+        let first = PairingMessage.found(.init(seq: 2, ack: 1), pushWithIdentity())
+        channel.deliver(first)
+        channel.deliver(first)
+        await expectEventually("consent before start") { coordinator.state == .consentRequested(serverName: "Home") }
+        XCTAssertTrue(api.startedServers.isEmpty)
+        coordinator.allowPendingServer()
+        await expectEventually("first result") { channel.sent.count == 3 }
+        channel.deliver(.found(.init(seq: 3, ack: 3), pushWithIdentity()))
+        await expectEventually("second result") { channel.sent.count == 5 }
+        channel.deliver(.found(.init(seq: 4, ack: 5), .done))
+        await run.value
+        XCTAssertEqual(channel.lastSent, .found(.init(seq: 6, ack: 4), .done))
+        let bindings = channel.sent.compactMap { message -> String? in
+            guard case let .found(header, .deviceStarted) = message else { return nil }
+            return header.binding
+        }
+        XCTAssertEqual(bindings, api.startBindings.compactMap { $0 })
+        XCTAssertEqual(Set(bindings).count, 2)
+        XCTAssertEqual(recorder.persisted.count, 2)
+    }
+
     private func allowPush(_ channel: FakePairingChannel, _ coordinator: ReceiverPairingCoordinator) async {
         channel.deliver(.pushServer(serverURL: "https://home.example", serverName: "Home"))
         await expectEventually("consent prompt") {

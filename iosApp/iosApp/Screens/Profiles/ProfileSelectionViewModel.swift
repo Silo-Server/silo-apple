@@ -4,6 +4,20 @@ import Foundation
 @MainActor
 class ProfileSelectionViewModel {
     var profiles: [UserProfile] = []
+    #if os(tvOS)
+    var tvFaces = [SyncTVFace]()
+    var offlineServers = [String]()
+    private var localProfiles: [UserProfile]?
+    private var pickerGeneration = UUID()
+
+    func tileID(for remembered: String?) -> String? {
+        guard localProfiles != nil else { return remembered }
+        let active = auth.activeAccount?.id
+        return tvFaces.first { face in
+            face.links.contains { $0.member.account == active && $0.profile.id == remembered }
+        }?.id
+    }
+    #endif
     var isLoading: Bool = false
     var isRefreshing: Bool = false
     var error: ErrorState?
@@ -37,6 +51,13 @@ class ProfileSelectionViewModel {
 
     init() {
         let account = AuthService.shared.activeAccount
+        #if os(tvOS)
+        if let account, (try? SyncTVInboxes.shared.profileMembers().contains { $0.epoch == account.epoch }) == true {
+            accountName = account.username
+            isLoading = true
+            return
+        }
+        #endif
         if let cached: [UserProfile] = ResponseCache.shared.get(CacheKey.profiles) {
             profiles = cached
         } else if let account {
@@ -61,6 +82,22 @@ class ProfileSelectionViewModel {
         }
 
         do {
+            #if os(tvOS)
+            let generation = UUID()
+            pickerGeneration = generation
+            if let active = auth.activeAccount, let snapshot = try await SyncTVProfiles.shared.load(active: active) {
+                guard pickerGeneration == generation else { return }
+                tvFaces = snapshot.faces
+                offlineServers = snapshot.offline
+                localProfiles = snapshot.local
+                profiles = tvFaces.map(\.tile)
+                if profiles.isEmpty { self.error = ErrorState(SyncFailure.unavailable) }
+                return
+            }
+            tvFaces = []
+            localProfiles = nil
+            offlineServers = []
+            #endif
             let fresh = try await StartupContentPrefetcher.fetchProfiles()
             profiles = fresh
         } catch {
@@ -83,8 +120,13 @@ class ProfileSelectionViewModel {
     }
 
     var primaryProfile: UserProfile? {
-        profiles.first(where: \.isPrimary)
-            ?? (profiles.count == 1 ? profiles.first : nil)
+        #if os(tvOS)
+        let candidates = localProfiles ?? profiles
+        #else
+        let candidates = profiles
+        #endif
+        return candidates.first(where: \.isPrimary)
+            ?? (candidates.count == 1 ? candidates.first : nil)
     }
 
     /// Select a profile that has no PIN and navigate to home.
@@ -110,11 +152,20 @@ class ProfileSelectionViewModel {
         guard await clearTemporaryManagementContextIfNeeded() else {
             throw ProfileManagementError.temporaryContextCleanupFailed
         }
-        try await auth.selectProfile(
-            profileId: profile.id,
-            pin: pin,
-            requiresPIN: profile.hasPin
-        )
+        #if os(tvOS)
+        let opened: UserProfile
+        if let face = tvFaces.first(where: { $0.id == profile.id }) {
+            guard profile == face.tile else { throw SyncFailure.changed }
+            opened = try await SyncTVProfiles.shared.select(face, pin: pin)
+        } else {
+            guard localProfiles == nil, !profile.id.contains("/") else { throw SyncFailure.changed }
+            SyncTVProfiles.shared.lock()
+            try await auth.selectProfile(profileId: profile.id, pin: pin, requiresPIN: profile.hasPin)
+            opened = profile
+        }
+        #else
+        try await auth.selectProfile(profileId: profile.id, pin: pin, requiresPIN: profile.hasPin)
+        #endif
         #if os(iOS)
         // Identity is committed at this point, so reveal Home immediately.
         // Optional settings and content warm-up must never hold the profile
@@ -127,7 +178,7 @@ class ProfileSelectionViewModel {
         await PlayerSettings.shared.refreshFromServer()
         #if os(tvOS)
         if launchPreferences.isRememberOfferPending {
-            rememberOffer = profile
+            rememberOffer = opened
             return
         }
         #endif

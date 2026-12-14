@@ -44,6 +44,7 @@ struct ProfileSelectionView: View {
     @State private var returnFocus: PickerFocus?
     /// Add Profile is opening the primary profile to create one.
     @State private var isPreparingManagement = false
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isStartupSplashVisible) private var isStartupSplashVisible
     #endif
 
@@ -122,6 +123,12 @@ struct ProfileSelectionView: View {
             profileOverlay
         }
         #if os(tvOS)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { closePINEntry() }
+            if phase == .active, !isVerifyingPIN, !showCreateProfile, selectingProfileID == nil {
+                Task { await viewModel.loadProfiles() }
+            }
+        }
         .fullScreenCover(isPresented: $showCreateProfile, onDismiss: handleCreateProfileDismissed) {
             CreateProfileView {
                 showCreateProfile = false
@@ -279,6 +286,9 @@ struct ProfileSelectionView: View {
         guard router.skipsSingleProfilePicker, viewModel.error == nil,
               !viewModel.requiresPasswordChange else { return }
         router.skipsSingleProfilePicker = false
+        #if os(tvOS)
+        guard viewModel.offlineServers.isEmpty else { return }
+        #endif
         guard viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
         await viewModel.selectProfile(only, router: router)
     }
@@ -288,6 +298,9 @@ struct ProfileSelectionView: View {
     /// Selection says, as Android and Roku do. A profile already opened and
     /// waiting on the TV's remember offer isn't opened again.
     private func openOnlyProfileIfNeeded() async {
+        #if os(tvOS)
+        guard viewModel.offlineServers.isEmpty else { return }
+        #endif
         guard viewModel.error == nil, !viewModel.requiresPasswordChange,
               router.authState == .needsProfile, viewModel.rememberOffer == nil,
               viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
@@ -352,7 +365,22 @@ struct ProfileSelectionView: View {
             header
             accountLine
                 .padding(.top, 14)
-            tileRow
+            if !viewModel.offlineServers.isEmpty {
+                HStack {
+                    Text(.siloSyncProfileOffline)
+                    Text(verbatim: viewModel.offlineServers.joined(separator: ", "))
+                }
+                .font(.caption)
+                .lineLimit(1)
+            }
+            Group {
+                if viewModel.profiles.count >= 12 {
+                    ScrollView { tileRow.padding(.vertical, 36) }
+                        .scrollClipDisabled()
+                } else {
+                    tileRow
+                }
+            }
                 .padding(.horizontal, 80)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 84)
@@ -606,11 +634,17 @@ struct ProfileSelectionView: View {
     /// "Last used": the profile Automatic opens for the open account.
     private var rememberedProfileID: String? {
         let account = ServerRegistry.shared.activeServerId.flatMap { AccountScope.localAccountId(onServer: $0) }
-        return launchPreferences.rememberedProfile(forAccount: account)?.profileID
+        let remembered = launchPreferences.rememberedProfile(forAccount: account)?.profileID
+        #if os(tvOS)
+        return viewModel.tileID(for: remembered)
+        #else
+        return remembered
+        #endif
     }
 
     private func handleProfileTap(_ profile: UserProfile) {
         #if os(tvOS)
+        guard selectingProfileID == nil, !isVerifyingPIN else { return }
         returnFocus = .profile(profile.id)
         #endif
         if profile.hasPin {

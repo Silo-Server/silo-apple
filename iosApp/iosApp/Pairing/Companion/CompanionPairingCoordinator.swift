@@ -159,7 +159,14 @@ final class CompanionPairingCoordinator {
     private(set) var state: State = .connecting
 
     private let api: any PairingDeviceAuthorizing
-    private let channel: any PairingChannel
+    private let channel: SyncLANFound
+    private var waitingForDone = false
+    private var receivedStart = false
+    private var approvedStart = false
+    private var owner: SyncLANOwner?
+    private var syncAccount: SyncAccount?
+    private var fingerprintsPending: SyncLANInbox?
+    private var scopedSuccess = false
     private let stream: AsyncThrowingStream<PairingMessage, Error>
     /// "iPhone" or "iPad" — pairing copy names the device the user is holding.
     private let deviceModel: String
@@ -232,7 +239,7 @@ final class CompanionPairingCoordinator {
         },
         activeServerId: @escaping @MainActor () -> String? = { ServerRegistry.shared.activeServerId }
     ) {
-        self.channel = channel
+        self.channel = SyncLANFound(channel)
         self.stream = stream
         self.tvName = tvName
         self.fixedServer = fixedServer
@@ -278,7 +285,7 @@ final class CompanionPairingCoordinator {
     private func run() async {
         do {
             for try await message in stream {
-                await handle(message)
+                if let body = try channel.accept(message) { await handle(body) }
             }
             streamEnded(error: nil)
         } catch {
@@ -301,10 +308,17 @@ final class CompanionPairingCoordinator {
     private func handle(_ message: PairingMessage) async {
         guard !concluded else { return }
         switch message {
-        case let .hello(name, _, receiverState, supported):
+        case let .hello(name, tvID, receiverState, supported):
             disarmWatchdog()
             tvName = name
-            guard supported.contains(PairingProtocol.version) else {
+            if channel.v2 {
+                do {
+                    owner = try SyncLANOwner(tvID: tvID, name: name, platform: isRoku ? "roku" : "tv")
+                    try await channel.send(.select)
+                }
+                catch { await conclude(.error(AppLanguage.string(.pairingErrorConnectionLostShort(tvName))), goodbye: nil); return }
+            }
+            guard channel.v2 || supported.contains(PairingProtocol.version) else {
                 await conclude(.error(AppLanguage.string(.pairingErrorUpdateBoth)), goodbye: .cancel(reason: "version_unsupported"))
                 return
             }
@@ -333,7 +347,13 @@ final class CompanionPairingCoordinator {
             }
             self.sections = sections
             state = .pickAccounts(tvName: name, sections: sections)
-        case let .deviceStarted(_, userCode, matchCode):
+        case let .deviceStarted(url, userCode, matchCode):
+            if channel.v2 {
+                guard !receivedStart, let target = queue.first,
+                      ServerRegistry.normalize(url: url) == ServerRegistry.normalize(url: target.server.url)
+                else { await protocolError(); return }
+                receivedStart = true
+            }
             disarmWatchdog()
             await handleDeviceStarted(userCode: userCode, channelCode: matchCode)
         case let .serverResult(serverURL, status, error):
@@ -341,10 +361,15 @@ final class CompanionPairingCoordinator {
             // server is late or stray and must not be credited to this target.
             guard let target = queue.first,
                   ServerRegistry.normalize(url: serverURL) == ServerRegistry.normalize(url: target.server.url) else {
+                if channel.v2 { await protocolError(); return }
                 Self.logger.error("ignoring a result for a server other than the current target")
                 return
             }
             disarmWatchdog()
+            if channel.v2 && status == .signedIn {
+                guard approvedStart else { await protocolError(); return }
+                if syncAccount != nil { scopedSuccess = true }
+            }
             recordResult(target, signedInOK: status == .signedIn, code: PairingFailureCode(wire: error))
             await pushNext()
         case .cancel:
@@ -352,9 +377,23 @@ final class CompanionPairingCoordinator {
                 ? LocalizedStringResource.pairingErrorSignInCancelledOn(tvName)
                 : .pairingErrorSetupCancelledOn(tvName))
             await conclude(.error(message), goodbye: nil)
-        case .pushServer, .done:
-            break // phone → TV kinds; a conforming TV never sends these
+        case .done:
+            guard channel.v2, waitingForDone else { await protocolError(); return }
+            await conclude(.finished(signedIn: Self.summaryLines(signedIn), failed: failed), goodbye: nil)
+        case let .tvFingerprints(values):
+            guard let inbox = fingerprintsPending, let owner else { await protocolError(); return }
+            fingerprintsPending = nil
+            do {
+                try await owner.save(in: .shared, inbox: inbox, values: values)
+                try await sendDone()
+            } catch { await protocolError() }
+        case .pushServer, .select, .found, .tvInbox:
+            if channel.v2 { await protocolError() }
         }
+    }
+
+    private func protocolError() async {
+        await conclude(.error(AppLanguage.string(.pairingErrorConnectionLostShort(tvName))), goodbye: .cancel(reason: "protocol_error"))
     }
 
     private func handleDeviceStarted(userCode: String, channelCode: String) async {
@@ -387,7 +426,14 @@ final class CompanionPairingCoordinator {
                 return
             }
             pendingUserCode = userCode
-            switch PairingApprovalDecision.decide(trusted: trustedBinding, lookupBinding: lookup.binding) {
+            if channel.v2 {
+                guard let value = channel.incoming?.binding, (try? Data(syncEncoded: value, length: 32)) != nil,
+                      lookup.binding == value, lookup.temporary != true,
+                      (lookup.clientPurpose ?? "device_login") == "device_login",
+                      lookup.serverId == nil || lookup.serverId == server.verifiedServerId
+                else { await protocolError(); return }
+            }
+            switch PairingApprovalDecision.decide(trusted: channel.v2 ? nil : trustedBinding, lookupBinding: lookup.binding) {
             case .approve:
                 // Started by the TV holding the session secret the person
                 // already vouched for; the server only mints tokens to it.
@@ -494,10 +540,28 @@ final class CompanionPairingCoordinator {
     /// Signing in a TV on its sign-in screen rather than setting one up.
     var isSignIn: Bool { fixedServer != nil }
 
+    private func sendDone() async throws {
+        waitingForDone = true
+        armWatchdog(Timeouts.serverResult, stage: "done", AppLanguage.string(.pairingErrorConnectionLostShort(tvName)))
+        try await channel.send(.done)
+    }
+
     private func pushNext() async {
         guard !concluded else { return }
         guard let target = queue.first else {
-            await conclude(.finished(signedIn: Self.summaryLines(signedIn), failed: failed), goodbye: .done)
+            if channel.v2 {
+                do {
+                    if scopedSuccess, let owner, let inbox = try await owner.open(in: .shared) {
+                        fingerprintsPending = inbox
+                        armWatchdog(Timeouts.serverResult, stage: "tvInbox", AppLanguage.string(.pairingErrorConnectionLostShort(tvName)))
+                        try await channel.send(.tvInbox(inbox))
+                    } else {
+                        try await sendDone()
+                    }
+                } catch { await protocolError() }
+            } else {
+                await conclude(.finished(signedIn: Self.summaryLines(signedIn), failed: failed), goodbye: .done)
+            }
             return
         }
         let server = target.server
@@ -533,6 +597,16 @@ final class CompanionPairingCoordinator {
                 : AppLanguage.string(.pairingErrorStoppedRespondingShort(tvName))
         )
         do {
+            receivedStart = false
+            approvedStart = false
+            syncAccount = nil
+            if channel.v2, let localID = target.localAccountId,
+               let local = try AccountStore.shared.account(localID, onServer: server.id), local.isSignedIn,
+               let account = local.serverUserId, let identity = server.verifiedServerId {
+                try SyncStore.shared.load()
+                syncAccount = SyncStore.shared.accounts.first { $0.server == identity && $0.account == account }
+                channel.scope(account: account, join: syncAccount?.join ?? "0000-01-01T00:00:00.000Z")
+            }
             try await channel.send(.pushServer(
                 serverURL: server.url,
                 serverName: server.displayName,
@@ -569,6 +643,13 @@ final class CompanionPairingCoordinator {
         // the window covers the HTTP round-trip plus that report.
         armWatchdog(Timeouts.serverResult, stage: "server_result", AppLanguage.string(.pairingErrorStoppedRespondingFinishing(tvName)))
         do {
+            if channel.v2 {
+                if let syncAccount, let owner, let binding = channel.incoming?.binding {
+                    try await owner.record(in: .shared, account: syncAccount, binding: binding)
+                    guard !concluded, queue.first == target else { return }
+                }
+                approvedStart = true
+            }
             try await api.approve(serverURL: server.url, bearer: token, userCode: pendingUserCode ?? "")
         } catch {
             // The approval is never re-sent, even when its answer was lost.
@@ -672,6 +753,10 @@ final class CompanionPairingCoordinator {
     ) async {
         failed.append(FailedServer(name: target.displayName, code: code, message: message))
         if !queue.isEmpty { queue.removeFirst() }
+        if channel.v2 {
+            await conclude(.finished(signedIn: Self.summaryLines(signedIn), failed: failed), goodbye: .cancel(reason: "approval_failed"))
+            return
+        }
         await pushNext()
     }
 

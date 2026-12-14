@@ -392,8 +392,22 @@ extension AppRouter {
         isSigningOut = true
         accountActionError = nil
         defer { isSigningOut = false }
+        #if os(tvOS)
+        SyncTVProfiles.shared.prepareToSwitch()
+        #endif
         try await AccountSessions.switchTo(account: localAccountId, onServer: serverId)
         MarqueeScene.shared.showActiveServer()
+        #if os(tvOS)
+        if await SyncTVProfiles.shared.resume(account: localAccountId, server: serverId) {
+            choosesAccountFirst = false
+            skipsSingleProfilePicker = false
+            pickerRequestedByPerson = false
+            resetToHome()
+            StartupContentPrefetcher.prefetchAuthenticatedContent()
+            await PlayerSettings.shared.refreshFromServer()
+            return
+        }
+        #endif
         recordScreenBreadcrumb(target: "profileSelection", action: "changeAccount")
         choosesAccountFirst = false
         skipsSingleProfilePicker = true

@@ -27,6 +27,8 @@ struct TVLoginView: View {
     @State private var loginVM = LoginViewModel()
     @State private var qrVM = QRLoginViewModel()
     @State private var server = SignInServerModel()
+    @State private var syncIdentity: String?
+    @State private var syncingTV = false
     @State private var advertiser = TVPairingAdvertiser()
     @State private var receiver = ReceiverPairingCoordinator()
     @State private var showPassword: Bool = false
@@ -49,6 +51,7 @@ struct TVLoginView: View {
         case networkSignIn
         case usePassword
         case stateAction
+        case syncTV
         case changeServer
         case username
         case password
@@ -93,10 +96,18 @@ struct TVLoginView: View {
             }
             await server.load()
         }
-        .task {
+        .task(id: syncingTV) {
+            guard !syncingTV, !navigatedAfterApproval else { return }
             await qrVM.begin(deviceName: Self.deviceName, devicePlatform: AppleDeviceIdentity.current.platform)
         }
-        .task { await startNearbyAdvertising() }
+        .task(id: syncingTV) {
+            if !syncingTV, !navigatedAfterApproval { await startNearbyAdvertising() }
+        }
+        .fullScreenCover(isPresented: $syncingTV) {
+            if let identity = syncIdentity {
+                SyncTVView(requiredServer: identity) { goToProfiles() }
+            }
+        }
         .task { await loginVM.loadSignInOptions() }
         .onChange(of: qrVM.status, initial: true) { _, status in
             loginVM.offersPhoneRoute = status != .noDeviceSignIn
@@ -217,6 +228,16 @@ struct TVLoginView: View {
             }
             .buttonStyle(.marquee(.primary, fullWidth: false))
             .focused($focusedField, equals: .stateAction)
+        }
+
+        if !isUpdateRequired, syncIdentity != nil {
+            Button(.siloSyncShowQR) {
+                advertiser.stop()
+                qrVM.stop()
+                syncingTV = true
+            }
+            .buttonStyle(.marquee(.glass, fullWidth: false))
+            .focused($focusedField, equals: .syncTV)
         }
 
         if !isUpdateRequired && offersPassword {
@@ -676,6 +697,7 @@ struct TVLoginView: View {
         let probed = await ServerIdentityResolver().fetchServerIdentity(serverURL: entry.url)
         guard !Task.isCancelled,
               let identity = ServerIdentity.usable(probed) ?? ServerIdentity.usable(entry.verifiedServerId) else { return }
+        syncIdentity = identity
         receiver.mode = .login(serverIdentity: identity, source: qrVM)
         await advertiser.advertise(state: .login, serverIdentity: identity,
                                    while: { router.authState == route && qrVM.offersNearbySignIn }) { session, stream in

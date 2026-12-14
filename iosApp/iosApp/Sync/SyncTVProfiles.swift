@@ -1,0 +1,272 @@
+import Foundation
+
+/// A pairing owns only the sign-ins that it established. A later manual
+/// sign-in to the same user on the same server is a different session.
+struct SyncTVMember: Equatable, Sendable {
+    let owner: String
+    let server: String
+    let account: String
+    let epoch: UUID
+    let origin: String
+    let username: String
+    let scope: SyncTVSlot.Scope
+
+    static func members(slots: [SyncTVSlot], local: [String: [SyncTVSlot.Saved]] = [:], accounts: [Account]) -> [Self] {
+        var members = [Self]()
+        let hosted = slots.map { slot in (slot.id, slot.sessions.filter { !slot.removed.contains($0.scope) }) }
+        for (owner, sessions) in hosted + local.map({ ($0.key, $0.value) }) {
+            for saved in sessions {
+                guard let row = accounts.first(where: {
+                    $0.isSignedIn && $0.serverId == saved.server && $0.localAccountId == saved.account &&
+                    $0.epoch == saved.epoch && $0.serverUserId == saved.scope.account
+                }) else { continue }
+                members.append(Self(owner: owner, server: saved.server, account: saved.account,
+                                    epoch: saved.epoch, origin: row.origin, username: ServerIdentity.usable(row.username) ?? saved.scope.account,
+                                    scope: saved.scope))
+            }
+        }
+        let groups = Dictionary(grouping: members, by: \.account)
+        return members.filter { groups[$0.account]?.count == 1 }
+    }
+}
+
+struct SyncTVFace: Identifiable, Sendable {
+    struct Link: Equatable, Sendable {
+        let member: SyncTVMember
+        let profile: UserProfile
+        let syncID: UUID?
+        let updated: Date
+
+        var id: String {
+            if let syncID { return "shared/\(member.owner)/\(syncID)" }
+            return "local/\(member.account)/\(profile.id)"
+        }
+
+        func matches(_ other: Link) -> Bool {
+            member == other.member && profile.id == other.profile.id && syncID == other.syncID &&
+                profile.hasPin == other.profile.hasPin && updated == other.updated
+        }
+    }
+
+    let id: String
+    var links: [Link]
+
+    static func grouped(_ links: [Link]) -> [Self] {
+        var result = [Self]()
+        for link in links {
+            if let i = result.firstIndex(where: { $0.id == link.id }) {
+                result[i].links.append(link)
+            } else {
+                result.append(Self(id: link.id, links: [link]))
+            }
+        }
+        return result
+    }
+
+    /// Check each account once per user submission. Only successful replies
+    /// belong to this choice; no account may borrow a sibling's PIN proof.
+    @MainActor func authorize(_ check: @escaping @MainActor (Link) async throws -> String?) async throws -> [String: Selection] {
+        guard let primary = links.first else { throw SyncFailure.changed }
+        let tasks = links.map { link in Task { try await check(link) } }
+        defer { tasks.forEach { $0.cancel() } }
+        var accepted = [String: Selection]()
+        for (link, task) in zip(links, tasks) {
+            do {
+                let token = try await task.value
+                guard !link.profile.hasPin || token?.isEmpty == false else { throw ProfileTransitionError.missingPINProof }
+                accepted[link.member.account] = Selection(link: link, proof: token)
+            } catch {
+                if link == primary { throw error }
+            }
+        }
+        return accepted
+    }
+
+    struct Selection: Sendable {
+        let link: Link
+        let proof: String?
+    }
+
+    var tile: UserProfile {
+        let first = links[0]
+        let profile = first.profile
+        let host = URL(string: first.member.origin)?.host ?? first.member.origin
+        let label = links.count > 1 ? first.member.username : first.member.username + " · " + host
+        // No remote artwork from one account resolves against another origin.
+        return UserProfile(id: id, name: profile.name + "\n" + label,
+                           avatarEmoji: profile.avatarEmoji, hasPin: links.contains { $0.profile.hasPin },
+                           isChild: profile.isChild)
+    }
+}
+
+#if os(tvOS)
+@MainActor
+final class SyncTVProfiles {
+    static let shared = SyncTVProfiles()
+    typealias Link = SyncTVFace.Link
+
+    typealias Selection = SyncTVFace.Selection
+
+    private var selected = [String: Selection]()
+    private var generation = UUID()
+
+    func lock() {
+        generation = UUID()
+        selected.removeAll()
+    }
+
+    private func headers(_ member: SyncTVMember) async throws -> [String: String] {
+        let bearer = await HTTPClient.shared.freshAccessToken(serverId: member.server, localAccountId: member.account)
+        guard let token = bearer.token,
+              try SyncTVInboxes.shared.profileMembers().contains(member),
+              try AccountStore.shared.account(member.account, onServer: member.server)?.accessToken == token
+        else { throw SyncFailure.changed }
+        return ["Authorization": "Bearer " + token]
+    }
+
+    /// Only the ordinary household endpoint is available to the TV. Reject
+    /// partial lists and duplicate IDs before interpreting a missing row.
+    private func read(_ member: SyncTVMember) async throws -> [Link] {
+        let transport = try SyncTransport(member.origin)
+        let auth = try await headers(member)
+        let data = try await transport.request("GET", "/api/v2/profiles", headers: auth)
+        let collection = try HTTPClient.makeJSONDecoder(artworkServerURL: URL(string: member.origin))
+            .decode(APIv2ProfileCollection.self, from: data.syncData)
+        let rows = try collection.completeItems()
+        let shared = rows.compactMap(\.syncId)
+        guard Set(rows.map(\.id)).count == rows.count, Set(shared).count == shared.count,
+              try SyncTVInboxes.shared.profileMembers().contains(member) else { throw SyncFailure.changed }
+        return rows.map { Link(member: member, profile: $0.asUserProfile, syncID: $0.syncId, updated: $0.updatedAt) }
+    }
+
+    func load(active: Account) async throws -> (faces: [SyncTVFace], offline: [String], local: [UserProfile])? {
+        let members = try SyncTVInboxes.shared.profileMembers()
+        guard let current = members.first(where: { $0.account == active.id && $0.epoch == active.epoch }) else { return nil }
+        let ordered = [current] + members.filter { $0 != current }
+        let tasks = ordered.map { member in Task { try await self.read(member) } }
+        defer { tasks.forEach { $0.cancel() } }
+        var offline = [String]()
+        var links = [Link]()
+        for (member, task) in zip(ordered, tasks) {
+            try Task.checkCancellation()
+            if let fresh = try? await task.value {
+                links += fresh
+                await reconcile(member, fresh)
+            } else {
+                selected[member.account] = nil
+                offline.append(URL(string: member.origin)?.host ?? member.origin)
+            }
+        }
+        try Task.checkCancellation()
+        guard AuthService.shared.activeAccount?.epoch == active.epoch,
+              Set(try SyncTVInboxes.shared.profileMembers().map(\.epoch)) == Set(members.map(\.epoch))
+        else { throw SyncFailure.changed }
+        return (SyncTVFace.grouped(links), offline, links.filter { $0.member == current }.map(\.profile))
+    }
+
+    func refreshOpenSession() async {
+        guard let active = AuthService.shared.activeAccount, AuthService.shared.profileId != nil,
+              !(await TokenStore.shared.hasTemporaryScope()) else { return }
+        _ = try? await load(active: active)
+    }
+
+    private func reconcile(_ member: SyncTVMember, _ rows: [Link]) async {
+        if let held = selected[member.account], !rows.contains(where: { held.link.matches($0) }) {
+            selected[member.account] = nil
+        }
+        let preferences = ProfileLaunchPreferences.shared
+        if let remembered = preferences.rememberedProfile(forAccount: member.account),
+           remembered.accountEpoch == member.epoch.uuidString,
+           !rows.contains(where: { $0.profile.id == remembered.profileID && $0.profile.hasPin == remembered.requiredPINAtSelection }) {
+            preferences.clearRememberedProfile(forAccount: member.account)
+            _ = AccountStore.shared.setProfileToken(nil, for: member.account, onServer: member.server)
+        }
+        guard let snapshot = await TokenStore.shared.captureOrdinaryRequestAuth(),
+              snapshot.account.localAccountId == member.account,
+              let id = snapshot.profileId,
+              !rows.contains(where: { $0.profile.id == id && (!$0.profile.hasPin || snapshot.profileToken != nil) }),
+              let revision = await TokenStore.shared.profileSelectionGeneration(matchingIdentityOf: snapshot),
+              AuthService.shared.activeAccount?.epoch == member.epoch else { return }
+        await AuthService.shared.recoverFromInvalidProfile(expectedProfileID: id, expectedProfileSelection: revision)
+    }
+
+    private func verify(_ link: Link, pin: String?) async throws -> String? {
+        let current = try await read(link.member)
+        guard current.contains(where: { link.matches($0) }) else { throw SyncFailure.changed }
+        try Task.checkCancellation()
+        guard link.profile.hasPin else { return nil }
+        guard let pin, pin.count == ProfilePIN.length, ProfilePIN.sanitized(pin) == pin,
+              link.profile.id.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil
+        else { throw ProfileTransitionError.missingPINProof }
+        let transport = try SyncTransport(link.member.origin)
+        let auth = try await headers(link.member)
+        do {
+            let response = try await transport.request("POST", "/api/v2/profiles/\(link.profile.id)/verify-pin",
+                                                       headers: auth, body: ["pin": pin])
+            let result = try HTTPClient.makeJSONDecoder().decode(VerifyPinResponse.self, from: response.syncData)
+            guard result.valid else { throw ProfileTransitionError.incorrectPIN }
+            guard let proof = result.profileToken, !proof.isEmpty else { throw ProfileTransitionError.missingPINProof }
+            return proof
+        } catch SyncFailure.server(429) {
+            throw ProfileTransitionError.pinLockedOut(retryAfter: nil)
+        }
+    }
+
+    func select(_ face: SyncTVFace, pin: String?) async throws -> UserProfile {
+        guard let initial = await TokenStore.shared.refreshAccountIdentity(), initial.localAccountId != nil,
+              let first = face.links.first else { throw SyncFailure.changed }
+        lock()
+        let attempt = generation
+        let accepted = try await face.authorize { link in
+            try Task.checkCancellation()
+            guard attempt == self.generation else { throw CancellationError() }
+            return try await self.verify(link, pin: pin)
+        }
+        try Task.checkCancellation()
+        guard attempt == generation, await TokenStore.shared.refreshAccountIdentity() == initial else { throw SyncFailure.changed }
+        // A rejected primary cannot be unlocked by a second server with an older PIN.
+        guard let choice = accepted[first.member.account] else { throw SyncFailure.changed }
+        try await activate(choice)
+        if generation == attempt { selected = accepted }
+        return choice.link.profile
+    }
+
+    private func activate(_ selection: Selection) async throws {
+        let target = selection.link.member
+        guard try SyncTVInboxes.shared.profileMembers().contains(target) else { throw SyncFailure.changed }
+        try await AccountSessions.switchTo(account: target.account, onServer: target.server)
+        guard try SyncTVInboxes.shared.profileMembers().contains(target) else { throw SyncFailure.changed }
+        try await AuthService.shared.activatePairedProfile(selection)
+        MarqueeScene.shared.showActiveServer()
+    }
+
+    func prepareToSwitch() {
+        guard let active = AuthService.shared.activeAccount,
+              let held = selected[active.id], held.link.member.epoch == active.epoch,
+              held.link.profile.id == AuthService.shared.profileId else {
+            lock()
+            return
+        }
+    }
+
+    /// Change Account can use only a proof for that exact profile revision,
+    /// issued during the current visit. A failed check falls back to the picker.
+    func resume(account: String, server: String) async -> Bool {
+        guard let held = selected[account], held.link.member.server == server else { return false }
+        let attempt = generation
+        guard let rows = try? await read(held.link.member),
+              rows.contains(where: { held.link.matches($0) }),
+              attempt == generation, selected[account]?.link == held.link else {
+            if generation == attempt { selected[account] = nil }
+            return false
+        }
+        do {
+            try await AuthService.shared.activatePairedProfile(held)
+            return true
+        } catch {
+            selected[account] = nil
+            return false
+        }
+    }
+}
+#endif

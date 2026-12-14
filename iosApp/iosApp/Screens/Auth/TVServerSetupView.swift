@@ -20,6 +20,8 @@ struct TVServerSetupView: View {
     @State private var advertiser = TVPairingAdvertiser()
     @State private var coordinator = ReceiverPairingCoordinator()
     @State private var discovery = ServerDiscovery()
+    @State private var syncServices = false
+    @State private var syncSetup = false
     @State private var isEnteringAddress = false
     /// Set once the end of a phone's session has routed on, so Continue and
     /// the auto-advance can't both run it.
@@ -30,6 +32,7 @@ struct TVServerSetupView: View {
     @State private var focusAfterKeyboard: Field?
 
     private enum Field: Hashable {
+        case sync
         case enterAddress
         case backToProfiles
         case host
@@ -70,7 +73,13 @@ struct TVServerSetupView: View {
             MarqueeScene.shared.showGeneric()
             discovery.start()
         }
-        .task { await advertise() }
+        .task(id: syncSetup) {
+            if !syncSetup { await advertise() }
+        }
+        .fullScreenCover(isPresented: $syncServices) { SyncServiceEditor { _ in } }
+        .fullScreenCover(isPresented: $syncSetup) {
+            SyncTVView { openPairedAccount() }
+        }
         .onChange(of: isPairing) { _, pairing in router.isReceivingCompanionSetup = pairing }
         .onChange(of: coordinator.state) { _, state in
             if case .linked = state { hasAdvanced = false }
@@ -158,6 +167,16 @@ struct TVServerSetupView: View {
                     .frame(width: 760, alignment: .leading)
                     .padding(.top, 16)
             }
+            Button(.siloSyncShowQR) {
+                guard !viewModel.isLoading else { return }
+                advertiser.stop()
+                syncSetup = true
+            }
+            .buttonStyle(.marquee(.glass, fullWidth: false))
+            .focused($focusedField, equals: .sync)
+            .padding(.top, 18)
+            Button(.siloSyncServices) { syncServices = true }
+                .buttonStyle(.marquee(.plain, fullWidth: false))
             HStack(spacing: 22) {
                 Button {
                     // A found server may be connecting; leaving now would let

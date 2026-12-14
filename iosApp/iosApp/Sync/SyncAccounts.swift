@@ -1,0 +1,430 @@
+#if !os(tvOS)
+import CryptoKit
+import Foundation
+
+struct SyncAccount: Identifiable, Codable {
+    let server: String
+    let name: String
+    let address: String
+    let routes: [SyncAddress]?
+    let pin: Data?
+    let account: String
+    let username: String
+    let join: String
+    let created: String?
+    let person: Data?
+    let consent: Bool?
+
+    var id: String { "\(server)/\(account)" }
+
+    var displayLabel: String {
+        Self.label(username: username, server: ServerIdentity.usable(name) ?? server)
+    }
+
+    static func label(username: String?, server: String) -> String {
+        guard let username = ServerIdentity.usable(username) else { return server }
+        return username + " · " + server
+    }
+
+    init(server row: SyncJSON, account entry: SyncJSON) throws {
+        server = try row.syncString("server_id")
+        name = row["name"] as? String ?? server
+        account = try entry.syncString("account_id")
+        username = entry["name"] as? String ?? account
+        join = try entry.syncString("added_at")
+        created = entry["account_created_at"] as? String
+        consent = entry["uses_profiles"] as? Bool
+        pin = try (row["tls_pin"] as? String).map { try Data(syncEncoded: $0, length: 32) }
+        let candidates = try row.syncObjects("addresses").map(SyncAddress.init).sorted {
+            if $0.reached != $1.reached { return $0.reached }
+            if $0.pinned != $1.pinned { return $0.pinned }
+            return $0.url < $1.url
+        }
+        address = candidates.first?.url ?? ""
+        routes = candidates
+        if let value = entry["person_key"] as? String {
+            let secret = try Data(syncEncoded: value, length: 32)
+            let point = try P256.Signing.PrivateKey(rawRepresentation: secret).publicKey.x963Representation
+            let retired = entry["retired_person_key_ids"] as? [String] ?? []
+            guard try entry.syncBytes("person_public_key", 65) == point,
+                  !retired.contains(point.syncHash.prefix(16).syncEncoded) else { throw SyncFailure.identity }
+            person = secret
+        } else {
+            person = nil
+        }
+    }
+
+    static func all(_ servers: [SyncJSON]) throws -> [Self] {
+        try servers.flatMap { server in
+            try server.syncObjects("accounts").map { try Self(server: server, account: $0) }
+        }
+    }
+}
+
+enum SyncSignIn {
+    static func accountTime(_ value: String?) throws -> String? {
+        guard let value else { return nil }
+        guard value.range(of: #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$"#, options: .regularExpression) != nil,
+              ISO8601DateFormatter().date(from: String(value.prefix(19)) + "Z") != nil
+        else { throw SyncFailure.identity }
+        let precision = value.count > 20 ? String(value.dropFirst(20).dropLast()) : ""
+        return String(value.prefix(19)) + "." + precision.padding(toLength: 6, withPad: "0", startingAt: 0) + "Z"
+    }
+
+    static func request(_ transport: SyncTransport, server: String, purpose: String,
+                        person: P256.Signing.PrivateKey?, device: SyncDeviceKey, code: String? = nil,
+                        headers: [String: String] = [:]) async throws -> SyncJSON {
+        let capability = try await transport.request("GET", "/api/v2/auth/keys/capability")
+        let operation = purpose == "redeem" ? "app_codes" : purpose.replacingOccurrences(of: "-", with: "_")
+        if ["sign-in", "introduce"].contains(purpose), capability["state"] as? String == "disabled" {
+            throw SyncFailure.renewSignIn
+        }
+        guard capability["state"] as? String == "available", capability[operation] as? Bool == true,
+              (capability["signature_suites"] as? [String])?.contains("ES256") == true,
+              (capability["sealed_reply_suites"] as? [String])?.contains("P256-HKDF-SHA256-AES256GCM") == true
+        else { throw SyncFailure.unsupported }
+        if let claimed = capability["server_id"] as? String, claimed != server { throw SyncFailure.identity }
+        let challenge = try await transport.request("POST", "/api/v2/auth/keys/challenge", body: [:])
+        guard try challenge.syncString("server_id") == server else { throw SyncFailure.identity }
+        let timestamp = try challenge.syncNumber("server_time")
+        let salt = try challenge.syncBytes("challenge", 32)
+        let reply = P256.KeyAgreement.PrivateKey()
+        let key = try device.point
+        var payload: SyncJSON = ["purpose": purpose, "server_id": server, "iat": timestamp, "exp": timestamp + 120,
+                                 "origin": transport.origin, "reply_key": reply.publicKey.x963Representation.syncEncoded,
+                                 "challenge": salt.syncEncoded]
+        if purpose != "sign-in" {
+            payload["device_key"] = key.syncEncoded
+            payload["device_name"] = SyncPlatform.name
+            payload["device_platform"] = SyncPlatform.id
+        }
+        payload["code"] = code
+        let content = try payload.syncData.syncEncoded
+        let message = Data("silo-sync-v1.\(purpose).\(content)".utf8)
+        var envelope: SyncJSON = ["payload": content]
+        if let person, purpose != "sign-in" {
+            envelope["kid"] = person.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+            envelope["sig"] = try person.signature(for: message).rawRepresentation.syncEncoded
+            envelope["device_sig"] = try device.sign(message).syncEncoded
+        } else {
+            guard purpose == "sign-in" else { throw SyncFailure.identity }
+            envelope["kid"] = key.syncHash.prefix(16).syncEncoded
+            envelope["sig"] = try device.sign(message).syncEncoded
+        }
+        var body = envelope
+        if let person, purpose == "redeem" || purpose == "enroll" {
+            body = ["message": envelope, "person_key": person.publicKey.x963Representation.syncEncoded]
+        }
+        let route = purpose == "redeem" ? "app-codes/redeem" : "keys/" + purpose
+        let response = try await transport.request("POST", "/api/v2/auth/" + route, headers: headers, body: body)
+        let sealed = try response.syncBytes("epk", 65) + response.syncBytes("nonce", 12) + response.syncBytes("ciphertext")
+        return try SyncCrypto.unseal(sealed, with: reply, salt: salt).syncObject
+    }
+
+    static func credentials(_ reply: SyncJSON, server: String, url: String, name: String?) throws
+        -> ReceiverPairingCoordinator.PersistedPairing {
+        guard reply["status"] as? String == "signed_in", let tokens = reply["tokens"] as? SyncJSON,
+              let user = tokens["user"] as? SyncJSON, let id = user["id"] as? String,
+              try reply.syncString("account_id") == id else { throw SyncFailure.identity }
+        return try .init(url: url, fetchedName: name, verifiedServerId: server, accessToken: tokens.syncString("access_token"),
+                         refreshToken: tokens.syncString("refresh_token"), accountID: id, username: user.syncString("username"))
+    }
+}
+
+extension SyncStore {
+    var accounts: [SyncAccount] { (try? SyncAccount.all(servers)) ?? [] }
+
+    func newSession(link: SyncJoin? = nil, local: Account? = nil, synced: SyncAccount? = nil,
+                    pin: String = "") async throws {
+        try await refresh()
+        guard var state = vault else { throw SyncFailure.storage }
+        var transport: SyncTransport
+        let server: String
+        let endpoint: SyncAddress
+        let held: Data?
+        if let synced {
+            guard let current = accounts.first(where: { $0.id == synced.id }),
+                  current.join == synced.join, current.person == synced.person,
+                  state.unverified?[current.id] != current.join else { throw SyncFailure.changed }
+            server = current.server
+            held = current.pin
+            transport = try await current.connect(key: state.keys[current.id] == nil)
+            guard let selected = current.routes?.first(where: { $0.url == transport.base }) else { throw SyncFailure.identity }
+            endpoint = selected
+        } else {
+            guard let url = link?.address ?? local?.origin else { throw SyncFailure.malformed }
+            let known = accounts.first { $0.contains(url) }
+            let saved = known?.routes?.first(where: { $0.url == url })
+            endpoint = SyncAddress(url, reached: link != nil || saved?.reached != false, pinned: saved?.pinned == true)
+            (transport, server) = try await endpoint.connect(pin: known?.pin, key: true)
+            if let known, known.server != server { throw SyncFailure.identity }
+            held = accounts.first { $0.server == server }?.pin
+            if known == nil, let held {
+                let checked = try await endpoint.connect(pin: held, key: true)
+                guard checked.1 == server else { throw SyncFailure.identity }
+                transport = checked.0
+            }
+        }
+        let address = transport.base
+        let registry = ServerRegistry.shared.entry(matching: ServerRegistry.serverId(for: address))
+        if let known = registry?.verifiedServerId, known != server { throw SyncFailure.identity }
+        let existing = synced ?? accounts.first { $0.server == server && $0.account == local?.serverUserId }
+        let reset = existing.map { state.unverified?[$0.id] == $0.join } ?? false
+        let ownKey = reset ? nil : existing.flatMap { state.keys[$0.id] }
+        let device = try ownKey ?? SyncDeviceKey()
+        let person = try (reset ? nil : existing?.person).map { try P256.Signing.PrivateKey(rawRepresentation: $0) }
+            ?? P256.Signing.PrivateKey()
+        var headers = [String: String]()
+        let purpose: String
+        if let local {
+            guard local.isSignedIn, let token = local.accessToken, local.serverUserId != nil,
+                  registry?.id == local.serverId, local.origin == registry?.url else { throw SyncFailure.identity }
+            purpose = ownKey == nil ? "enroll" : "sign-in"
+            if purpose == "enroll" {
+                if case .first = transport.proof { throw SyncFailure.identity }
+                let auth = await Self.sessionHeaders(local, token: token)
+                guard let main = try await mainProfileHeaders(server: transport, session: auth, pin: pin)
+                else { throw SyncFailure.server(403) }
+                headers = main
+            }
+        } else if link != nil {
+            purpose = "redeem"
+        } else {
+            guard existing?.person != nil || ownKey != nil else { throw SyncFailure.unavailable }
+            purpose = ownKey == nil ? "introduce" : "sign-in"
+        }
+        let reply: SyncJSON
+        do {
+            reply = try await SyncSignIn.request(transport, server: server, purpose: purpose, person: person,
+                                                 device: device, code: link?.code, headers: headers)
+        } catch SyncFailure.signatureInvalid {
+            if let existing, purpose == "sign-in" || purpose == "introduce" {
+                try await rejectKey(existing)
+            }
+            throw SyncFailure.renewSignIn
+        }
+        let account = try reply.syncString("account_id")
+        let scope = "\(server)/\(account)"
+        guard local == nil || local?.serverUserId == account, synced == nil || synced?.account == account
+        else { throw SyncFailure.identity }
+        if reply["status"] as? String == "approval_required", existing != nil {
+            state.keys[scope] = device
+            try save(state)
+            throw SyncFailure.approvalRequired
+        }
+        guard let proof = transport.proof, reply["status"] as? String == "signed_in" else { throw SyncFailure.identity }
+        let accepted = try SyncConnection.signedPin(reply, held: held, address: endpoint, proof: proof)
+        if proof == .plain, held == nil, let accepted {
+            let upgraded = try await endpoint.connect(pin: accepted, key: true)
+            guard upgraded.1 == server else { throw SyncFailure.identity }
+            transport = upgraded.0
+        }
+        let prior = accounts.first { $0.id == scope }
+        let registeredURL = try AccountStore.shared.accounts().first {
+            $0.serverUserId == account && prior?.contains($0.origin) == true && $0.epoch == state.sessionEpochs?[scope]
+        }?.origin ?? address
+        let credentials = try SyncSignIn.credentials(reply, server: server, url: registeredURL,
+                                                     name: registry?.fetchedName ?? existing?.name)
+        let tokens = reply["tokens"] as? SyncJSON
+        let user = tokens?["user"] as? SyncJSON
+        let created = try SyncSignIn.accountTime(tokens?["account_created_at"] as? String)
+        let unverified = prior.map { state.unverified?[$0.id] == $0.join } ?? false
+        var replace = false
+        let uncertain = unverified || (purpose == "redeem" && prior?.created != nil && created != nil && prior?.created != created)
+        if let prior, uncertain {
+            guard local != nil || link != nil else { throw SyncFailure.changed }
+            do {
+                replace = try await reviewLogin(prior, created: created, username: credentials.username ?? account, unverified: true)
+            } catch {
+                _ = try? await transport.request("POST", "/api/v2/auth/logout",
+                                                 headers: ["Authorization": "Bearer " + credentials.accessToken])
+                throw error
+            }
+            state.forgetHoldings(prior)
+        }
+        let personID = person.publicKey.x963Representation.syncHash.prefix(16).syncEncoded
+        let installed = reply["person_key_id"] as? String == personID
+        if uncertain && !installed { throw SyncFailure.identity }
+        if !installed, let saved = prior?.person {
+            let point = try P256.Signing.PrivateKey(rawRepresentation: saved).publicKey.x963Representation
+            guard reply["person_key_id"] as? String == point.syncHash.prefix(16).syncEncoded else { throw SyncFailure.identity }
+        } else if !installed, purpose != "redeem" { throw SyncFailure.identity }
+
+        // Store the returned device session locally. The only private scalar in
+        // this edit is the confirmed person key, never a bearer or a device key.
+        state.keys[scope] = device
+        let now = SyncPlatform.now
+        let kid = try device.point.syncHash.prefix(16).syncEncoded
+        var fields: SyncJSON = ["account_id": account, "name": credentials.username ?? account]
+        fields["role"] = user?["role"] as? String
+        fields["account_created_at"] = replace ? created : prior?.created ?? created
+        if installed {
+            fields["person_key"] = person.rawRepresentation.syncEncoded
+            fields["person_public_key"] = person.publicKey.x963Representation.syncEncoded
+        }
+        var patch: SyncJSON = ["server_id": server, "address": address, "name": credentials.fetchedName ?? transport.origin,
+                               "fields": fields, "kid": kid, "at": now]
+        patch["prior"] = prior?.join
+        if let prior, uncertain {
+            patch["reviewed"] = try JSONEncoder().encode(prior).syncEncoded
+            patch["replace"] = replace
+        }
+        patch["tls_pin"] = accepted?.syncEncoded
+        patch["reached"] = endpoint.reached
+        patch["matched"] = transport.proof == .matched || proof == .first(accepted ?? Data())
+        try await SyncConnection.refresh(transport, server: server, token: credentials.accessToken,
+                                         held: held, address: endpoint, patch: &patch)
+        guard vault?.listBytes == state.listBytes else { throw SyncFailure.changed }
+        state.pending[scope] = try patch.syncData
+        try save(state)
+        if let local, purpose == "enroll" {
+            // Enrollment opens a device session. Rotate this account in
+            // place without switching the active server or profile.
+            let tokens = TokenStore.shared
+            let rotated: Bool
+            if let expected = await tokens.refreshAccountIdentity(),
+               expected.serverId == local.serverId, expected.localAccountId == local.localAccountId,
+               let captured = await tokens.captureRefreshCredential(expected: expected),
+               captured.refreshToken == local.refreshToken, case .persistentServer = captured.owner {
+                rotated = await tokens.saveRefreshedTokens(credentials.accessToken, credentials.refreshToken,
+                                                          replacing: captured)
+            } else {
+                rotated = await tokens.saveInactiveServerRefresh(accessToken: credentials.accessToken,
+                                                                refreshToken: credentials.refreshToken,
+                                                                replacing: local, for: local.serverId)
+            }
+            guard rotated else { throw SyncFailure.changed }
+            AccountDirectory.shared.reload()
+        } else if local == nil {
+            guard await ReceiverPairingCoordinator.persistServer(credentials) != nil else { throw SyncFailure.storage }
+            AccountDirectory.shared.reload()
+        }
+        if let registered = try AccountStore.shared.accounts().first(where: {
+            $0.origin == registeredURL && $0.serverUserId == account && $0.isSignedIn
+        }), let epoch = registered.epoch {
+            if state.sessionEpochs == nil { state.sessionEpochs = [:] }
+            state.sessionEpochs?[scope] = epoch
+            try save(state)
+        }
+        try await flushPending()
+    }
+
+    func rejectKey(_ account: SyncAccount) async throws {
+        do { try await refresh(force: true, settle: false) }
+        catch is URLError { try Task.checkCancellation() }
+        guard var state = vault, accounts.contains(where: {
+            $0.id == account.id && $0.join == account.join && $0.person == account.person
+        }) else { throw SyncFailure.changed }
+        if state.unverified == nil { state.unverified = [:] }
+        state.unverified?[account.id] = account.join
+        let members = accounts.filter { $0.server == account.server }
+        if members.filter({ state.keys[$0.id] != nil || $0.person != nil }).allSatisfy({ state.unverified?[$0.id] == $0.join }) {
+            for member in members { state.unverified?[member.id] = member.join }
+        }
+        try save(state)
+    }
+
+    static func sessionHeaders(_ local: Account, token: String) async -> [String: String] {
+        var headers = ["Authorization": "Bearer " + token]
+        if await TokenStore.shared.getActiveServerId() == local.serverId,
+           await TokenStore.shared.getAccessToken() == token {
+            headers["X-Profile-Id"] = await TokenStore.shared.getProfileId()
+            headers["X-Profile-Token"] = await TokenStore.shared.getProfileToken()
+        }
+        return headers
+    }
+
+    func flushPending() async throws {
+        guard let pending = vault?.pending else { return }
+        for (scope, bytes) in pending {
+            let patch = try bytes.syncObject
+            try await edit { list, state in
+                try Self.applyAccount(patch, list: &list, device: state.id)
+                return [:]
+            }
+            guard var state = vault else { throw SyncFailure.storage }
+            state.pending[scope] = nil
+            state.unverified?[scope] = nil
+            try save(state)
+        }
+    }
+
+    static func applyAccount(_ patch: SyncJSON, list: inout SyncJSON, device: String) throws {
+        guard let fields = patch["fields"] as? SyncJSON else { throw SyncFailure.malformed }
+        let serverID = try patch.syncString("server_id")
+        let accountID = try fields.syncString("account_id")
+        let now = try patch.syncString("at")
+        let kid = try patch.syncString("kid")
+        let removed = list["removed"] as? SyncJSON
+        for (kind, id) in [("servers", serverID), ("accounts", serverID + "/" + accountID)] {
+            if let mark = (removed?[kind] as? [SyncJSON])?.first(where: { $0["id"] as? String == id }),
+               try mark.syncString("at") >= now { throw SyncFailure.changed }
+        }
+        if let reviewed = patch["reviewed"] as? String {
+            let prior = try JSONDecoder().decode(SyncAccount.self, from: Data(syncEncoded: reviewed))
+            guard prior.server == serverID, prior.account == accountID,
+                  let current = try SyncAccount.all(list.syncObjects("servers")).first(where: { $0.id == prior.id }),
+                  current.id == prior.id else { throw SyncFailure.changed }
+            let expected = patch["replace"] as? Bool == true ? now : prior.join
+            if current.join == expected, current.person?.syncEncoded == fields["person_key"] as? String,
+               current.created == fields["account_created_at"] as? String,
+               try list.syncObjects("devices").contains(where: { deviceRow in
+                   deviceRow["id"] as? String == device && (deviceRow["keys"] as? [SyncJSON] ?? []).contains {
+                       $0["kid"] as? String == kid && $0["server_id"] as? String == serverID && $0["account_id"] as? String == accountID
+                   }
+               }) { return }
+            guard current.join == prior.join, current.person == prior.person, current.created == prior.created
+            else { throw SyncFailure.changed }
+            if patch["replace"] as? Bool == true { try replaceMembership(prior, in: &list, at: now) }
+            else { try refreshMembership(prior, in: &list, at: now) }
+        }
+        var servers = try list.syncObjects("servers")
+        let i = servers.firstIndex { $0["server_id"] as? String == serverID } ?? servers.count
+        if i == servers.count {
+            servers.append(["server_id": serverID, "name": try patch.syncString("name"), "added_at": now,
+                            "sign_in": "key", "addresses": [SyncJSON](), "accounts": [SyncJSON]()])
+        }
+        var accounts = try servers[i].syncObjects("accounts")
+        let j = accounts.firstIndex { $0["account_id"] as? String == accountID } ?? accounts.count
+        if j == accounts.count {
+            guard patch["prior"] == nil else { throw SyncFailure.changed }
+            accounts.append(["added_at": now, "server_joined_at": try servers[i].syncString("added_at")])
+        } else {
+            guard let joined = accounts[j]["added_at"] as? String,
+                  joined == patch["prior"] as? String || joined == now else { throw SyncFailure.changed }
+            if let previous = accounts[j]["person_key"] as? String, let next = fields["person_key"] as? String,
+               previous != next { throw SyncFailure.changed }
+        }
+        var stamps = accounts[j]["changed"] as? [String: String] ?? [:]
+        for key in ["name", "role", "person_key", "person_public_key"] where fields[key] != nil {
+            if accounts[j][key] as? String != fields[key] as? String {
+                stamps[key] = try SyncConnection.after(now, stamps[key])
+            }
+        }
+        accounts[j]["changed"] = stamps
+        accounts[j].merge(fields) { _, new in new }
+        servers[i]["accounts"] = accounts
+        try SyncConnection.apply(patch, to: &servers[i])
+        list["servers"] = servers
+        var devices = try list.syncObjects("devices")
+        let d = devices.firstIndex { $0["id"] as? String == device } ?? devices.count
+        if d == devices.count {
+            devices.append(["id": device, "name": SyncPlatform.name, "platform": SyncPlatform.id,
+                            "kind": SyncPlatform.id == "macos" ? "computer" : "phone", "added_at": now])
+        }
+        var keys = devices[d]["keys"] as? [SyncJSON] ?? []
+        if let prior = keys.firstIndex(where: {
+            $0["server_id"] as? String == serverID && $0["account_id"] as? String == accountID
+        }) {
+            if keys[prior]["kid"] as? String == kid { return }
+            var history = devices[d]["past_keys"] as? [SyncJSON] ?? []
+            history.append(keys.remove(at: prior))
+            devices[d]["past_keys"] = history
+        }
+        keys.append(["server_id": serverID, "account_id": accountID, "kid": kid, "added_at": now])
+        devices[d]["keys"] = keys
+        list["devices"] = devices
+    }
+
+}
+#endif

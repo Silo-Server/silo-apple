@@ -1,0 +1,71 @@
+import XCTest
+@testable import Silo
+
+final class SyncLANTests: XCTestCase {
+    func testAddressSpellings() {
+        for host in ["0x7f.0.0.1", "server.1", "127.1", "abc.0x", "192.168.00.1", "[fe80::2]",
+                     "[fd00:0::4]", "[::ffff:7f00:1]", "[fc00::5%en0]", "phone.", "ſerver"] {
+            XCTAssertNil(SyncLANAddress(host + ":123"), host)
+        }
+        XCTAssertNil(SyncLANAddress("server:01"))
+        XCTAssertNil(SyncLANAddress("server:65536"))
+        XCTAssertEqual(SyncLANAddress("[FD12::20]:65535")?.host, "fd12::20")
+        XCTAssertEqual(SyncLANAddress("MY_TV.local:1")?.host, "my_tv.local")
+        XCTAssertEqual(SyncLANAddress("192.168.1.9:123")?.port, 123)
+    }
+
+    @MainActor func testRouteSelection() throws {
+        let codec = try SyncFrame(key: .syncRandom(), salt: .syncRandom(16), label: "s2r")
+        let nonce = try Data.syncRandom(16)
+        let fields: SyncJSON = ["v": 2, "type": "select", "route": "qr", "ack": 0, "nonce": nonce.syncEncoded, "version": 2]
+        let frame = try codec.seal(fields, number: 1)
+        XCTAssertEqual(try SyncRelay.selection(frame, codec: codec, route: "qr"), nonce)
+        XCTAssertThrowsError(try SyncRelay.selection(frame, codec: codec, route: "relay"))
+        XCTAssertThrowsError(try SyncRelay.selection(codec.seal(fields, number: 2), codec: codec, route: "qr"))
+    }
+
+    func testFoundWire() throws {
+        let select = PairingMessage.found(.init(seq: 1, ack: 1), .select)
+        let bytes = try JSONEncoder().encode(select)
+        XCTAssertEqual(try bytes.syncObject.syncString("route"), "found")
+        XCTAssertEqual(try JSONDecoder().decode(PairingMessage.self, from: bytes), select)
+        var buffer = SiloFrameBuffer()
+        XCTAssertThrowsError(try buffer.append(Data.syncBE(UInt32(65_537)), limit: 65_536))
+    }
+}
+
+extension SyncLANTests {
+    @MainActor func testLoopbackSealedSelectAndDone() async throws {
+        let listener = try SyncLANListener()
+        defer { listener.stop() }
+        let address = await listener.start(host: "127.0.0.1")
+        let key = try Data.syncRandom()
+        let id = try Data.syncRandom(16)
+        let link = try SyncRelay.prefix + id.syncEncoded + "." + key.syncEncoded + "." + XCTUnwrap(address)
+        let phone = try SyncRelay(scanned: link)
+        let fromPhone = SyncFrame(key: key, salt: id, label: "s2r")
+        let toPhone = SyncFrame(key: key, salt: id, label: "r2s")
+        var receiver: Task<Void, Error>?
+        listener.onFrame = { socket, frame in
+            guard let nonce = try? SyncRelay.selection(frame, codec: fromPhone, route: "qr") else { return false }
+            receiver = Task {
+                let watchdog = socket.deadline(5)
+                defer { watchdog.cancel() }
+                let fields: SyncJSON = ["v": 2, "type": "hello", "selectNonce": nonce.syncEncoded,
+                                        "ack": 1, "intent": "device", "supportedVersions": [2]]
+                try await socket.send(toPhone.seal(fields, number: 1))
+                let (seq, done) = try fromPhone.open(await socket.receive())
+                XCTAssertEqual(seq, 2)
+                XCTAssertEqual(done["type"] as? String, "done")
+                XCTAssertNil(done["seq"])
+                XCTAssertEqual(try done.syncNumber("ack"), 1)
+                try await socket.send(toPhone.seal(["type": "done", "v": 2, "ack": 2], number: 2))
+            }
+            return true
+        }
+        _ = try await phone.select("device")
+        try await phone.finish()
+        let reply = try XCTUnwrap(receiver)
+        try await reply.value
+    }
+}

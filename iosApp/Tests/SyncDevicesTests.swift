@@ -1,0 +1,224 @@
+#if !os(tvOS)
+import CryptoKit
+import XCTest
+@testable import Silo
+
+final class SyncDevicesTests: XCTestCase {
+    private let time = "2026-12-13T10:00:00.000Z"
+
+    func testOfflineChunksRequireExactSizeCountDigestAndAuthentication() throws {
+        let fresh = try SyncVault.fresh()
+        let key = try Data.syncRandom()
+        let sealed = try SyncCrypto.seal(SyncListCodec.pad(fresh.listBytes), key: key, aad: SyncDeviceChunks.aad)
+        let done: SyncJSON = ["chunks": 16, "sha256": sealed.syncHash.syncEncoded]
+        var chunks = SyncDeviceChunks()
+        let size = SyncDeviceChunks.size
+        for i in (0..<16).reversed() {
+            let frame: SyncJSON = ["index": i, "data": sealed.subdata(in: i * size..<(i + 1) * size).syncEncoded]
+            if i == 0 { XCTAssertThrowsError(try chunks.open(done, key: key)) }
+            try chunks.append(frame)
+            XCTAssertThrowsError(try chunks.append(frame))
+        }
+        XCTAssertThrowsError(try chunks.append(["index": 16, "data": Data(count: size).syncEncoded]))
+        XCTAssertThrowsError(try chunks.open(["chunks": 16, "sha256": Data(count: 32).syncEncoded], key: key))
+        XCTAssertThrowsError(try chunks.open(done, key: Data(count: 32)))
+        XCTAssertTrue(try chunks.open(done, key: key).syncData == fresh.listBytes)
+    }
+
+    func testRegistrationAndRotationWhileReceiverIsFetching() throws {
+        let fresh = try SyncVault.fresh()
+        var list = try fresh.list
+        var remote = try SyncVault.Remote(store: "https://example.org", record: .syncRandom(16), token: .syncRandom(),
+            wrappingKey: P256.KeyAgreement.PrivateKey().rawRepresentation, listKey: .syncRandom(), epoch: 1, version: 1)
+        let old = remote
+        let token = try Data.syncRandom()
+        let pair = P256.KeyAgreement.PrivateKey()
+        let secret = try list.syncBytes("wrap_secret", 32)
+        list["devices"] = [try remote.device(fresh.id)]
+        var message: SyncJSON = ["name": "Second", "ack": 1, "kind": "tv", "tokenHash": token.syncHash.syncEncoded,
+                                 "wrapKey": pair.publicKey.x963Representation.syncEncoded]
+        XCTAssertThrowsError(try SyncDevicePeer(message))
+        message["kind"] = "tablet"
+        let peer = try SyncDevicePeer(message)
+        let add = try peer.register(id: "second", in: &list, remote: remote)
+        XCTAssertThrowsError(try peer.register(id: "duplicate", in: &list, remote: remote))
+        let copy = try add.syncObjects("add_devices")[0].syncBytes("wrapped", 125)
+        let unwrapped = try SyncCrypto.unseal(copy, with: pair, salt: remote.record, wrap: (secret, 1))
+        XCTAssertTrue(unwrapped == remote.listKey)
+        let provisional = SyncVault.Remote(store: remote.store, record: remote.record, token: token,
+            wrappingKey: pair.rawRepresentation, listKey: remote.listKey, epoch: 1, version: 0)
+        let body = try remote.rotate(&list)
+        let devices = try body.syncObjects("devices")
+        let entry = try XCTUnwrap(devices.first { $0["token_hash"] as? String == token.syncHash.syncEncoded })
+        let response: SyncJSON = try ["key_epoch": 2, "version": 2, "record_id": remote.record.syncEncoded,
+            "device_wrapped": entry.syncString("wrapped"), "sealed_list": body.syncString("sealed_list")]
+        let (adopted, _) = try provisional.open(response, secret: secret)
+        XCTAssertTrue(adopted.listKey == remote.listKey && adopted.listKey != old.listKey)
+        XCTAssertThrowsError(try SyncCrypto.open(body.syncBytes("sealed_list"), key: old.listKey,
+                                                aad: SyncCrypto.aad("list", remote.record, 2)))
+        try SyncDeviceRemoval.apply(to: &list, own: fresh.id, removing: "second", openers: [], now: time)
+        let revoked = try remote.rotate(&list)
+        let survivors = try revoked.syncObjects("devices")
+        XCTAssertEqual(survivors.count, 1)
+        XCTAssertEqual(try survivors.first?.syncString("token_hash"), remote.token.syncHash.syncEncoded)
+    }
+
+    func testRemovalPreservesPastKeysAndReopensRevivedKeys() throws {
+        var list = try SyncVault.fresh().list
+        let person = P256.Signing.PrivateKey()
+        let entry: SyncJSON = ["account_id": "a", "added_at": time, "person_key": person.rawRepresentation.syncEncoded,
+                               "person_public_key": person.publicKey.x963Representation.syncEncoded]
+        let row: SyncJSON = ["server_id": "s", "accounts": [entry], "addresses": [SyncJSON]()]
+        let account = try SyncAccount(server: row, account: entry)
+        list["servers"] = [row]
+        let live = ["server_id": "s", "account_id": "a", "kid": "now", "added_at": time]
+        let past = ["server_id": "s", "account_id": "a", "kid": "past", "added_at": time, "settled_at": time]
+        let device: SyncJSON = ["id": "lost", "kind": "phone", "added_at": time, "keys": [live], "past_keys": [past]]
+        list["devices"] = [device]
+        list["openers"] = [["type": "app-key", "id": "lost-key", "added_at": time, "device": "lost"],
+                           ["type": "recovery", "id": "recovery", "added_at": time]]
+        XCTAssertThrowsError(try SyncDeviceRemoval.apply(to: &list, own: "lost", removing: "lost", openers: [], now: time))
+        try SyncDeviceRemoval.apply(to: &list, own: "own", removing: "lost", openers: [], now: time)
+        XCTAssertEqual(try list.syncObjects("openers").map(SyncDeviceRemoval.openerID), ["recovery/recovery"])
+        let work = try SyncDeviceWork(account, list: list)
+        XCTAssertEqual(work.keys, ["now", "past"])
+        XCTAssertTrue(work.rotate)
+        let next = P256.Signing.PrivateKey()
+        try work.finishRotation(next, in: &list)
+        XCTAssertTrue(try work.updateMarks(in: &list, ids: ["now"], done: true))
+        let current = try XCTUnwrap(SyncAccount.all(list.syncObjects("servers")).first)
+        XCTAssertFalse(try SyncDeviceWork(current, list: list).hasPending)
+        XCTAssertTrue(try work.updateMarks(in: &list, ids: ["past"], done: false))
+        XCTAssertTrue(try SyncDeviceWork(current, list: list).hasPending)
+    }
+
+    func testDisconnectTargetsOnlyTheSelectedInstallationAndAccount() throws {
+        var list = try SyncVault.fresh().list
+        let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](),
+            "accounts": [["account_id": "a", "added_at": time], ["account_id": "b", "added_at": time]]]
+        list["servers"] = [server]
+        let accounts = try SyncAccount.all([server])
+        let app: SyncJSON = ["id": "one", "servers": ["s"], "account_id": "a"]
+        list["apps"] = [app, ["id": "other", "servers": ["s"], "account_id": "a"]]
+        let target = try SyncAccessEntry(app, accounts: accounts, app: true)
+        try target.disconnect(in: &list, now: time)
+        XCTAssertEqual(try list.syncObjects("apps").first?.syncString("id"), "other")
+        XCTAssertEqual(try SyncDeviceWork(accounts[0], list: list).grants, ["one": time])
+        XCTAssertTrue(try SyncDeviceWork(accounts[1], list: list).grants.isEmpty)
+    }
+
+    func testTVRemovalKeepsCurrentAndPastInboxesAndMatchesOnlyTheBoundSession() throws {
+        var list = try SyncVault.fresh().list
+        let binding = Data(repeating: 11, count: 32).syncEncoded
+        let current = Data(repeating: 22, count: 32).syncEncoded
+        let past = Data(repeating: 33, count: 32).syncEncoded
+        let ref = ["server_id": "s", "account_id": "a", "join_id": time, "binding": binding]
+        let tv: SyncJSON = ["id": "paired", "kind": "tv", "tv_device_ids": ["reported-id"], "added_at": time,
+                            "servers": ["s"], "tv_bindings": [ref], "inbox": ["reader_token_hash": current],
+                            "past_reader_token_hashes": [past]]
+        list["devices"] = [tv]
+        try SyncDeviceRemoval.apply(to: &list, own: "own", removing: "paired", openers: [], now: time, cleanTV: true)
+        let removed = try XCTUnwrap(list["removed"] as? SyncJSON)
+        let record = try XCTUnwrap(removed.syncObjects("devices").first)
+        let work = try SyncTVRemoval(record, current: ["s"])
+        XCTAssertEqual(Set(work.hashes), [current, past])
+        XCTAssertEqual(work.servers["s"], ["s/reported-id", "s/binding/" + binding])
+        let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON]()]
+        let account = try SyncAccount(server: server, account: ["account_id": "a", "added_at": time])
+        let other = try SyncAccount(server: server, account: ["account_id": "b", "added_at": time])
+        XCTAssertTrue(try work.fingerprints(other).isEmpty)
+        let owned = UUID().uuidString
+        let sessions: [SyncJSON] = [["id": owned, "binding": binding],
+                                    ["id": UUID().uuidString, "device_id": "reported-id"],
+                                    ["id": UUID().uuidString, "device_id": "reported-id", "binding": past]]
+        XCTAssertEqual(try SyncTVRemoval.matchingIDs(sessions, bindings: work.fingerprints(account)), [owned])
+        var unsafe = tv
+        unsafe["wrap_key"] = "present"
+        list["devices"] = [unsafe]
+        XCTAssertThrowsError(try SyncDeviceRemoval.apply(to: &list, own: "own", removing: "paired",
+                                                         openers: [], now: time, cleanTV: true))
+    }
+
+    @MainActor
+    func testPageChangesUseLocalNamesAndLimitProfileFields() async throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let server: SyncJSON = ["server_id": "s", "name": "Local server", "addresses": [SyncJSON](),
+                                "accounts": [["account_id": "a", "name": "Local name", "added_at": time]]]
+        list["servers"] = [server]
+        let profile: SyncJSON = ["sync_id": "shared", "name": "Original", "added_at": time, "is_child": true]
+        let other: SyncJSON = ["sync_id": "other", "name": "Taken", "added_at": time]
+        list["profiles"] = ["version": 7, "items": [profile, other]] as SyncJSON
+        list["devices"] = [["id": state.id, "name": "Current", "kind": "phone"]]
+        try state.adopt(list, remote: nil)
+        let store = SyncStore(vault: state, persist: { _ in })
+        let (_, text) = try store.describePageChange(["kind": "removeAccount", "serverId": "s",
+                                                      "accountId": "a", "name": "Browser name"])
+        XCTAssertTrue(text.contains("Local server") && text.contains("Local name"))
+        XCTAssertFalse(text.contains("Browser name"))
+        let denied: [SyncJSON] = [
+            ["kind": "removeDevice", "deviceId": state.id],
+            ["kind": "removeAccount", "serverId": "s", "accountId": "missing"],
+            ["kind": "setProfilePicture", "syncId": "shared", "picture": "sha256:abc"],
+            ["kind": "setProfilePicture", "syncId": "shared", "picture": "preset:avatar-1"],
+            ["kind": "setProfilePicture", "syncId": "shared", "picture": "preset:farm-unknown"],
+            ["kind": "renameProfile", "syncId": "shared", "name": "Taken"],
+            ["kind": "renameProfile", "syncId": "shared", "name": String(repeating: "A", count: 65)],
+            ["kind": "setProfilePIN", "syncId": "shared"]
+        ]
+        for change in denied { XCTAssertThrowsError(try store.describePageChange(change)) }
+        for preset in ProfileAvatarPresets.categories.flatMap(\.presets) {
+            let change = ["kind": "setProfilePicture", "syncId": "shared", "picture": preset.ref]
+            XCTAssertNoThrow(try store.describePageChange(change))
+        }
+        XCTAssertTrue(store.vault?.listBytes == state.listBytes)
+        try await store.applyPageChange(["kind": "renameProfile", "syncId": "shared", "name": "New",
+                                         "is_child": false])
+        try await store.applyPageChange(["kind": "setProfilePicture", "syncId": "shared", "picture": "preset:farm-cat"])
+        let profiles = try XCTUnwrap(store.vault?.list["profiles"] as? SyncJSON)
+        let first = try XCTUnwrap(profiles.syncObjects("items").first)
+        XCTAssertEqual(try profiles.syncNumber("version"), 9)
+        XCTAssertEqual(first.profileName, "New")
+        XCTAssertEqual(first["is_child"] as? Bool, true)
+        XCTAssertEqual(first["picture"] as? String, "preset:farm-cat")
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor
+    func testDisposableDevelopmentRelayWithAndWithoutStore() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SILO_SYNC_DEV_E2E"] == "1")
+        for hosted in [false, true] {
+            let sender = try SyncStore(vault: .fresh(), persist: { _ in })
+            let receiver = try SyncStore(vault: .fresh(), persist: { _ in })
+            let base = "https://syncstore.dev.siloserver.org"
+            if hosted { try await sender.enable(at: base) }
+            do {
+                try await sender.edit { list, _ in list["synthetic"] = "transfer"; return [:] }
+                let relay = try SyncRelay()
+                let code = try await relay.start(directly: false)
+                let accepting = Task { try await receiver.receiveDevice(on: relay, base: base) {} }
+                defer { accepting.cancel() }
+                let offer = try await SyncDeviceOffer.connect(code)
+                try await offer.send(from: sender)
+                let failures = try await accepting.value
+                XCTAssertTrue(failures.isEmpty)
+                XCTAssertEqual(try receiver.vault?.list.syncString("synthetic"), "transfer")
+                if hosted {
+                    let id = try XCTUnwrap(receiver.vault?.id)
+                    try await sender.rekey(removing: id)
+                    do {
+                        try await receiver.refresh(force: true)
+                        XCTFail("Removed device still had access")
+                    } catch SyncFailure.server(404) {}
+                    try await sender.refresh(force: true)
+                }
+            } catch {
+                if hosted { try await sender.delete() }
+                throw error
+            }
+            if hosted { try await sender.delete() }
+        }
+    }
+    #endif
+}
+#endif

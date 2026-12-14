@@ -1,0 +1,158 @@
+#if !os(tvOS)
+import CryptoKit
+import Foundation
+
+/// The keychain holds an installation key. The file is one atomic encrypted
+/// snapshot of the list, its store credentials and the local signing keys.
+/// No device signing key or session is included in the uploaded list.
+struct SyncVault: Codable {
+    struct Remote: Codable {
+        var store: String
+        let record: Data
+        let token: Data
+        let wrappingKey: Data
+        var listKey: Data
+        var epoch: Int
+        var version: Int
+        var appSecret: Data?
+
+        var path: String { "/v1/records/" + record.syncEncoded }
+        var headers: [String: String] { ["Sync-Device-Token": token.syncEncoded] }
+        var headerForWrite: [String: String] { headers.merging(["If-Match": "\"\(version)\""]) { _, new in new } }
+        var wrapping: P256.KeyAgreement.PrivateKey {
+            get throws { try .init(rawRepresentation: wrappingKey) }
+        }
+
+        func seal(_ list: SyncJSON, revoking: Bool = false) throws -> String {
+            try SyncCrypto.seal(SyncListCodec.pad(list.syncData, revoking: revoking), key: listKey,
+                                aad: SyncCrypto.aad("list", record, epoch)).syncEncoded
+        }
+
+        func open(_ response: SyncJSON, secret: Data, opener: P256.KeyAgreement.PrivateKey? = nil,
+                  wrapped: Data? = nil) throws -> (Remote, SyncJSON) {
+            let number = try response.syncNumber("version")
+            let next = try response.syncNumber("key_epoch")
+            guard number > 0, next > 0, try response.syncBytes("record_id", 16) == record,
+                  number >= version, next >= epoch else { throw SyncFailure.changed }
+            let key = try SyncCrypto.unseal(wrapped ?? response.syncBytes("device_wrapped", 125), with: opener ?? wrapping,
+                                            salt: record, wrap: (secret, next))
+            guard key.count == 32, next != epoch || key == listKey else { throw SyncFailure.identity }
+            let body = try response.syncBytes("sealed_list")
+            guard [65_536, 131_072].contains(body.count) else { throw SyncFailure.unsupported }
+            let json = try SyncListCodec.unpad(SyncCrypto.open(body, key: key, aad: SyncCrypto.aad("list", record, next)))
+            let list = try SyncMerge.decode(json)
+            guard try list.syncNumber("format") == 1 else { throw SyncFailure.unsupported }
+            guard try list.syncBytes("wrap_secret", 32) == secret else { throw SyncFailure.identity }
+            _ = try list.syncNumber("version")
+            for name in ["servers", "devices", "openers", "apps"] { _ = try list.syncObjects(name) }
+            var updated = self
+            updated.version = number
+            updated.epoch = next
+            updated.listKey = key
+            return (updated, list)
+        }
+
+        func device(_ id: String, current: SyncJSON? = nil) throws -> SyncJSON {
+            var object = current ?? ["id": id, "name": SyncPlatform.name, "added_at": SyncPlatform.now,
+                                     "kind": SyncPlatform.id == "macos" ? "computer" : "phone",
+                                     "platform": SyncPlatform.id, "keys": [SyncJSON]()]
+            object["token_hash"] = token.syncHash.syncEncoded
+            object["wrap_key"] = try wrapping.publicKey.x963Representation.syncEncoded
+            return object
+        }
+
+        func deviceCopy(_ secret: Data) throws -> SyncJSON {
+            let box = try SyncCrypto.wrap(listKey, for: wrapping.publicKey.x963Representation,
+                                          record: record, epoch: epoch, secret: secret)
+            return ["token_hash": token.syncHash.syncEncoded, "wrapped": box.syncEncoded]
+        }
+
+        func makeOpener(type: String, id: String, secret: Data, wrapSecret: Data,
+                        proof: SyncJSON, device: String? = nil) throws -> (SyncJSON, SyncJSON) {
+            let pair = P256.KeyAgreement.PrivateKey()
+            let point = pair.publicKey.x963Representation
+            let wrapping = SyncCrypto.derive(secret, record, "silo-sync-v1.opener.\(type)")
+            let box = try SyncCrypto.seal(pair.rawRepresentation + point + wrapSecret, key: wrapping,
+                                          aad: Data("silo-sync-v1.opener-key".utf8))
+            let wrapped = try SyncCrypto.wrap(listKey, for: point, record: record, epoch: epoch, secret: wrapSecret)
+            var entry: SyncJSON = ["type": type, "id": id, "added_at": SyncPlatform.now, "public_key": point.syncEncoded]
+            entry["device"] = device
+            let store: SyncJSON = ["type": type, "id": id, "box": box.syncEncoded, "wrapped": wrapped.syncEncoded,
+                                   type == "app-key" ? "app_key" : type: proof]
+            return (entry, store)
+        }
+    }
+
+    var id: String
+    var remote: Remote?
+    var listBytes: Data
+    var keys = [String: SyncDeviceKey]()
+    var pending = [String: Data]()
+    var skippedOpeners: [String]?
+    var departures: [String: SyncDeparture]?
+    var sessionEpochs: [String: UUID]?
+    var unverified: [String: String]?
+    var pendingPersonKeys: [String: Data]?
+    var tvOffers: [String: SyncTVOffer]?
+
+    var list: SyncJSON { get throws { try listBytes.syncObject } }
+
+    private static let storage = SharedKeychain(service: "org.siloserver.sync", accessGroup: nil)
+    private static func file() throws -> URL {
+        var root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                               appropriateFor: nil, create: true).appendingPathComponent("SiloSync")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try root.setResourceValues(values)
+        return root.appendingPathComponent("list")
+    }
+
+    private static func localKey(create: Bool) throws -> Data {
+        if let key = try storage.getChecked("installation") { return try Data(syncEncoded: key, length: 32) }
+        guard create else { throw SyncFailure.storage }
+        let key = try Data.syncRandom()
+        guard storage.set(key.syncEncoded, for: "installation") else { throw SyncFailure.storage }
+        return key
+    }
+
+    private static let aad = Data("org.siloserver.silo.sync.local.v1".utf8)
+
+    static func load() throws -> Self {
+        let path = try file()
+        guard FileManager.default.fileExists(atPath: path.path) else { return try fresh() }
+        let data = try SyncCrypto.open(Data(contentsOf: path), key: localKey(create: false), aad: aad)
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
+
+    static func fresh() throws -> Self {
+        let empty = [SyncJSON]()
+        let list: SyncJSON = [
+            "format": 1, "version": 1, "wrap_secret": try Data.syncRandom().syncEncoded,
+            "servers": empty, "profiles": ["version": 0, "items": empty] as SyncJSON,
+            "devices": empty, "apps": empty, "openers": empty,
+            "removed": ["servers": empty, "accounts": empty, "profiles": empty,
+                        "devices": empty, "apps": empty, "openers": empty]
+        ]
+        return try Self(id: Data.syncRandom(16).syncEncoded, listBytes: list.syncData)
+    }
+
+    func save() throws {
+        let path = try Self.file()
+        let bytes = try SyncCrypto.seal(JSONEncoder().encode(self),
+                                        key: Self.localKey(create: !FileManager.default.fileExists(atPath: path.path)),
+                                        aad: Self.aad)
+        #if os(iOS)
+        try bytes.write(to: path, options: [.atomic, .completeFileProtection])
+        #else
+        try bytes.write(to: path, options: [.atomic])
+        #endif
+    }
+
+    mutating func adopt(_ list: SyncJSON, remote: Remote?) throws {
+        try captureDepartures(list)
+        listBytes = try list.syncData
+        self.remote = remote
+    }
+}
+#endif

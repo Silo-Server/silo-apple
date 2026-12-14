@@ -14,6 +14,9 @@ struct AccountsSettingsView: View {
 
     var body: some View {
         List {
+            Section { SyncEntryButton() }
+                .listRowBackground(Color.siloGroupedCell)
+
             ForEach(registry.sortedEntries) { server in
                 serverSection(server)
             }

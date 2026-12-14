@@ -65,6 +65,10 @@
 	</dict>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Silo uses your camera to scan a server invitation or pair a TV.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Silo uses Face ID to protect access to Sync settings and your recovery code.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Silo uses your local network to find Silo servers, and to set up, find, and control Silo on your TV.</string>
 	<key>NSBonjourServices</key>

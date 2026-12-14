@@ -1,0 +1,530 @@
+import CryptoKit
+import XCTest
+@testable import Silo
+
+/// Public, synthetic data from silo-sync vectors/v1. The list example
+/// stores compressed bytes instead of 128 KiB of authenticated padding.
+final class AppleSyncTests: XCTestCase {
+    private func fixtures() throws -> SyncJSON {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "AppleSyncVectors", withExtension: "json"))
+        return try Data(contentsOf: url).syncObject
+    }
+
+    func testSharedRecordAndCapacityBoundaries() throws {
+        let v = try XCTUnwrap(fixtures()["list"] as? SyncJSON)
+        let data = try Data(v.syncString("list_json").utf8)
+        let packed = try v.syncBytes("packed")
+        XCTAssertEqual(SyncListCodec.pack(data), packed)
+        let compressed = try v.syncBytes("compressed")
+        var body = Data("SL02".utf8)
+        for n in [compressed.count, packed.count, data.count] { body.append(.syncBE(UInt32(n))) }
+        body.append(compressed)
+        body.append(Data(count: 131_044 - body.count))
+        XCTAssertEqual(body.syncHash.syncEncoded, try v.syncString("padded_sha256"))
+        XCTAssertEqual(try SyncListCodec.unpad(body), data)
+        let sealed = try AES.GCM.seal(body, using: SymmetricKey(data: v.syncBytes("list_key")),
+                                      nonce: .init(data: v.syncBytes("nonce")),
+                                      authenticating: SyncCrypto.aad("list", v.syncBytes("record_id"), v.syncNumber("key_epoch")))
+        XCTAssertEqual(sealed.combined?.count, 131_072)
+        XCTAssertEqual(sealed.combined?.syncHash.syncEncoded, try v.syncString("sealed_sha256"))
+        XCTAssertEqual(try SyncListCodec.unpad(SyncListCodec.pad(data)), data)
+        body[body.count - 1] = 1
+        XCTAssertThrowsError(try SyncListCodec.unpad(body))
+        body[body.count - 1] = 0
+        body.replaceSubrange(4..<8, with: Data.syncBE(UInt32(compressed.count + 1)))
+        XCTAssertThrowsError(try SyncListCodec.unpad(body))
+        XCTAssertThrowsError(try SyncListCodec.unpack(Data([255, 0, 1]), expected: 24))
+        XCTAssertThrowsError(try SyncListCodec.unpack(Data([255, 255, 255]), expected: 24))
+        let reserve = Data(repeating: 32, count: 917_505)
+        XCTAssertThrowsError(try SyncListCodec.pad(reserve))
+        XCTAssertEqual(try SyncListCodec.unpad(SyncListCodec.pad(reserve, revoking: true)), reserve)
+        let old = Data.syncBE(UInt32(data.count)) + data + Data(count: 65_504 - data.count)
+        XCTAssertEqual(try SyncListCodec.unpad(old), data)
+    }
+
+    func testSharedRecoveryVectors() throws {
+        for v in try fixtures().syncObjects("recovery") {
+            let record = try v.syncBytes("record_id")
+            let raw = try v.syncBytes("key")
+            let secret = try (v["password"] as? String).map {
+                try SyncCrypto.recoverySecret(raw, record: record, password: $0)
+            } ?? raw
+            XCTAssertEqual(secret, try v.syncBytes("secret"))
+            XCTAssertEqual(SyncCrypto.derive(secret, record, "silo-sync-v1.recovery.token"), try v.syncBytes("recovery_token"))
+            XCTAssertThrowsError(try SyncCrypto.recoverySecret(raw, record: record, password: " \n "))
+        }
+    }
+
+    func testSharedReplies() throws {
+        for v in try fixtures().syncObjects("sealed-reply") {
+            let box = try XCTUnwrap(v["sealed"] as? SyncJSON)
+            let bytes = try box.syncBytes("epk") + box.syncBytes("nonce") + box.syncBytes("ciphertext")
+            let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: v.syncBytes("reply_private_key"))
+            XCTAssertEqual(try SyncCrypto.unseal(bytes, with: key, salt: v.syncBytes("challenge")),
+                           try Data(v.syncString("plaintext_json").utf8))
+            XCTAssertThrowsError(try SyncCrypto.unseal(bytes, with: key, salt: Data(count: 32)))
+        }
+    }
+
+    func testSharedFrameAuthentication() throws {
+        for family in ["pairing-frames", "inbox"] {
+            let inbox = family == "inbox"
+            for v in try fixtures().syncObjects(family) {
+                let codec = try SyncFrame(key: v.syncBytes(inbox ? "inbox_key" : "qr_key"),
+                                          salt: v.syncBytes(inbox ? "inbox_id" : "session_id"),
+                                          label: v.syncString(inbox ? "kind" : "direction"), inbox: inbox)
+                var bytes = try v.syncBytes(inbox ? "blob" : "frame")
+                let (number, object) = try codec.open(bytes)
+                XCTAssertEqual(number, try v.syncNumber(inbox ? "number" : "seq"))
+                XCTAssertEqual(try object.syncData, try Data(v.syncString("plaintext_json").utf8).syncObject.syncData)
+                let own = try codec.seal(object, number: number)
+                XCTAssertEqual(try codec.open(own).1.syncData, try object.syncData)
+                bytes[0] ^= 1
+                XCTAssertThrowsError(try codec.open(bytes))
+            }
+        }
+    }
+
+    func testJoinIdentityAndOrigin() throws {
+        let address = "https://silo.example:443/media"
+        let code = Data(repeating: 255, count: 32)
+        let fragment = "v1." + Data(address.utf8).syncEncoded + "." + code.syncEncoded
+        let join = try SyncJoin("silo://join#" + fragment)
+        XCTAssertEqual(try SyncJoin("https://siloserver.org/join#" + fragment), join)
+        XCTAssertEqual(try SyncTransport(join.address).origin, "https://silo.example")
+        let letters = (code + Data(address.utf8)).flatMap { [65 + ($0 >> 4), 65 + ($0 & 15)] }
+        let scan = "SILOSCANA " + String(decoding: letters.prefix(64), as: UTF8.self) +
+            " " + String(decoding: letters.dropFirst(64), as: UTF8.self)
+        XCTAssertEqual(try SyncJoin(scan), join)
+        XCTAssertThrowsError(try SyncJoin("silo://join#" + fragment + "="))
+        for invalid in ["https://user@server", "https://server/#x", "https://server/a/../b", "https://server?q", "http://server"] {
+            XCTAssertThrowsError(try SyncTransport(invalid))
+        }
+    }
+
+    func testTVOffersAndRemovalStayWithTheirJoin() throws {
+        let join = "2026-12-13T12:00:00.000Z"
+        let future = "2026-12-14T12:00:00.000Z"
+        let now = try SyncTVSlot.parseTime(join)
+        var slot = SyncTVSlot(id: "first", store: SyncPlatform.store, inbox: Data(), key: Data(),
+                              token: Data(), sessions: [], secrets: [:])
+        try slot.refill()
+        let fingerprint = try XCTUnwrap(slot.secrets.keys.first)
+        var offer: SyncJSON = ["type": "addServer", "serverId": "server", "accountId": "one", "joinId": join,
+                               "issuedAt": join, "expiresAt": future, "fingerprint": fingerprint, "serverName": "Example",
+                               "endpoints": [["url": "https://example.org"]], "deviceCode": "test"]
+        try slot.process(offer, now: SyncTVSlot.parseTime(future))
+        XCTAssertTrue(slot.offers.isEmpty)
+        slot.after = 3
+        try slot.process(offer, now: now)
+        XCTAssertEqual(slot.through, 2)
+        XCTAssertEqual(slot.offers.count, 1)
+        var removal: SyncJSON = ["type": "removeServer", "serverId": "server", "accountId": "one", "issuedAt": join]
+        XCTAssertThrowsError(try slot.process(removal, now: now))
+        slot.after = 5
+        removal["joinId"] = future
+        try slot.process(removal, now: now)
+        XCTAssertEqual(slot.offers.count, 1)
+        XCTAssertEqual(slot.through, 2)
+        removal["joinId"] = join
+        try slot.process(removal, now: now.addingTimeInterval(7_000_000))
+        try slot.process(offer, now: now)
+        XCTAssertTrue(slot.offers.isEmpty)
+        XCTAssertEqual(slot.through, 5)
+        offer["accountId"] = "two"
+        try slot.process(offer, now: now)
+        XCTAssertEqual(slot.offers.first?.scope.account, "two")
+    }
+
+    #if !os(tvOS)
+    @MainActor
+    func testAccountEditPreservesOtherAccountsAndRejectsStaleJoin() throws {
+        let state = try SyncVault.fresh()
+        var list = try state.list
+        let timestamp = "2026-12-13T12:00:00.000Z"
+        var patch: SyncJSON = ["server_id": "a", "name": "Example", "address": "https://example.org",
+                               "fields": ["account_id": "1"], "kid": "one", "at": timestamp]
+        try SyncStore.applyAccount(patch, list: &list, device: state.id)
+        patch["fields"] = ["account_id": "2"]
+        patch["kid"] = "two"
+        try SyncStore.applyAccount(patch, list: &list, device: state.id)
+        let servers = try list.syncObjects("servers")
+        XCTAssertEqual(servers.count, 1)
+        XCTAssertEqual(try servers[0].syncObjects("accounts").count, 2)
+        patch["prior"] = "2026-12-10T12:00:00.000Z"
+        patch["at"] = "2026-12-14T12:00:00.000Z"
+        XCTAssertThrowsError(try SyncStore.applyAccount(patch, list: &list, device: state.id))
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    /// Set TEST_RUNNER_SILO_SYNC_DEV_E2E=1 for an explicit development run.
+    /// No login session, disk vault or personal account participates.
+    @MainActor
+    func testDisposableDevelopmentRecord() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SILO_SYNC_DEV_E2E"] == "1")
+        let first = try SyncStore(vault: .fresh(), persist: { _ in })
+        let second = try SyncStore(vault: .fresh(), persist: { _ in })
+        try await first.enable(at: "https://syncstore.dev.siloserver.org")
+        do {
+            try await first.refresh(force: true)
+            let draft = try first.prepareRecovery(password: "  Cafe\u{301} ☀  ")
+            XCTAssertFalse(first.hasRecovery)
+            try await first.addRecovery(password: "  Cafe\u{301} ☀  ", draft: draft)
+            XCTAssertTrue(first.hasRecovery)
+            let code = try XCTUnwrap(first.recoveryCode)
+            try await second.recover(item: code, password: "  Café ☀  ")
+            XCTAssertEqual(second.devices.count, 2)
+            try await first.edit { list, _ in
+                list["apple_test"] = "A"
+                return [:]
+            }
+            try await second.refresh()
+            XCTAssertEqual(try second.vault?.list.syncString("apple_test"), "A")
+            XCTAssertEqual(first.devices.count, 2)
+            try await first.addRecovery(password: "", replacing: true)
+            let fresh = try XCTUnwrap(first.recoveryCode)
+            let third = try SyncStore(vault: .fresh(), persist: { _ in })
+            do {
+                try await third.recover(item: code, password: "  Café ☀  ")
+                XCTFail("Replaced recovery key still accepted")
+            } catch SyncFailure.server(404) {}
+            try await third.recover(item: fresh, password: "")
+            XCTAssertEqual(third.devices.count, 3)
+            try await second.refresh(force: true)
+            XCTAssertEqual(second.devices.count, 3)
+            let remote = try XCTUnwrap(third.vault?.remote)
+            let transport = try SyncTransport(remote.store)
+            let token = try Data.syncRandom()
+            let key = try Data.syncRandom()
+            let box = try await transport.request("POST", remote.path + "/inboxes", headers: remote.headers,
+                body: ["reader_token_hash": token.syncHash.syncEncoded])
+            let inbox = try box.syncBytes("inbox_id", 32)
+            let time = SyncPlatform.now
+            try await third.edit { list, _ in
+                let entry: SyncJSON = ["id": inbox.syncEncoded, "key": key.syncEncoded, "reader_token_hash": token.syncHash.syncEncoded,
+                                       "fingerprints": [String](), "used_fingerprints": [String](), "last_entry": 0, "last_note": 0]
+                let tv: SyncJSON = ["id": try Data.syncRandom(16).syncEncoded, "kind": "tv", "inbox": entry, "added_at": time]
+                list["devices"] = try list.syncObjects("devices") + [tv]
+                let account = ["added_at": time, "account_id": "sample"]
+                list["servers"] = [["server_id": "server", "accounts": [account], "addresses": [SyncJSON]()] as SyncJSON]
+                return [:]
+            }
+            try await third.removeFromSync(XCTUnwrap(third.accounts.first))
+            XCTAssertTrue(third.pendingNotices.isEmpty)
+            let reader = ["Sync-Inbox-Token": token.syncEncoded]
+            let path = "/v1/inboxes/" + inbox.syncEncoded
+            let response = try await transport.request("GET", path + "?after=0&v=2", headers: reader)
+            let entry = try XCTUnwrap(response.syncObjects("entries").first)
+            let opened = try SyncFrame(key: key, salt: inbox, label: "entry", inbox: true).open(entry.syncBytes("entry", 2040))
+            XCTAssertEqual(try opened.1.syncString("type"), "removeServer")
+            XCTAssertEqual(try opened.1.syncString("accountId"), "sample")
+            XCTAssertEqual(try opened.1.syncString("joinId"), time)
+            XCTAssertNil(opened.1["expiresAt"])
+            try third.turnOffHere()
+            XCTAssertFalse(third.enabled)
+            XCTAssertTrue(try third.vault?.list.syncObjects("openers").isEmpty == true)
+            try await first.refresh(force: true)
+            XCTAssertTrue(first.enabled)
+            try await transport.request("POST", path + "/ack?v=2", headers: reader, body: ["through": entry.syncNumber("position")])
+
+        } catch {
+            try await first.delete()
+            throw error
+        }
+        try await first.delete()
+        do {
+            try await second.refresh(force: true)
+            XCTFail("Deleted record still readable")
+        } catch SyncFailure.server(404) {}
+    }
+    #endif
+    #endif
+
+    #if os(iOS) && DEBUG && targetEnvironment(simulator)
+    /// Only an invitation to a new disposable account is suitable here.
+    /// The one-off password has no persistence on the test host.
+    @MainActor
+    func testDisposableSharedDevExit() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["SILO_SYNC_DEV_E2E"] == "1" && environment["SILO_SYNC_EXIT_CODE_FILE"] != nil)
+        let path = try XCTUnwrap(environment["SILO_SYNC_EXIT_CODE_FILE"])
+        let address = try XCTUnwrap(environment["SILO_SYNC_DEV_SERVER"])
+        let code = try String(contentsOfFile: path, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let link = try SyncJoin("silo://join#v1." + Data(address.utf8).syncEncoded + "." + code)
+        let primary = try SyncStore(vault: .fresh(), persist: { _ in })
+        var phase = "create"
+        try await primary.enable(at: "https://syncstore.dev.siloserver.org")
+        do {
+            phase = "redeem"
+            try await primary.newSession(link: link)
+            let account = try XCTUnwrap(primary.accounts.first)
+            let remote = try XCTUnwrap(primary.vault?.remote)
+            phase = "check first password"
+            let initial = try await primary.reviewExit(account)
+            guard initial.canAddPassword, !initial.needsPIN else { throw SyncFailure.changed }
+            phase = "set first password"
+            let password = try Data.syncRandom().syncEncoded + "aA0!"
+            let review = try await primary.reviewExit(account, newPassword: password)
+            XCTAssertFalse(review.canAddPassword)
+            phase = "recheck access"
+            let updated = try await primary.reviewExit(account)
+            XCTAssertFalse(updated.canAddPassword)
+            phase = "check unconfirmed exit"
+            do {
+                try await primary.stop(reviews: [account.id: updated], confirmed: [], keepKeys: false)
+                XCTFail("Unconfirmed account allowed exit")
+            } catch SyncFailure.changed {}
+            phase = "stop"
+            try await primary.stop(reviews: [account.id: updated], confirmed: [account.id], keepKeys: false)
+            XCTAssertFalse(primary.enabled)
+            XCTAssertTrue(primary.vault?.keys.isEmpty == true)
+            XCTAssertTrue(primary.accounts.first?.person == nil)
+            let local = try XCTUnwrap(AccountStore.shared.accounts().first {
+                $0.serverUserId == account.account && $0.origin == account.address
+            })
+            XCTAssertTrue(local.isSignedIn)
+            phase = "check deleted"
+            do {
+                try await SyncTransport(remote.store).request("GET", remote.path, headers: remote.headers)
+                XCTFail("Record readable after stopping Sync")
+            } catch SyncFailure.server(404) {}
+            _ = await AccountSessions.signOut(account: local.localAccountId, onServer: local.serverId)
+        } catch {
+            if primary.enabled { try await primary.delete() }
+            if let failure = error as? SyncFailure { XCTFail("Stop Sync \(phase) failed: \(failure)") }
+            else { XCTFail("Stop Sync \(phase) failed") }
+        }
+    }
+
+    /// A one-use code supplied in a private host file by the development
+    /// runner. The runner resets the disposable server account afterwards.
+    @MainActor
+    func testDisposableSharedDevAccount() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["SILO_SYNC_DEV_E2E"] == "1" && environment["SILO_SYNC_DEV_CODE_FILE"] != nil)
+        let path = try XCTUnwrap(environment["SILO_SYNC_DEV_CODE_FILE"])
+        let address = try XCTUnwrap(environment["SILO_SYNC_DEV_SERVER"])
+        let code = try String(contentsOfFile: path, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let join = try SyncJoin("silo://join#v1." + Data(address.utf8).syncEncoded + "." + code)
+        let primary = try SyncStore(vault: .fresh(), persist: { _ in })
+        let secondary = try SyncStore(vault: .fresh(), persist: { _ in })
+        try await primary.enable(at: "https://syncstore.dev.siloserver.org")
+        do {
+            try await primary.newSession(link: join)
+            let first = try XCTUnwrap(primary.accounts.first)
+            XCTAssertNotNil(first.person)
+            XCTAssertTrue(first.consent == nil)
+            XCTAssertEqual(primary.accounts.count, 1)
+            try await primary.addRecovery(password: "")
+            let kit = try XCTUnwrap(primary.recoveryCode)
+            try await secondary.recover(item: kit, password: "")
+            let restored = try XCTUnwrap(secondary.accounts.first)
+            XCTAssertTrue(restored.id == first.id)
+            try await secondary.newSession(synced: restored)
+            XCTAssertTrue(try primary.vault?.keys[first.id]?.point != secondary.vault?.keys[first.id]?.point)
+            try await primary.refresh(force: true)
+            try await primary.newSession(synced: first)
+            XCTAssertEqual(primary.accounts.count, 1)
+            let key = try XCTUnwrap(primary.vault?.keys[first.id])
+            let local = try XCTUnwrap(AccountStore.shared.accounts().first {
+                $0.serverUserId == first.account && $0.origin == first.address
+            })
+            XCTAssertTrue(local.isSignedIn)
+            XCTAssertEqual(try key.point.count, 65)
+            XCTAssertTrue(try primary.vault?.listBytes.range(of: Data((local.accessToken ?? "").utf8)) == nil)
+            var phase = "read"
+            do {
+                let draft = try await primary.profileReview(first)
+                XCTAssertFalse(draft.items.isEmpty)
+                XCTAssertFalse(draft.main.isEmpty)
+                phase = "opt in"
+                try await primary.applyProfiles(draft, pin: "", accept: false)
+                phase = "read participating"
+                let active = try await primary.profileReview(first)
+                XCTAssertTrue(active.active)
+                phase = "detach"
+                try await primary.chooseSeparate(active.account, pin: "")
+                phase = "read detached"
+                let detached = try await primary.profileReview(first)
+                XCTAssertFalse(detached.active)
+                XCTAssertFalse(detached.locals.isEmpty)
+            } catch let error as SyncFailure {
+                XCTFail("Profile step \(phase) did not complete: \(error)")
+            } catch {
+                XCTFail("Profile step \(phase) did not complete")
+            }
+            try await primary.removeFromSync(first)
+            try await secondary.refresh(force: true)
+            XCTAssertTrue(secondary.accounts.isEmpty)
+            let left = try AccountStore.shared.account(local.localAccountId, onServer: local.serverId)
+            XCTAssertFalse(left?.isSignedIn == true)
+        } catch {
+            try await primary.delete()
+            throw error
+        }
+        try await primary.delete()
+    }
+    #endif
+
+    #if !os(tvOS)
+    func testCustomServiceBoundaryAndRefreshDecision() throws {
+        let deployment = SyncServices(store: "https://storage.example.org/personal", relay: "https://relay.example.org",
+                                      page: "https://page.example.org")
+        XCTAssertNoThrow(try deployment.validate())
+        var wrong = deployment
+        wrong.page += "/path"
+        XCTAssertThrowsError(try wrong.validate())
+        wrong = deployment
+        wrong.relay = "http://relay.example.org"
+        XCTAssertThrowsError(try wrong.validate())
+        let token: SyncJSON = ["status": 401, "title": "Rejected", "detail": "Expired",
+                               "type": "https://example.org/problems/invalid_token"]
+        XCTAssertTrue(try SyncRefresh.permitsKeySignIn(status: 401, response: token.syncData))
+        XCTAssertFalse(try SyncRefresh.permitsKeySignIn(status: 403, response: token.syncData))
+        var revoked = token
+        revoked["type"] = "https://example.org/problems/session_expired"
+        XCTAssertFalse(try SyncRefresh.permitsKeySignIn(status: 401, response: revoked.syncData))
+    }
+
+    func testPageAndGrantProjectionExcludeAccountSecretsAndAdmins() throws {
+        var vault = try SyncVault.fresh()
+        let key = P256.Signing.PrivateKey()
+        let now = SyncPlatform.now
+        let user: SyncJSON = ["account_id": "one", "name": "Example", "added_at": now, "role": "user",
+                              "person_key": key.rawRepresentation.syncEncoded,
+                              "person_public_key": key.publicKey.x963Representation.syncEncoded]
+        var admin = user
+        admin["account_id"] = "two"
+        admin["role"] = "admin"
+        let server: SyncJSON = ["server_id": "fixture", "sign_in": "key", "accounts": [user, admin],
+                                "addresses": [["url": "https://example.org/base", "source": "reached"]]]
+        var list = try vault.list
+        list["servers"] = [server]
+        let profile: SyncJSON = ["sync_id": "demo", "name": "Example", "pin": ["set": "1234"], "picture": "sha256:custom"]
+        list["profiles"] = ["items": [profile]]
+        vault.listBytes = try list.syncData
+        let projection = try SyncPage.project(vault)
+        let displayed = try projection.syncObjects("servers")[0].syncObjects("accounts")
+        XCTAssertEqual(displayed.map { $0["canGrant"] as? Bool }, [true, false])
+        let text = try String(decoding: projection.syncData, as: UTF8.self)
+        for privateField in ["person_key", "wrap_secret", "pin", "sha256:custom", key.rawRepresentation.syncEncoded] {
+            XCTAssertFalse(text.contains(privateField))
+        }
+        let options = try SyncGrantTarget.choices([server])
+        XCTAssertEqual(options.count, 1)
+        let app = P256.Signing.PrivateKey().publicKey.x963Representation
+        let grant = try options[0].sign(for: "Example", key: app, time: 100)
+        let fields = try grant.syncBytes("payload").syncObject
+        XCTAssertEqual(try fields.syncNumber("exp"), 400)
+        XCTAssertEqual(fields["origins"] as? [String], ["https://example.org"])
+        let message = try Data(("silo-sync-v1.grant." + grant.syncString("payload")).utf8)
+        XCTAssertTrue(try key.publicKey.isValidSignature(.init(rawRepresentation: grant.syncBytes("sig")), for: message))
+        XCTAssertThrowsError(try SyncPage.selected([["serverId": "fixture", "accountId": "two"]], options: options))
+        XCTAssertEqual(try SyncSignIn.accountTime("2026-01-02T03:04:05.1Z"), "2026-01-02T03:04:05.100000Z")
+    }
+    #endif
+}
+
+#if os(iOS) && DEBUG && targetEnvironment(simulator)
+extension AppleSyncTests {
+    /// Exercise the phone's real sender with a synthetic TV speaking the
+    /// public protocol. This peer runs in memory and cannot replace a saved
+    /// phone account with the tokens it receives as a TV.
+    @MainActor
+    func testDisposableTVSetup() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["SILO_SYNC_DEV_E2E"] == "1" && environment["SILO_SYNC_TV_CODE_FILE"] != nil)
+        let path = try XCTUnwrap(environment["SILO_SYNC_TV_CODE_FILE"])
+        let address = try XCTUnwrap(environment["SILO_SYNC_DEV_SERVER"])
+        let code = try String(contentsOfFile: path, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let join = try SyncJoin("silo://join#v1." + Data(address.utf8).syncEncoded + "." + code)
+        let primary = try SyncStore(vault: .fresh(), persist: { _ in })
+        try await primary.enable(at: "https://syncstore.dev.siloserver.org")
+        var phase = "redeem"
+        do {
+            try await primary.newSession(link: join)
+            let account = try XCTUnwrap(primary.accounts.first)
+            let tv = try SyncRelay()
+            let link = try await tv.start(directly: false)
+            let receiving = Task { try await self.receiveTV(tv, account: account) }
+            defer { receiving.cancel() }
+            phase = "approve"
+            try await primary.setupTV(link: link, account: account)
+            phase = "check session"
+            let (slot, tvToken) = try await receiving.value
+            let server = try SyncTransport(address)
+            let me = try await server.request("GET", "/api/v2/account/me", headers: ["Authorization": "Bearer " + tvToken])
+            XCTAssertTrue(try me.syncString("id") == account.account)
+            XCTAssertEqual(primary.pairedTVs.count, 1)
+            phase = "remove"
+            try await primary.removeFromSync(account)
+            XCTAssertTrue(primary.pendingNotices.isEmpty)
+            XCTAssertTrue(primary.vault?.departures?.isEmpty == true)
+            phase = "read inbox"
+            let storage = try SyncTransport(slot.store)
+            let entries = try await storage.request("GET", slot.path + "?after=0&v=2", headers: slot.reader)
+            let entry = try XCTUnwrap(entries.syncObjects("entries").first)
+            let opened = try SyncFrame(key: slot.key, salt: slot.inbox, label: "entry", inbox: true)
+                .open(entry.syncBytes("entry", 2040))
+            let scope = try SyncTVSlot.Scope(opened.1)
+            XCTAssertTrue(scope.server == account.server && scope.account == account.account && scope.join == account.join)
+            XCTAssertEqual(try opened.1.syncString("type"), "removeServer")
+            try await storage.request("POST", slot.path + "/ack?v=2", headers: slot.reader,
+                                      body: ["through": entry.syncNumber("position")])
+            phase = "verify session revocation"
+            do {
+                try await server.request("GET", "/api/v2/account/me", headers: ["Authorization": "Bearer " + tvToken])
+                XCTFail("TV session still active")
+            } catch SyncFailure.server(401) {}
+        } catch {
+            try await primary.delete()
+            if let failure = error as? SyncFailure { XCTFail("TV setup \(phase) failed: \(failure)") }
+            else { XCTFail("TV setup \(phase) failed") }
+            return
+        }
+        try await primary.delete()
+    }
+
+    @MainActor
+    private func receiveTV(_ tv: SyncRelay, account: SyncAccount) async throws -> (SyncTVSlot, String) {
+        let selected = try await tv.acceptSelection()
+        let id = try Data.syncRandom(16).syncEncoded
+        try await tv.send("hello", ["intent": "tv", "tvDeviceId": id, "state": "setup", "tvPlatform": "tvos",
+                                    "supportedVersions": [2], "selectNonce": selected.syncEncoded, "tvName": "Development TV"])
+        let push = try await tv.next("pushServer")
+        let scope = try SyncTVSlot.Scope(push, serverKey: "serverIdentity")
+        guard scope.server == account.server, scope.account == account.account, scope.join == account.join,
+              try push.syncString("serverURL") == account.address else { throw SyncFailure.identity }
+        let secret = try Data.syncRandom()
+        let server = try SyncTransport(account.address)
+        let headers = ["X-Silo-Device-Id": id, "X-Silo-Device-Name": "Development TV", "X-Silo-Device-Platform": "tvos"]
+        let started = try await server.request("POST", "/api/v2/auth/device/start", headers: headers,
+            body: ["device_name": "Development TV", "device_platform": "tvos", "binding": secret.syncHash.syncEncoded])
+        try await tv.send("deviceStarted", ["serverURL": account.address, "userCode": started.syncString("user_code"),
+            "matchCode": started.syncString("match_code"), "binding": secret.syncHash.syncEncoded])
+        var bearer: String?
+        for _ in 0..<5 {
+            try await Task.sleep(for: .seconds(2))
+            let answer = try await server.request("POST", "/api/v2/auth/device/poll", headers: headers,
+                body: ["device_code": started.syncString("device_code"), "binding_secret": secret.syncEncoded])
+            if answer["status"] as? String == "pending" { continue }
+            guard answer["status"] as? String == "approved", let tokens = answer["tokens"] as? SyncJSON,
+                  let user = tokens["user"] as? SyncJSON, user["id"] as? String == account.account
+            else { throw SyncFailure.identity }
+            bearer = try tokens.syncString("access_token")
+            break
+        }
+        guard let bearer else { throw SyncFailure.unavailable }
+        try await tv.send("serverResult", ["serverURL": account.address, "status": "signedIn"])
+        let inbox = try await tv.next("tvInbox")
+        var slot = try SyncTVSlot(id: id, store: inbox.syncString("storeURL"), inbox: inbox.syncBytes("inboxId", 32),
+                                  key: inbox.syncBytes("inboxKey", 32), token: inbox.syncBytes("readerToken", 32),
+                                  sessions: [], secrets: [:])
+        try slot.refill()
+        try await tv.send("tvFingerprints", ["fingerprints": slot.secrets.keys.sorted()])
+        _ = try await tv.next("done")
+        try await tv.finish()
+        return (slot, bearer)
+    }
+}
+#endif

@@ -84,6 +84,10 @@ enum PairingMessage: Equatable {
     case done
     /// either direction, abort.
     case cancel(reason: String)
+    case select
+    case tvInbox(SyncLANInbox)
+    case tvFingerprints([String])
+    indirect case found(SyncLANHeader, PairingMessage)
 }
 
 enum PairingServerStatus: String, Codable, Equatable {
@@ -136,7 +140,7 @@ enum PairingFailureCode: String, Codable, Equatable, Sendable {
 
 extension PairingMessage: Codable {
     private enum CodingKeys: String, CodingKey {
-        case type, v
+        case type, v, route, version, fingerprints, seq, ack, tvPlatform
         case tvName, tvDeviceId, state, supportedVersions
         case serverURL, serverName, serverIdentity, endpoints, accountName
         case userCode, matchCode
@@ -145,12 +149,22 @@ extension PairingMessage: Codable {
     }
 
     private enum Kind: String, Codable {
-        case hello, pushServer, deviceStarted, serverResult, done, cancel
+        case hello, pushServer, deviceStarted, serverResult, done, cancel, select, tvInbox, tvFingerprints
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(PairingProtocol.version, forKey: .v)
+        if case let .found(header, payload) = self {
+            try header.encode(to: encoder)
+            try payload.encodeBody(to: encoder)
+        } else {
+            try c.encode(PairingProtocol.version, forKey: .v)
+            try encodeBody(to: encoder)
+        }
+    }
+
+    private func encodeBody(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case let .hello(tvName, tvDeviceId, state, supportedVersions):
             try c.encode(Kind.hello, forKey: .type)
@@ -158,6 +172,22 @@ extension PairingMessage: Codable {
             try c.encode(tvDeviceId, forKey: .tvDeviceId)
             try c.encode(state, forKey: .state)
             try c.encode(supportedVersions, forKey: .supportedVersions)
+            if supportedVersions.contains(2) {
+                try c.encode(1, forKey: .seq)
+                try c.encode(0, forKey: .ack)
+                try c.encode("tvos", forKey: .tvPlatform)
+            }
+        case .found: throw SyncFailure.malformed
+        case .select:
+            try c.encode(Kind.select, forKey: .type)
+            try c.encode("found", forKey: .route)
+            try c.encode(2, forKey: .version)
+        case let .tvInbox(inbox):
+            try c.encode(Kind.tvInbox, forKey: .type)
+            try inbox.encode(to: encoder)
+        case let .tvFingerprints(values):
+            try c.encode(Kind.tvFingerprints, forKey: .type)
+            try c.encode(values, forKey: .fingerprints)
         case let .pushServer(serverURL, serverName, serverIdentity, endpoints, accountName):
             try c.encode(Kind.pushServer, forKey: .type)
             try c.encode(serverURL, forKey: .serverURL)
@@ -186,8 +216,22 @@ extension PairingMessage: Codable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let kind = try c.decode(Kind.self, forKey: .type)
+        let version = try c.decodeIfPresent(Int.self, forKey: .v) ?? 1
         switch kind {
+        case .select:
+            guard version == 2, try c.decode(String.self, forKey: .route) == "found",
+                  try c.decode(Int.self, forKey: .version) == 2 else { throw SyncFailure.malformed }
+            self = .select
+        case .tvInbox:
+            guard version == 2 else { throw SyncFailure.malformed }
+            self = .tvInbox(try SyncLANInbox(from: decoder))
+        case .tvFingerprints:
+            guard version == 2 else { throw SyncFailure.malformed }
+            self = .tvFingerprints(try c.decode([String].self, forKey: .fingerprints))
         case .hello:
+            guard version == 1,
+                  try c.decodeIfPresent(Int.self, forKey: .seq) ?? 1 == 1,
+                  try c.decodeIfPresent(Int.self, forKey: .ack) ?? 0 == 0 else { throw SyncFailure.malformed }
             self = .hello(
                 tvName: try c.decode(String.self, forKey: .tvName),
                 tvDeviceId: try c.decode(String.self, forKey: .tvDeviceId),
@@ -219,5 +263,7 @@ extension PairingMessage: Codable {
         case .cancel:
             self = .cancel(reason: try c.decode(String.self, forKey: .reason))
         }
+        if version == 2 { self = .found(try SyncLANHeader(from: decoder), self) }
+        else if version != 1 { throw SyncFailure.unsupported }
     }
 }

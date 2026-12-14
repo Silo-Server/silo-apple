@@ -186,6 +186,12 @@ final class ReceiverPairingCoordinator {
     private var hasBoundSignIn = false
     private var consented = false
     private var pendingPush: PushedServer?
+    var acceptDiscovery: (() -> Bool)?
+    var requiredServer: String?
+    private var pairingID = ""
+    private var savedSessions = [SyncTVSlot.Saved]()
+    private var inboxInstalled = false
+    private var awaitingResult = false
     /// The TV user's pending choice while `state` is `.unreachable`.
     private var alternateDecision: CheckedContinuation<AlternateChoice, Never>?
     /// The session currently being driven, so `cancel()`/consent can reach it.
@@ -219,7 +225,12 @@ final class ReceiverPairingCoordinator {
     /// message or a dropped connection aborts the attempt immediately rather
     /// than after the poll loop finishes (§7 of the companion-pairing design
     /// spec).
-    func run(session: any PairingChannel, stream: AsyncThrowingStream<PairingMessage, Error>) async {
+    func run(session raw: any PairingChannel, stream: AsyncThrowingStream<PairingMessage, Error>, sealed: Bool = false) async {
+        let session = SyncLANFound(raw, sealed: sealed)
+        pairingID = UUID().uuidString
+        savedSessions = []
+        inboxInstalled = false
+        awaitingResult = false
         isCancelling = false
         signedInNames = []
         committedAccounts = []
@@ -232,18 +243,40 @@ final class ReceiverPairingCoordinator {
         do {
             try await session.send(.hello(
                 tvName: device.name,
-                tvDeviceId: device.id,
-                state: mode.receiverState,
-                supportedVersions: [PairingProtocol.version]
+                tvDeviceId: pairingID,
+                state: requiredServer == nil ? mode.receiverState : .login,
+                supportedVersions: [1, 2]
             ))
             // A phone is on the line; it now picks servers on its end.
             state = .linked
             armIdleTimer(session)
-            for try await message in stream {
-                guard !isCancelling else { continue }
+            for try await wire in stream {
+                guard !isCancelling, let message = try session.accept(wire) else { continue }
                 armIdleTimer(session)
                 switch message {
+                case .select: continue
+                case let .tvInbox(inbox):
+                    guard session.v2, !awaitingResult, !inboxInstalled else { throw SyncFailure.malformed }
+                    #if os(tvOS)
+                    let fields = try JSONEncoder().encode(inbox).syncObject
+                    let fingerprints = try SyncTVInboxes.shared.register(fields, id: pairingID, sessions: savedSessions)
+                    inboxInstalled = true
+                    try await session.send(.tvFingerprints(fingerprints))
+                    #else
+                    throw SyncFailure.unsupported
+                    #endif
                 case let .pushServer(serverURL, serverName, serverIdentity, endpoints, accountName):
+                    guard !session.v2 || (!awaitingResult && !inboxInstalled) else { throw SyncFailure.malformed }
+                    if let requiredServer, requiredServer != serverIdentity { throw SyncFailure.identity }
+                    if session.v2 {
+                        if case let .login(expected, _) = mode, expected != serverIdentity { throw SyncFailure.identity }
+                        if let header = session.incoming, header.accountId != nil || header.joinId != nil {
+                            guard header.accountId?.isEmpty == false, let join = header.joinId,
+                                  serverIdentity != nil else { throw SyncFailure.malformed }
+                            _ = try SyncTVSlot.parseTime(join)
+                        }
+                        awaitingResult = true
+                    }
                     // The protocol is one-server-at-a-time: a new push while
                     // one is in flight means the phone gave up on the
                     // previous server — supersede it, don't ignore the push.
@@ -263,12 +296,21 @@ final class ReceiverPairingCoordinator {
                         state = .consentRequested(serverName: push.displayName, accountName: push.accountName)
                     }
                 case .done:
+                    if session.v2 {
+                        guard !awaitingResult else { throw SyncFailure.malformed }
+                        #if os(tvOS)
+                        if !inboxInstalled, !savedSessions.isEmpty {
+                            try SyncTVInboxes.shared.registerLocalGroup(id: pairingID, sessions: savedSessions)
+                        }
+                        #endif
+                        try await session.send(.done)
+                    }
                     // An in-flight server has no committed result; abandon it.
                     await abandonAttempt()
                     await concludeSession(session)
                     return
                 case let .cancel(reason):
-                    Self.logger.notice("peer cancelled: \(reason, privacy: .public)")
+                    Self.logger.notice("peer cancelled: \(reason, privacy: .private)")
                     await abandonAttempt()
                     if signedInNames.isEmpty {
                         await teardown(session: session, resetState: true)
@@ -279,7 +321,8 @@ final class ReceiverPairingCoordinator {
                         await teardown(session: session, resetState: false)
                     }
                     return
-                case .hello, .deviceStarted, .serverResult:
+                case .hello, .deviceStarted, .serverResult, .found, .tvFingerprints:
+                    if session.v2 { throw SyncFailure.malformed }
                     break // TV → phone kinds; a conforming phone never sends these
                 }
             }
@@ -288,6 +331,7 @@ final class ReceiverPairingCoordinator {
             await onStreamClosed(session)
         } catch {
             guard !isCancelling else { return }
+            if error is SyncFailure { await session.closeGracefully(goodbye: .cancel(reason: "protocol_error")) }
             // Stream threw: the connection dropped mid-session.
             Self.logger.error("session error: \(String(describing: error), privacy: .public)")
             await onStreamClosed(session)
@@ -327,6 +371,7 @@ final class ReceiverPairingCoordinator {
     /// same phone may push more servers without being re-asked.
     func allowPendingServer() {
         guard case .consentRequested = state, let push = pendingPush, let session = activeSession else { return }
+        guard acceptDiscovery?() ?? true else { return }
         consented = true
         pendingPush = nil
         beginAttempt(push, session: session)
@@ -433,6 +478,11 @@ final class ReceiverPairingCoordinator {
         idleTask?.cancel()
         let mode = self.mode
         pollTask = Task { [weak self] in
+            if let found = session as? SyncLANFound, found.v2 {
+                await self?.handlePushServer(push, session: session)
+                self?.attemptEnded(session)
+                return
+            }
             switch mode {
             case .setup:
                 await self?.handlePushServer(push, session: session)
@@ -454,6 +504,13 @@ final class ReceiverPairingCoordinator {
         // on the URL they sent.
         let pushedURL = ServerRegistry.normalize(url: push.serverURL)
         let displayName = push.displayName
+        let found = session as? SyncLANFound
+        let v2 = found?.v2 == true
+        var api = self.api
+        if v2, var live = api as? PairingDeviceAPI {
+            live.pairingID = pairingID
+            api = live
+        }
         let device = AppleDeviceIdentity.current
         // The request this attempt opened and has not collected, so an
         // abandoned attempt can withdraw it on the server.
@@ -461,6 +518,10 @@ final class ReceiverPairingCoordinator {
         do {
             // 0. Decide which address to sign in at. Legacy pushes (no
             //    identity) use the pushed address exactly, as before.
+            if v2 {
+                guard push.serverIdentity != nil else { throw AttemptFailure.phoneUpdateRequired }
+                _ = try SyncTransport(pushedURL)
+            }
             state = .reaching(serverName: displayName)
             let loginURL = try await resolveLoginURL(push, pushedURL: pushedURL)
 
@@ -472,11 +533,15 @@ final class ReceiverPairingCoordinator {
             try Task.checkCancellation()
             let binding = PairingSessionBinding.applies(
                 to: loginURL, supportsBinding: capability?.supportsSessionBinding == true
-            ) ? sessionBinding : nil
+            ) ? (v2 ? makeBinding() : sessionBinding) : nil
+            if v2 {
+                guard let binding else { throw AttemptFailure.phoneUpdateRequired }
+                found?.bind(binding.binding)
+            }
             // The phone skips the comparison only for a bound request once
             // a bound sign-in committed (it trusted the binding then). Until
             // then it asks the person to compare this code too.
-            let automatic = binding != nil && hasBoundSignIn
+            let automatic = !v2 && binding != nil && hasBoundSignIn
             let started: DeviceLoginStartResponse
             do {
                 started = try await api.start(serverURL: loginURL, deviceName: device.name,
@@ -523,6 +588,20 @@ final class ReceiverPairingCoordinator {
             try Task.checkCancellation() // a cancel that raced the network must win — persist nothing
             // `validated()` guarantees complete tokens on `approved`.
             guard let tokens = poll.tokens else { throw APIv2Error.incompleteAuthResponse }
+            var scope: SyncTVSlot.Scope?
+            if v2 {
+                guard !poll.temporary else { throw SyncFailure.identity }
+                let localID = ServerRegistry.serverId(for: loginURL)
+                let savedID = ServerRegistry.shared.entry(matching: localID)?.id ?? localID
+                guard try !AccountStore.shared.accounts(onServer: savedID).contains(where: {
+                    $0.isSignedIn && $0.serverUserId == tokens.user.id
+                }) else { throw SyncFailure.changed }
+                if let account = found?.incoming?.accountId, let join = found?.incoming?.joinId,
+                   let server = push.serverIdentity {
+                    guard account == tokens.user.id else { throw AttemptFailure.identityMismatch }
+                    scope = try SyncTVSlot.Scope(["serverId": server, "accountId": account, "joinId": join])
+                }
+            }
             // Nothing is committed when this returns false. The catch
             // stays silent when the attempt was cancelled (whoever
             // cancelled owns state) and otherwise shows the failure
@@ -541,6 +620,11 @@ final class ReceiverPairingCoordinator {
                 try Task.checkCancellation()
                 throw AttemptFailure.saveFailed
             }
+            if let scope {
+                guard let epoch = try AccountStore.shared.account(committed.localAccountId, onServer: committed.serverId)?.epoch
+                else { throw AttemptFailure.saveFailed }
+                savedSessions.append(.init(scope: scope, server: committed.serverId, account: committed.localAccountId, epoch: epoch))
+            }
             if !committedAccounts.contains(committed) { committedAccounts.append(committed) }
             if binding != nil { hasBoundSignIn = true }
             signedInNames.append(displayName)
@@ -549,9 +633,10 @@ final class ReceiverPairingCoordinator {
             // confirmation frame must not repaint a real sign-in as a
             // failure. If the send is lost the phone may undercount,
             // but EOF-after-success still completes on both ends.
+            awaitingResult = false
             await session.queue(.serverResult(serverURL: pushedURL, status: .signedIn, error: nil))
         } catch {
-            if let openRequest { withdraw(openRequest.deviceCode, at: openRequest.url) }
+            if let openRequest { withdraw(openRequest.deviceCode, at: openRequest.url, api: api) }
             // Persist-on-success: nothing was written, so nothing to roll back.
             if Task.isCancelled {
                 // Peer cancelled, superseded this server, or the connection
@@ -563,6 +648,7 @@ final class ReceiverPairingCoordinator {
             let failure = error as? AttemptFailure
             let code = failure?.code ?? .authFailed
             state = .failed(serverName: displayName, code: code, help: failure?.help(for: push))
+            awaitingResult = false
             try? await session.send(.serverResult(serverURL: pushedURL, status: .failed, error: code.wireValue))
         }
     }
@@ -609,8 +695,7 @@ final class ReceiverPairingCoordinator {
     /// can't be approved after the TV stopped waiting. Follows the shared
     /// withdraw policy: only when the server's capability offers cancel.
     /// Best effort; the answer changes nothing here.
-    private func withdraw(_ deviceCode: String, at serverURL: String) {
-        let api = self.api
+    private func withdraw(_ deviceCode: String, at serverURL: String, api: any PairingDeviceAuthorizing) {
         Task {
             let capability = try? await api.capability(serverURL: serverURL)
             await api.withdraw(serverURL: serverURL, deviceCode: deviceCode, capability: capability)

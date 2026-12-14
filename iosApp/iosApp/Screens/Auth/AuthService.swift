@@ -790,6 +790,24 @@ final class AuthService: @unchecked Sendable {
         return committed
     }
 
+    #if os(tvOS)
+    func activatePairedProfile(_ selection: SyncTVProfiles.Selection) async throws {
+        let target = selection.link.member
+        let profile = selection.link.profile
+        guard !profile.hasPin || selection.proof?.isEmpty == false,
+              let identity = await tokenStore.refreshAccountIdentity(),
+              identity.localAccountId == target.account, identity.serverId == target.server,
+              identity.serverURL == target.origin,
+              await tokenStore.getOrCreateAccountEpoch() == target.epoch.uuidString else {
+            throw ProfileTransitionError.identityChanged
+        }
+        try await activateProfile(profileID: profile.id, profileToken: selection.proof,
+                                  requiresPIN: profile.hasPin, rememberSelection: true,
+                                  expectedAccount: identity, requiringNoOpenProfile: true)
+        refreshProfileCapabilities()
+    }
+    #endif
+
     private func activateProfile(
         profileID: String,
         profileToken: String?,
