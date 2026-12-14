@@ -30,6 +30,7 @@ final class SyncStore {
     var keyReview: SyncReplacement.Review?
     var identityReview: SyncAccountReview?
     private var cleanupScheduled = false
+    @ObservationIgnored var openingTVReaders = Set<String>()
     private var reconciling = false
     var busy = false {
         didSet {

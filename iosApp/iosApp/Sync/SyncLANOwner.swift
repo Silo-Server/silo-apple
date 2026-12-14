@@ -43,8 +43,15 @@ struct SyncLANOwner {
         }
     }
 
-    @MainActor func open(in store: SyncStore) async throws -> SyncLANInbox? {
+    @MainActor func open(in store: SyncStore, create: (SyncVault.Remote, String) async throws -> SyncJSON = { remote, hash in
+        try await SyncTransport(remote.store).request("POST", remote.path + "/inboxes", headers: remote.headers,
+                                                       body: ["reader_token_hash": hash])
+    }) async throws -> SyncLANInbox? {
         guard !store.hasUnpublishedChanges, store.enabled else { return nil }
+        guard store.vault?.tvPendingReaders?[id] == nil, store.openingTVReaders.insert(id).inserted else {
+            throw SyncFailure.changed
+        }
+        defer { store.openingTVReaders.remove(id) }
         try await store.rekey()
         guard var state = store.vault, let remote = state.remote else { return nil }
         let key = try Data.syncRandom()
@@ -58,16 +65,15 @@ struct SyncLANOwner {
         pending[id] = try draft.syncData
         state.tvPendingReaders = pending
         try store.save(state)
-        let service = try SyncTransport(remote.store)
         let opened: SyncJSON
         do {
-            opened = try await service.request("POST", remote.path + "/inboxes", headers: remote.headers,
-                                               body: ["reader_token_hash": hash])
+            opened = try await create(remote, hash)
         } catch where SyncStore.storeUnavailable(error) {
             try Task.checkCancellation()
-            opened = try await service.request("POST", remote.path + "/inboxes", headers: remote.headers,
-                                               body: ["reader_token_hash": hash])
+            opened = try await create(remote, hash)
         }
+        guard let latest = store.vault, latest.remote?.record == remote.record, latest.remote?.store == remote.store,
+              latest.tvPendingReaders?[id] == pending[id] else { throw SyncFailure.changed }
         let inbox = try SyncLANInbox(storeURL: remote.store, inboxId: opened.syncBytes("inbox_id", 32).syncEncoded,
                                      inboxKey: key.syncEncoded, readerToken: reader.syncEncoded)
         // Publish the recovery handle before sending any credentials. The
@@ -109,6 +115,9 @@ extension SyncStore {
     func settleTVReaders() async throws {
         guard let remote = vault?.remote else { return }
         for (owner, data) in vault?.tvPendingReaders ?? [:] {
+            // The durable journal also covers a crash during creation. Only
+            // reclaim it once its publisher has exited or after a restart.
+            guard !openingTVReaders.contains(owner), vault?.tvPendingReaders?[owner] == data else { continue }
             let draft = try data.syncObject
             guard draft["record"] as? String == remote.record.syncEncoded, draft["store"] as? String == remote.store else { continue }
             let hash = try draft.syncBytes("hash", 32).syncEncoded

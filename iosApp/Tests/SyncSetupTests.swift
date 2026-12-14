@@ -16,6 +16,25 @@ final class SyncSetupTests: XCTestCase {
         return state
     }
 
+    @MainActor func testReaderSettlementSkipsActivePublicationAndLeavesInterruptedDraft() async throws {
+        let store = SyncStore(vault: try hosted(), persist: { _ in })
+        let owner = try SyncLANOwner(tvID: "tv", name: "TV", platform: "tv")
+        var creates = 0
+        do {
+            _ = try await owner.open(in: store) { _, hash in
+                creates += 1
+                try await store.settleTVReaders()
+                let draft = try XCTUnwrap(store.vault?.tvPendingReaders?[owner.id]).syncObject
+                XCTAssertEqual(draft["hash"] as? String, hash)
+                throw CancellationError()
+            }
+            XCTFail("Interrupted publication succeeded")
+        } catch is CancellationError {}
+        XCTAssertEqual(creates, 1)
+        XCTAssertTrue(store.openingTVReaders.isEmpty)
+        XCTAssertNotNil(store.vault?.tvPendingReaders?[owner.id])
+    }
+
     func testManualAppCodePreservesLongAddressWithoutCreatingAJoinLink() throws {
         let base = "https://media.example.org/" + String(repeating: "a", count: 210)
         let code = try Data.syncRandom().syncEncoded
@@ -130,7 +149,7 @@ final class SyncSetupTests: XCTestCase {
 
     #if os(iOS)
     @MainActor
-    func testIdleTabletCanFetchLaterOffersAndRetryARemovalWithoutAnotherForeground() async throws {
+    func testTabletUpdateStartsPendingRetriesAndHandlesRemovalWithoutAnotherForeground() async throws {
         let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
         let storage = "silo.sync.tv.inboxes"
         defer { _ = keychain.delete(storage) }
@@ -168,13 +187,23 @@ final class SyncSetupTests: XCTestCase {
         await inboxes.refresh()
         XCTAssertTrue(inboxes.canUpdateTablet)
         XCTAssertFalse(inboxes.hasPendingWork)
+        await inboxes.retryPending { XCTFail("Idle tablet scheduled a read"); throw CancellationError() }
+        XCTAssertEqual(reads, 1)
+        // Opening Settings or tapping Update checks idle readers.
         await inboxes.refresh()
         XCTAssertEqual(inboxes.slots.first?.offers.map(\.id), [fingerprint])
         XCTAssertTrue(inboxes.hasPendingWork)
-        await inboxes.refresh()
-        XCTAssertTrue(inboxes.failed)
-        XCTAssertTrue(inboxes.hasPendingWork)
-        await inboxes.refresh()
+        var waits = 0
+        await inboxes.retryPending {
+            waits += 1
+            if waits == 2 {
+                XCTAssertTrue(inboxes.failed)
+                XCTAssertTrue(inboxes.hasPendingWork)
+            }
+            if waits > 2 { XCTFail("Unexpected idle retry"); throw CancellationError() }
+        }
+        XCTAssertEqual(waits, 2)
+        XCTAssertEqual(reads, 4)
         XCTAssertFalse(inboxes.failed)
         XCTAssertFalse(inboxes.hasPendingWork)
         XCTAssertTrue(inboxes.canUpdateTablet)

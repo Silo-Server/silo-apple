@@ -144,10 +144,7 @@ struct SyncTVInboxLifecycle: ViewModifier {
             }
         }
         .task(id: phase == .active && SyncTVInboxes.shared.hasPendingWork) {
-            while !Task.isCancelled, phase == .active, SyncTVInboxes.shared.hasPendingWork {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                await SyncTVInboxes.shared.refresh(pendingOnly: true)
-            }
+            if phase == .active { await SyncTVInboxes.shared.retryPending() }
         }
     }
 }

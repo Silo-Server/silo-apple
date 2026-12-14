@@ -16,10 +16,7 @@ struct SyncTabletInboxLifecycle: ViewModifier {
         content
             .task(id: active) { if active { await inboxes.refresh() } }
             .task(id: active && inboxes.hasPendingWork) {
-                while !Task.isCancelled, active, inboxes.hasPendingWork {
-                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                    await inboxes.refresh(pendingOnly: true)
-                }
+                if active { await inboxes.retryPending() }
             }
     }
 }

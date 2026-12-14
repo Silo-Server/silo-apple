@@ -334,6 +334,14 @@ final class SyncTVInboxes {
         return slot.secrets.keys.sorted()
     }
 
+    func retryPending(wait: () async throws -> Void = { try await Task.sleep(for: .seconds(60)) }) async {
+        while !Task.isCancelled, hasPendingWork {
+            do { try await wait() } catch { return }
+            guard !Task.isCancelled, hasPendingWork else { return }
+            await refresh(pendingOnly: true)
+        }
+    }
+
     func refresh(pendingOnly: Bool = false) async {
         let readAll = !pendingOnly || failures.contains("storage")
         do { try load(); try reconcileInstalls(); failures.remove("storage") }
