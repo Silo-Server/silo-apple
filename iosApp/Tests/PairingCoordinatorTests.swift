@@ -64,6 +64,7 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     private(set) var pollCount = 0
     /// Whether the capability says `session_binding`.
     var supportsBinding = false
+    var capabilityError: Error?
     private(set) var startBindings: [String?] = []
     private(set) var pollSecrets: [String?] = []
     /// The binding each lookup reports, in order; `lookupBinding` after.
@@ -117,7 +118,8 @@ private final class FakePairingAPI: PairingDeviceAuthorizing, @unchecked Sendabl
     }
 
     func capability(serverURL: String) async throws -> APIv2DeviceCapability {
-        APIv2DeviceCapability(revision: "r", state: "available", remotePlaybackHandoff: false, protocolVersions: [2],
+        if let capabilityError { throw capabilityError }
+        return APIv2DeviceCapability(revision: "r", state: "available", remotePlaybackHandoff: false, protocolVersions: [2],
             allowed: nil, cancel: supportsCancel, openedSignal: true, sessionBinding: supportsBinding)
     }
 
@@ -617,6 +619,28 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
             recorder.verifiedIds.append(pairing.verifiedServerId)
             recorder.accountIDs.append(pairing.accountID)
             return committed(pairing)
+        }
+    }
+
+    func testV2ReceiverCapabilityFailureNeverStartsUnboundLogin() async {
+        for unreachable in [true, false] {
+            let channel = FakePairingChannel()
+            let api = FakePairingAPI()
+            if unreachable { api.capabilityError = URLError(.timedOut) }
+            let coordinator = makeCoordinator(api: api, recorder: PersistRecorder(), identities: [Self.pushedURL: .identity(Self.identity)])
+            let run = Task { await coordinator.run(session: channel, stream: channel.stream) }
+            await expectEventually("hello") { channel.sent.count == 1 }
+            channel.deliver(.found(.init(seq: 1, ack: 1), .select))
+            channel.deliver(.found(.init(seq: 2, ack: 1), pushWithIdentity()))
+            await expectEventually("consent") { coordinator.state == .consentRequested(serverName: "Home") }
+            coordinator.allowPendingServer()
+            await expectEventually("failure") { channel.sent.count == 2 }
+            let expected: PairingFailureCode = unreachable ? .unreachable : .updateRequired
+            XCTAssertEqual(channel.lastSent, .found(.init(seq: 2, ack: 2),
+                .serverResult(serverURL: Self.pushedURL, status: .failed, error: expected.wireValue)))
+            XCTAssertTrue(api.startedServers.isEmpty)
+            channel.dropConnection()
+            await run.value
         }
     }
 

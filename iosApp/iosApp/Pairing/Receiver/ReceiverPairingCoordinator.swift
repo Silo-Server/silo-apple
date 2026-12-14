@@ -571,15 +571,25 @@ final class ReceiverPairingCoordinator {
 
             // 1. Start device auth against the PENDING candidate (not
             //    persisted), bound to this session when the server supports
-            //    it and is reached over HTTPS. A capability that can't be
-            //    read reads as no binding.
-            let capability = try? await api.capability(serverURL: loginURL)
+            //    it and is reached over HTTPS. Only legacy setup can
+            //    compare the code without a binding.
+            let capability: APIv2DeviceCapability?
+            do { capability = try await api.capability(serverURL: loginURL) }
+            catch {
+                try Task.checkCancellation()
+                if v2 {
+                    if let requirement = UpdateRequirement(error) { throw AttemptFailure.updateRequired(requirement) }
+                    throw AttemptFailure.unreachable
+                }
+                capability = nil
+            }
             try Task.checkCancellation()
             let binding = PairingSessionBinding.applies(
                 to: loginURL, supportsBinding: capability?.supportsSessionBinding == true
             ) ? (v2 ? makeBinding() : sessionBinding) : nil
             if v2 {
-                guard let binding else { throw AttemptFailure.phoneUpdateRequired }
+                guard capability?.supportsSessionBinding == true else { throw AttemptFailure.updateRequired(.server) }
+                guard let binding else { throw AttemptFailure.reported(.authFailed) }
                 found?.bind(binding.binding)
             }
             // The phone skips the comparison only for a bound request once
