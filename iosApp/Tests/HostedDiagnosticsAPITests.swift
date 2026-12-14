@@ -1399,6 +1399,29 @@ final class HostedDiagnosticsAPITests: XCTestCase {
         XCTAssertEqual(stub.methods, ["DELETE"])
     }
 
+    #if os(iOS)
+    func testMatchErasureRetriesOnlyTheDepartingAccountOnASharedServer() async throws {
+        let fixture = try makePendingHostedReport(label: "match-erasure")
+        let server = "collector-acknowledgement-test-server"
+        let user = "collector-acknowledgement-test-account"
+        let kept = try saveAdditionalHostedReport(
+            in: fixture.store, binding: .hosted(serverRegistryID: server, accountUserID: "kept"),
+            label: "kept", capturedAt: Date()
+        )
+        let ledger = hostedErasureLedgerURL(for: fixture.report, kind: .deletionIntents)
+        try Data("invalid ledger".utf8).write(to: ledger)
+        let coordinator = DiagnosticsCoordinator(pendingStore: fixture.store)
+        let failed = await coordinator.purgeDiagnosticsForAccount(serverID: server, userID: user)
+        XCTAssertFalse(failed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.report.directoryURL.path))
+        try FileManager.default.removeItem(at: ledger)
+        let retried = await coordinator.purgeDiagnosticsForAccount(serverID: server, userID: user)
+        XCTAssertTrue(retried)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.report.directoryURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.directoryURL.path))
+    }
+    #endif
+
     func testServerErasureReportsLocalFailureAndAllowsRetry() async throws {
         let fixture = try makePendingHostedReport(label: "server-erasure-retry")
         let ledgerURL = hostedErasureLedgerURL(for: fixture.report, kind: .deletionIntents)

@@ -224,6 +224,15 @@ struct AccountIndex: Codable, Equatable, Sendable {
     /// Records a server merge stopped listing and has yet to delete.
     var pendingRecordRemovals: [Entry]?
 
+    /// Written with a reviewed sign-out so a restart can finish local erasure
+    /// even when another login keeps the server. Never stores credentials.
+    struct MatchCleanup: Codable, Equatable, Sendable {
+        let entry: Entry
+        let userID: String
+        let ownedLegacyData: Bool
+    }
+    var pendingMatchCleanup: [MatchCleanup]?
+
     init(
         entries: [Entry] = [],
         legacyDataOwners: [String: String] = [:],

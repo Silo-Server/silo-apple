@@ -510,11 +510,29 @@ final class AccountStore: @unchecked Sendable {
                 throw AccountStoreError.credentialsChanged
             }
             let entries = index.entries.filter { ids.contains($0.localAccountId) }
+            let cleanup = try removed.map { account -> AccountIndex.MatchCleanup in
+                guard let userID = account.serverUserId, !userID.isEmpty else { throw AccountStoreError.invalidIdentity }
+                return .init(entry: .init(serverId: account.serverId, localAccountId: account.id), userID: userID,
+                             ownedLegacyData: index.legacyDataOwners[account.serverId] == account.id)
+            }
+            index.pendingMatchCleanup = (index.pendingMatchCleanup ?? []) + cleanup
             index.entries.removeAll { ids.contains($0.localAccountId) }
             index.legacyDataOwners = index.legacyDataOwners.filter { !ids.contains($0.value) }
             try saveIndex(index)
             entries.forEach(removeRecord)
             return removed
+        }
+    }
+
+    func finishMatchCleanup(_ item: AccountIndex.MatchCleanup) throws {
+        try locked {
+            guard var index = try loadIndex(), index.pendingMatchCleanup?.contains(item) == true else { return }
+            guard !index.entries.contains(item.entry) else { throw AccountStoreError.credentialsChanged }
+            // The process might have stopped immediately after the index write.
+            guard eraseRecord(item.entry) else { throw AccountStoreError.writeFailed }
+            index.pendingMatchCleanup?.removeAll { $0 == item }
+            if index.pendingMatchCleanup?.isEmpty == true { index.pendingMatchCleanup = nil }
+            try saveIndex(index)
         }
     }
     #endif
@@ -856,10 +874,14 @@ final class AccountStore: @unchecked Sendable {
     /// Removes a record and this device user's proof for it. Failures are
     /// logged only: the index no longer lists the record, so it is never read.
     private func removeRecord(_ entry: AccountIndex.Entry) {
-        if !removeItem(SharedStorage.accountRecordAccount(serverID: entry.serverId, localAccountID: entry.localAccountId)) {
+        if !eraseRecord(entry) {
             Self.logger.error("An unlisted account record could not be removed.")
         }
-        setProfileToken(nil, for: entry.localAccountId, onServer: entry.serverId)
+    }
+
+    private func eraseRecord(_ entry: AccountIndex.Entry) -> Bool {
+        let removed = removeItem(SharedStorage.accountRecordAccount(serverID: entry.serverId, localAccountID: entry.localAccountId))
+        return setProfileToken(nil, for: entry.localAccountId, onServer: entry.serverId) && removed
     }
 
     private func writeVerified(_ raw: String, to account: String) throws {

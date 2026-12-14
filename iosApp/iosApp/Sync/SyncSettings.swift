@@ -660,6 +660,7 @@ struct SyncSettings: View {
         .task(id: unlocked) {
             guard unlocked else { return }
             await store.runWhenIdle {
+                try await AccountSessions.resumeMatchCleanup()
                 matchReview = try await store.readDeviceMatch()
             }
             if unlocked && !Task.isCancelled { matchLoaded = true }
@@ -697,7 +698,10 @@ struct SyncSettings: View {
         if matchLoaded && !store.busy && (matchReview == nil || matchReview?.blocked == true) {
             Button(.commonTryAgain) {
                 matchReview = nil
-                perform { matchReview = try await store.readDeviceMatch() }
+                perform {
+                    try await AccountSessions.resumeMatchCleanup()
+                    matchReview = try await store.readDeviceMatch()
+                }
             }
         }
     }
@@ -1086,6 +1090,7 @@ struct SyncSettings: View {
         case .server(403): .errorPermissionDenied
         case .tooLarge: .siloSyncFull
         case .storage: .siloSyncStorageError
+        case .diagnosticsCleanup: .diagnosticsNoticeDeleteFailed
         case .pairExpired: .siloSyncPairExpired
         case .approvalRequired: .siloSyncApproval
         case .providerUnavailable: .signInProviderReasonUnavailable

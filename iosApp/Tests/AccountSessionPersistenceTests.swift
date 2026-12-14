@@ -53,6 +53,42 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(accounts.selection()?.localAccountId, selected.id)
     }
 
+    @MainActor
+    func testReviewedCleanupSurvivesRestartAndRetriesOnlyUnfinishedAccounts() async throws {
+        let (tokens, keychain, defaults, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server") }
+        let kept = try await tokens.installAccountSession(accessToken: "current", refreshToken: "refresh", accountID: "a").account
+        for user in ["b", "c"] {
+            try await tokens.saveSyncSession(serverID: kept.serverId, origin: kept.origin, accessToken: "temporary",
+                refreshToken: "temporary-refresh", accountID: user, username: nil, expectedRevision: tokens.selectionRevision)
+        }
+        let snapshot = try accounts.accounts()
+        let extras = Set(snapshot.map(\.id)).subtracting([kept.id])
+        let legacy = try XCTUnwrap(snapshot.first { $0.serverUserId == "b" })
+        var index = try XCTUnwrap(accounts.loadIndex())
+        index.legacyDataOwners[kept.serverId] = legacy.id
+        try accounts.saveIndex(index)
+        _ = try await tokens.signOutForSyncMatch(extras, snapshot: snapshot, keeping: kept)
+        let reopened = AccountStore(keychain: keychain, defaults: defaults)
+        var attempts = Set<String>()
+        do {
+            try await AccountSessions.resumeMatchCleanup(store: reopened) { item in
+                attempts.insert(item.entry.localAccountId)
+                XCTAssertEqual(item.ownedLegacyData, item.userID == "b")
+                if item.userID == "b" { throw SyncFailure.diagnosticsCleanup }
+            }
+            XCTFail("Cleanup failure was not reported")
+        } catch SyncFailure.diagnosticsCleanup {}
+        XCTAssertEqual(attempts, extras)
+        let again = AccountStore(keychain: keychain, defaults: defaults)
+        XCTAssertEqual(try again.loadIndex()?.pendingMatchCleanup?.map(\.userID), ["b"])
+        try await AccountSessions.resumeMatchCleanup(store: again) { item in
+            XCTAssertEqual(item.entry.localAccountId, legacy.id)
+        }
+        XCTAssertNil(try accounts.loadIndex()?.pendingMatchCleanup)
+        XCTAssertEqual(try accounts.accounts().map(\.id), [kept.id])
+    }
+
     func testPersonalIntroductionsKeepPlayingAccountAndItsProfileSelected() async throws {
         let (store, _, _, accounts) = try await harness()
         defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("other") }

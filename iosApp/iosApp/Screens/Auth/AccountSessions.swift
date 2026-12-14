@@ -129,7 +129,6 @@ enum AccountSessions {
     /// pairing and never enters the local sign-out set.
     static func matchSync(_ ids: Set<String>, snapshot: [Account], keeping login: Account,
                           validate: @MainActor () async throws -> Void) async throws {
-        let legacy = Set(snapshot.filter { LegacyLocalDataOwner.localAccountId(forServer: $0.serverId) == $0.id }.map(\.id))
         let tokens = TokenStore.shared
         #if os(iOS)
         var retired = Set<String>()
@@ -143,6 +142,8 @@ enum AccountSessions {
         let removed: [Account]
         do {
             try Task.checkCancellation()
+            // The last online read defines the reviewed membership. An edit
+            // on another device after that read belongs to the next review.
             try await validate()
             removed = try await tokens.signOutForSyncMatch(ids, snapshot: snapshot, keeping: login)
         } catch {
@@ -152,16 +153,50 @@ enum AccountSessions {
             throw error
         }
         AccountDirectory.shared.reload()
-        for account in removed {
-            ProfileLaunchPreferences.shared.clearRememberedProfile(forAccount: account.id)
-            revoke(account)
-            await deleteLocalData(of: account, ownedLegacyData: legacy.contains(account.id))
-        }
+        removed.forEach(revoke)
+        try await resumeMatchCleanup()
         for id in Set(removed.map(\.serverId)) where hasNoAccounts(onServer: id) {
             _ = await ServerRegistry.shared.remove(serverId: id, onlyIf: {
                 ServerRegistry.shared.activeServerId != id && hasNoAccounts(onServer: id)
             })
         }
+    }
+
+    /// Retry every committed removal independently. A failure for one
+    /// account must not strand the other accounts in the batch.
+    static func resumeMatchCleanup(
+        store: AccountStore = .shared,
+        purge: @MainActor (AccountIndex.MatchCleanup) async throws -> Void = purgeMatchData
+    ) async throws {
+        let pending = try store.loadIndex()?.pendingMatchCleanup ?? []
+        var failure: SyncFailure?
+        for item in pending {
+            do {
+                guard let current = try store.loadIndex(), current.pendingMatchCleanup?.contains(item) == true,
+                      !current.entries.contains(item.entry) else { continue }
+                try await purge(item)
+                try store.finishMatchCleanup(item)
+            } catch {
+                failure = error as? SyncFailure ?? .storage
+            }
+        }
+        if let failure { throw failure }
+    }
+
+    private static func purgeMatchData(_ item: AccountIndex.MatchCleanup) async throws {
+        let id = item.entry.localAccountId
+        let server = item.entry.serverId
+        ProfileLaunchPreferences.shared.clearRememberedProfile(forAccount: id)
+        await DownloadManager.shared.deleteAllDownloads(forAccount: id, serverId: server,
+                                                        ownedLegacyData: item.ownedLegacyData)
+        AccountLocalData.purge(localAccountId: id, serverId: server, ownedLegacyData: item.ownedLegacyData)
+        #if os(iOS)
+        // A new local login for the same user shares its diagnostics binding.
+        let saved = try AccountStore.shared.accounts(onServer: server)
+        guard !saved.contains(where: { $0.serverUserId == item.userID }) else { return }
+        guard await DiagnosticsCoordinator.shared.purgeDiagnosticsForAccount(serverID: server, userID: item.userID)
+        else { throw SyncFailure.diagnosticsCleanup }
+        #endif
     }
     #endif
 
@@ -203,6 +238,11 @@ enum AccountSessions {
     /// removal can wait seconds to turn its server's pushes off.
     static func removeServersWithoutAccounts() async {
         let registry = ServerRegistry.shared
+        #if !os(tvOS)
+        // Launch remains usable if storage is unavailable. The durable
+        // work stays pending and the next matching review retries it.
+        try? await resumeMatchCleanup()
+        #endif
         let keepsActive = AppRouter.signedOutDestination(activeServerId: registry.activeServerId) != .changeAccount
         while !keepsActive, let activeId = registry.activeServerId, hasNoAccounts(onServer: activeId) {
             guard await removeServer(activeId) else { break }
