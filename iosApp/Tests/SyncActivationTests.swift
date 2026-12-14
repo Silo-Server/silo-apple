@@ -4,6 +4,14 @@ import XCTest
 @testable import Silo
 
 final class SyncActivationTests: XCTestCase {
+    func testCreationRouteOnlyUsesKnownStorePaths() throws {
+        XCTAssertEqual(try SyncTransport.creationPath([:]), "/v1/records")
+        XCTAssertEqual(try SyncTransport.creationPath(["create_path": "/v1/records/create"]), "/v1/records/create")
+        for bad in ["https://example.org/create", "//example.org", "/v1/other", "/v1/records/create?test"] {
+            XCTAssertThrowsError(try SyncTransport.creationPath(["create_path": bad]))
+        }
+    }
+
     /// Start with a locally enrolled account. Only the disposable encrypted
     /// record reaches the development store. No server login is needed.
     @MainActor

@@ -78,6 +78,17 @@ struct SyncTransport {
         self.origin = parsed.origin
     }
 
+    // Some networks cannot reach the collection URL. Select the creation
+    // path once, before the first write. Custom stores can omit create_path.
+    static let explicitCreation = "/v1/records/create"
+    static let collection = "/v1/records"
+
+    static func creationPath(_ options: SyncJSON) throws -> String {
+        guard let advertised = options["create_path"] else { return collection }
+        guard advertised as? String == explicitCreation else { throw SyncFailure.malformed }
+        return explicitCreation
+    }
+
     func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         do { return try await (server?.session ?? Self.session).data(for: request) }
         catch {
@@ -110,7 +121,7 @@ struct SyncTransport {
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncFailure.identity }
         if http.statusCode == 304 { return [:] }
         guard (200...299).contains(http.statusCode) else {
-            if path == "/v1/records", http.statusCode == 403,
+            if (path == Self.collection || path == Self.explicitCreation), http.statusCode == 403,
                (try? bytes.syncObject["error"] as? SyncJSON)?["code"] as? String == "app_check_failed" {
                 throw SyncFailure.appCheckRequired
             }

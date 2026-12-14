@@ -102,6 +102,7 @@ final class SyncStore {
         markActivation("02")
         let options = try await transport.request("POST", "/v1/records/options", body: [:])
         markActivation("03")
+        let creationPath = try SyncTransport.creationPath(options)
         let id = try options.syncBytes("record_id", 16)
         let challenge = try options.syncString("challenge")
         let secret = try Data.syncRandom()
@@ -132,7 +133,7 @@ final class SyncStore {
         markActivation("07")
         let created = try await Self.createRecord(at: base, challenge: options.syncBytes("challenge"),
                                                   body: body) { request in
-            try await transport.request("POST", "/v1/records", body: request)
+            try await transport.request("POST", creationPath, body: request)
         }
         markActivation("08")
         guard try created.syncBytes("record_id", 16) == id, try created.syncNumber("version") == 1,
