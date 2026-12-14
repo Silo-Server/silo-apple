@@ -147,6 +147,7 @@ struct TVLoginView: View {
             announce(newValue)
         }
         .onChange(of: receiver.state) { _, state in
+            router.isReceivingCompanionSetup = state != .idle
             if case .idle = state { advertiser?.release() }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -159,6 +160,7 @@ struct TVLoginView: View {
             Task { await loginVM.loadSignInOptions(showsLoading: false) }
         }
         .onDisappear {
+            router.isReceivingCompanionSetup = false
             advertiser?.stop()
             advertiser = nil
             Task { await receiver.cancel() }
