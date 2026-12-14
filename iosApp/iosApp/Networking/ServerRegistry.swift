@@ -652,7 +652,7 @@ final class ServerRegistry {
         serverId: String,
         holding transitionLease: HTTPIdentityTransitionLease,
         installation: TokenStore.PairingInstallation,
-        clearCaches: () async -> Void = { await AuthService.shared.clearCachesForServerChange() }
+        clearCaches: @MainActor () async -> Void = { AuthService.shared.clearCachesForServerChange() }
     ) async -> Bool {
         guard entries.contains(where: { $0.id == serverId }),
               await httpClient.isIdentityTransitionActive(transitionLease) else {
