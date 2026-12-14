@@ -270,10 +270,11 @@ final class SyncTVInboxes {
             guard try keychain.set(JSONEncoder().encode(loaded).syncEncoded, for: storage) else { throw SyncFailure.storage }
             offerEnded = true
         }
-        let changed = loaded.filter { !slots.contains($0) }
+        let readerIDs = Set(loaded.map(\.id))
+        let changed = loaded.filter { !slots.contains($0) }.map(\.id)
         generations.withLock { current in
-            current = current.filter { id, _ in loaded.contains { $0.id == id } }
-            for slot in changed { current[slot.id] = UUID() }
+            current = current.filter { id, _ in readerIDs.contains(id) }
+            for id in changed { current[id] = UUID() }
         }
         slots = loaded
     }
