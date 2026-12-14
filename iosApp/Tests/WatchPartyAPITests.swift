@@ -173,6 +173,43 @@ final class WatchPartyAPITests: XCTestCase {
         XCTAssertEqual(body?["guests_can_seek"] as? Bool, true)
     }
 
+    @MainActor
+    func testControlReceiptsRequireMatchingActionAndRequestAndPreserveEarlyReplies() async throws {
+        let receipt = WatchPartyControlReceipt(action: "hide_personal")
+        var message = WatchPartyVisibilityChange(id: "title", personal: true, hidden: false).message
+        message.requestId = receipt.id
+        let fields = try JSONSerialization.jsonObject(with: Data(message.encoded().utf8)) as? [String: Any]
+        XCTAssertEqual(fields?["request_id"] as? String, receipt.id)
+        XCTAssertEqual(fields?["hidden"] as? Bool, false)
+        receipt.receive(.init(requestId: receipt.id, action: "party_start", ok: false))
+        receipt.receive(.init(requestId: "stale", action: "hide_personal", ok: false))
+        let data = Data(#"{"type":"party_result","action":"hide_personal","request_id":"\#(receipt.id)","ok":true}"#.utf8)
+        guard case .controlResult(let result) = try HTTPClient.makeJSONDecoder().decode(WatchPartyServerMessage.self, from: data) else {
+            return XCTFail("Missing party_result")
+        }
+        receipt.receive(result)
+        receipt.didWrite(true)
+        let outcome = await receipt.outcome()
+        XCTAssertEqual(outcome, .accepted)
+    }
+
+    @MainActor
+    func testResumeDistinguishesDroppedRejectedAndUnconfirmedSocketWrites() async {
+        let dropped = WatchPartyControlReceipt(action: "party_start")
+        dropped.didWrite(false)
+        let failed = await dropped.outcome()
+        XCTAssertEqual(failed, .dropped)
+        let rejected = WatchPartyControlReceipt(action: "party_start")
+        rejected.didWrite(true)
+        rejected.receive(.init(requestId: rejected.id, action: "party_start", ok: false))
+        let denial = await rejected.outcome()
+        XCTAssertEqual(denial, .rejected)
+        let legacy = WatchPartyControlReceipt(action: "party_start")
+        legacy.didWrite(true)
+        let unknown = await legacy.outcome(timeout: .zero)
+        XCTAssertEqual(unknown, .unconfirmed)
+    }
+
     func testReplacementIsTerminalMessageRatherThanRoomClosure() throws {
         let decoder = HTTPClient.makeJSONDecoder()
         let data = Data(#"{"type":"connection_replaced","reason":"This profile joined the Watch Party on another device."}"#.utf8)

@@ -478,7 +478,7 @@ struct WatchPartyLobbyView: View {
                 #endif
             }
             .animation(.easeOut(duration: SiloTheme.normalDuration), value: room.selectedContentId)
-            .task(id: lobbyEntryRevision) {
+            .task(id: LobbyEntry(revision: lobbyEntryRevision, chooseTitle: session.wantsTitlePicker)) {
                 // The full-screen player has its own room panel. Only the
                 // lobby underneath it can present the next picker.
                 guard lobbyEntryRevision != nil else { return }
@@ -497,6 +497,12 @@ struct WatchPartyLobbyView: View {
                 #endif
             }
         }
+    }
+
+    // A cancellation receipt can arrive after the lobby is already visible.
+    private struct LobbyEntry: Equatable {
+        let revision: Int64?
+        let chooseTitle: Bool
     }
 
     private var lobbyEntryRevision: Int64? {

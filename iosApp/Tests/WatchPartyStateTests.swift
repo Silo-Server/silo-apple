@@ -43,9 +43,16 @@ final class WatchPartyStateTests: XCTestCase {
     }
 
     func testMemberHistoryRejectsLateReadsAfterAReplacementRequestRoomOrOwner() {
-        let season = WatchPartyMemberHistory.Query(engagement: UUID(), roomId: "one", contentIds: ["episode"])
-        let anotherRoom = WatchPartyMemberHistory.Query(engagement: season.engagement, roomId: "two", contentIds: season.contentIds)
-        let rejoined = WatchPartyMemberHistory.Query(engagement: UUID(), roomId: "one", contentIds: season.contentIds)
+        let engagement = UUID(), selection = UUID()
+        let owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        func query(_ room: String = "one", generation: UUID? = nil, user: CredentialOwnerSnapshot? = nil,
+                   revision: UUID? = nil) -> WatchPartyMemberHistory.Query {
+            .init(scope: .init(engagement: generation ?? engagement, owner: user ?? owner,
+                               selection: revision ?? selection, roomId: room), contentIds: ["episode"])
+        }
+        let season = query()
+        let changedOwner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        let changedProfile = CredentialOwnerSnapshot(credentialGenerationID: owner.credentialGenerationID, profileId: "two")
         let response = WatchPartyMemberState(members: [], items: [.init(contentId: "episode", members: [])])
         var history = WatchPartyMemberHistory()
         let first = history.begin(season)
@@ -55,7 +62,8 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertTrue(history.isLoading)
         history.finish(response, request: replacement, current: season)
         XCTAssertEqual(history.value(for: season), response)
-        for next in [anotherRoom, rejoined] {
+        for next in [query("two"), query(generation: UUID()), query(user: changedOwner), query(user: changedProfile),
+                     query(revision: UUID())] {
             XCTAssertNil(history.value(for: next))
             let request = history.begin(season)
             history.finish(response, request: request, current: next)
@@ -63,17 +71,41 @@ final class WatchPartyStateTests: XCTestCase {
         }
     }
 
-    func testPersonalUndoOverridesAnOlderPickerWithoutRestoringOtherTitles() {
-        var visibility = WatchPartyPersonalVisibility()
-        let cached = WatchPartyPicker(members: [], continueTogether: [],
-                                      hiddenPersonal: ["episode", "other"], watchlistUnion: [])
-        visibility.setHidden(true, id: "episode")
-        XCTAssertTrue(visibility.isHidden("episode", in: nil))
-        visibility.setHidden(false, id: "episode")
-        XCTAssertFalse(visibility.isHidden("episode", in: cached))
-        XCTAssertTrue(visibility.isHidden("other", in: cached))
-        visibility.setHidden(true, id: "episode")
-        XCTAssertTrue(visibility.isHidden("episode", in: cached))
+    func testHideAndUndoRequireAFreshPickerForTheCorrectShelf() throws {
+        var picker = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode", "other"], watchlistUnion: [])
+        let hide = WatchPartyVisibilityChange(id: "episode", personal: true, hidden: true)
+        let undo = WatchPartyVisibilityChange(id: "episode", personal: true, hidden: false)
+        let shared = WatchPartyVisibilityChange(id: "episode", personal: false, hidden: true)
+        XCTAssertTrue(hide.matches(picker))
+        XCTAssertFalse(undo.matches(picker), "An old hidden list must not complete Undo")
+        XCTAssertFalse(shared.matches(picker), "An unavailable shared shelf is not confirmation")
+        picker.hiddenPersonal = ["other"]
+        XCTAssertTrue(undo.matches(picker))
+        XCTAssertFalse(hide.matches(picker))
+        picker.sharedHistory = []
+        XCTAssertTrue(shared.matches(picker))
+        let data = Data(#"{"item":{"content_id":"episode","title":"Sample","type":"episode"},"members":[]}"#.utf8)
+        picker.sharedHistory = [try HTTPClient.makeJSONDecoder().decode(WatchPartyPickerEntry.self, from: data)]
+        XCTAssertFalse(shared.matches(picker))
+        XCTAssertTrue(WatchPartyVisibilityChange(id: "episode", personal: false, hidden: false).matches(picker))
+    }
+
+    func testChangeTitleRequiresSameSelectionInTheNextHostLobby() {
+        let change = WatchPartyTitleChange(transitionId: "one", revision: 4, contentId: "movie:123")
+        var lobby = room(revision: 5, phase: .lobby)
+        lobby.selfCanManageRoom = true
+        XCTAssertTrue(change.matches(lobby))
+        lobby.preparationPending = true
+        XCTAssertFalse(change.matches(lobby))
+        lobby.preparationPending = false
+        lobby.selectionRevision = 7
+        XCTAssertFalse(change.matches(lobby))
+        lobby.selectionRevision = 5
+        lobby.selfCanManageRoom = false
+        XCTAssertFalse(change.matches(lobby))
+        lobby.selfCanManageRoom = true
+        lobby.selectedContentId = "different"
+        XCTAssertFalse(change.matches(lobby))
     }
 
     func testResumePickerAcceptsMovieAndEpisodeAliasesButExcludesOtherMedia() {

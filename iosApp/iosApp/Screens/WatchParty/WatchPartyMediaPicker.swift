@@ -250,10 +250,9 @@ struct WatchPartyMediaPicker: View {
     @State private var homeSections: [ResolvedSection] = []
     @State private var recentSeries: [BrowseItem] = []
     @State private var resumeItems: [SectionItem] = []
-    @State private var hiddenIDs: Set<String> = []
-    // The picker response can predate the most recent Hide or Undo.
-    @State private var personalVisibility = WatchPartyPersonalVisibility()
-    @State private var undoItem: (id: String, personal: Bool)?
+    @State private var savingVisibility = false
+    @State private var failedChange: WatchPartyVisibilityChange?
+    @State private var undoItem: WatchPartyVisibilityChange?
     #if os(tvOS)
     private enum ChromeFocus: Hashable { case search, close, undo }
     /// Chrome-icon geometry copied from the top bar so the strip reads as
@@ -293,6 +292,16 @@ struct WatchPartyMediaPicker: View {
             // would then drop the retry. Popping a pushed page restarts this
             // task; it reloads only when the shelves aren't current.
             .task { if !shelvesAreCurrent { await loadShelves(reset: true) } }
+            .onChange(of: session.pickerScope) { _, _ in
+                failedChange = nil
+                undoItem = nil
+            }
+            .alert(Text(.watchPartyTitle), isPresented: Binding(
+                get: { failedChange != nil }, set: { if !$0 { failedChange = nil } }
+            ), presenting: failedChange) { change in
+                Button(.shellErrorViewTryAgain) { applyVisibility(change) }
+                Button(.commonCancel, role: .cancel) { }
+            } message: { _ in Text(.shellErrorGeneric) }
     }
 
     /// The last load landed, and the group picks it read are still there:
@@ -311,19 +320,30 @@ struct WatchPartyMediaPicker: View {
     }
 
     private func hideAction(_ contentId: String, personal: Bool) -> (() -> Void)? {
-        guard session.hasUpgrades else { return nil }
-        if personal {
-            guard resumeItems.contains(where: { $0.contentId == contentId }),
-                  !personalVisibility.isHidden(contentId, in: session.picker) else { return nil }
-        } else {
-            guard session.picker?.sharedHistory?.contains(where: { $0.id == contentId }) == true,
-                  !hiddenIDs.contains(contentId) else { return nil }
-        }
-        return {
-            if session.setHidden(true, contentId: contentId, personal: personal) {
-                if personal { personalVisibility.setHidden(true, id: contentId) } else { hiddenIDs.insert(contentId) }
-                undoItem = (contentId, personal)
+        guard session.hasUpgrades, let picker = session.picker else { return nil }
+        if personal && !resumeItems.contains(where: { $0.contentId == contentId }) { return nil }
+        let visible = WatchPartyVisibilityChange(id: contentId, personal: personal, hidden: false)
+        guard visible.matches(picker) else { return nil }
+        return { applyVisibility(.init(id: contentId, personal: personal, hidden: true)) }
+    }
+
+    private func applyVisibility(_ change: WatchPartyVisibilityChange) {
+        guard !savingVisibility, let scope = session.pickerScope else { return }
+        savingVisibility = true
+        Task {
+            defer { savingVisibility = false }
+            guard scope == session.pickerScope else { return }
+            let saved = await session.setVisibility(change)
+            guard scope == session.pickerScope else { return }
+            guard saved else {
+                failedChange = change
+                return
+            }
+            if change.hidden {
+                undoItem = .init(id: change.id, personal: change.personal, hidden: false)
                 destination = nil
+            } else {
+                undoItem = nil
             }
         }
     }
@@ -331,12 +351,7 @@ struct WatchPartyMediaPicker: View {
     @ViewBuilder
     private var undoAction: some View {
         if let undoItem {
-            Button {
-                if session.setHidden(false, contentId: undoItem.id, personal: undoItem.personal) {
-                    if undoItem.personal { personalVisibility.setHidden(false, id: undoItem.id) } else { hiddenIDs.remove(undoItem.id) }
-                    self.undoItem = nil
-                }
-            } label: {
+            Button { applyVisibility(undoItem) } label: {
                 Label(.watchPartyNextUndo, systemImage: "arrow.uturn.backward")
             }
             .accessibilityHint(.watchPartyNextHidden)
@@ -370,7 +385,7 @@ struct WatchPartyMediaPicker: View {
     private var sections: [ResolvedSection] {
         var sections: [ResolvedSection] = []
         if session.capabilities?.picker == true, let picker = session.picker {
-            let together = picker.together.filter { isPlayable($0.item) && !hiddenIDs.contains($0.id) }.map { entry in
+            let together = picker.together.filter { isPlayable($0.item) }.map { entry in
                 SectionItem(browseItem: entry.item,
                             positionSeconds: entry.resumePositionSeconds ?? entry.members.compactMap(\.positionSeconds).max(),
                             durationSeconds: entry.item.durationSeconds ?? entry.members.compactMap(\.durationSeconds).max() ?? entry.item.runtime.map { Double($0) * 60 })
@@ -380,7 +395,7 @@ struct WatchPartyMediaPicker: View {
             }
         }
         let privatePicks = resumeItems.filter { item in
-            !personalVisibility.isHidden(item.contentId, in: session.picker) &&
+            session.picker?.hiddenPersonal?.contains(item.contentId) != true &&
             sections.first?.items.contains(where: {
                 $0.contentId == item.contentId && ($0.positionSeconds ?? 0) == (item.positionSeconds ?? 0)
             }) != true
@@ -704,7 +719,7 @@ struct WatchPartyMediaPicker: View {
     private func open(_ item: BrowseItem) {
         if SiloMediaType.isSeries(item.type) {
             if let shared = session.picker?.sharedHistory?.first(where: {
-                $0.item.seriesId == item.contentId && !hiddenIDs.contains($0.id)
+                $0.item.seriesId == item.contentId
             }) {
                 destination = .choice(WatchPartyMediaChoice(episode: SectionItem(browseItem: shared.item)))
             } else if let nextUp = entry(for: item.contentId)?.nextUp {

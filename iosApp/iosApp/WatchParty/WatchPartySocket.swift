@@ -19,6 +19,7 @@ struct WatchPartyClientMessage: Encodable, Sendable {
     var intent: String?
     var contentId: String?
     var hidden: Bool?
+    var requestId: String?
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -35,7 +36,51 @@ struct WatchPartyClientMessage: Encodable, Sendable {
     }
 }
 
+struct WatchPartyControlResult: Decodable, Equatable, Sendable {
+    let requestId: String
+    let action: String
+    let ok: Bool
+}
+
+/// The room may reply before URLSession resumes the sender. Keep the first
+/// receipt and allow older servers to finish through a read of room state.
+@MainActor
+final class WatchPartyControlReceipt {
+    enum Outcome { case accepted, rejected, dropped, unconfirmed }
+
+    let id = UUID().uuidString
+    private let action: String
+    private let replies = AsyncStream<Outcome>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    private var written = false
+
+    init(action: String) { self.action = action }
+
+    func receive(_ result: WatchPartyControlResult) {
+        guard result.requestId == id, result.action == action else { return }
+        replies.continuation.yield(result.ok ? .accepted : .rejected)
+        replies.continuation.finish()
+    }
+
+    func didWrite(_ sent: Bool) {
+        written = sent
+        if !sent { close() }
+    }
+
+    func close() { replies.continuation.finish() }
+
+    func outcome(timeout: Duration = .seconds(2)) async -> Outcome {
+        let timer = Task {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            close()
+        }
+        defer { timer.cancel() }
+        for await result in replies.stream { return result }
+        return written ? .unconfirmed : .dropped
+    }
+}
+
 enum WatchPartyServerMessage: Decodable {
+    case controlResult(WatchPartyControlResult)
     case snapshot(WatchPartyRoom)
     case transport(WatchPartyTransportCommand)
     case activity(WatchPartyActivity)
@@ -55,6 +100,7 @@ enum WatchPartyServerMessage: Decodable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .type) {
+        case "party_result": self = .controlResult(try WatchPartyControlResult(from: decoder))
         case "snapshot": self = .snapshot(try c.decode(WatchPartyRoom.self, forKey: .room))
         case "room_activity": self = .activity(try WatchPartyActivity(from: decoder))
         case "transport_command": self = .transport(try c.decode(WatchPartyTransportCommand.self, forKey: .command))

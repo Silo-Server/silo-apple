@@ -199,26 +199,48 @@ enum WatchPartyPrimaryAction: Equatable, Sendable {
     case none
 }
 
-/// A local choice takes precedence over a cached or in-flight picker response
-/// for the lifetime of this picker only.
-struct WatchPartyPersonalVisibility {
-    private var changes: [String: Bool] = [:]
+/// A fresh picker is authoritative for both shelves. A server without
+/// shared history cannot confirm disappearance of a shared card.
+struct WatchPartyVisibilityChange: Equatable {
+    let id: String
+    let personal: Bool
+    let hidden: Bool
 
-    mutating func setHidden(_ hidden: Bool, id: String) {
-        changes[id] = hidden
+    var message: WatchPartyClientMessage {
+        WatchPartyClientMessage(type: personal ? "hide_personal" : "hide_together", contentId: id, hidden: hidden)
     }
 
-    func isHidden(_ id: String, in picker: WatchPartyPicker?) -> Bool {
-        changes[id] ?? (picker?.hiddenPersonal?.contains(id) == true)
+    func matches(_ picker: WatchPartyPicker) -> Bool {
+        if personal { return (picker.hiddenPersonal?.contains(id) == true) == hidden }
+        guard let shared = picker.sharedHistory else { return false }
+        return shared.contains(where: { $0.id == id }) != hidden
+    }
+}
+
+/// A successful cancellation stages the same selection one revision later.
+struct WatchPartyTitleChange {
+    let transitionId: String
+    let revision: Int64
+    let contentId: String
+
+    func matches(_ room: WatchPartyRoom) -> Bool {
+        room.phase == .lobby && !room.preparationPending && room.selectionMode == .hostPick &&
+        room.selfCanManageRoom && room.selectedContentId == contentId && room.selectionRevision - 1 == revision
     }
 }
 
 /// Each picker screen owns one read. A returned season can keep its result
 /// while a confirmation reads a single episode in the same room.
 struct WatchPartyMemberHistory {
-    struct Query: Equatable {
+    struct Scope: Equatable {
         let engagement: UUID
+        let owner: CredentialOwnerSnapshot
+        let selection: UUID
         let roomId: String
+    }
+
+    struct Query: Equatable {
+        let scope: Scope
         let contentIds: [String]
     }
 
