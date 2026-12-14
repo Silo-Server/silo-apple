@@ -672788,241 +672788,241 @@
       }
     },
     "requests.plan.defaultProfile" : {
-      "comment" : "Label beside the lock icon in request options when the server fixes the quality profile and supplies no name for it.",
+      "comment" : "The server decides which quality profile to use. This label follows the copy name, e.g. 4K. Distinguish the server’s default setting from the Standard video version.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "افتراضي"
+            "value" : "الإعداد الافتراضي للخادم"
           }
         },
         "bg" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "По подразбиране"
+            "value" : "По подразбиране на сървъра"
           }
         },
         "ca" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Predeterminat"
+            "value" : "Predeterminat del servidor"
           }
         },
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Výchozí"
+            "value" : "Výchozí nastavení serveru"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Standard"
+            "value" : "Serverstandard"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Standard"
+            "value" : "Server-Vorgabe"
           }
         },
         "el" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Προεπιλογή"
+            "value" : "Προεπιλογή διακομιστή"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Default"
+            "value" : "Server default"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Predeterminado"
+            "value" : "Predeterminado del servidor"
           }
         },
         "et" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vaikimisi"
+            "value" : "Serveri vaikeväärtus"
           }
         },
         "fi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oletus"
+            "value" : "Palvelimen oletus"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Par défaut"
+            "value" : "Valeur par défaut du serveur"
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ברירת מחדל"
+            "value" : "ברירת המחדל של השרת"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "डिफ़ॉल्ट"
+            "value" : "सर्वर डिफ़ॉल्ट"
           }
         },
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zadano"
+            "value" : "Zadano na poslužitelju"
           }
         },
         "hu" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Alapértelmezett"
+            "value" : "Szerver alapértelmezése"
           }
         },
         "id" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Default"
+            "value" : "Default dari server"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Predefinito"
+            "value" : "Predefinito del server"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デフォルト"
+            "value" : "サーバーのデフォルト"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "기본값"
+            "value" : "서버 기본값"
           }
         },
         "lt" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Numatytasis"
+            "value" : "Serverio numatytasis"
           }
         },
         "lv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Noklusējums"
+            "value" : "Servera noklusējums"
           }
         },
         "ms" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lalai"
+            "value" : "Lalai pelayan"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Standard"
+            "value" : "Serverstandard"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Standaard"
+            "value" : "Serverstandaard"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Domyślny"
+            "value" : "Domyślny profil serwera"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Padrão"
+            "value" : "Padrão do servidor"
           }
         },
         "pt-PT" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Predefinido"
+            "value" : "Predefinição do servidor"
           }
         },
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Implicit"
+            "value" : "Setarea implicită a serverului"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "По умолчанию"
+            "value" : "По умолчанию на сервере"
           }
         },
         "sk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Predvolený"
+            "value" : "Predvolené serverom"
           }
         },
         "sl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Privzeto"
+            "value" : "Privzeto na strežniku"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Standard"
+            "value" : "Serverns förval"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ค่าเริ่มต้น"
+            "value" : "ค่าเริ่มต้นของเซิร์ฟเวอร์"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Varsayılan"
+            "value" : "Sunucu varsayılanı"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Типовий"
+            "value" : "Типовий для сервера"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mặc định"
+            "value" : "Mặc định của máy chủ"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认"
+            "value" : "服务器默认"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "預設"
+            "value" : "伺服器預設"
           }
         }
       }
