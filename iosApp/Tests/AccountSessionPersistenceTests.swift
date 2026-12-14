@@ -157,6 +157,44 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(capture?.profileToken, "active-proof")
     }
 
+    func testFailedInstallationAndPairingRollbackPreserveBlockedServer() async throws {
+        let (initial, keys, defaults, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server") }
+        let previous = try await initial.installAccountSession(accessToken: "original", refreshToken: "refresh",
+                                                               accountID: "12").account
+        let store = TokenStore(keychain: keys, defaults: defaults, accounts: accounts, clearInstalledProof: { storage, proposed in
+            proposed.accessToken != "rejected" && storage.setProfileToken(nil, for: proposed.id, onServer: proposed.serverId)
+        })
+        await store.switchActiveServer(serverId: "server")
+        // A failed restore leaves the saved row present but unavailable to requests.
+        let restored = await store.restoreAccountSession(.unreadable, for: "server")
+        XCTAssertFalse(restored)
+        func assertBlocked() async throws {
+            let access = await store.getAccessToken()
+            let request = await store.captureOrdinaryRequestAuth()
+            XCTAssertNil(access)
+            XCTAssertNil(request?.accessToken)
+            XCTAssertEqual(try accounts.account(previous.id, onServer: "server")?.credentials, previous.credentials)
+        }
+        try await assertBlocked()
+        do {
+            try await store.installAccountSession(accessToken: "rejected", refreshToken: "new", accountID: "12")
+            XCTFail("Expected proof deletion to fail")
+        } catch AccountStoreError.writeFailed {}
+        try await assertBlocked()
+        let pairing = try await store.installPairing(serverID: "server", origin: previous.origin, accessToken: "paired",
+            refreshToken: "new", accountID: "12", username: nil, replacingOtherAccounts: false,
+            expectedRevision: store.selectionRevision)
+        let paired = await store.getAccessToken()
+        XCTAssertEqual(paired, "paired")
+        let rolledBack = await store.rollbackPairing(pairing)
+        XCTAssertTrue(rolledBack)
+        try await assertBlocked()
+        try await store.installAccountSession(accessToken: "accepted", refreshToken: "new", accountID: "12")
+        let current = await store.captureOrdinaryRequestAuth()
+        XCTAssertEqual(current?.accessToken, "accepted")
+    }
+
     func testFailedProfileProofDeletionRestoresSignInBeforePublication() async throws {
         let (initial, keys, defaults, accounts) = try await harness()
         defer { _ = try? accounts.removeServer("server") }

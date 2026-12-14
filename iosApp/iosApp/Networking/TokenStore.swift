@@ -1322,6 +1322,7 @@ actor TokenStore {
         fileprivate let previousURL: String
         fileprivate let previousProfile: String?
         fileprivate let previousSelection: AccountSelection?
+        fileprivate let previouslyBlocked: Bool
         fileprivate let previousSession: AccountSessionSnapshot
         fileprivate let installedSession: AccountSessionSnapshot
         let revision: UUID
@@ -1340,6 +1341,7 @@ actor TokenStore {
             let previousURL = getServerUrl()
             let previousProfile = getProfileId()
             let previousSelection = accounts.selection()
+            let previouslyBlocked = runtimeBlockedServers.contains(serverID)
             let url = ServerRegistry.normalize(url: origin)
             return try commitSignIn(serverID: serverID, origin: url, accessToken: accessToken,
                 refreshToken: refreshToken, accountID: accountID, username: username,
@@ -1351,7 +1353,8 @@ actor TokenStore {
                 publishInstalledAccount(result, clearProfile: true)
                 return PairingInstallation(result: result, previousServer: previousServer, previousURL: previousURL,
                                            previousProfile: previousProfile, previousSelection: previousSelection,
-                                           previousSession: previous, installedSession: installed, revision: selectionRevision)
+                                           previouslyBlocked: previouslyBlocked, previousSession: previous,
+                                           installedSession: installed, revision: selectionRevision)
             }
         }
     }
@@ -1369,6 +1372,9 @@ actor TokenStore {
             // server. Undo just that write without changing the new selection.
             guard ownsSelection || activeServerId != installed.serverId,
                   accountSessionSnapshot(for: installed.serverId) == installation.installedSession else { return false }
+            // Publication lifted the target's block. Reinstate it before a
+            // rollback can load or mirror the displaced credentials.
+            if installation.previouslyBlocked { runtimeBlockedServers.insert(installed.serverId) }
             let restored = restoreAccountSession(installation.previousSession, for: installed.serverId)
             guard ownsSelection else { return restored }
             let previous = installation.previousSelection.flatMap {
@@ -1433,9 +1439,9 @@ actor TokenStore {
                 }
             }
         }
-        if durable {
-            runtimeBlockedServers.remove(serverID)
-        } else {
+        // A durable rollback must preserve an existing runtime block. Only
+        // publishing a new login may lift it during an installation.
+        if !durable {
             recordSessionEvent(phase: "sessionRestore", outcome: "failed", reason: failureReason)
             runtimeBlockedServers.insert(serverID)
         }
