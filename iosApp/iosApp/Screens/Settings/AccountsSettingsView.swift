@@ -14,7 +14,7 @@ struct AccountsSettingsView: View {
 
     var body: some View {
         List {
-            Section { SyncEntryButton() }
+            SyncAccountEntries()
                 .listRowBackground(Color.siloGroupedCell)
 
             ForEach(registry.sortedEntries) { server in
@@ -179,6 +179,8 @@ private struct AccountDetailView: View {
     let originScene: AccountAlertScene
     @State private var directory = AccountDirectory.shared
 
+    @State private var sync = false
+
     private var account: SavedAccountSummary? { directory.account(localAccountId) }
 
     var body: some View {
@@ -205,6 +207,15 @@ private struct AccountDetailView: View {
                     .accessibilityElement(children: .combine)
                 }
                 .listRowBackground(Color.siloGroupedCell)
+
+                if account.pairedRenewal == nil && !account.needsSignIn {
+                    Section {
+                        Button { sync = true } label: {
+                            Label(.siloSyncTitle, systemImage: "lock.icloud")
+                        }
+                    }
+                    .listRowBackground(Color.siloGroupedCell)
+                }
 
                 if !account.cachedProfiles.isEmpty {
                     Section {
@@ -235,6 +246,9 @@ private struct AccountDetailView: View {
         .settingsListChrome()
         .settingsPage(title: account?.username.map { LocalizedStringResource.verbatim($0) } ?? .settingsAccountsAccount)
         .siloNavigationTitleDisplayMode(.inline)
+        .sheet(isPresented: $sync) {
+            SyncSettings(destination: .accounts, localID: localAccountId)
+        }
         .onChange(of: account == nil) { _, gone in
             // Signed out from here: nothing left to show.
             if gone { dismiss() }

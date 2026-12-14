@@ -1,14 +1,16 @@
 import SwiftUI
 
 #if !os(tvOS)
-/// First screen when no server is configured: the address field over the
-/// brand light, recent servers below it, and protocol and port under
-/// "Advanced options". On iPhone the phone *is* the companion, so there is no
-/// pairing card here (it overlays from `ContentView` when a TV is nearby).
+import LocalAuthentication
+
 struct ServerSetupView: View {
     var router: AppRouter
     @State private var viewModel = ServerSetupViewModel()
     @State private var discovery = ServerDiscovery()
+    @State private var connecting = false
+    @State private var destination: SyncDestination?
+    @State private var transferLabel: LocalizedStringResource?
+    @State private var store = SyncStore.shared
     @FocusState private var focusedField: Field?
     @Environment(\.locale) private var locale
     /// Whether Continue was pressed with the keyboard up. Recents stay hidden
@@ -38,10 +40,31 @@ struct ServerSetupView: View {
         .serverInsecurePromptAlert(viewModel, router: router)
         .onAppear {
             MarqueeScene.shared.showGeneric()
-            discovery.start()
+            connecting = router.canReturnToPicker
+            try? store.load()
+            transferLabel = nil
+            if store.canReceiveDevice, SyncPlatformTransfer.available {
+                let context = LAContext()
+                let biometrics = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+                switch biometrics ? context.biometryType : .none {
+                case .faceID: transferLabel = .siloSyncContinueFace
+                case .touchID: transferLabel = .siloSyncContinueTouch
+                default: transferLabel = .siloSyncOpenTransferred
+                }
+            }
             // A TV sign-in link for a server this app lacks lands here with
             // that server's address filled in.
-            if let prefill = router.consumeServerSetupPrefill() { viewModel.host = prefill }
+            if let prefill = router.consumeServerSetupPrefill() {
+                viewModel.host = prefill
+                connecting = true
+            }
+            if connecting { discovery.start() }
+        }
+        .sheet(item: $destination) { target in
+            SyncSettings(destination: target)
+        }
+        .onChange(of: connecting) { _, active in
+            if active { discovery.start() } else { discovery.stop() }
         }
         .onDisappear {
             discovery.stop()
@@ -116,6 +139,37 @@ struct ServerSetupView: View {
 
     @ViewBuilder
     private var setupContent: some View {
+        if connecting {
+            serverFields
+            if !router.canReturnToPicker && !viewModel.isLoading {
+                Button(.commonBack) { connecting = false }
+                    .buttonStyle(.marquee(.plain))
+            }
+        } else {
+            MarqueeHeadline(title: AppLanguage.string(.setupTvHeadline))
+            VStack(spacing: 12) {
+                if let transferLabel, store.canReceiveDevice {
+                    Button(transferLabel) { destination = .transfer }
+                        .buttonStyle(.marquee(.primary))
+                }
+                if !store.enabled {
+                    Button(.siloSyncUseAnotherDevice) { destination = .receive }
+                        .buttonStyle(.marquee(transferLabel == nil ? .primary : .glass))
+                } else {
+                    Button(.siloSyncRestoreAccounts) { destination = .accounts }
+                        .buttonStyle(.marquee(.primary))
+                }
+                Button(.siloSyncConnectServer) { connecting = true }
+                    .buttonStyle(.marquee(.glass))
+                Button(.siloSyncMoreOptions) { destination = store.enabled ? .settings : .options }
+                    .buttonStyle(.marquee(.plain))
+            }
+            .padding(.top, 22)
+        }
+    }
+
+    @ViewBuilder
+    private var serverFields: some View {
         MarqueeHeadline(title: AppLanguage.string(.setupConnectHeadline), lead: AppLanguage.string(.setupBody))
 
         MarqueeTextField(
@@ -144,7 +198,7 @@ struct ServerSetupView: View {
             .padding(.top, 12)
 
         if focusedField == nil {
-            SyncEntryButton()
+            Button(.siloSyncJoin, systemImage: "qrcode.viewfinder") { destination = .join }
                 .buttonStyle(.marquee(.plain, fullWidth: false))
                 .padding(.top, 10)
                 .disabled(viewModel.isLoading)

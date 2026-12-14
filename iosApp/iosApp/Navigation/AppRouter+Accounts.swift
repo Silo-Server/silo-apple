@@ -11,6 +11,9 @@ struct AccountSignInRequest: Equatable {
     /// Started from Change Account, so Back returns there.
     var returnsToChangeAccount = false
     var pairedRenewal: TVPairingRenewal?
+    #if !os(tvOS)
+    var syncSelection: SyncLoginSelection?
+    #endif
 
     static func renewal(_ account: SavedAccountSummary) -> Self {
         Self(serverId: account.serverId, username: account.username, renewingAccountId: account.localAccountId,
@@ -433,7 +436,7 @@ extension AppRouter {
     /// (`renewing`), or a fresh sign-in.
     /// The server becomes the active one first.
     func beginSignIn(onServer serverId: String, renewing localAccountId: String?,
-                     returningToChangeAccount: Bool = false) {
+                     returningToChangeAccount: Bool = false, resumeSync: Bool = false) {
         guard let localAccountId else {
             beginAddAccount(onServer: serverId, returningToChangeAccount: returningToChangeAccount)
             return
@@ -444,6 +447,9 @@ extension AppRouter {
         }
         var request = AccountSignInRequest.renewal(SavedAccountSummary(account))
         request.returnsToChangeAccount = returningToChangeAccount
+        #if !os(tvOS)
+        if resumeSync && account.tvOwner == nil { request.syncSelection = SyncLoginSelection(account) }
+        #endif
         startSignIn(request)
     }
 
@@ -518,6 +524,12 @@ extension AppRouter {
     /// replaces the old one; until answered both stay saved.
     func finishAccountSignIn(_ request: AccountSignInRequest) {
         let signedIn = AuthService.shared.activeAccount
+        #if !os(tvOS)
+        if let expected = request.syncSelection, let signedIn,
+           expected.acceptsRenewal(signedIn) {
+            SyncStore.shared.renewedLogin = SyncLoginSelection(signedIn)
+        }
+        #endif
         AccountDirectory.shared.reload()
         guard let renewing = request.renewingAccountId, let signedIn,
               signedIn.localAccountId != renewing,

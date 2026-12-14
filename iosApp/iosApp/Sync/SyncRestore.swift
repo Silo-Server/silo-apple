@@ -200,6 +200,15 @@ enum SyncPlatformTransfer {
         guard status == errSecSuccess else { throw SyncFailure.storage }
     }
 
+    /// On the welcome screen only check for the item. Read the opener
+    /// after the person chooses to continue and unlocks the device.
+    static var available: Bool {
+        var params = query
+        params[kSecReturnAttributes as String] = true
+        var attributes: CFTypeRef?
+        return SecItemCopyMatching(params as CFDictionary, &attributes) == errSecSuccess
+    }
+
     static func read() throws -> Item? {
         var params = query
         params[kSecReturnData as String] = true

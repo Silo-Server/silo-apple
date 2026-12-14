@@ -15,7 +15,7 @@ struct ChangeAccountView: View {
 
     var body: some View {
         List {
-            Section { SyncEntryButton() }
+            SyncAccountEntries()
                 .listRowBackground(Color.siloGroupedCell)
 
             ForEach(model.servers) { server in

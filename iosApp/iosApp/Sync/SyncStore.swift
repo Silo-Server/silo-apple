@@ -77,6 +77,7 @@ final class SyncStore {
     }
     #endif
     var incomingLink: String?
+    var renewedLogin: SyncLoginSelection?
     var recoveryCode: String?
     var succeeded = false
 

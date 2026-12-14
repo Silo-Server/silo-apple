@@ -194,8 +194,9 @@ struct SyncEnrollment: Codable {
 extension SyncStore {
     var accounts: [SyncAccount] { (try? SyncAccount.all(servers)) ?? [] }
 
+    @discardableResult
     func newSession(link: SyncJoin? = nil, local: Account? = nil, synced: SyncAccount? = nil,
-                    pin: String = "", replacePersonKey: Bool = false) async throws {
+                    pin: String = "", replacePersonKey: Bool = false) async throws -> String? {
         markActivation("E01")
         try await refreshIfAvailable()
         guard var state = vault else { throw SyncFailure.storage }
@@ -310,7 +311,7 @@ extension SyncStore {
             try await savePasswordLogin(local, transport: transport, server: server, existing: existing,
                                         name: registry?.fetchedName ?? transport.origin)
             markActivation(nil)
-            return
+            return nil
         } catch SyncFailure.approvalDenied {
             // Keep an administrator's next explicit request independent of
             // the denied or expired introduction.
@@ -444,6 +445,7 @@ extension SyncStore {
         markActivation("E09")
         try await flushPending(only: scope)
         markActivation(nil)
+        return scope
     }
 
     // Refresh can save key checks while the sign-in awaits the server.

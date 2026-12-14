@@ -1,8 +1,5 @@
 #if !os(tvOS)
 import SwiftUI
-#if os(iOS)
-import VisionKit
-#endif
 
 struct SyncAccessEntry: Identifiable {
     let id: String
@@ -83,14 +80,9 @@ extension SyncStore {
 
 struct SyncDevicesSection: View {
     let store: SyncStore
-    let base: String
-
-    @State private var receiving = false
+    let receive: () -> Void
     @State private var scanning = false
-    @State private var code = ""
-    @State private var offer: SyncDeviceOffer?
     @State private var target: SyncAccessEntry?
-    @State private var connected = false
 
     private var devices: [SyncAccessEntry] {
         store.devices.compactMap { try? SyncAccessEntry($0, accounts: store.accounts, app: false) }
@@ -109,21 +101,12 @@ struct SyncDevicesSection: View {
         #endif
         Section(.siloSyncDevices) {
             if store.canReceiveDevice {
-                Button(.siloSyncReceiveDevice, systemImage: "qrcode") { receiving = true }
+                Button(.siloSyncReceiveDevice, systemImage: "qrcode") { receive() }
             }
             if store.enabled || !store.accounts.isEmpty {
-                DisclosureGroup(.siloSyncAddDevice) {
-                    #if os(iOS)
-                    if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
-                        Button(.siloSyncScan, systemImage: "qrcode.viewfinder") { scanning = true }
-                    }
-                    #endif
-                    SecureField(AppLanguage.string(.siloSyncDeviceLink), text: $code)
-                        .autocorrectionDisabled()
-                    Button(.siloSyncAddDevice) { request(code) }.disabled(code.isEmpty)
-                }
+                Button(.siloSyncPersonalDevice, systemImage: "iphone") { scanning = true }
+                Text(.siloSyncPersonalAccess).foregroundStyle(.secondary)
             }
-            if connected { Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle") }
             ForEach(devices) { entry in
                 if entry.id == store.vault?.id {
                     Label { Text(verbatim: entry.name) } icon: { Image(systemName: "checkmark.circle") }
@@ -157,36 +140,8 @@ struct SyncDevicesSection: View {
                 }
             }
         }
-        .sheet(isPresented: $receiving) {
-            SyncDeviceReceiver(store: store, base: base)
-        }
-        #if os(iOS)
         .sheet(isPresented: $scanning) {
-            NavigationStack {
-                SyncScanner { scanned in
-                    scanning = false
-                    request(scanned)
-                }
-                .navigationTitle(.siloSyncAddDevice)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { scanning = false } } }
-            }
-        }
-        #endif
-        .confirmationDialog(.siloSyncAddDevice, isPresented: Binding(
-            get: { offer != nil }, set: { if !$0 { offer = nil } }),
-            titleVisibility: .visible, presenting: offer) { transfer in
-            Button(.siloSyncAddDevice) {
-                Task { await store.run {
-                    try await transfer.send(from: store)
-                    connected = true
-                } }
-            }
-            Button(.commonCancel, role: .cancel) {
-                Task { try? await transfer.relay.send("cancel", ["reason": "declined"]) }
-            }
-        } message: { transfer in
-            Text(verbatim: transfer.peer.name)
-            Text(.siloSyncTransferPrompt)
+            SyncPairingView(store: store, code: "", expected: .device)
         }
         .confirmationDialog(target?.app == true ? .siloSyncDisconnectApp : .siloSyncRemoveDevice,
             isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
@@ -222,22 +177,12 @@ struct SyncDevicesSection: View {
         } label: {
             VStack(alignment: .leading) {
                 Text(verbatim: entry.name)
-                if entry.app {
-                    Text(.siloSyncThirdParty).foregroundStyle(.secondary)
-                    ForEach(entry.affected, id: \.self) { label in
-                        Text(verbatim: label).font(.caption).foregroundStyle(.secondary)
-                    }
+                if entry.app { Text(.siloSyncThirdParty).foregroundStyle(.secondary) }
+                ForEach(entry.affected.indices, id: \.self) { index in
+                    Text(verbatim: entry.affected[index]).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
-    }
-
-    private func request(_ value: String) {
-        code = ""
-        connected = false
-        Task { await store.run {
-            offer = try await SyncDeviceOffer.connect(value.trimmingCharacters(in: .whitespacesAndNewlines))
-        } }
     }
 
     private func remove(_ entry: SyncAccessEntry) {
@@ -262,38 +207,19 @@ struct SyncDevicesSection: View {
     }
 }
 
-private struct SyncDeviceReceiver: View {
+struct SyncDeviceReceiver: View {
+    let completed: () -> Void
     let store: SyncStore
     let base: String
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
     @State private var code: String?
     @State private var finished = false
-    @State private var failures = [String: SyncFailure]()
     @State private var running: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 24) {
-            if finished {
-                Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle")
-                if !failures.isEmpty {
-                    ForEach(store.accounts) { account in
-                        if let failure = failures[account.id] {
-                            VStack(alignment: .leading) {
-                                Text(verbatim: account.displayLabel)
-                                Text(SyncSettings.error(failure)).foregroundStyle(.secondary)
-                                Button(.siloSyncConnect) {
-                                    Task { await store.run {
-                                        failures[account.id] = try await store.introduce(account)
-                                    } }
-                                }
-                                .disabled(store.busy)
-                            }
-                        }
-                    }
-                }
-                Button(.commonDone) { dismiss() }
-            } else {
+            if !finished {
                 Text(.siloSyncReceivePrompt)
                 if let code {
                     QRCodeView(content: code, size: 236).padding(12).background(.white).privacySensitive()
@@ -319,7 +245,7 @@ private struct SyncDeviceReceiver: View {
             let relay = try SyncRelay()
             do {
                 code = try await relay.start()
-                failures = try await store.receiveDevice(on: relay, base: base) { code = nil }
+                _ = try await store.receiveDevice(on: relay, base: base) { code = nil }
                 finished = true
             } catch {
                 code = nil
@@ -329,7 +255,8 @@ private struct SyncDeviceReceiver: View {
                 throw error
             }
         }
-        if !finished { dismiss() }
+        if finished { completed() }
+        dismiss()
     }
 }
 #endif

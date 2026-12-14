@@ -5,6 +5,57 @@ import XCTest
 @testable import Silo
 
 final class SyncSetupTests: XCTestCase {
+    func testWatchOfferRespectsPriorDismissalAndRequiresKnownAdult() {
+        XCTAssertEqual(SyncFirstWatch.offered, "silo.sync.offered")
+        XCTAssertEqual(SyncFirstWatch.watched, "silo.sync.finishedPlayback")
+        XCTAssertTrue(SyncFirstWatch.shouldOffer(watched: true, offered: false, enabled: false, child: false))
+        XCTAssertFalse(SyncFirstWatch.shouldOffer(watched: true, offered: true, enabled: false, child: false))
+        XCTAssertFalse(SyncFirstWatch.shouldOffer(watched: true, offered: false, enabled: true, child: false))
+        XCTAssertFalse(SyncFirstWatch.shouldOffer(watched: true, offered: false, enabled: false, child: true))
+        XCTAssertFalse(SyncFirstWatch.shouldOffer(watched: true, offered: false, enabled: false, child: nil))
+        XCTAssertFalse(SyncFirstWatch.shouldOffer(watched: false, offered: false, enabled: false, child: false))
+    }
+
+    func testResumeRequiresFreshSignInForTheSamePersonalLogin() {
+        var login = Account(serverId: "local", origin: "https://example.org", serverUserId: "one",
+                            accessToken: "synthetic", refreshToken: nil, epoch: UUID())
+        let selection = SyncLoginSelection(login)
+        XCTAssertTrue(selection.matches(login))
+        XCTAssertFalse(selection.acceptsRenewal(login))
+        login.epoch = UUID()
+        XCTAssertFalse(selection.matches(login))
+        XCTAssertTrue(selection.acceptsRenewal(login))
+        login.serverUserId = "other"
+        XCTAssertFalse(selection.acceptsRenewal(login))
+        login.serverUserId = "one"
+        login.tvOwner = TVAccountOwnership(pairing: "tv", server: "s", account: "one", join: "j")
+        XCTAssertFalse(selection.acceptsRenewal(login))
+    }
+
+    @MainActor
+    func testRestoreSkipsMissingSessionAndRejectsDifferentServerOrReplacedLogin() throws {
+        var state = try hosted()
+        let epoch = UUID()
+        var list = try state.list
+        let address = "https://example.org"
+        let rows: [SyncJSON] = [["account_id": "offline"], ["account_id": "ready"]]
+        list["servers"] = [["server_id": "studio", "accounts": rows, "addresses": [["url": address]]] as SyncJSON]
+        try state.adopt(list, remote: state.remote)
+        state.sessionEpochs = ["studio/ready": epoch]
+        let store = SyncStore(vault: state, persist: { _ in })
+        var login = Account(serverId: "local", origin: address, serverUserId: "ready",
+                            accessToken: "synthetic", refreshToken: nil, epoch: epoch)
+        let restored = store.accounts.compactMap { store.restoredLogin($0, saved: [login]) { _ in "studio" } }
+        XCTAssertEqual(restored.map(\.id), [login.id])
+        let ready = try XCTUnwrap(store.accounts.first { $0.account == "ready" })
+        XCTAssertNil(store.restoredLogin(ready, saved: [login]) { _ in "other" })
+        login.epoch = UUID()
+        XCTAssertNil(store.restoredLogin(ready, saved: [login]) { _ in "studio" })
+        login.epoch = epoch
+        login.tvOwner = TVAccountOwnership(pairing: "tv", server: "studio", account: "ready", join: ready.join)
+        XCTAssertNil(store.restoredLogin(ready, saved: [login]) { _ in "studio" })
+    }
+
     private func hosted() throws -> SyncVault {
         var state = try SyncVault.fresh()
         let remote = try SyncVault.Remote(store: "https://sync.example.org", record: .syncRandom(16),

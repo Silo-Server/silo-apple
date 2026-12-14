@@ -43,12 +43,48 @@ extension SyncStore {
         }
     }
 
+    func restoredLogin(_ account: SyncAccount, saved: [Account], verifiedServer: (Account) -> String?) -> Account? {
+        guard let current = verifiedAccounts.first(where: { $0.id == account.id && $0.join == account.join }),
+              let epoch = vault?.sessionEpochs?[current.id], vault?.keyChecks?[current.id] != current.join
+        else { return nil }
+        return saved.first { login in
+            login.isSignedIn && login.tvOwner == nil && login.epoch == epoch &&
+                login.serverUserId == current.account && current.contains(login.origin) &&
+                verifiedServer(login) == current.server
+        }
+    }
+
     func connected(_ local: Account) throws {
         guard var state = vault, let matched = restoringAccounts.first(where: {
             $0.account == local.serverUserId && $0.contains(local.origin)
         }) else { return }
         state.restoration?[matched.id] = .init(join: matched.join, status: .connected)
         try save(state)
+    }
+}
+
+/// A retry may outlive sign-in. Keep only the identity of the login
+/// the person selected, and require a current session after unlock.
+struct SyncLoginSelection: Identifiable, Equatable, Sendable {
+    let id: String
+    let server: String
+    let user: String?
+    let epoch: UUID?
+
+    init(_ login: Account) {
+        id = login.localAccountId
+        server = login.serverId
+        user = login.serverUserId
+        epoch = login.epoch
+    }
+
+    func matches(_ login: Account) -> Bool { sameAccount(login) && login.epoch == epoch }
+
+    func acceptsRenewal(_ login: Account) -> Bool { sameAccount(login) && login.epoch != epoch }
+
+    private func sameAccount(_ login: Account) -> Bool {
+        login.localAccountId == id && login.serverId == server && user != nil && login.serverUserId == user &&
+            login.tvOwner == nil && login.isSignedIn
     }
 }
 
@@ -77,16 +113,24 @@ struct SyncSetup: View {
             let selected = available.filter { chosen.contains($0.id) }
             let count = store.accounts.count + selected.count
             LabeledContent { Text(verbatim: String(count)) } label: { Text(.siloSyncSetupIncluded) }
-            if count == 0 { Text(.siloSyncSetupEmpty).foregroundStyle(.secondary) }
-            Button(count == 0 ? LocalizedStringResource.siloSyncSetupSaveEmpty : .siloSyncEnable) { confirm(selected) }
+            if count == 0 && available.isEmpty {
+                Text(.siloSyncSetupEmpty).foregroundStyle(.secondary)
+                Button(.siloSyncSetupSaveEmpty) { confirm([]) }
+            } else {
+                Button(.siloSyncEnable) { confirm(selected) }.disabled(count == 0)
+            }
             Button(.commonCancel, role: .cancel, action: cancel)
         } header: { Text(.siloSyncSetupReview) } footer: { Text(.siloSyncSetupDetails) }
+        .onChange(of: verifying?.id, initial: true) { _, id in
+            if let id { chosen.insert(id) }
+        }
     }
 }
 
 struct SyncRestoreSection: View {
     let store: SyncStore
     let direct: (SyncAccount) -> Void
+    let retry: (SyncAccount) -> Void
 
     var body: some View {
         let outstanding = store.restoringAccounts.filter { store.vault?.restoration?[$0.id]?.status != .connected }
@@ -98,7 +142,7 @@ struct SyncRestoreSection: View {
                         Text(verbatim: account.displayLabel)
                         Text(message(status)).foregroundStyle(.secondary)
                         if status != .manual && status != .provider {
-                            Button(.siloSyncConnect) { Task { await store.run { _ = try await store.introduce(account) } } }
+                            Button(.siloSyncConnect) { retry(account) }
                                 .buttonStyle(.borderless)
                         }
                         if status != .pending { Button(.siloSyncDirectSignIn) { direct(account) }.buttonStyle(.borderless) }
@@ -124,6 +168,10 @@ struct SyncRestoreSection: View {
 enum SyncFirstWatch {
     static let watched = "silo.sync.finishedPlayback"
     static let offered = "silo.sync.offered"
+    static func shouldOffer(watched: Bool, offered: Bool, enabled: Bool, child: Bool?) -> Bool {
+        watched && !offered && !enabled && child == false
+    }
+
     static func completed() {
         let settings = UserDefaults.standard
         if !settings.bool(forKey: watched) { settings.set(true, forKey: watched) }
