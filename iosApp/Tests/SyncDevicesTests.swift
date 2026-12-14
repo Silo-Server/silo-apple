@@ -139,6 +139,62 @@ final class SyncDevicesTests: XCTestCase {
         XCTAssertEqual(try store.vault?.list.syncObjects("apps").count, 2)
     }
 
+    @MainActor
+    func testUnansweredGrantDeliveryRepeatsOneSealedFrameAndOneApproval() async throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let person = P256.Signing.PrivateKey()
+        let account: SyncJSON = ["account_id": "one", "role": "user", "added_at": time,
+                                 "person_key": person.rawRepresentation.syncEncoded,
+                                 "person_public_key": person.publicKey.x963Representation.syncEncoded]
+        let server: SyncJSON = ["server_id": "s", "sign_in": "key", "accounts": [account],
+                                "addresses": [["url": "https://example.org", "source": "reached", "seen_at": time]]]
+        list["servers"] = [server]
+        state.listBytes = try list.syncData
+        var writes = 0
+        let store = SyncStore(vault: state, persist: { _ in writes += 1 })
+        let targets = try SyncGrantTarget.choices([server])
+        func player() throws -> SyncGrantRequest {
+            try SyncGrantRequest(frame: ["appName": "Example", "appKey": P256.Signing.PrivateKey().publicKey.x963Representation.syncEncoded])
+        }
+        let request = try player()
+        let grants = try await store.grantList(request, targets: targets)
+        let id = try Data.syncRandom(16)
+        let key = try Data.syncRandom(32)
+        let relay = try SyncRelay(scanned: SyncRelay.prefix + id.syncEncoded + "." + key.syncEncoded + ".")
+        var attempts = [String]()
+        try await relay.send("grants", ["servers": grants]) { frame in
+            attempts.append(frame)
+            if attempts.count == 1 { throw URLError(.networkConnectionLost) }
+            if attempts.count == 2 { throw URLError(.timedOut) }
+        }
+        XCTAssertEqual(attempts.count, 3)
+        XCTAssertEqual(Set(attempts).count, 1)
+        let codec = SyncFrame(key: key, salt: id, label: "s2r")
+        let (sequence, delivered) = try codec.open(Data(syncEncoded: XCTUnwrap(attempts.first)))
+        XCTAssertEqual(sequence, 1)
+        XCTAssertTrue(try delivered.syncObjects("servers").first?.syncData == grants.first?.syncData)
+        XCTAssertEqual(writes, 1)
+
+        // An expired conversation cannot authorize replay through a new channel.
+        var ended = 0
+        do {
+            try await relay.send("done", [:]) { _ in
+                ended += 1
+                throw SyncFailure.server(410)
+            }
+            XCTFail("Expected a closed session")
+        } catch SyncFailure.server(410) {}
+        XCTAssertEqual(ended, 1)
+        do {
+            _ = try await store.grantList(request, targets: targets)
+            XCTFail("A recorded key cannot receive a second grant")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(writes, 1)
+        _ = try await store.grantList(player(), targets: targets)
+        XCTAssertEqual(writes, 2)
+    }
+
     func testDisconnectTargetsOnlyTheSelectedInstallationAndAccount() throws {
         var list = try SyncVault.fresh().list
         let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](),

@@ -184,6 +184,12 @@ final class SyncRelay {
     }
 
     func send(_ type: String, _ fields: SyncJSON = [:]) async throws {
+        try await send(type, fields) { frame in
+            _ = try await self.transport.request("POST", "/v1/send", headers: self.headers, body: ["frame": frame])
+        }
+    }
+
+    func send(_ type: String, _ fields: SyncJSON, post: (String) async throws -> Void) async throws {
         var message = fields
         message["type"] = type
         message["ack"] = received
@@ -195,11 +201,23 @@ final class SyncRelay {
             try await direct.send(bytes)
             return
         }
+        // The relay may have queued an unanswered send. Keep its sealed bytes
+        // and sequence within this conversation so the reader drops repeats.
+        // A new conversation requires fresh player keys and fresh approval.
         let frame = bytes.syncEncoded
-        do {
-            try await transport.request("POST", "/v1/send", headers: headers, body: ["frame": frame])
-        } catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
-            try await transport.request("POST", "/v1/send", headers: headers, body: ["frame": frame])
+        var attempts = 0
+        while true {
+            try Task.checkCancellation()
+            attempts += 1
+            do {
+                try await post(frame)
+                return
+            } catch let error as URLError where attempts < 3 && [
+                .timedOut, .networkConnectionLost, .notConnectedToInternet,
+                .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed
+            ].contains(error.code) {
+                try await Task.sleep(for: .seconds(1))
+            }
         }
     }
 
