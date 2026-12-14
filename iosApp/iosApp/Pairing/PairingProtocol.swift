@@ -263,7 +263,12 @@ extension PairingMessage: Codable {
         case .cancel:
             self = .cancel(reason: try c.decode(String.self, forKey: .reason))
         }
-        if version == 2 { self = .found(try SyncLANHeader(from: decoder), self) }
-        else if version != 1 { throw SyncFailure.unsupported }
+        if version == 2 {
+            var header = try SyncLANHeader(from: decoder)
+            // The envelope and payload share one JSON object. Only a push
+            // proposes a store. In tvInbox the payload owns this same key.
+            if kind != .pushServer { header.storeURL = nil }
+            self = .found(header, self)
+        } else if version != 1 { throw SyncFailure.unsupported }
     }
 }
