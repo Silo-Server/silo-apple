@@ -4,6 +4,18 @@ import XCTest
 @testable import Silo
 
 final class SyncAccountReviewTests: XCTestCase {
+    func testCapacityAllowsRevocationButRejectsAnEditThatWouldPreventIt() throws {
+        var list = try SyncVault.fresh().list
+        let time = "2026-01-02T03:04:05.000Z"
+        let ids = (0..<7000).map { (Data(count: 8) + Data.syncBE(UInt64($0))).syncEncoded }
+        list["servers"] = [["server_id": "s", "accounts": [["account_id": "a", "retired_person_key_ids": ids]]]] as [SyncJSON]
+        list["devices"] = [["id": "phone", "kind": "phone", "added_at": time]]
+        list["padding"] = String(repeating: "a", count: 725_000)
+        XCTAssertNoThrow(try SyncListCodec.pad(list.syncData))
+        XCTAssertThrowsError(try SyncListCodec.admitted(list)) { XCTAssertEqual($0 as? SyncFailure, .tooLarge) }
+        XCTAssertNoThrow(try SyncListCodec.admitted(list, revoking: true))
+    }
+
     func testAccountLabelSeparatesOnlyNonemptyNames() throws {
         let origin = "https://example.org"
         XCTAssertEqual(SyncAccount.label(username: nil, server: origin), origin)

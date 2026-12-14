@@ -186,7 +186,7 @@ final class SyncStore {
                 } catch SyncFailure.server(412) { continue }
                 state.remote = remote
             } else {
-                _ = try SyncListCodec.pad(list.syncData, revoking: revoking)
+                _ = try SyncListCodec.admitted(list, revoking: revoking)
             }
             try state.adopt(list, remote: state.remote)
             try save(state)

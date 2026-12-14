@@ -91,6 +91,30 @@ enum SyncListCodec {
         return output.prefix(Int(stream.total_out))
     }
 
+    #if !os(tvOS)
+    /// A removal also copies every current and historical person ID into
+    /// its record. The compressed cost depends on which device is removed.
+    static func admitted(_ list: SyncJSON, revoking: Bool = false) throws -> Data {
+        let padded = try pad(list.syncData, revoking: revoking)
+        guard !revoking else { return padded }
+        let appOwners = Set(list.mergeRows("openers").filter { $0.mergeText("type") == "app-key" }
+            .compactMap { $0["device"] as? String })
+        let now = SyncPlatform.now
+        for device in try list.syncObjects("devices") {
+            let id = try device.syncString("id")
+            if device.mergeText("kind") == "tv", device["token_hash"] == nil, device["wrap_key"] == nil,
+               device.mergeRows("keys").isEmpty, device.mergeRows("past_keys").isEmpty, !appOwners.contains(id) {
+                continue
+            }
+            var projected = list
+            try SyncDeviceRemoval.apply(to: &projected, own: "", removing: id, openers: [], now: now)
+            projected["version"] = try list.syncNumber("version") + 1
+            _ = try pad(projected.syncData, revoking: true)
+        }
+        return padded
+    }
+    #endif
+
     static func pad(_ json: Data, revoking: Bool = false) throws -> Data {
         let limit = revoking ? maximum : 917_504
         guard json.count <= limit else { throw SyncFailure.tooLarge }
