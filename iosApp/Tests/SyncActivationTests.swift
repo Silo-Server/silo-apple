@@ -20,7 +20,7 @@ final class SyncActivationTests: XCTestCase {
             var requests = [String]()
             let record = try Data.syncRandom(16).syncEncoded
             do {
-                try await store.enable(at: SyncServices.selected.store) { _, path, _ in
+                try await store.enable(at: SyncServices.selected.store, post: { _, path, _ in
                     requests.append(path)
                     if path == pause {
                         try await store.edit(offline: true) { list, _ in
@@ -32,7 +32,7 @@ final class SyncActivationTests: XCTestCase {
                         return ["record_id": record, "challenge": try Data.syncRandom().syncEncoded]
                     }
                     return ["record_id": record, "version": 1, "key_epoch": 1]
-                }
+                })
                 XCTFail("Activation must not replace a newer local list")
             } catch SyncFailure.changed {}
             XCTAssertEqual(requests.last, pause)
