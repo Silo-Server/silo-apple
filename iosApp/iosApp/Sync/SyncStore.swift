@@ -14,19 +14,18 @@ final class SyncStore {
     var recordRequest: RecordRequest = { remote, method, headers, body in
         try await SyncTransport(remote.store).request(method, remote.path, headers: headers, body: body)
     }
-    private let persist: (SyncVault) throws -> Void
+    private let persist: ((SyncVault) throws -> Void)?
+    private let credentialStore: AccountStore?
     @ObservationIgnored private var vaultRevision: UInt64 = 0
     private(set) var vault: SyncVault? {
         didSet { vaultRevision &+= 1 }
     }
 
-    init(vault: SyncVault? = nil, persist: @escaping (SyncVault) throws -> Void = { try $0.save() }) {
+    init(vault: SyncVault? = nil, credentialStore: AccountStore? = nil, persist: ((SyncVault) throws -> Void)? = nil) {
         usesKeychain = vault == nil
         self.vault = vault
-        self.persist = { state in
-            do { try persist(state) }
-            catch is CocoaError { throw SyncFailure.storage }
-        }
+        self.credentialStore = credentialStore ?? (persist == nil ? AccountStore.shared : nil)
+        self.persist = persist
     }
 
     var canReviewAccount = false
@@ -116,8 +115,24 @@ final class SyncStore {
         }
     }
 
-    func save(_ state: SyncVault) throws {
-        try persist(state)
+    func save(_ state: SyncVault, requiring login: Account? = nil) throws {
+        do {
+            if let login, let credentialStore {
+                // Serialize the last login check and the durable write. No
+                // observation or injected callback runs under the account lock.
+                let writeFile = persist == nil
+                try AccountStore.withCredentialLock {
+                    guard let current = try credentialStore.account(login.localAccountId, onServer: login.serverId),
+                          current.isSignedIn, current.epoch == login.epoch, current.origin == login.origin,
+                          current.serverUserId == login.serverUserId, current.enrollmentReceipt == login.enrollmentReceipt
+                    else { throw SyncFailure.changed }
+                    if writeFile { try state.save() }
+                }
+            } else if persist == nil {
+                try state.save()
+            }
+            try persist?(state)
+        } catch is CocoaError { throw SyncFailure.storage }
         if state.departures?.keys.contains(where: { vault?.departures?[$0] == nil }) == true {
             cleanupScheduled = true
         } else if !reconciling {

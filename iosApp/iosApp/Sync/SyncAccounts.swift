@@ -495,7 +495,7 @@ extension SyncStore {
         latest.pending[scope] = work.patch
         if latest.sessionEpochs == nil { latest.sessionEpochs = [:] }
         latest.sessionEpochs?[scope] = epoch
-        try save(latest)
+        try save(latest, requiring: registered)
         return true
     }
 
@@ -636,14 +636,13 @@ extension SyncStore {
         }
         try await SyncConnection.refresh(transport, server: server, token: bearer, held: existing?.pin,
                                          address: SyncAddress(transport.base, reached: true), patch: &patch)
-        guard var state = vault, try AccountStore.shared.account(current.localAccountId, onServer: current.serverId)?.epoch == current.epoch
-        else { throw SyncFailure.changed }
+        guard var state = vault else { throw SyncFailure.changed }
         let scope = server + "/" + id
         state.pending[scope] = try patch.syncData
         if state.sessionEpochs == nil { state.sessionEpochs = [:] }
         state.sessionEpochs?[scope] = current.epoch
         state.keys[scope] = nil
-        try save(state)
+        try save(state, requiring: current)
         try await flushPending(only: scope)
     }
 

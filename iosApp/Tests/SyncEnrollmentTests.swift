@@ -68,7 +68,7 @@ final class SyncEnrollmentTests: XCTestCase {
                                   record: nil, serverID: server, slot: previous.localAccountId, epoch: previous.epoch,
                                   credentialCommit: accepted.credentialCommit, installed: true, forgetPrior: false)
         var saved = Data()
-        let store = SyncStore(vault: snapshot, persist: { state in
+        let store = SyncStore(vault: snapshot, credentialStore: accounts, persist: { state in
             if state.keys[self.scope] != nil { throw SyncFailure.storage }
             saved = try JSONEncoder().encode(state)
         })
@@ -82,8 +82,9 @@ final class SyncEnrollmentTests: XCTestCase {
         }
         _ = try accounts.rotateTokens(expected: installed.credentials, onServer: server,
                                       accessToken: "renewed", refreshToken: "rotated")
-        let restarted = SyncStore(vault: try JSONDecoder().decode(SyncVault.self, from: saved), persist: { _ in })
         let reopened = AccountStore(keychain: keychain, defaults: defaults)
+        let restarted = SyncStore(vault: try JSONDecoder().decode(SyncVault.self, from: saved),
+                                  credentialStore: reopened, persist: { _ in })
         try await restarted.flushPending { try reopened.accounts() }
         XCTAssertEqual(restarted.vault?.sessionEpochs?[scope], previous.epoch)
         XCTAssertEqual(try restarted.vault?.keys[scope]?.point, try work.device.point)
@@ -92,6 +93,44 @@ final class SyncEnrollmentTests: XCTestCase {
         XCTAssertEqual(fresh.enrollmentReceipt, work.credentialCommit)
         XCTAssertFalse(try store.promoteEnrollment(staged, scope: scope, saved: [fresh]))
         XCTAssertNil(try signIn("other").enrollmentReceipt)
+    }
+
+    func testPromotionAndFlushRejectAnAccountReplacedAfterTheSnapshot() async throws {
+        let name = "SyncEnrollmentTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { suite.removePersistentDomain(forName: name) }
+        let accounts = AccountStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+                                    defaults: SharedDefaults(suite: suite, standard: suite))
+        _ = try accounts.commitMigration([], pendingLegacyCleanup: [])
+        let server = ServerRegistry.serverId(for: origin)
+        defer { _ = try? accounts.removeServer(server) }
+        func signIn(_ token: String) throws -> Account {
+            try accounts.saveSignIn(serverId: server, origin: origin, serverUserId: "a", username: "Sam",
+                                    accessToken: "access", refreshToken: token, replacingOtherAccounts: false).account
+        }
+        let snapshot = try SyncVault.fresh()
+        let accepted = try accepted(snapshot)
+        let captured = try signIn("committed")
+        let work = SyncEnrollment(patch: accepted.patch, device: accepted.device, deviceID: snapshot.id,
+                                  record: nil, serverID: server, slot: captured.localAccountId, epoch: captured.epoch,
+                                  credentialCommit: accepted.credentialCommit, installed: true, forgetPrior: false)
+        var saves = 0
+        let store = SyncStore(vault: snapshot, credentialStore: accounts, persist: { _ in saves += 1 })
+        let staged = try store.stageEnrollment(work, scope: scope, snapshot: snapshot)
+        let next = try signIn("replacement")
+        XCTAssertEqual(next.localAccountId, captured.localAccountId)
+        XCTAssertNotEqual(next.epoch, captured.epoch)
+        XCTAssertThrowsError(try store.promoteEnrollment(staged, scope: scope, saved: [captured])) {
+            XCTAssertEqual($0 as? SyncFailure, .changed)
+        }
+        do {
+            try await store.flushPending { [captured] }
+            XCTFail("A superseded login activated the staged device")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(saves, 1)
+        XCTAssertEqual(store.vault?.pending[scope], staged)
+        XCTAssertNil(store.vault?.keys[scope])
+        XCTAssertNil(store.vault?.sessionEpochs?[scope])
     }
 
     func testSetupOmitsAnUncommittedEnrollmentOnlyWhenCreationSucceeds() async throws {
