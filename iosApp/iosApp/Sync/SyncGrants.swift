@@ -137,6 +137,13 @@ extension SyncStore {
         guard let list = try vault?.list else { throw SyncFailure.storage }
         let pending = try work.pendingApps(in: list)
         guard !pending.isEmpty else { return true }
+        var reopenings = [String: String]()
+        for app in list.mergeMap("removed").mergeRows("apps") {
+            for job in app.mergeRows("revocations") where job.mergeText("server_id") == account.server &&
+                job.mergeText("account_id") == account.account {
+                reopenings[job.mergeText("id")] = job.mergeText("reopened_at")
+            }
+        }
         let path = "/api/v2/auth/keys"
         func active() async throws -> [SyncJSON] {
             let response = try await request("GET", path)
@@ -161,6 +168,7 @@ extension SyncStore {
         }
         if !revoked.isEmpty {
             let stillActive = try await active().map { try $0.syncString("kid") }
+            completed.subtract(stillActive)
             completed.formUnion(revoked.subtracting(stillActive))
         }
         if !completed.isEmpty {
@@ -175,6 +183,7 @@ extension SyncStore {
                         guard item["server_id"] as? String == account.server, item["account_id"] as? String == account.account,
                               let id = item["id"] as? String, completed.contains(id), pending[id] == item["issued_at"] as? String,
                               !SyncDeviceWork.settled(item) else { continue }
+                        guard reopenings[id] == item.mergeText("reopened_at") else { throw SyncFailure.changed }
                         jobs[j]["settled_at"] = try SyncDeviceWork.stamp(after: item["reopened_at"] as? String)
                     }
                     apps[i]["revocations"] = jobs

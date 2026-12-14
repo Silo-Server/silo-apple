@@ -117,10 +117,10 @@ final class SyncAccountReviewTests: XCTestCase {
 
     @MainActor
     func testUnchangedReadStillUploadsAnOfflineChangeAfterRestart() async throws {
-        let store = SyncStore(vault: try hosted(), persist: { _ in })
+        var saved = Data()
+        let store = SyncStore(vault: try hosted(), persist: { saved = try JSONEncoder().encode($0) })
         store.recordRequest = { _, _, _, _ in throw URLError(.timedOut) }
         try await store.edit(offline: true) { list, _ in list["future"] = "retained"; return [:] }
-        let saved = try JSONEncoder().encode(XCTUnwrap(store.vault))
         let restarted = SyncStore(vault: try JSONDecoder().decode(SyncVault.self, from: saved), persist: { _ in })
         var methods = [String]()
         restarted.recordRequest = { _, method, headers, _ in
@@ -311,6 +311,43 @@ final class SyncAccountReviewTests: XCTestCase {
         XCTAssertEqual(deleted, ["/api/v2/auth/sessions/" + ownedID])
         let unknown = try await SyncStore.checkPairing(bindings: [], legacy: []) { _, _ in ["items": [SyncJSON]()] }
         XCTAssertFalse(unknown)
+    }
+
+    @MainActor
+    func testDepartureRepeatsGrantCheckAfterPeerReopensDuringRead() async throws {
+        var state = try SyncVault.fresh()
+        let time = "2026-01-01T00:00:00.000Z"
+        let a = ["account_id": "a", "added_at": time]
+        let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](), "accounts": [a]]
+        let account = try SyncAccount(server: server, account: a)
+        var list = try state.list
+        list["servers"] = [server]
+        list["apps"] = [["id": "grant", "servers": ["s"], "account_id": "a", "added_at": time] as SyncJSON]
+        try state.adopt(list, remote: nil)
+        try SyncStore.recordRemoval(account, in: &list, at: time)
+        try state.adopt(list, remote: nil)
+        let work = try XCTUnwrap(state.departures?.values.first)
+        let store = SyncStore(vault: state, persist: { _ in })
+        do {
+            _ = try await store.settleDepartingApps(work) { method, _ in
+                XCTAssertEqual(method, "GET")
+                var removed = list.mergeMap("removed")
+                var apps = removed.mergeRows("apps")
+                var jobs = apps[0].mergeRows("revocations")
+                jobs[0]["reopened_at"] = "2026-01-02T00:00:00.000Z"
+                apps[0]["revocations"] = jobs
+                removed["apps"] = apps
+                list["removed"] = removed
+                try state.adopt(list, remote: nil)
+                try store.save(state)
+                return ["devices": [SyncJSON]()]
+            }
+            XCTFail("The previous read expired")
+        } catch SyncFailure.changed {}
+        let persisted = try XCTUnwrap(store.vault)
+        XCTAssertEqual(try work.pendingApps(in: persisted.list), ["grant": time])
+        let done = try await store.settleDepartingApps(work) { _, _ in ["devices": [SyncJSON]()] }
+        XCTAssertTrue(done)
     }
 
     @MainActor
