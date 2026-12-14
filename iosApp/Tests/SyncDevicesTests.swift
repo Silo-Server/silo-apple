@@ -92,6 +92,33 @@ final class SyncDevicesTests: XCTestCase {
         XCTAssertTrue(try SyncDeviceWork(current, list: list).hasPending)
     }
 
+    @MainActor
+    func testAccountRemovalKeepsPendingPlayerVisibleAndOtherMembershipIntact() throws {
+        var state = try SyncVault.fresh()
+        var list = try state.list
+        let server: SyncJSON = ["server_id": "s", "name": "Home", "addresses": [SyncJSON](),
+            "accounts": [["account_id": "a", "added_at": time], ["account_id": "b", "added_at": time]]]
+        list["servers"] = [server]
+        let accounts = try SyncAccount.all([server])
+        list["apps"] = [["id": "one", "servers": ["s"], "account_id": "a"],
+                        ["id": "other", "servers": ["s"], "account_id": "b"]] as [SyncJSON]
+        try SyncStore.recordRemoval(accounts[0], in: &list, at: time)
+        XCTAssertEqual(try list.syncObjects("apps").map { try $0.syncString("id") }, ["other"])
+        XCTAssertEqual(try SyncStore.departingApps(accounts[0], in: list), ["one": time])
+        XCTAssertTrue(try SyncStore.departingApps(accounts[1], in: list).isEmpty)
+        state.listBytes = try list.syncData
+        let pending = try SyncPage.project(state).syncObjects("pending")
+        XCTAssertEqual(pending.count, 1)
+        XCTAssertEqual(pending[0] as? [String: String], ["kind": "app", "name": "one", "server": "Home", "account": "a"])
+    }
+
+    func testGrantReplyLimitAccountsForFrameOverhead() throws {
+        let overhead = try (["servers": [["name": ""]]] as SyncJSON).syncData.count
+        let maxName = String(repeating: "x", count: 16_384 - 256 - overhead)
+        XCTAssertNoThrow(try SyncStore.validateGrantSize([["name": maxName]]))
+        XCTAssertThrowsError(try SyncStore.validateGrantSize([["name": maxName + "x"]]))
+    }
+
     func testDisconnectTargetsOnlyTheSelectedInstallationAndAccount() throws {
         var list = try SyncVault.fresh().list
         let server: SyncJSON = ["server_id": "s", "addresses": [SyncJSON](),
