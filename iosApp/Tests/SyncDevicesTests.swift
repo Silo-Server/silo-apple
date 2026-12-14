@@ -114,6 +114,14 @@ final class SyncDevicesTests: XCTestCase {
         XCTAssertNil(reopened.confirmedAt)
         XCTAssertNil(reopened.sharedDone)
         XCTAssertFalse(work.sameWork(as: reopened))
+        rows[0]["reopened"] = nil
+        history["devices"] = rows
+        list["removed"] = history
+        state = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+        try state.adopt(list, remote: nil)
+        XCTAssertNotNil(state.departures?[work.id])
+        work.grants = ["unseen": time]
+        XCTAssertThrowsError(try work.pendingApps(in: list))
         rows[0]["settled"] = [bindingMark: stale]
         history["devices"] = rows
         list["removed"] = history

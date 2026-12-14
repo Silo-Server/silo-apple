@@ -75,11 +75,10 @@ struct SyncDeparture: Codable {
             row.mergeText("server_id") == account.server && row.mergeText("account_id") == account.account
         }
         func check(_ scope: [String], _ settled: String, _ retry: String) {
-            if settled <= retry { pending = true }
-            if !retry.isEmpty {
-                let key = SyncMerge.canonical(scope)
-                reopened[key] = max(reopened[key] ?? "", retry)
-            }
+            let key = SyncMerge.canonical(scope)
+            let latest = max(reopened[key] ?? "", retry)
+            if settled <= latest { pending = true }
+            if !latest.isEmpty { reopened[key] = latest }
         }
         for device in removed.mergeRows("devices") {
             let id = device.mergeText("id")
@@ -132,6 +131,22 @@ struct SyncDeparture: Codable {
         let pending = try SyncStore.departingApps(account, in: list)
         // Older vaults predate the per-departure grant snapshot.
         guard let grants else { return pending }
+        // A peer copy missing a saved grant cannot establish its absence.
+        // Wait for its job to return before authorizing local logout.
+        var missing = Set(grants.keys)
+        for app in list.mergeMap("removed").mergeRows("apps") {
+            let id = app.mergeText("id")
+            guard missing.contains(id) else { continue }
+            for row in app.mergeRows("revocations") where row.mergeText("id") == id &&
+                row.mergeText("server_id") == account.server && row.mergeText("account_id") == account.account &&
+                row.mergeText("issued_at") == grants[id] {
+                let reopened = reopenings?[SyncMerge.canonical(["app", id])] ?? ""
+                if row.mergeText("reopened_at") >= reopened || row.mergeText("settled_at") > reopened {
+                    missing.remove(id)
+                }
+            }
+        }
+        guard missing.isEmpty else { throw SyncFailure.changed }
         return pending.filter { grants[$0.key] != nil }
     }
 
