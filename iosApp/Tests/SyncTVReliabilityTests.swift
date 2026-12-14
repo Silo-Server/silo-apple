@@ -1,0 +1,222 @@
+import XCTest
+@testable import Silo
+
+@MainActor
+private final class TVTranscriptChannel: PairingChannel {
+    var sent = [PairingMessage]()
+    func send(_ message: PairingMessage) async throws { sent.append(message) }
+    func queue(_ message: PairingMessage) async { sent.append(message) }
+    func close() async {}
+    func closeGracefully(goodbye: PairingMessage) async { sent.append(goodbye) }
+}
+
+final class SyncTVReliabilityTests: XCTestCase {
+    private let issued = "2026-11-24T03:50:00.123Z"
+    private let expiry = "2026-11-25T03:50:00.123Z"
+
+    private func slot(_ id: String = "pair") throws -> SyncTVSlot {
+        var slot = SyncTVSlot(id: id, store: "https://inbox.example", inbox: try .syncRandom(),
+                              key: try .syncRandom(), token: try .syncRandom(), sessions: [], secrets: [:])
+        try slot.refill()
+        return slot
+    }
+
+    private func offer(_ fingerprint: String, account: String) -> SyncJSON {
+        ["type": "addServer", "serverId": "deployment", "accountId": account, "joinId": issued, "issuedAt": issued,
+         "expiresAt": expiry, "fingerprint": fingerprint, "serverName": "Home", "deviceCode": "synthetic",
+         "endpoints": [["url": "http://first.example"], ["url": "https://second.example"]]]
+    }
+
+    @MainActor
+    func testSharedDiscoveryTranscript() async throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "pairing-found", withExtension: "json"))
+        let frames = try JSONDecoder().decode([PairingMessage].self, from: Data(contentsOf: url))
+        let output = TVTranscriptChannel()
+        let peer = SyncLANFound(output)
+        let sender = SyncLANFound(output)
+        for (index, message) in frames.enumerated() {
+            let fromPhone = [1, 2, 5, 7].contains(index)
+            let reader = fromPhone ? peer : sender
+            let writer = fromPhone ? sender : peer
+            let payload: PairingMessage
+            if case let .found(header, body) = message {
+                payload = body
+                if let account = header.accountId, let join = header.joinId {
+                    writer.scope(account: account, join: join, storeURL: header.storeURL)
+                }
+                if let binding = header.binding { writer.bind(binding) }
+            } else { payload = message }
+            try await writer.send(payload)
+            XCTAssertEqual(output.sent.last, message)
+            XCTAssertEqual(try reader.accept(message), payload)
+            if index > 0 { XCTAssertNil(try reader.accept(message)) }
+        }
+        XCTAssertEqual(output.sent.count, 9)
+    }
+
+    func testOfferRefreshProtectsSameBatchAndRejectsDamagedFrames() throws {
+        var reader = try slot()
+        let hashes = Array(reader.secrets.keys)
+        let frame = SyncFrame(key: reader.key, salt: reader.inbox, label: "entry", inbox: true)
+        let refresh: SyncJSON = ["type": "refreshFingerprints", "issuedAt": issued, "expiresAt": expiry,
+                                 "fingerprints": Array(hashes.prefix(3))]
+        let notice: SyncJSON = ["type": "removeServer", "serverId": "deployment", "accountId": "b",
+                                "joinId": issued, "issuedAt": issued]
+        let rows = [refresh, offer(hashes[0], account: "a"), offer(hashes[1], account: "b"), notice]
+        var entries: [SyncJSON] = [["position": 1, "entry": Data(repeating: 255, count: 2040).syncEncoded]]
+        for (index, row) in rows.enumerated() {
+            entries.append(["position": index + 2, "entry": try frame.seal(row, number: index + 1).syncEncoded])
+        }
+        try reader.consume(entries, now: SyncTVSlot.parseTime(issued))
+        XCTAssertEqual(reader.highest, 4)
+        XCTAssertEqual(reader.after, 5)
+        XCTAssertEqual(reader.offers.map(\.id), [hashes[0]])
+        XCTAssertEqual(reader.offers.first?.endpoint, "https://second.example")
+        XCTAssertEqual(reader.offers.first?.label, "Home · a")
+        XCTAssertNotNil(reader.secrets[hashes[0]])
+        XCTAssertNil(reader.secrets[hashes[1]])
+        XCTAssertNil(reader.secrets[hashes[2]])
+        XCTAssertTrue(reader.hasPendingWork)
+    }
+
+    func testIndependentDeclineAndReplacementRetireOneSecret() throws {
+        var reader = try slot()
+        let now = try SyncTVSlot.parseTime(issued)
+        let hashes = Array(reader.secrets.keys)
+        for (index, user) in ["a", "b", "b"].enumerated() {
+            reader.after = index + 1
+            try reader.process(offer(hashes[index], account: user), now: now)
+        }
+        XCTAssertEqual(reader.offers.map(\.id), [hashes[0], hashes[2]])
+        XCTAssertEqual(reader.through, 0)
+        reader.retire(try XCTUnwrap(reader.offers.last), declinedByViewer: true)
+        try reader.refill()
+        let saved = try JSONDecoder().decode(SyncTVSlot.self, from: JSONEncoder().encode(reader))
+        XCTAssertEqual(saved.through, 0)
+        XCTAssertEqual(saved.declined, [hashes[1], hashes[2]])
+        XCTAssertEqual(saved.secrets.count, 16)
+        XCTAssertNil(saved.secrets[hashes[1]])
+        XCTAssertNil(saved.secrets[hashes[2]])
+        XCTAssertEqual(saved.offers.map(\.id), [hashes[0]])
+        XCTAssertLessThanOrEqual(try saved.noteBody.syncData.count, 1983)
+    }
+
+    func testReaderClosureRetainsLogoutAcrossRestart() throws {
+        var retired = try slot("a")
+        let other = try slot("b")
+        let epoch = UUID()
+        retired.logouts = [.init(origin: "https://server.example", token: "synthetic", epoch: epoch)]
+        retired.closeReader()
+        let saved = try JSONDecoder().decode([SyncTVSlot].self, from: JSONEncoder().encode([retired, other]))
+        XCTAssertTrue(saved[0].hasPendingWork)
+        XCTAssertEqual(saved[0].logouts?.first?.epoch, epoch)
+        XCTAssertTrue(saved[0].key.isEmpty && saved[0].token.isEmpty && saved[0].secrets.isEmpty)
+        XCTAssertEqual(saved[1].secrets, other.secrets)
+        XCTAssertEqual(saved[1].token, other.token)
+    }
+
+    func testRenewalCarriedOnlyForExplicitPairedSignIn() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let keychain = SharedKeychain(service: suite, accessGroup: nil)
+        let accounts = AccountStore(keychain: keychain, defaults: SharedDefaults(suite: defaults, standard: defaults))
+        defer { _ = try? accounts.removeServer("server") }
+        let owner = TVAccountOwnership(pairing: "pair", server: "deployment", account: "a", join: issued)
+        func save(_ association: TVAccountOwnership?) throws -> Account {
+            try TVAccountOwnership.$installing.withValue(association) {
+                try accounts.saveSignIn(serverId: "server", origin: "https://server.example", serverUserId: "a",
+                                        username: "Sam", accessToken: "synthetic", refreshToken: nil,
+                                        replacingOtherAccounts: false).account
+            }
+        }
+        let first = try save(owner)
+        try accounts.markNeedsSignIn(expected: first.credentials, onServer: "server")
+        let expired = try XCTUnwrap(accounts.account(first.localAccountId, onServer: "server"))
+        XCTAssertEqual(expired.tvOwner, owner)
+        let renewed = try save(expired.tvOwner)
+        XCTAssertEqual(renewed.tvOwner, owner)
+        XCTAssertNotEqual(renewed.epoch, first.epoch)
+        XCTAssertNil(try save(nil).tvOwner)
+    }
+
+    #if !os(tvOS)
+    @MainActor func testBoundedOfferUsesPublicRouteAndDeclineMatchesOneOffer() throws {
+        let hashes = Array(try slot().secrets.keys)
+        var entry = offer(hashes[0], account: "a")
+        let routes = [["url": "https://public.example", "kind": "public"],
+                      ["url": "https://local.example/" + String(repeating: "a", count: 1950), "kind": "local"]]
+        entry["endpoints"] = routes
+        let data = try SyncStore.fitTVOffer(entry)
+        XCTAssertEqual(try data.syncObject.syncObjects("endpoints").count, 1)
+        let job = SyncTVOffer(tv: "tv", inboxID: "mail", server: "server", account: "a", address: "https://public.example",
+                              approval: "approval", expiry: Date(), body: data, delivered: true, position: 2)
+        let status: SyncJSON = ["waiting": 2, "acknowledged_through": 1]
+        XCTAssertFalse(job.handled(status: status, declines: [hashes[1]], fingerprint: hashes[0]))
+        XCTAssertTrue(job.handled(status: status, declines: [hashes[0]], fingerprint: hashes[0]))
+        XCTAssertTrue(job.handled(status: ["waiting": 1, "acknowledged_through": 2], declines: [], fingerprint: hashes[0]))
+    }
+    #endif
+}
+
+#if os(iOS) || os(tvOS)
+extension SyncTVReliabilityTests {
+    @MainActor
+    func testIndependentReadersAndExactNoteReplayAfterRestart() async throws {
+        let keychain = SharedKeychain(service: UUID().uuidString, accessGroup: nil)
+        let storage = "silo.sync.tv.inboxes"
+        defer { _ = keychain.delete(storage) }
+        let first = try slot("closed")
+        let other = try slot("unavailable")
+        var live = try slot("live")
+        let logoutEpoch = UUID()
+        live.logouts = [.init(origin: "https://logout.example", token: "captured", epoch: logoutEpoch)]
+        let hashes = Array(live.secrets.keys)
+        let stamp = ISO8601DateFormatter()
+        stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for index in 0..<2 {
+            var message = offer(hashes[index], account: String(index))
+            message["issuedAt"] = stamp.string(from: Date())
+            message["expiresAt"] = stamp.string(from: Date().addingTimeInterval(600))
+            live.after += 1
+            try live.process(message, now: Date())
+        }
+        let rows = try JSONEncoder().encode([first, other, live]).syncEncoded
+        XCTAssertTrue(keychain.set(rows, for: storage))
+        var notes = [String]()
+        var logoutAttempts = 0
+        let request: SyncTVInboxes.Request = { _, _, path, headers, body in
+            if path.hasPrefix(first.path) { throw SyncFailure.server(404) }
+            if path.hasPrefix(other.path) { throw URLError(.notConnectedToInternet) }
+            if path == "/api/v2/auth/logout" {
+                XCTAssertEqual(headers["Authorization"], "Bearer captured")
+                logoutAttempts += 1
+                if logoutAttempts == 1 { throw URLError(.notConnectedToInternet) }
+                return [:]
+            }
+            if path.contains("/ack") {
+                notes.append(try XCTUnwrap(body?["note"] as? String))
+                if notes.count == 1 { throw URLError(.networkConnectionLost) }
+                return [:]
+            }
+            return ["entries": [SyncJSON]()]
+        }
+        let initial = SyncTVInboxes(keychain: keychain, request: request)
+        await initial.refresh()
+        XCTAssertEqual(initial.slots.first { $0.id == first.id }?.closed, true)
+        XCTAssertTrue(initial.failed)
+        await initial.decide(live.id, offer: live.offers[1], accept: false)
+        XCTAssertEqual(notes.count, 1)
+        let restarted = SyncTVInboxes(keychain: keychain, request: request)
+        await restarted.refresh()
+        XCTAssertEqual(notes.count, 2)
+        XCTAssertEqual(notes.first, notes.last)
+        XCTAssertEqual(logoutAttempts, 2)
+        let updated = try XCTUnwrap(restarted.slots.first { $0.id == live.id })
+        XCTAssertTrue(updated.logouts?.isEmpty == true)
+        XCTAssertEqual(updated.offers.map(\.id), [hashes[0]])
+        XCTAssertEqual(updated.declined, [hashes[1]])
+        XCTAssertNil(updated.pendingAck)
+    }
+}
+#endif
