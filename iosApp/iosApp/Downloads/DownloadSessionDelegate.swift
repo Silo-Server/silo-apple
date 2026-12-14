@@ -203,18 +203,13 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     /// `servers` attributes an untagged task; see `isOwned`. Returns the
     /// owners of the tasks it cancelled, once the cancels are issued.
     func cancelTasks(
-        ofAccount localAccountId: String, onServer serverId: String, servers: [(id: String, url: String)],
-        ownedLegacyData: Bool = false
+        ofAccount localAccountId: String, onServer serverId: String, servers: [(id: String, url: String)]
     ) async -> [(taskId: Int, owner: DownloadTaskTag)] {
-        let legacyOwner: DownloadTaskTag.LegacyOwner = { id in
-            ownedLegacyData && id == serverId ? localAccountId : DownloadTaskTag.currentLegacyOwner(id)
-        }
         var cancelled: [(taskId: Int, owner: DownloadTaskTag)] = []
         for task in await session.allTasks {
             let ref = DownloadTaskRef(task)
-            let tag = ref.tag ?? DownloadTaskTag(taskDescription: ref.taskDescription, legacyOwner: legacyOwner)
-            guard let owner = tag ?? DownloadTaskTag.attributing(
-                requestURL: ref.requestURL, profileId: ref.requestProfileId, servers: servers, legacyOwner: legacyOwner
+            guard let owner = ref.tag ?? DownloadTaskTag.attributing(
+                requestURL: ref.requestURL, profileId: ref.requestProfileId, servers: servers
             ), owner.isOwned(byAccount: localAccountId, onServer: serverId) else { continue }
             task.cancel()
             cancelled.append((task.taskIdentifier, owner))

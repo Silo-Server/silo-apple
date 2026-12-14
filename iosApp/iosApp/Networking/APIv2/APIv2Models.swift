@@ -196,7 +196,6 @@ enum APIv2PlaybackQuality: APIv2StringEnum {
 /// fetch. Most members the app never reads are optional, so their absence
 /// cannot fail a profile list.
 struct APIv2Profile: Decodable, Hashable, Sendable {
-    var syncId: UUID?
     let id: String
     let name: String
     let avatar: String

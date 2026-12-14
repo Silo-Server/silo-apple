@@ -1,11 +1,30 @@
 Source: silo-server contracts/api/v2/fixtures (plus contracts/api/v2/fixtures.schema.json)
-Server ref: d2c55267a4
-Server commit: d2c55267a4d4fe6e85b34b7453bdaa8344f5e1b2 (2026-12-14)
+Server ref: 09c4ac176
+Server commit: 09c4ac1766b4a2fc394be9237f2762b9076b7274 (2026-10-05)
 
-Written by scripts/sync-apiv2-fixtures.sh d2c55267a4. Every vendored byte is read
+Written by scripts/sync-apiv2-fixtures.sh 09c4ac176. Every vendored byte is read
 with git show <commit>:<path> from the server repository, never from a
 working tree. Do not hand-edit the vendored files; re-run the script at a
 new server commit instead, then cd iosApp && xcodegen generate.
+
+Newer file: get_image_capabilities_ok.json is read with git show from server
+branch feat/episode-parent-artwork at b972d72f1b6fada358548b82c36cdda6a5180837
+(b972d72f1, silo-server#3197, `episode_parent_artwork`), after the commit
+above. Its index.json entry is unchanged. The next run of the script vendors
+every file from one commit and drops this note.
+
+Newer file: playback_capability_available.json is read with git show from server
+branch feat/buffering-quality at 4ab2b8e95bacfcec27f266de4c5c1823ea7f8b2e (4ab2b8e95,
+`bandwidth_probe_url`, the `bandwidth_probe_target_kbps`, `bandwidth_probe_automatic`
+and `bandwidth_probe_max_age_seconds` schedule fields, and the buffering_quality_v1,
+playback_plan_summary_v1 and connection_speed_v1 features). Its index.json entry is
+unchanged.
+
+Newer files: the five theme_songs_*.json bodies and their index.json entries
+are read with git show from server main at
+087aaf2c173558daf3dd739253f443ac581781e5 (087aaf2c1, local theme songs from
+silo-server#1344), after the commit above. The next run of the script
+vendors every file from one commit and drops this note.
 
 Vendored from the server, 69 files: the SELECTED bodies in the script,
 index.json filtered to those entries, and fixtures.schema.json.

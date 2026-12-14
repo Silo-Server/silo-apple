@@ -282,27 +282,6 @@ final class ServerRegistry {
     @discardableResult
     func addOrUpdate(_ entry: ServerEntry) -> ServerEntry? {
         let previousEntries = entries
-        let update = staging(entry)
-        entries = update.entries
-        guard persist() else {
-            entries = previousEntries
-            _ = persist()
-            // "Add server" silently doing nothing is a top unreproducible
-            // report; on tvOS this means the shared Keychain write failed.
-            recordRegistryEvent(
-                phase: "addServer",
-                outcome: "failed",
-                reason: "persistFailed"
-            )
-            return nil
-        }
-        registerDiagnosticsSensitiveHosts([update.entry])
-        return finishSaving(update.entry, isExistingEntry: update.existing)
-    }
-
-    /// Build the proposed registry without publishing or writing any of it.
-    private func staging(_ entry: ServerEntry) -> (entries: [ServerEntry], entry: ServerEntry, existing: Bool) {
-        var next = entries
         var merged = entry
         let existingIndex = index(matching: entry.id)
         if let existingIndex {
@@ -317,15 +296,24 @@ final class ServerRegistry {
             if merged.verifiedServerId == nil {
                 merged.verifiedServerId = existing.verifiedServerId
             }
-            next[existingIndex] = merged
+            entries[existingIndex] = merged
         } else {
-            next.append(merged)
+            entries.append(merged)
         }
-        return (next, merged, existingIndex != nil)
-    }
-
-    @discardableResult
-    private func finishSaving(_ merged: ServerEntry, isExistingEntry: Bool) -> ServerEntry? {
+        let isExistingEntry = existingIndex != nil
+        guard persist() else {
+            entries = previousEntries
+            _ = persist()
+            // "Add server" silently doing nothing is a top unreproducible
+            // report; on tvOS this means the shared Keychain write failed.
+            recordRegistryEvent(
+                phase: "addServer",
+                outcome: "failed",
+                reason: "persistFailed"
+            )
+            return nil
+        }
+        registerDiagnosticsSensitiveHosts([entry])
         // Emitted after host registration, not before: this line carries no
         // hostname, but on the very first add there is a window where the
         // redactor does not yet know this host, and no diagnostics line should
@@ -635,7 +623,7 @@ final class ServerRegistry {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        let committed = await commitSwitchTo(serverId: serverId)
+        let committed = await commitSwitchTo(serverId: serverId, abortIfCancelled: true)
         guard committed else {
             #if os(iOS) || os(tvOS)
             DiagnosticsCoordinator.activeProfileDidChange()
@@ -659,16 +647,12 @@ final class ServerRegistry {
     /// Commit while the caller already holds HTTPClient's transition lease.
     /// Pairing uses this to publish its new tokens, defaults, and observable
     /// active server with no ungated A/B routing interval.
-    @MainActor
     @discardableResult
     func commitSwitchTo(
         serverId: String,
-        holding transitionLease: HTTPIdentityTransitionLease,
-        installation: TokenStore.PairingInstallation,
-        saving change: (entry: ServerEntry, previous: ServerEntry?)? = nil,
-        clearCaches: @MainActor () async -> Void = { AuthService.shared.clearCachesForServerChange() }
+        holding transitionLease: HTTPIdentityTransitionLease
     ) async -> Bool {
-        guard change != nil || entries.contains(where: { $0.id == serverId }),
+        guard entries.contains(where: { $0.id == serverId }),
               await httpClient.isIdentityTransitionActive(transitionLease) else {
             Self.logger.error("gated switchTo called without its identity transition")
             recordRegistryEvent(
@@ -684,8 +668,7 @@ final class ServerRegistry {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        await clearCaches()
-        let committed = publishSwitch(serverId, installation: installation, saving: change)
+        let committed = await commitSwitchTo(serverId: serverId, abortIfCancelled: false)
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileDidChange()
         #endif
@@ -696,76 +679,49 @@ final class ServerRegistry {
         await refreshFeaturesAfterServerSwitch()
     }
 
-    private func commitSwitchTo(serverId: String) async -> Bool {
+    /// Single commit funnel for both switch paths. Records no breadcrumb:
+    /// callers already called `activeProfileWillChange()`, which closes the
+    /// capture gate and purges the outgoing journal, and anything written
+    /// after `activeProfileDidChange()` lands in the destination account's
+    /// journal. Failures here go to OSLog only.
+    @discardableResult
+    private func commitSwitchTo(
+        serverId: String,
+        abortIfCancelled: Bool
+    ) async -> Bool {
+        guard let entry = entries.first(where: { $0.id == serverId }) else {
+            Self.logger.error("switchTo target was removed while waiting for transition")
+            return false
+        }
         await AuthService.shared.clearCachesForServerChange()
-        guard !Task.isCancelled, publishSwitch(serverId) else { return false }
-        await tokenStore.switchActiveServer(serverId: serverId)
-        return true
-    }
+        guard !abortIfCancelled || !Task.isCancelled else {
+            return false
+        }
 
-    private func publishSwitch(
-        _ serverId: String,
-        installation: TokenStore.PairingInstallation? = nil,
-        saving change: (entry: ServerEntry, previous: ServerEntry?)? = nil
-    ) -> Bool {
-        // An observer can be reading the active account while holding the
-        // SwiftUI observation lock. Never access the observed registry under
-        // the credential lock, including on a failed persistence attempt.
         let previousEntries = entries
-        let previousActive = activeServerId
-        // A removal, rename or another save during installation or cache clearing
-        // supersedes this entry. Keep unrelated changes from the latest snapshot.
-        if let change {
-            guard change.entry.id == serverId, entry(matching: serverId) == change.previous else { return false }
-        }
-        let update = change.map { staging($0.entry) }
-        var nextEntries = update?.entries ?? previousEntries
-        guard let index = nextEntries.firstIndex(where: { $0.id == serverId }) else { return false }
-        nextEntries[index].lastUsedAt = Date()
-        let url = nextEntries[index].url
-        guard persistenceOverride?(nextEntries, serverId) != false,
-              entries == previousEntries, activeServerId == previousActive else { return false }
+        let previousActiveServerID = activeServerId
+        let previousServerURL = defaults.string(forKey: SharedStorage.serverUrlKey)
+        let previousMirroredServerID = defaults.string(forKey: SharedStorage.activeServerIdKey)
+        let previousProfileID = defaults.string(forKey: SharedStorage.profileIdKey)
 
-        func commit() -> Bool {
-            let previousServerURL = defaults.string(forKey: SharedStorage.serverUrlKey)
-            let previousMirroredServerID = defaults.string(forKey: SharedStorage.activeServerIdKey)
-            let previousProfileID = defaults.string(forKey: SharedStorage.profileIdKey)
-            if let installation {
-                // A direct sign-in can supersede the pairing during the lease
-                // check or cache clear. Confirm the exact owner at the write.
-                let account = installation.result.account
-                guard account.serverId == serverId, url == account.origin,
-                      previousServerURL == account.origin, previousProfileID == nil,
-                      accounts.selection() == AccountSelection(serverId: serverId, localAccountId: account.localAccountId),
-                      let saved = try? accounts.account(account.localAccountId, onServer: serverId),
-                      saved.credentials == account.credentials,
-                      tokenStore.selectionRevision == installation.revision else { return false }
-            } else {
-                defaults.set(url, forKey: SharedStorage.serverUrlKey)
-                defaults.removeObject(forKey: SharedStorage.profileIdKey)
-            }
-            defaults.set(serverId, forKey: SharedStorage.activeServerIdKey)
-            guard writeRegistry(entries: nextEntries, activeServerId: serverId) else {
-                _ = writeRegistry(entries: previousEntries, activeServerId: previousActive)
-                if installation == nil {
-                    defaults.set(previousServerURL, forKey: SharedStorage.serverUrlKey)
-                    defaults.set(previousProfileID, forKey: SharedStorage.profileIdKey)
-                }
-                defaults.set(previousMirroredServerID, forKey: SharedStorage.activeServerIdKey)
-                Self.logger.error("switchTo failed to persist the destination server")
-                return false
-            }
-            return true
-        }
-
-        let committed = installation == nil ? commit() : AccountStore.withCredentialLock(commit)
-        guard committed else { return false }
-        // No suspension between durable commit and observation. The pairing
-        // route is already selected in TokenStore and must not be replayed.
-        if let update { registerDiagnosticsSensitiveHosts([update.entry]) }
-        entries = nextEntries
+        defaults.set(entry.url, forKey: SharedStorage.serverUrlKey)
+        defaults.set(serverId, forKey: SharedStorage.activeServerIdKey)
+        defaults.removeObject(forKey: SharedStorage.profileIdKey)
         activeServerId = serverId
-        if let update { finishSaving(nextEntries[index], isExistingEntry: update.existing) }
+        if let index = entries.firstIndex(where: { $0.id == serverId }) {
+            entries[index].lastUsedAt = Date()
+        }
+        guard persist() else {
+            entries = previousEntries
+            activeServerId = previousActiveServerID
+            _ = persist()
+            defaults.set(previousServerURL, forKey: SharedStorage.serverUrlKey)
+            defaults.set(previousMirroredServerID, forKey: SharedStorage.activeServerIdKey)
+            defaults.set(previousProfileID, forKey: SharedStorage.profileIdKey)
+            Self.logger.error("switchTo failed to persist the destination server")
+            return false
+        }
+        await tokenStore.switchActiveServer(serverId: serverId)
         return true
     }
 
@@ -1233,10 +1189,6 @@ final class ServerRegistry {
         if let persistenceOverride, !persistenceOverride(entries, activeServerId) {
             return false
         }
-        return writeRegistry(entries: entries, activeServerId: activeServerId)
-    }
-
-    private func writeRegistry(entries: [ServerEntry], activeServerId: String?) -> Bool {
         #if os(tvOS)
         do {
             let data = try JSONEncoder().encode(SharedRegistryState(entries: entries))

@@ -279,7 +279,6 @@ struct MediaRequest: Codable, Identifiable, Hashable {
     /// always names the signed-in user.
     var requestedByUserId: String? = nil
     var requestedByProfileId: String? = nil
-    var requestedByApp: String? = nil
 
     /// Mirrors the server's rule for removing a failed request: it failed
     /// and delivered nothing. One that delivered a quality before failing

@@ -44,7 +44,6 @@ struct ProfileSelectionView: View {
     @State private var returnFocus: PickerFocus?
     /// Add Profile is opening the primary profile to create one.
     @State private var isPreparingManagement = false
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.isStartupSplashVisible) private var isStartupSplashVisible
     #endif
 
@@ -123,12 +122,6 @@ struct ProfileSelectionView: View {
             profileOverlay
         }
         #if os(tvOS)
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { closePINEntry() }
-            if phase == .active, !isVerifyingPIN, !showCreateProfile, selectingProfileID == nil {
-                Task { await viewModel.loadProfiles() }
-            }
-        }
         .fullScreenCover(isPresented: $showCreateProfile, onDismiss: handleCreateProfileDismissed) {
             CreateProfileView {
                 showCreateProfile = false
@@ -286,9 +279,6 @@ struct ProfileSelectionView: View {
         guard router.skipsSingleProfilePicker, viewModel.error == nil,
               !viewModel.requiresPasswordChange else { return }
         router.skipsSingleProfilePicker = false
-        #if os(tvOS)
-        guard viewModel.offlineServers.isEmpty else { return }
-        #endif
         guard viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
         await viewModel.selectProfile(only, router: router)
     }
@@ -298,9 +288,6 @@ struct ProfileSelectionView: View {
     /// Selection says, as Android and Roku do. A profile already opened and
     /// waiting on the TV's remember offer isn't opened again.
     private func openOnlyProfileIfNeeded() async {
-        #if os(tvOS)
-        guard viewModel.offlineServers.isEmpty else { return }
-        #endif
         guard viewModel.error == nil, !viewModel.requiresPasswordChange,
               router.authState == .needsProfile, viewModel.rememberOffer == nil,
               viewModel.profiles.count == 1, let only = viewModel.profiles.first, !only.hasPin else { return }
@@ -365,24 +352,13 @@ struct ProfileSelectionView: View {
             header
             accountLine
                 .padding(.top, 14)
-            if !viewModel.offlineServers.isEmpty {
-                HStack {
-                    Text(.siloSyncProfileOffline)
-                    Text(verbatim: viewModel.offlineServers.joined(separator: ", "))
-                }
-                .font(.caption)
-                .lineLimit(1)
-            }
-            // Long names and account labels can make even two rows too
-            // tall. Keep the footer outside the grid's scroll area.
-            ViewThatFits(in: .vertical) {
-                tileRow.fixedSize(horizontal: false, vertical: true)
-                ScrollView { tileRow.padding(.vertical, 36) }
-            }
-            .padding(.horizontal, 80)
-            .frame(maxWidth: .infinity)
-            .padding(.top, 84)
-            .padding(.bottom, ProfileTile.focusedNameDrop)
+            tileRow
+                .padding(.horizontal, 80)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 84)
+                // Room for a focused name in the last row, which drops below
+                // the tile's frame, so it clears the footer.
+                .padding(.bottom, ProfileTile.focusedNameDrop)
             Spacer(minLength: 0)
             // Full width so Down from any avatar column finds the section,
             // not only from the avatars directly above the two buttons.
@@ -525,7 +501,6 @@ struct ProfileSelectionView: View {
     #if os(tvOS)
     private var tileRow: some View {
         let rememberedProfileID = self.rememberedProfileID
-        let labels = Dictionary(uniqueKeysWithValues: viewModel.tvFaces.map { ($0.id, $0.accountLabel) })
         let grid = LazyVGrid(
             columns: gridColumns,
             spacing: rowSpacing
@@ -533,8 +508,7 @@ struct ProfileSelectionView: View {
             ForEach(viewModel.profiles) { profile in
                 ProfileTile(
                     profile: profile,
-                    isRemembered: profile.id == rememberedProfileID,
-                    accountLabel: labels[profile.id]
+                    isRemembered: profile.id == rememberedProfileID
                 ) {
                     handleProfileTap(profile)
                 }
@@ -632,17 +606,11 @@ struct ProfileSelectionView: View {
     /// "Last used": the profile Automatic opens for the open account.
     private var rememberedProfileID: String? {
         let account = ServerRegistry.shared.activeServerId.flatMap { AccountScope.localAccountId(onServer: $0) }
-        let remembered = launchPreferences.rememberedProfile(forAccount: account)?.profileID
-        #if os(tvOS)
-        return viewModel.tileID(for: remembered)
-        #else
-        return remembered
-        #endif
+        return launchPreferences.rememberedProfile(forAccount: account)?.profileID
     }
 
     private func handleProfileTap(_ profile: UserProfile) {
         #if os(tvOS)
-        guard selectingProfileID == nil, !isVerifyingPIN else { return }
         returnFocus = .profile(profile.id)
         #endif
         if profile.hasPin {

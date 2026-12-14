@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// A profile as Silo last saw it in an account, cached so the profile picker
@@ -10,45 +9,6 @@ struct AccountProfile: Codable, Equatable, Sendable, Identifiable {
     let avatarImageUrl: String?
     let hasPin: Bool
     let isChild: Bool
-}
-
-/// Stored alongside the credential so a disconnect between account install
-/// and inbox delivery cannot erase the association. Only an approved,
-/// bound pairing exchange installs this value.
-struct TVAccountOwnership: Codable, Equatable, Sendable {
-    let pairing: String
-    let server: String
-    let account: String
-    let join: String
-
-    @TaskLocal static var installing: TVAccountOwnership?
-}
-
-/// A bound pairing may replace only the login the viewer approved.
-/// An offer also has to belong to the reader that started redemption.
-struct TVPairingWriteExpectation: Sendable {
-    let replacementEpoch: UUID?
-
-    @TaskLocal static var approved: TVPairingWriteExpectation?
-    @TaskLocal static var isCurrent: (@Sendable () -> Bool)?
-}
-
-/// Snapshot of the exact paired login the person requested to renew.
-/// A replacement must come from a new binding for this membership.
-struct TVPairingRenewal: Equatable, Sendable {
-    let serverId: String
-    let localAccountId: String
-    let owner: TVAccountOwnership
-
-    @TaskLocal static var replacing: TVPairingRenewal?
-
-    func permits(_ previous: Account?, replacement: TVAccountOwnership?) -> Bool {
-        guard let previous, let replacement else { return false }
-        return previous.serverId == serverId && previous.localAccountId == localAccountId &&
-            previous.serverUserId == owner.account && previous.tvOwner == owner &&
-            replacement.pairing != owner.pairing && replacement.account == owner.account &&
-            replacement.server == owner.server && replacement.join == owner.join
-    }
 }
 
 /// One sign-in on one server. Shared by every Apple TV user and stored in the
@@ -76,18 +36,6 @@ struct Account: Codable, Equatable, Sendable, Identifiable {
     /// Changes on every sign-in. Durable work and remembered profiles are
     /// bound to it, so they never carry over to a later sign-in.
     var epoch: UUID?
-    // A staged Sync enrollment may survive a failed vault write. Persist its
-    // receipt with the credential pair, then retain it across routine refreshes.
-    @TaskLocal static var installingEnrollment: Data?
-    var enrollmentReceipt: Data?
-
-    static func enrollmentReceipt(for token: String?) -> Data? {
-        guard let expected = installingEnrollment, let token,
-              Data(SHA256.hash(data: Data(token.utf8))) == expected else { return nil }
-        return expected
-    }
-
-    var tvOwner: TVAccountOwnership?
     var cachedProfiles: [AccountProfile]
     /// How many profiles the account may have, as the server said with the
     /// list `cachedProfiles` came from. Nil when it didn't say, and in

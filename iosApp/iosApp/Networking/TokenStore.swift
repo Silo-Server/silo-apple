@@ -1,22 +1,6 @@
 import Foundation
 import Synchronization
 
-/// Serializes a paired profile's final credential write with TV lock.
-/// The account switch and all other asynchronous work happen outside it.
-final class PairedProfileAttempt: Sendable {
-    private let valid = Mutex(true)
-
-    var isCurrent: Bool { valid.withLock { $0 } }
-
-    func invalidate() {
-        valid.withLock { $0 = false }
-    }
-
-    func commit(_ write: () -> Bool) -> Bool {
-        valid.withLock { current in current && write() }
-    }
-}
-
 struct RefreshAccountIdentity: Hashable, Sendable {
     let serverId: String
     let serverURL: String
@@ -213,7 +197,6 @@ actor TokenStore {
     private let profileKeychain: SharedKeychain
     private let defaults: SharedDefaults
     private let accounts: AccountStore
-    private let clearInstalledProof: @Sendable (AccountStore, Account) -> Bool
     #if os(iOS)
     private let displayTargets: ApplePushDisplayTargetStore
     #endif
@@ -245,14 +228,7 @@ actor TokenStore {
     /// ID and proof. Every activation, deactivation, or direct profile write
     /// replaces it, so selecting the same profile again with the same proof
     /// (or with none) is still a new selection.
-    private var profileSelectionGeneration = UUID() {
-        didSet { readGeneration.withLock { $0 = UUID() } }
-    }
-
-    /// Invalidate suspended reads on any owner, temporary scope or selection
-    /// transition, even if a second transition restores identical values.
-    private let readGeneration = Mutex(UUID())
-    nonisolated var selectionRevision: UUID { readGeneration.withLock { $0 } }
+    private var profileSelectionGeneration = UUID()
     /// Playback-scoped credentials received by a TV through remote handoff.
     /// They are process-only and never written into normal per-server slots.
     private var temporaryScope: TemporaryAuthScope? {
@@ -277,11 +253,7 @@ actor TokenStore {
 
     init(keychain: SharedKeychain = SharedKeychain(),
          defaults: SharedDefaults = .shared,
-         accounts: AccountStore? = nil,
-         clearInstalledProof: @escaping @Sendable (AccountStore, Account) -> Bool = {
-             $0.setProfileToken(nil, for: $1.localAccountId, onServer: $1.serverId)
-         }) {
-        self.clearInstalledProof = clearInstalledProof
+         accounts: AccountStore? = nil) {
         self.accountKeychain = keychain.withAudience(Self.accountCredentialAudience)
         self.profileKeychain = keychain.withAudience(Self.profileCredentialAudience)
         self.defaults = defaults
@@ -968,25 +940,6 @@ actor TokenStore {
         }
     }
 
-    #if !os(tvOS)
-    /// Remove exactly the saved credentials escrowed for Sync cleanup.
-    /// Do not trigger the generic sign-out path, which also revokes the
-    /// credential immediately and could strand pending server work.
-    func detachForSync(_ local: Account) throws -> SessionExpiryEvent? {
-        guard temporaryScope == nil else { throw SyncFailure.changed }
-        if local.serverId == activeServerId, let active = refreshAccountIdentity(),
-           active.localAccountId == local.localAccountId {
-            guard activeAccount?.credentials == local.credentials,
-                  let captured = captureRefreshCredential(expected: active),
-                  let disposition = invalidateRejectedRefresh(captured) else { throw SyncFailure.changed }
-            return SessionExpiryEvent(account: active, disposition: disposition)
-        }
-        try accounts.markNeedsSignIn(expected: local.credentials, onServer: local.serverId)
-        accounts.setProfileToken(nil, for: local.localAccountId, onServer: local.serverId)
-        return nil
-    }
-    #endif
-
     /// Verify that an expiry event still describes the active credential
     /// state after invalidation. Registry and temporary-scope switches cancel
     /// refresh tasks before installing the replacement; this final actor check
@@ -1194,46 +1147,6 @@ actor TokenStore {
         AccountInstallationExpectation(account: refreshAccountIdentity(), generation: persistentCredentialGenerationID)
     }
 
-    /// Serialize the account write, proof deletion, selection and any
-    /// restoration. An earlier snapshot must never cross a suspension.
-    private func commitSignIn<T>(
-        serverID: String, origin: String, accessToken: String, refreshToken: String, accountID: String?,
-        username: String?, replacingOtherAccounts: Bool, clearProfile: Bool, select: Bool,
-        publish: (AccountSignInResult, AccountSessionSnapshot) throws -> T
-    ) throws -> T {
-        try AccountStore.withCredentialLock {
-            let previous = accountSessionSnapshot(for: serverID)
-            guard previous != .unreadable else { throw AccountStoreError.writeFailed }
-            let selection = accounts.selection()
-            let profile = getProfileId()
-            do {
-                let result = try accounts.saveSignIn(serverId: serverID, origin: origin, serverUserId: accountID,
-                    username: username, accessToken: accessToken, refreshToken: refreshToken,
-                    replacingOtherAccounts: replacingOtherAccounts, clearSelectedProfile: select && clearProfile,
-                    clearProof: clearProfile ? clearInstalledProof : nil)
-                guard !select || accounts.select(result.account) else { throw AccountStoreError.writeFailed }
-                return try publish(result, previous)
-            } catch AccountStoreError.credentialsChanged {
-                // Ownership checks refuse the write before any mutation.
-                throw AccountStoreError.credentialsChanged
-            } catch {
-                let restored = restoreAccountSession(previous, for: serverID)
-                if restored, select, clearProfile { defaults.set(profile, forKey: profileIdDefaultsKey) }
-                if accounts.selection() != selection {
-                    let prior = selection.flatMap { try? accounts.account($0.localAccountId, onServer: $0.serverId) }
-                    guard accounts.select(prior) else {
-                        blockRuntimeSession()
-                        throw AccountStoreError.writeFailed
-                    }
-                    loadedForServerId = nil
-                    ensureLoaded()
-                    mirrorActiveTokensForExtension()
-                }
-                throw error
-            }
-        }
-    }
-
     /// Explicit receiver targets are persisted without changing the active owner.
     /// Comparison and checked keychain publication occur in one actor turn.
     @discardableResult
@@ -1246,18 +1159,30 @@ actor TokenStore {
         let origin = ServerRegistry.normalize(url: origin)
         guard !serverID.isEmpty, !origin.isEmpty, !accountID.isEmpty,
               !accessToken.isEmpty, !refreshToken.isEmpty else { throw AccountStoreError.invalidIdentity }
-        return try commitSignIn(serverID: serverID, origin: origin, accessToken: accessToken,
-            refreshToken: refreshToken, accountID: accountID, username: username, replacingOtherAccounts: true,
-            clearProfile: true, select: serverID == activeServerId) { result, _ in
-            if serverID == activeServerId {
-                publishInstalledAccount(result, clearProfile: true)
-            } else {
-                // An inactive installation consumes this expectation too.
-                runtimeBlockedServers.remove(serverID)
-                persistentCredentialGenerationID = UUID()
-            }
-            return result
+        let result: AccountSignInResult
+        do {
+            result = try accounts.saveSignIn(serverId: serverID, origin: origin, serverUserId: accountID,
+                                             username: username, accessToken: accessToken,
+                                             refreshToken: refreshToken, replacingOtherAccounts: true)
+        } catch {
+            runtimeBlockedServers.insert(serverID)
+            if serverID == activeServerId { blockRuntimeSession() }
+            throw error
         }
+        runtimeBlockedServers.remove(serverID)
+        accounts.setProfileToken(nil, for: result.account.localAccountId, onServer: serverID)
+        if serverID == activeServerId {
+            accounts.select(result.account)
+            defaults.removeObject(forKey: profileIdDefaultsKey)
+        }
+        // A successful install consumes this expectation even for an inactive target.
+        persistentCredentialGenerationID = UUID()
+        if serverID == activeServerId {
+            activeAccount = nil
+            cachedProfileToken = nil
+            loadedForServerId = nil
+        }
+        return result
     }
 
     /// Saves a sign-in on the active server and makes its account the one
@@ -1272,17 +1197,18 @@ actor TokenStore {
                                replacingOtherAccounts: Bool = true,
                                expectedAccount: RefreshAccountIdentity? = nil) throws -> AccountSignInResult {
         if let expectedAccount, refreshAccountIdentity() != expectedAccount { throw HTTPError.requestIdentityChanged }
+        let result: AccountSignInResult
         do {
             guard temporaryScope == nil, !activeServerId.isEmpty, !accessToken.isEmpty, !refreshToken.isEmpty,
                   accountID == nil || accountID?.isEmpty == false else { throw AccountStoreError.invalidIdentity }
             let origin = ServerRegistry.normalize(url: defaults.string(forKey: serverUrlDefaultsKey) ?? "")
             guard !origin.isEmpty else { throw AccountStoreError.invalidIdentity }
-            return try commitSignIn(serverID: activeServerId, origin: origin, accessToken: accessToken,
-                refreshToken: refreshToken, accountID: accountID, username: username,
-                replacingOtherAccounts: replacingOtherAccounts, clearProfile: clearProfile, select: true) { result, _ in
-                publishInstalledAccount(result, clearProfile: clearProfile)
-                return result
-            }
+            do {
+                result = try accounts.saveSignIn(serverId: activeServerId, origin: origin, serverUserId: accountID,
+                                                 username: username, accessToken: accessToken,
+                                                 refreshToken: refreshToken,
+                                                 replacingOtherAccounts: replacingOtherAccounts)
+            } catch { blockRuntimeSession(); throw error }
         } catch {
             // Recorded here rather than by each caller so login, pairing and
             // `saveTokens` all leave the same durable breadcrumb when the
@@ -1294,12 +1220,11 @@ actor TokenStore {
             )
             throw error
         }
-    }
-
-    private func publishInstalledAccount(_ result: AccountSignInResult, clearProfile: Bool) {
         runtimeBlockedServers.remove(activeServerId)
+        accounts.select(result.account)
         if clearProfile {
             defaults.removeObject(forKey: profileIdDefaultsKey)
+            accounts.setProfileToken(nil, for: result.account.localAccountId, onServer: activeServerId)
             cachedProfileToken = nil
         } else {
             // The install marks the cache loaded below, so the profile proof
@@ -1314,81 +1239,7 @@ actor TokenStore {
         activeAccount = result.account
         loadedForServerId = activeServerId
         mirrorActiveTokensForExtension()
-    }
-
-    struct PairingInstallation: Sendable {
-        let result: AccountSignInResult
-        fileprivate let previousServer: String
-        fileprivate let previousURL: String
-        fileprivate let previousProfile: String?
-        fileprivate let previousSelection: AccountSelection?
-        fileprivate let previouslyBlocked: Bool
-        fileprivate let previousSession: AccountSessionSnapshot
-        fileprivate let installedSession: AccountSessionSnapshot
-        let revision: UUID
-    }
-
-    /// Keep the old route selected until the conditional account write succeeds.
-    /// A refusal therefore has no selector writes to undo after an actor hop.
-    func installPairing(serverID: String, origin: String, accessToken: String, refreshToken: String,
-                        accountID: String, username: String?, replacingOtherAccounts: Bool,
-                        expectedRevision: UUID) throws -> PairingInstallation {
-        try AccountStore.withCredentialLock {
-            guard temporaryScope == nil, selectionRevision == expectedRevision else {
-                throw AccountStoreError.credentialsChanged
-            }
-            let previousServer = activeServerId
-            let previousURL = getServerUrl()
-            let previousProfile = getProfileId()
-            let previousSelection = accounts.selection()
-            let previouslyBlocked = runtimeBlockedServers.contains(serverID)
-            let url = ServerRegistry.normalize(url: origin)
-            return try commitSignIn(serverID: serverID, origin: url, accessToken: accessToken,
-                refreshToken: refreshToken, accountID: accountID, username: username,
-                replacingOtherAccounts: replacingOtherAccounts, clearProfile: true, select: true) { result, previous in
-                let installed = accountSessionSnapshot(for: serverID)
-                guard installed != .unreadable else { throw AccountStoreError.writeFailed }
-                setServerUrl(url)
-                retargetActiveServer(serverId: serverID)
-                publishInstalledAccount(result, clearProfile: true)
-                return PairingInstallation(result: result, previousServer: previousServer, previousURL: previousURL,
-                                           previousProfile: previousProfile, previousSelection: previousSelection,
-                                           previouslyBlocked: previouslyBlocked, previousSession: previous,
-                                           installedSession: installed, revision: selectionRevision)
-            }
-        }
-    }
-
-    /// The HTTP transition lease excludes competing registry switches. Direct
-    /// login, profile and credential writes can still supersede this attempt.
-    @discardableResult
-    func rollbackPairing(_ installation: PairingInstallation) -> Bool {
-        AccountStore.withCredentialLock {
-            let installed = installation.result.account
-            let ownsSelection = temporaryScope == nil && selectionRevision == installation.revision &&
-                activeServerId == installed.serverId && getServerUrl() == installed.origin && getProfileId() == nil &&
-                accounts.selection() == AccountSelection(serverId: installed.serverId, localAccountId: installed.localAccountId)
-            // A later switch can leave the untouched candidate on an inactive
-            // server. Undo just that write without changing the new selection.
-            guard ownsSelection || activeServerId != installed.serverId,
-                  accountSessionSnapshot(for: installed.serverId) == installation.installedSession else { return false }
-            // Publication lifted the target's block. Reinstate it before a
-            // rollback can load or mirror the displaced credentials.
-            if installation.previouslyBlocked { runtimeBlockedServers.insert(installed.serverId) }
-            let restored = restoreAccountSession(installation.previousSession, for: installed.serverId)
-            guard ownsSelection else { return restored }
-            let previous = installation.previousSelection.flatMap {
-                try? accounts.account($0.localAccountId, onServer: $0.serverId)
-            }
-            let selected = accounts.select(previous)
-            setServerUrl(installation.previousURL)
-            setProfileId(installation.previousProfile)
-            retargetActiveServer(serverId: installation.previousServer)
-            loadedForServerId = nil
-            ensureLoaded()
-            mirrorActiveTokensForExtension()
-            return restored && selected
-        }
+        return result
     }
 
     /// Everything a server's accounts held at one moment, with this device
@@ -1439,9 +1290,9 @@ actor TokenStore {
                 }
             }
         }
-        // A durable rollback must preserve an existing runtime block. Only
-        // publishing a new login may lift it during an installation.
-        if !durable {
+        if durable {
+            runtimeBlockedServers.remove(serverID)
+        } else {
             recordSessionEvent(phase: "sessionRestore", outcome: "failed", reason: failureReason)
             runtimeBlockedServers.insert(serverID)
         }
@@ -1535,13 +1386,7 @@ actor TokenStore {
     /// it. A temporary playback scope is ended instead, and reports no
     /// account.
     @discardableResult
-    func signOutActiveAccount(expected: Account? = nil) -> AccountSignOutResult {
-        let refused = AccountSignOutResult(serverId: activeServerId, localAccountId: nil, durable: false)
-        if let expected {
-            guard temporaryScope == nil, activeServerId == expected.serverId, !activeServerId.isEmpty,
-                  activeAccount?.localAccountId == expected.localAccountId, activeAccount?.epoch == expected.epoch,
-                  activeAccount?.serverUserId == expected.serverUserId else { return refused }
-        }
+    func signOutActiveAccount() -> AccountSignOutResult {
         // The deliberate counterpart to `invalidateRejectedRefresh`: reaching
         // login through this path means the app dropped the session on
         // purpose (sign-out), not because the server rejected it. Reports that
@@ -1565,13 +1410,10 @@ actor TokenStore {
             do {
                 // A server whose account needs sign-in has no loaded account,
                 // but signing out still removes it.
-                if let expected {
-                    signedOut = try removeExpectedAccount(expected, localAccountId: expected.localAccountId, serverId: serverId)
-                } else if let target = try activeAccount ?? accounts.activeAccount(onServer: serverId) {
+                if let target = try activeAccount ?? accounts.activeAccount(onServer: serverId) {
                     signedOut = try accounts.signOut(target.localAccountId, onServer: serverId)
                 }
             } catch {
-                if expected != nil { return refused }
                 durable = false
             }
             runtimeBlockedServers.insert(serverId)
@@ -1624,40 +1466,17 @@ actor TokenStore {
         return (try? accounts.activeAccount(onServer: serverId))?.localAccountId
     }
 
-    // The same local account can sign in again while a queued removal waits.
-    // Compare and remove under the account lock, then publish outside it.
-    private func removeExpectedAccount(_ expected: Account, localAccountId: String, serverId: String) throws -> String {
-        try AccountStore.withCredentialLock {
-            guard expected.serverId == serverId, expected.localAccountId == localAccountId,
-                  let epoch = expected.epoch, let user = expected.serverUserId,
-                  let current = try accounts.account(localAccountId, onServer: serverId),
-                  current.isSignedIn, current.epoch == epoch, current.serverUserId == user
-            else { throw AccountStoreError.credentialsChanged }
-            return try accounts.signOut(localAccountId, onServer: serverId)
-        }
-    }
-
     /// Signs out of a saved account that requests do not use: another
     /// account on the active server, or any account on another server. Its
     /// record and this device user's profile proof go; the account in use
     /// is untouched. The loaded account (`loadedAccountId(onServer:)`) signs
     /// out through `signOutActiveAccount()`, which this refuses.
-    func signOutInactiveAccount(_ localAccountId: String, onServer serverId: String,
-                                expected: Account? = nil) -> AccountSignOutResult {
+    func signOutInactiveAccount(_ localAccountId: String, onServer serverId: String) -> AccountSignOutResult {
         let refused = AccountSignOutResult(serverId: serverId, localAccountId: nil, durable: false)
         guard !serverId.isEmpty, temporaryScope?.serverId != serverId else { return refused }
-        if expected != nil {
-            // A queued removal must never load or select an account as a side
-            // effect of checking whether it is still inactive.
-            guard temporaryScope == nil, serverId != activeServerId ||
-                  (loadedForServerId == serverId && activeAccount?.localAccountId != localAccountId) else { return refused }
-        } else if loadedAccountId(onServer: serverId) == localAccountId { return refused }
+        if loadedAccountId(onServer: serverId) == localAccountId { return refused }
         do {
-            if let expected {
-                _ = try removeExpectedAccount(expected, localAccountId: localAccountId, serverId: serverId)
-            } else {
-                try accounts.signOut(localAccountId, onServer: serverId)
-            }
+            try accounts.signOut(localAccountId, onServer: serverId)
             // A selected account that needs to sign in again has no session
             // loaded; it signs out here, and nothing stays selected.
             if accounts.selection()?.localAccountId == localAccountId { _ = accounts.select(nil) }
@@ -1735,7 +1554,6 @@ actor TokenStore {
     }
 
     private func publishOwnerMirror() {
-        readGeneration.withLock { $0 = UUID() }
         let persistent = persistentCredentialGenerationID
         let temporary = temporaryScope.map { (generation: $0.credentialGenerationID, profileId: $0.profileId) }
         ownerMirror.withLock { $0 = (persistentGeneration: persistent, temporary: temporary) }
@@ -1779,25 +1597,6 @@ actor TokenStore {
         return true
     }
 
-    /// Keep the generation check and conditional proof deletion in the
-    /// same actor turn. An active profile uses deactivateProfile instead.
-    func forgetInvalidProfile(_ remembered: RememberedProfile, account: String, server: String, epoch: UUID,
-                              proof: String?, revision: UUID, preferences: ProfileLaunchPreferences) {
-        guard !Task.isCancelled, temporaryScope == nil, selectionRevision == revision,
-              remembered.accountEpoch == epoch.uuidString else { return }
-        let active = refreshAccountIdentity()?.localAccountId == account
-        guard selectionRevision == revision, !active || getProfileId() == nil else { return }
-        var cleared = false
-        preferences.forgetInvalidProfile(remembered, forAccount: account) {
-            cleared = (try? accounts.clearProfileToken(for: account, onServer: server, epoch: epoch, matching: proof)) == true
-            return cleared
-        }
-        if active, cleared, proof != nil, cachedProfileToken == proof {
-            cachedProfileToken = nil
-            mirrorActiveTokensForExtension()
-        }
-    }
-
     /// The active account's sign-in epoch, which remembered profiles are
     /// bound to. Every saved account has one; the name predates accounts,
     /// when a session could lack it.
@@ -1823,8 +1622,7 @@ actor TokenStore {
         profileID: String,
         profileToken: String?,
         expectedAccount: RefreshAccountIdentity,
-        requiringNoOpenProfile: Bool = false,
-        pairedAttempt: PairedProfileAttempt? = nil
+        requiringNoOpenProfile: Bool = false
     ) -> Bool {
         guard temporaryScope == nil,
               refreshAccountIdentity() == expectedAccount,
@@ -1832,13 +1630,6 @@ actor TokenStore {
               !requiringNoOpenProfile || defaults.string(forKey: profileIdDefaultsKey) == nil else {
             return false
         }
-        if let pairedAttempt {
-            return pairedAttempt.commit { commitProfile(profileID, proof: profileToken) }
-        }
-        return commitProfile(profileID, proof: profileToken)
-    }
-
-    private func commitProfile(_ profileID: String, proof profileToken: String?) -> Bool {
         ensureLoaded()
         guard let account = activeAccount,
               accounts.setProfileToken(profileToken, for: account.localAccountId, onServer: activeServerId) else {
@@ -1907,15 +1698,9 @@ actor TokenStore {
             return false
         }
         ensureLoaded()
-        if let account = activeAccount {
-            if expectedProfileSelection != nil {
-                guard let epoch = account.epoch,
-                      (try? accounts.clearProfileToken(for: account.id, onServer: activeServerId,
-                                                       epoch: epoch, matching: cachedProfileToken)) == true
-                else { return false }
-            } else if !accounts.setProfileToken(nil, for: account.localAccountId, onServer: activeServerId) {
-                return false
-            }
+        if let account = activeAccount,
+           !accounts.setProfileToken(nil, for: account.localAccountId, onServer: activeServerId) {
+            return false
         }
         defaults.removeObject(forKey: profileIdDefaultsKey)
         cachedProfileToken = nil
@@ -1988,15 +1773,7 @@ actor TokenStore {
                 if let account = try accounts.activeAccount(onServer: activeServerId),
                    account.isSignedIn, account.origin == origin {
                     activeAccount = account
-                    // Defaults can lag a Keychain write at process exit. Do
-                    // not use the previous epoch's selector before the cold
-                    // launch resolver has run, including on another TV user.
-                    let remembered = ProfileLaunchState.load(from: defaults).rememberedByAccountID[account.localAccountId]
-                    if let remembered, remembered.accountEpoch != account.epoch?.uuidString {
-                        defaults.removeObject(forKey: profileIdDefaultsKey)
-                    } else {
-                        cachedProfileToken = accounts.profileToken(for: account.localAccountId, onServer: activeServerId)
-                    }
+                    cachedProfileToken = accounts.profileToken(for: account.localAccountId, onServer: activeServerId)
                     // Keep the selection mirror that `AccountScope.current`
                     // reads in step with the account requests use.
                     accounts.select(account)

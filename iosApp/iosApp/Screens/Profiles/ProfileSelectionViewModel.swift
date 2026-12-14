@@ -4,20 +4,6 @@ import Foundation
 @MainActor
 class ProfileSelectionViewModel {
     var profiles: [UserProfile] = []
-    #if os(tvOS)
-    var tvFaces = [SyncTVFace]()
-    var offlineServers = [String]()
-    private var localProfiles: [UserProfile]?
-
-    func tileID(for remembered: String?) -> String? {
-        guard localProfiles != nil else { return remembered }
-        let active = auth.activeAccount?.id
-        return tvFaces.first { face in
-            face.links.contains { $0.member.account == active && $0.profile.id == remembered }
-        }?.id
-    }
-    #endif
-    private var pickerGeneration = UUID()
     var isLoading: Bool = false
     var isRefreshing: Bool = false
     var error: ErrorState?
@@ -51,13 +37,6 @@ class ProfileSelectionViewModel {
 
     init() {
         let account = AuthService.shared.activeAccount
-        #if os(tvOS)
-        if let account, (try? SyncTVInboxes.shared.profileMembers().contains { $0.epoch == account.epoch }) == true {
-            accountName = account.username
-            isLoading = true
-            return
-        }
-        #endif
         if let cached: [UserProfile] = ResponseCache.shared.get(CacheKey.profiles) {
             profiles = cached
         } else if let account {
@@ -70,14 +49,6 @@ class ProfileSelectionViewModel {
     /// Fetch the open account's profiles from the server. When it can't be
     /// reached, the account's cached list stays on screen.
     func loadProfiles() async {
-        let generation = UUID()
-        pickerGeneration = generation
-        let revision = TokenStore.shared.selectionRevision
-        let epoch = auth.activeAccount?.epoch
-        func current() -> Bool {
-            !Task.isCancelled && generation == pickerGeneration &&
-                revision == TokenStore.shared.selectionRevision && epoch == auth.activeAccount?.epoch
-        }
         if profiles.isEmpty {
             isLoading = true
         } else {
@@ -85,33 +56,14 @@ class ProfileSelectionViewModel {
         }
         error = nil
         defer {
-            if generation == pickerGeneration {
-                isLoading = false
-                isRefreshing = false
-            }
+            isLoading = false
+            isRefreshing = false
         }
 
         do {
-            #if os(tvOS)
-            if let active = auth.activeAccount, let snapshot = try await SyncTVProfiles.shared.load(active: active) {
-                guard current() else { return }
-                tvFaces = snapshot.faces
-                offlineServers = snapshot.offline
-                localProfiles = snapshot.local
-                profiles = tvFaces.map(\.tile)
-                if profiles.isEmpty { self.error = ErrorState(SyncFailure.unavailable) }
-                return
-            }
-            guard current() else { return }
-            tvFaces = []
-            localProfiles = nil
-            offlineServers = []
-            #endif
             let fresh = try await StartupContentPrefetcher.fetchProfiles()
-            guard current() else { return }
             profiles = fresh
         } catch {
-            guard current() else { return }
             if Self.handsOffToPasswordChange(error) {
                 requiresPasswordChange = true
             } else if profiles.isEmpty {
@@ -125,21 +77,14 @@ class ProfileSelectionViewModel {
     private(set) var accountName: String?
 
     func loadAccount() async {
-        let revision = TokenStore.shared.selectionRevision
-        if let username = try? await SiloAPI.shared.currentUser().username,
-           !Task.isCancelled, revision == TokenStore.shared.selectionRevision {
+        if let username = try? await SiloAPI.shared.currentUser().username {
             accountName = username
         }
     }
 
     var primaryProfile: UserProfile? {
-        #if os(tvOS)
-        let candidates = localProfiles ?? profiles
-        #else
-        let candidates = profiles
-        #endif
-        return candidates.first(where: \.isPrimary)
-            ?? (candidates.count == 1 ? candidates.first : nil)
+        profiles.first(where: \.isPrimary)
+            ?? (profiles.count == 1 ? profiles.first : nil)
     }
 
     /// Select a profile that has no PIN and navigate to home.
@@ -165,20 +110,11 @@ class ProfileSelectionViewModel {
         guard await clearTemporaryManagementContextIfNeeded() else {
             throw ProfileManagementError.temporaryContextCleanupFailed
         }
-        #if os(tvOS)
-        let opened: UserProfile
-        if let face = tvFaces.first(where: { $0.id == profile.id }) {
-            guard profile == face.tile else { throw SyncFailure.changed }
-            opened = try await SyncTVProfiles.shared.select(face, pin: pin)
-        } else {
-            guard localProfiles == nil, !profile.id.contains("/") else { throw SyncFailure.changed }
-            SyncTVProfiles.shared.lock()
-            try await auth.selectProfile(profileId: profile.id, pin: pin, requiresPIN: profile.hasPin)
-            opened = profile
-        }
-        #else
-        try await auth.selectProfile(profileId: profile.id, pin: pin, requiresPIN: profile.hasPin)
-        #endif
+        try await auth.selectProfile(
+            profileId: profile.id,
+            pin: pin,
+            requiresPIN: profile.hasPin
+        )
         #if os(iOS)
         // Identity is committed at this point, so reveal Home immediately.
         // Optional settings and content warm-up must never hold the profile
@@ -191,7 +127,7 @@ class ProfileSelectionViewModel {
         await PlayerSettings.shared.refreshFromServer()
         #if os(tvOS)
         if launchPreferences.isRememberOfferPending {
-            rememberOffer = opened
+            rememberOffer = profile
             return
         }
         #endif

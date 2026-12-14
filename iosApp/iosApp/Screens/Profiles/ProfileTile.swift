@@ -57,7 +57,6 @@ struct ProfileTile: View {
     @Environment(\.locale) private var locale
     let profile: UserProfile
     var isRemembered: Bool = false
-    var accountLabel: String? = nil
     /// Avatar diameter. The picker sizes avatars to the household; badges
     /// and text scale with it.
     var size: CGFloat = tileSize
@@ -103,16 +102,6 @@ struct ProfileTile: View {
                         .foregroundStyle(isFocused ? Color.siloOnSurface : Color.siloOnSurface.opacity(nameOpacity))
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
-
-                    if let accountLabel {
-                        Text(verbatim: accountLabel)
-                            .font(.system(size: metaSize))
-                            .foregroundStyle(Color.siloOnSurface.opacity(isFocused ? 1 : 0.62))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .truncationMode(.middle)
-                            .padding(.top, 2)
-                    }
 
                     if isRemembered {
                         Text(rememberedBadgeLabel)
@@ -222,7 +211,6 @@ struct ProfileTile: View {
 
     private var accessibilityValue: String {
         var values: [String] = []
-        if let accountLabel { values.append(accountLabel) }
         if isRemembered { values.append(rememberedAccessibilityValue) }
         if profile.hasPin { values.append(AppLanguage.string(.profilesPinProtected)) }
         if profile.isChild { values.append(AppLanguage.string(.profilesKidsProfile)) }

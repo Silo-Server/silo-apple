@@ -57,8 +57,6 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
 
     private let session: URLSession
 
-    var pairingID: String?
-
     init(session: URLSession = .shared) {
         self.session = session
     }
@@ -192,7 +190,6 @@ struct PairingDeviceAPI: PairingDeviceAuthorizing {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let bearer { request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
         AppleDeviceIdentity.current.applyHeaders(to: &request)
-        if let pairingID { request.setValue(pairingID, forHTTPHeaderField: "X-Silo-Device-Id") }
     }
 
     private func send<R: Decodable>(_ request: URLRequest, expectedStatus: Int) async throws -> R {

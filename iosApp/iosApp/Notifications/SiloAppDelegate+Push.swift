@@ -190,7 +190,6 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
                 if let serverId = ServerRegistry.shared.activeServerId, !serverId.isEmpty {
                     await TokenStore.shared.retargetActiveServer(serverId: serverId)
                 }
-                async let profileSync = SyncStore.shared.profileWake()
                 async let inboxSynced = ApplePushNotificationSyncCoordinator.shared.sync()
                 // Same path as DownloadBackgroundRefresh: a new-episode push
                 // for a monitored series registers the episode and enqueues
@@ -204,8 +203,7 @@ extension SiloAppDelegate: UNUserNotificationCenterDelegate {
                 if !Task.isCancelled {
                     await DownloadManager.shared.onAppActive()
                 }
-                let changed = await profileSync
-                return await inboxSynced.fetchedDeliveries || changed
+                return await inboxSynced.fetchedDeliveries
             }
             group.addTask {
                 try? await Task.sleep(for: .seconds(seconds))

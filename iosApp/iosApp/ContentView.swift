@@ -89,7 +89,6 @@ struct ContentView: View {
         // flow; the flow's root is rebuilt for the account that opens
         // (`profileFlowRoot`) rather than the whole stack mid-switch.
         if router.authState == .needsProfile { return "profileSelection" }
-        if router.isReceivingCompanionSetup { return router.companionRoot }
         return serverRegistry.activeServerId
     }
 
@@ -513,10 +512,6 @@ struct ContentView: View {
 
     var body: some View {
         sessionTaskContent
-        #if !os(tvOS)
-        .modifier(SyncLinks())
-        .environment(router)
-        #endif
         // The speed scheduler starts out in the background and follows the
         // scene from its first phase, so a launch into the background reads
         // and tests nothing.

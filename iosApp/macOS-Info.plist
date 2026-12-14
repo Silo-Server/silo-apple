@@ -24,7 +24,6 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>org.siloserver.silo</string>
-				<string>silo</string>
 			</array>
 		</dict>
 	</array>

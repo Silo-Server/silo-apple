@@ -10208,9 +10208,6 @@ class PlayerViewModel {
             duration: duration,
             endCreditsStart: finalEndCreditsStart
         )
-        #if !os(tvOS)
-        if currentItemCompleted || crossedWatchedThreshold { SyncFirstWatch.completed() }
-        #endif
         SeriesPlaybackReturnInbox.publish(
             seriesPlaybackReturn(completed: currentItemCompleted || crossedWatchedThreshold),
             generation: seriesReturnGeneration

@@ -1202,11 +1202,12 @@ final class DownloadManager {
     /// same server, are untouched. When the account is the active scope,
     /// the manager deactivates first.
     ///
-    /// If credentials have already been removed, pass the earlier ownership
-    /// so transfers and files from before accounts can still be identified.
+    /// Call it before `AccountStore.signOut` removes the account: while the
+    /// account is still its server's legacy data owner, its transfers and
+    /// downloads from before accounts are found and deleted too. Returns
+    /// the bytes freed.
     @discardableResult
-    func deleteAllDownloads(forAccount localAccountId: String, serverId: String,
-                            ownedLegacyData: Bool = false) async -> Int64 {
+    func deleteAllDownloads(forAccount localAccountId: String, serverId: String) async -> Int64 {
         guard !localAccountId.isEmpty, !serverId.isEmpty else { return 0 }
         let key = Self.accountKey(serverId, localAccountId)
         removedAccounts.insert(key)
@@ -1217,15 +1218,14 @@ final class DownloadManager {
         releasedProgressClaims = releasedProgressClaims.filter { !$0.key.hasPrefix(key + "\n") }
         // Stopped first, so no transfer of the account lands after the delete.
         let cancelled = await sessionDelegate.cancelTasks(
-            ofAccount: localAccountId, onServer: serverId, servers: attributionServers, ownedLegacyData: ownedLegacyData
+            ofAccount: localAccountId, onServer: serverId, servers: attributionServers
         )
         for task in cancelled {
             intentionalCancels.insert(IntentionalCancel(taskId: task.taskId, owner: task.owner))
         }
         // A save queued for the account before this would write its store back.
         await waitForQueuedSaves()
-        let freed = await DownloadStore.shared.removeAccount(serverId: serverId, localAccountId: localAccountId,
-                                                              ownedLegacyData: ownedLegacyData)
+        let freed = await DownloadStore.shared.removeAccount(serverId: serverId, localAccountId: localAccountId)
         if loadedScope != nil { await refreshOtherDownloadStorage() }
         return freed
     }

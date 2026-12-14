@@ -101,19 +101,7 @@ extension ContentView {
     @ViewBuilder
     var loginRoot: some View {
         #if os(tvOS)
-        if let renewal = router.accountSignIn?.pairedRenewal {
-            SyncTVView(requiredServer: renewal.owner.server, renewal: renewal) { _ in
-                router.showProfileSelection()
-            }
-        } else {
-            TVLoginView(router: router)
-        }
-        #elseif os(iOS)
-        if let renewal = router.accountSignIn?.pairedRenewal {
-            SyncTabletReceiver(renewal: renewal, renewalRouter: router)
-        } else {
-            LoginView(router: router)
-        }
+        TVLoginView(router: router)
         #else
         LoginView(router: router)
         #endif

@@ -117,14 +117,6 @@ final class AccountStore: @unchecked Sendable {
     /// the index must see the others' commits.
     private static let lock = NSRecursiveLock()
 
-    /// Reader replacement and account writes use the same transaction boundary.
-    /// Keep the work synchronous. No calls back into an actor while holding it.
-    static func withCredentialLock<T>(_ body: () throws -> T) rethrows -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body()
-    }
-
     private let readItem: @Sendable (String) throws -> String?
     private let writeItem: @Sendable (String, String) -> Bool
     private let removeItem: @Sendable (String) -> Bool
@@ -286,11 +278,7 @@ final class AccountStore: @unchecked Sendable {
         username: String?,
         accessToken: String,
         refreshToken: String?,
-        replacingOtherAccounts: Bool,
-        clearSelectedProfile: Bool = false,
-        clearProof: (@Sendable (AccountStore, Account) -> Bool)? = {
-            $0.setProfileToken(nil, for: $1.localAccountId, onServer: $1.serverId)
-        }
+        replacingOtherAccounts: Bool
     ) throws -> AccountSignInResult {
         guard Account.isValidServerId(serverId), !origin.isEmpty, !accessToken.isEmpty,
               serverUserId?.isEmpty != true, refreshToken?.isEmpty != true else {
@@ -306,11 +294,7 @@ final class AccountStore: @unchecked Sendable {
             let match = serverUserId.flatMap { id in
                 existing.first { $0.serverUserId == id && $0.origin == origin }
             }
-            if let renewal = TVPairingRenewal.replacing,
-               !renewal.permits(match, replacement: TVAccountOwnership.installing) {
-                throw AccountStoreError.credentialsChanged
-            }
-            var account: Account
+            let account: Account
             if var refreshed = match {
                 refreshed.accessToken = accessToken
                 refreshed.refreshToken = refreshToken
@@ -331,27 +315,6 @@ final class AccountStore: @unchecked Sendable {
                     addedAt: now,
                     lastUsedAt: now
                 )
-            }
-            account.enrollmentReceipt = Account.enrollmentReceipt(for: refreshToken)
-            let owner = TVAccountOwnership.installing
-            account.tvOwner = owner?.account == serverUserId ? owner : nil
-            // Identity transition acquisition may have suspended since the
-            // viewer approved this pairing. Compare inside the write lock.
-            if let approval = TVPairingWriteExpectation.approved, match?.epoch != approval.replacementEpoch {
-                throw AccountStoreError.credentialsChanged
-            }
-            if let isCurrent = TVPairingWriteExpectation.isCurrent, match?.isSignedIn == true || !isCurrent() {
-                throw AccountStoreError.credentialsChanged
-            }
-            // A refreshed row is immediately readable under the same local
-            // account ID. Invalidate the old proof before publishing its new
-            // epoch, even if the process never reaches the selector commit.
-            if let clearProof, !clearProof(self, account) { throw AccountStoreError.writeFailed }
-            if clearSelectedProfile {
-                defaults.removeObject(forKey: SharedStorage.profileIdKey)
-                guard !defaults.containsObject(forKey: SharedStorage.profileIdKey) else {
-                    throw AccountStoreError.writeFailed
-                }
             }
             try writeRecord(account)
 
@@ -400,7 +363,6 @@ final class AccountStore: @unchecked Sendable {
             }
             account.accessToken = accessToken
             account.refreshToken = refreshToken
-            if let receipt = Account.enrollmentReceipt(for: refreshToken) { account.enrollmentReceipt = receipt }
         }
     }
 
@@ -441,7 +403,6 @@ final class AccountStore: @unchecked Sendable {
             account.accessToken = nil
             account.refreshToken = nil
             account.epoch = nil
-            account.enrollmentReceipt = nil
             account.needsSignIn = true
         }
     }
@@ -600,7 +561,7 @@ final class AccountStore: @unchecked Sendable {
             // dropping the server would orphan.
             guard var index = try loadIndex(), index.legacySessionsMigrated else { throw AccountStoreError.notFound }
             for account in merge.moved {
-                var moved = Account(
+                try writeRecord(Account(
                     localAccountId: account.localAccountId,
                     serverId: survivor,
                     origin: origin,
@@ -614,10 +575,7 @@ final class AccountStore: @unchecked Sendable {
                     addedAt: account.addedAt,
                     lastUsedAt: account.lastUsedAt,
                     needsSignIn: account.needsSignIn
-                )
-                moved.tvOwner = account.tvOwner
-                moved.enrollmentReceipt = account.enrollmentReceipt
-                try writeRecord(moved)
+                ))
                 if let proof = profileToken(for: account.localAccountId, onServer: dropped),
                    profileToken(for: account.localAccountId, onServer: survivor) == nil {
                     setProfileToken(proof, for: account.localAccountId, onServer: survivor)
@@ -748,29 +706,17 @@ final class AccountStore: @unchecked Sendable {
 
     @discardableResult
     func setProfileToken(_ token: String?, for localAccountId: String, onServer serverId: String) -> Bool {
-        locked {
-            let key = SharedStorage.accountProfileTokenAccount(serverID: serverId, localAccountID: localAccountId)
-            if let token { return profileKeychain.set(token, for: key) }
-            return profileKeychain.delete(key)
-        }
-    }
-
-    /// A delayed profile response may only invalidate the exact proof it
-    /// observed. Authentication failures and unreadable records fail closed.
-    func clearProfileToken(for localAccountId: String, onServer serverId: String,
-                           epoch: UUID, matching proof: String?) throws -> Bool {
-        try locked {
-            guard let current = try account(localAccountId, onServer: serverId), current.isSignedIn,
-                  current.epoch == epoch, try checkedProfileToken(for: localAccountId, onServer: serverId) == proof
-            else { return false }
-            return proof == nil || setProfileToken(nil, for: localAccountId, onServer: serverId)
-        }
+        let key = SharedStorage.accountProfileTokenAccount(serverID: serverId, localAccountID: localAccountId)
+        if let token { return profileKeychain.set(token, for: key) }
+        return profileKeychain.delete(key)
     }
 
     // MARK: - Private
 
     private func locked<T>(_ body: () throws -> T) rethrows -> T {
-        try Self.withCredentialLock(body)
+        Self.lock.lock()
+        defer { Self.lock.unlock() }
+        return try body()
     }
 
     /// Applies `change` to the stored record, under the lock, and writes it

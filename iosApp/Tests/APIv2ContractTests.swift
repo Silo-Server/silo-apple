@@ -236,7 +236,7 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertTrue(profile.isPrimary)
         XCTAssertEqual(profile.allowedLibraryIds, ["3"])
         XCTAssertEqual(profile.avatarSource, .preset)
-        XCTAssertEqual(profile.avatarUrl, "/profile-avatars/farm-cow.png")
+        XCTAssertEqual(profile.avatarUrl, "/avatars/presets/fox.png")
         XCTAssertEqual(profile.maxContentRating, "", "cleared string member is emitted empty")
         XCTAssertEqual(profile.updatedAt.timeIntervalSince1970, 1_767_323_045, accuracy: 0.0005)
         XCTAssertEqual(profile.createdAt, profile.updatedAt)
@@ -345,7 +345,7 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertEqual(info.links.openapi, "/api/v2/openapi.json")
         XCTAssertEqual(info.links.capabilities, "/api/v2/capabilities")
         XCTAssertFalse(info.contractDigest.isEmpty)
-        XCTAssertEqual(try entry("get_system_info_ok").responseHeaders["Cache-Control"], "private, no-cache")
+        XCTAssertEqual(try entry("get_system_info_ok").responseHeaders["Cache-Control"], "no-cache")
     }
 
     // MARK: getCatalogSearchCapabilities

@@ -338,11 +338,11 @@ final class NetworkSignInTests: XCTestCase {
     /// servers without `network_link_keeps_password` turn it off, and the
     /// Connect sheet says so.
     func testNetworkLinkKeepsThePasswordOnlyWhenTheServerSaysSo() throws {
-        let older = try Support.decoder.decode(APIv2ExternalSignInCapabilities.self, from: Support.mutatedBody(
-            named: "get_external_sign_in_capabilities_ok", bundleClass: Self.self) { $0["network_link_keeps_password"] = nil })
+        let older = try decode(APIv2ExternalSignInCapabilities.self, "get_external_sign_in_capabilities_ok")
         XCTAssertNil(older.networkLinkKeepsPassword)
         XCTAssertFalse(older.keepsPasswordOnNetworkLink, "absent from servers that predate it")
-        let keeps = try decode(APIv2ExternalSignInCapabilities.self, "get_external_sign_in_capabilities_ok")
+        let keeps = try Support.decoder.decode(APIv2ExternalSignInCapabilities.self, from: Support.mutatedBody(
+            named: "get_external_sign_in_capabilities_ok", bundleClass: Self.self) { $0["network_link_keeps_password"] = true })
         XCTAssertTrue(keeps.keepsPasswordOnNetworkLink)
         let unserved = try Support.decoder.decode(APIv2ExternalSignInCapabilities.self, from: Support.mutatedBody(
             named: "get_external_sign_in_capabilities_ok", bundleClass: Self.self) {

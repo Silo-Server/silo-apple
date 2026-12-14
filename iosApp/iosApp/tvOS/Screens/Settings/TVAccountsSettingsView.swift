@@ -18,9 +18,6 @@ import SwiftUI
 /// or removed.
 struct TVAccountsSettingsView: View {
     @Environment(AppRouter.self) private var router
-    @State private var inboxes = SyncTVInboxes.shared
-    @State private var services = false
-    @State private var pairing = false
     @State private var registry = ServerRegistry.shared
     @State private var directory = AccountDirectory.shared
     /// The account waiting to sign in again whose choices are open.
@@ -32,8 +29,6 @@ struct TVAccountsSettingsView: View {
         case account(String)
         case addAccount(String)
         case removeServer(String)
-        case sync, check, services
-        case offer(String, Bool)
         case addServer
     }
 
@@ -47,26 +42,6 @@ struct TVAccountsSettingsView: View {
                     serverSection(server)
                 }
 
-                row(.siloSyncServices, id: .services) { services = true }
-                row(.siloSyncShowQR, id: .sync) { pairing = true }
-                row(.siloSyncUpdate, id: .check) { Task { await inboxes.refresh() } }
-                if inboxes.failed { Text(.siloSyncError) }
-                if inboxes.offerEnded { Text(.siloSyncTvInviteRetry) }
-                ForEach(inboxes.removals, id: \.self) { name in
-                    Text(.siloSyncTvRemoved)
-                    Text(verbatim: name)
-                }
-                ForEach(inboxes.slots) { slot in
-                    ForEach(slot.offers) { offer in
-                        Text(verbatim: offer.label + " · " + offer.endpoint)
-                        row(.siloSyncAccept, id: .offer(offer.id, true)) {
-                            Task { await inboxes.decide(slot.id, offer: offer, accept: true) }
-                        }
-                        row(.siloSyncDecline, id: .offer(offer.id, false)) {
-                            Task { await inboxes.decide(slot.id, offer: offer, accept: false) }
-                        }
-                    }
-                }
                 row(.settingsAccountsAddServer, id: .addServer) {
                     // Pushed, so Menu returns here (TVMainTabView `.serverSetup`).
                     router.navigate(to: .serverSetup)
@@ -90,15 +65,6 @@ struct TVAccountsSettingsView: View {
         .background(SettingsBackdrop())
         .defaultFocus($focusedRow, defaultRow)
         .onAppear { directory.reload() }
-        .task { await inboxes.refresh() }
-        .fullScreenCover(isPresented: $services) { SyncServiceEditor { _ in } }
-        .fullScreenCover(isPresented: $pairing) {
-            SyncTVView { accounts in
-                directory.reload()
-                router.showProfileSelection()
-                if accounts.count > 1 { router.showChangeAccount() }
-            }
-        }
         .confirmationDialog(
             expiredTarget.map { account in
                 Text(.settingsAccountsExpiredTitleAppleTv(account.username ?? AppLanguage.string(.settingsAccountsAccount, locale: locale)))
