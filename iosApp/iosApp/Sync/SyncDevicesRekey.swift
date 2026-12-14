@@ -38,7 +38,10 @@ enum SyncDeviceRemoval {
                 let holdsMaterial = target["token_hash"] != nil || target["wrap_key"] != nil || appKey
                     || !(target["keys"] as? [SyncJSON] ?? []).isEmpty || !(target["past_keys"] as? [SyncJSON] ?? []).isEmpty
                 guard !cleanTV || !holdsMaterial else { throw SyncFailure.changed }
-                if holdsMaterial { record["kind"] = nil }
+                if holdsMaterial {
+                    record["display_kind"] = "tv"
+                    record["kind"] = nil
+                }
                 var servers = Set(target["servers"] as? [String] ?? [])
                 servers.formUnion(try list.syncObjects("servers").map { try $0.syncString("server_id") })
                 servers.formUnion(try removed.syncObjects("servers").map { try $0.syncString("id") })

@@ -314,6 +314,52 @@ final class SyncAccountReviewTests: XCTestCase {
     }
 
     @MainActor
+    func testRotatedTVStillBlocksLegacyDepartureAfterRestart() async throws {
+        let at = "2026-01-01T00:00:00.000Z"
+        let member = ["account_id": "user", "added_at": at]
+        let a: SyncJSON = ["server_id": "a", "addresses": [SyncJSON](), "accounts": [member]]
+        let b: SyncJSON = ["server_id": "b", "addresses": [SyncJSON](), "accounts": [member]]
+        let account = try SyncAccount(server: a, account: member)
+        let binding = Data(count: 32).syncEncoded
+        let ref = ["server_id": "b", "account_id": "user", "join_id": at, "binding": binding]
+        for oldWriter in [false, true] {
+            var state = try SyncVault.fresh()
+            var list = try state.list
+            list["servers"] = [a, b]
+            let tv: SyncJSON = ["kind": "tv", "id": "screen", "token_hash": binding,
+                                "tv_device_ids": ["legacy"], "tv_bindings": [ref]]
+            list["devices"] = [tv]
+            try state.adopt(list, remote: nil)
+            try SyncDeviceRemoval.apply(to: &list, own: state.id, removing: "screen", openers: [], now: at)
+            var removed = list.mergeMap("removed")
+            var row = try XCTUnwrap(removed.mergeRows("devices").first)
+            XCTAssertNil(row["kind"])
+            XCTAssertEqual(row.mergeText("display_kind"), "tv")
+            if oldWriter {
+                row["display_kind"] = nil
+                removed["devices"] = [row]
+                list["removed"] = removed
+            }
+            try state.adopt(list, remote: nil)
+            state = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+            let pending = try XCTUnwrap(SyncStore(vault: state, persist: { _ in }).pendingTVRemovals.first)
+            XCTAssertEqual(try pending.fingerprints(SyncAccount(server: b, account: member)), [binding])
+            XCTAssertEqual(pending.servers["a"], ["a/legacy"])
+            try SyncStore.recordRemoval(account, in: &list, at: at)
+            try state.adopt(list, remote: nil)
+            let restart = try JSONDecoder().decode(SyncVault.self, from: JSONEncoder().encode(state))
+            let work = try XCTUnwrap(restart.departures?.values.first)
+            XCTAssertEqual(work.legacyIDs, ["legacy"])
+            XCTAssertTrue(work.bindings.isEmpty)
+            let done = try await SyncStore.checkPairing(bindings: work.bindings, legacy: work.legacyIDs) { method, _ in
+                XCTAssertEqual(method, "GET")
+                return ["items": [["id": UUID().uuidString, "device_id": "legacy"]]]
+            }
+            XCTAssertFalse(done)
+        }
+    }
+
+    @MainActor
     func testOfflineDepartureLearnsLaterTVAndKeyWithoutInheritingTheRejoin() throws {
         let joined = "2026-01-01T00:00:00.000Z"
         let removal = "2026-01-03T00:00:00.000Z"

@@ -51,6 +51,14 @@ struct SyncDeparture: Codable {
         return Set(legacyTVs.values.flatMap { $0 })
     }
 
+    // A removal requiring rotation loses kind. Older writers also
+    // omitted the display label but retained the pairing history.
+    private static func wasTV(_ row: SyncJSON) -> Bool {
+        row.mergeText("kind") == "tv" || row.mergeText("display_kind") == "tv" ||
+            !row.mergeStrings("tv_device_ids").isEmpty || !row.mergeRows("tv_bindings").isEmpty ||
+            !row.mergeStrings("reader_token_hashes").isEmpty
+    }
+
     /// A conflict can introduce a binding after the membership has gone
     /// from the local list. Revisit both live and removed device rows on
     /// every adoption, even when this departure already survived a restart.
@@ -70,7 +78,7 @@ struct SyncDeparture: Codable {
                 for ref in refs { bindings.insert(try ref.syncBytes("binding", 32).syncEncoded) }
                 scoped.insert(id)
                 legacy[id] = nil
-            } else if !scoped.contains(id), device.mergeText("kind") == "tv" || device.mergeText("display_kind") == "tv" {
+            } else if !scoped.contains(id), Self.wasTV(device) {
                 // Neither server history nor a binding for a different
                 // membership proves there was no legacy session here.
                 let ids = device.mergeStrings("tv_device_ids").filter { !$0.isEmpty }
