@@ -362,12 +362,8 @@ enum ProfileAvatarResolver {
 
     static func imageURL(for value: String) -> String? {
         if value.hasPrefix("preset:") {
-            for group in ProfileAvatarPresets.categories {
-                if let preset = group.presets.first(where: { $0.ref == value }) {
-                    return serverResolvedImageURL(preset.path)
-                }
-            }
-            return nil
+            let id = String(value.dropFirst("preset:".count))
+            return serverResolvedImageURL(ProfileAvatarCatalog.imagePath(for: id))
         }
         if value.hasPrefix("upload:") { return nil }
 

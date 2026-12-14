@@ -386,6 +386,11 @@ struct APIv2Client: Sendable {
         }
     }
 
+    func profileAvatarCatalog(locale: String) async throws -> ProfileAvatarCatalog {
+        try await householdRequest("GET", path: "/api/v2/profiles/avatar-catalog",
+            query: ["locale": locale], status: 200, namesProfile: false)
+    }
+
     func householdProfiles() async throws -> [UserProfile] {
         try await householdProfileList().profiles
     }

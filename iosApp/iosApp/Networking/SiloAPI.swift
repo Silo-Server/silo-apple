@@ -857,6 +857,13 @@ actor SiloAPI {
 
     // --- Profiles ---
 
+    func profileAvatarCatalog(locale: String) async -> [ProfileAvatarCatalog.Category] {
+        guard let catalog = try? await apiV2Client.profileAvatarCatalog(locale: locale), catalog.isValid else {
+            return ProfileAvatarCatalog.legacyCategories
+        }
+        return catalog.categories
+    }
+
     func listProfiles() async throws -> [UserProfile] {
         try await apiV2Client.householdProfiles()
     }
