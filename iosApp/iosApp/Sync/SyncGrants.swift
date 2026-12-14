@@ -63,7 +63,7 @@ struct SyncGrantTarget: Identifiable {
     let key: Data?
     let snapshot: Data
 
-    static func choices(_ servers: [SyncJSON]) throws -> [Self] {
+    static func choices(_ servers: [SyncJSON], unverified: [String: String]? = nil) throws -> [Self] {
         var choices = [Self]()
         for server in servers {
             let id = try server.syncString("server_id")
@@ -76,10 +76,11 @@ struct SyncGrantTarget: Identifiable {
                                     addresses: addresses, key: nil, snapshot: snapshot))
                 continue
             }
+            guard server["sign_in"] as? String == "key" else { continue }
             for entry in try server.syncObjects("accounts") {
                 guard entry["role"] as? String == "user" else { continue }
                 let account = try SyncAccount(server: server, account: entry)
-                guard let key = account.person else { continue }
+                guard let key = account.person, unverified?[account.id] != account.join else { continue }
                 choices.append(Self(server: id, name: name, account: account.account, username: account.username,
                                     addresses: addresses, key: key, snapshot: snapshot))
             }
@@ -297,7 +298,7 @@ struct SyncGrantView: View {
             .disabled(store.busy)
             .navigationTitle(.siloSyncAllowApp)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { dismiss() } } }
-            .onAppear { choices = (try? SyncGrantTarget.choices(store.servers)) ?? [] }
+            .onAppear { choices = (try? SyncGrantTarget.choices(store.servers, unverified: store.vault?.unverified)) ?? [] }
         }
     }
 }

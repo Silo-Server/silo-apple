@@ -95,8 +95,10 @@ enum SyncPage {
                 result["role"] = account["role"] as? String
                 result["usesProfiles"] = account["uses_profiles"] as? Bool == true && account["profile_detach"] as? Bool != true
                 if result["usesProfiles"] as? Bool == true { result["profileSelection"] = account["profile_selection"] as? [String] }
+                let membership = try row.syncString("server_id") + "/" + account.syncString("account_id")
                 result["canGrant"] = account["role"] as? String == "user" && row["sign_in"] as? String == "key"
                     && account["person_key"] != nil && account["person_public_key"] != nil
+                    && state.unverified?[membership] != account["added_at"] as? String
                 return result
             }
             return item
@@ -244,7 +246,7 @@ struct SyncPageSession: View {
                     let change = frame["change"] as? SyncJSON ?? [:]
                     if granting {
                         let request = try SyncGrantRequest(frame: frame)
-                        targets = try SyncPage.selected(frame.syncObjects("accounts"), options: SyncGrantTarget.choices(store.servers))
+                        targets = try SyncPage.selected(frame.syncObjects("accounts"), options: SyncGrantTarget.choices(store.servers, unverified: state.unverified))
                         sharesAccount = targets.contains { $0.account != nil }
                         title = .siloSyncAllowApp
                         details = ([request.name] + targets.map {
@@ -273,7 +275,10 @@ struct SyncPageSession: View {
                 if let grants { try await channel.send("grants", ["id": id, "servers": grants]) }
                 else {
                     var result: SyncJSON = ["id": id, "status": status]
-                    if status == "done", !deleting, let current = store.vault {
+                    if !deleting, status != "declined", store.vault?.publication != nil {
+                        result["status"] = "failed"
+                        result["pending"] = true
+                    } else if status == "done", !deleting, let current = store.vault {
                         let through = try await SyncPage.receipts(current)
                         if try !SyncPage.pending(current, through: through).isEmpty { result["pending"] = true }
                     }
