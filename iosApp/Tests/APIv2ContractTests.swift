@@ -236,7 +236,7 @@ final class APIv2ContractTests: XCTestCase {
         XCTAssertTrue(profile.isPrimary)
         XCTAssertEqual(profile.allowedLibraryIds, ["3"])
         XCTAssertEqual(profile.avatarSource, .preset)
-        XCTAssertEqual(profile.avatarUrl, "/avatars/presets/fox.png")
+        XCTAssertEqual(profile.avatarUrl, "/profile-avatars/farm-cow.png")
         XCTAssertEqual(profile.maxContentRating, "", "cleared string member is emitted empty")
         XCTAssertEqual(profile.updatedAt.timeIntervalSince1970, 1_767_323_045, accuracy: 0.0005)
         XCTAssertEqual(profile.createdAt, profile.updatedAt)
