@@ -315,6 +315,47 @@ final class SyncProfilesTests: XCTestCase {
         }
     }
 
+    func testRecoveryLeavesUnchangedStampsForPeerEditsAndProtectsAnOlderServerPIN() throws {
+        let (account, initial, _) = try fixture()
+        let source = recovered(main, local: "9", name: "Sam")
+        let first = "2026-01-01T00:00:00.000Z"
+        let later = "2026-01-02T00:00:00.000Z"
+        let last = "9999-12-31T23:59:59.999Z"
+        var row = source
+        row["added_at"] = first
+        row["pin"] = ["clear": true]
+        row["settings"] = ["quality": "3"]
+        row["recovered_version"] = 3
+        row["changed"] = ["recovered_version": first, "settings.quality": first,
+                          "max_content_rating": first, "requests_blocked": last]
+        var list = initial
+        list["profiles"] = ["items": [row], "main": main, "version": 3] as SyncJSON
+        var held: SyncJSON = ["version": 9, "participating": true, "max_profiles": 4, "edits_token": "",
+                              "items": [source], "local_only": [SyncJSON](), "deleted_here": [SyncJSON]()]
+        var draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+        try draft.prepareChoice()
+        try draft.commit(to: &list)
+        row["settings"] = ["quality": ""]
+        row["max_content_rating"] = "G"
+        row["changed"] = ["recovered_version": first, "settings.quality": later, "max_content_rating": later]
+        let peer: SyncJSON = ["items": [row], "main": main, "version": 4]
+        let current = list.mergeMap("profiles")
+        for (a, b) in [(peer, current), (current, peer)] {
+            list["profiles"] = try SyncMerge.profiles(a, b, [:])
+            held["version"] = 12
+            draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+            XCTAssertEqual(draft.items[0]["max_content_rating"] as? String, "G")
+            XCTAssertEqual(draft.items[0].stamp("requests_blocked"), last)
+            XCTAssertEqual(draft.items[0].mergeMap("settings")["quality"] as? String, "")
+        }
+        held["items"] = [recovered(main, local: "9", name: "Sam", protected: true)]
+        held["version"] = 2
+        draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)
+        XCTAssertThrowsError(try draft.prepareChoice())
+        draft.clearPIN.insert(main)
+        try draft.prepareChoice()
+    }
+
     func testBringingChildRequiresSourceDigestAndRetainsLimitsAndPortableSettings() throws {
         let (account, list, held) = try fixture(active: true)
         var draft = try SyncProfiles(account: account, list: list, held: held, excluded: ["local"], review: true)

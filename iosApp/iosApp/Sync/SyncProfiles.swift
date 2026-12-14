@@ -244,9 +244,11 @@ struct SyncProfiles {
         let heldBack = blockedFields(member).union(member.profileChanges).union(retained.keys)
         for field in profileFields where !heldBack.contains(field) {
             guard let value = member[field] else { throw SyncFailure.malformed }
-            item.markProfile(field, value)
+            if SyncMerge.canonical(item[field]) != SyncMerge.canonical(value) {
+                item.markProfile(field, value)
+            }
         }
-        if !heldBack.contains("pin"), member["has_pin"] as? Bool == true,
+        if !heldBack.contains("pin"), !heldBack.contains("pin_recovery_required"), member["has_pin"] as? Bool == true,
            !item.requiresPINRecovery, item.mergeMap("pin")["set"] == nil {
             item.setSharedPIN(["keep": true])
         }
@@ -277,11 +279,13 @@ struct SyncProfiles {
         var settings = item["settings"] as? [String: String] ?? [:]
         var stamps = item["changed"] as? [String: String] ?? [:]
         for key in keys where !excluded.contains(key) {
+            let old = settings[key]
             if let text = raw?[key] { settings[key] = text }
             else if let value = values[key] {
                 let data = try JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed, .sortedKeys])
                 settings[key] = String(decoding: data, as: UTF8.self)
             } else { settings[key] = "" }
+            guard old != settings[key] else { continue }
             stamps["settings." + key] = item.nextProfileStamp(after: stamps["settings." + key])
         }
         item["settings"] = settings
@@ -391,8 +395,12 @@ struct SyncProfiles {
                 guard !items[i].requiresPINRecovery || verifiedRecovery[id] == digits else { throw SyncFailure.profilePINRequired }
                 items[i].setSharedPIN(["set": digits])
             } else if (items[i]["pin"] as? SyncJSON)?["clear"] as? Bool == true,
-                      locals.contains(where: { $0.localID == matches[id] && $0["has_pin"] as? Bool == true }) {
-                // A preexisting local PIN needs a separate clear decision.
+                      locals.contains(where: { $0.localID == matches[id] && $0["has_pin"] as? Bool == true }) ||
+                        (account.consent != true && members.contains {
+                            $0.sharedID == id && $0["has_pin"] as? Bool == true
+                        }) {
+                // A newly recovered account may already be participating on
+                // its server. Clearing its PIN still requires local consent.
                 throw SyncFailure.profilePINRequired
             }
         }
