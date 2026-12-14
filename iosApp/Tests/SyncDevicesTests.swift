@@ -366,7 +366,8 @@ final class SyncDevicesTests: XCTestCase {
         } catch SyncFailure.changed {}
         XCTAssertEqual(requests, ["GET", "PUT", "GET"])
         XCTAssertEqual(store.vault?.remote?.version, 5)
-        XCTAssertTrue(try store.devices.last?.syncData == tv.syncData)
+        let retained = try XCTUnwrap(store.devices.first { $0["id"] as? String == "tv" })
+        XCTAssertTrue(try retained.syncData == tv.syncData)
     }
 
     @MainActor
