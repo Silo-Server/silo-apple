@@ -148,6 +148,36 @@ final class SyncProfilesTests: XCTestCase {
         XCTAssertEqual(Set(faces.filter { $0.shared == nil }.map(\.id)).count, 2)
     }
 
+    func testSharedPINChecksOnlyShownParticipatingSessions() throws {
+        let (account, list, held) = try fixture(active: true)
+        var first = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: false)
+        first.loginEpoch = UUID()
+        var server = try XCTUnwrap(list.syncObjects("servers").first)
+        server["server_id"] = "secondary"
+        var other = list
+        other["servers"] = [server]
+        let target = try SyncAccount(server: server, account: list.profileAccount(account))
+        var second = try SyncProfiles(account: target, list: other, held: held, excluded: [], review: false)
+        second.loginEpoch = UUID()
+        let face = try XCTUnwrap(SyncProfilesFace.grouped([first, second]).first { $0.shared == main })
+        let chosen = try XCTUnwrap(face.links.first)
+        let recipients = face.additionalRecipients(after: chosen)
+        XCTAssertEqual(recipients.map(\.id), [target.id])
+        let shown = try XCTUnwrap(recipients.first)
+        XCTAssertTrue(face.stillParticipates(shown, in: second))
+        XCTAssertFalse(face.stillParticipates(shown, in: first))
+        second.selection.remove(main)
+        XCTAssertFalse(face.stillParticipates(shown, in: second))
+        second.selection.insert(main)
+        second.entry["profile_detach"] = true
+        XCTAssertFalse(face.stillParticipates(shown, in: second))
+        second.entry["profile_detach"] = false
+        second.loginEpoch = UUID()
+        XCTAssertFalse(face.stillParticipates(shown, in: second))
+        let unprotected = try XCTUnwrap(SyncProfilesFace.grouped([first, second]).first { $0.shared == kids })
+        XCTAssertTrue(unprotected.additionalRecipients(after: try XCTUnwrap(unprotected.links.first)).isEmpty)
+    }
+
     func testCaseVariantsKeepOldestSpellingAndReserveExistingSuffixes() throws {
         let (account, list, held) = try fixture(active: true)
         var draft = try SyncProfiles(account: account, list: list, held: held, excluded: [], review: true)

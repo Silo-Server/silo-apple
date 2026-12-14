@@ -8,6 +8,7 @@ struct SyncProfilesFace: Identifiable {
         let target: SyncAccount
         let local: String
         let protected: Bool
+        let epoch: UUID?
         var id: String { target.id }
     }
 
@@ -17,19 +18,40 @@ struct SyncProfilesFace: Identifiable {
     let shared: String?
     var links: [AccountLink]
 
+    // The PIN warning and the account buttons describe this snapshot. A
+    // later read can remove a recipient but cannot add one to this attempt.
+    func additionalRecipients(after chosen: AccountLink) -> [AccountLink] {
+        guard shared != nil, chosen.protected, links.contains(where: { $0.id == chosen.id }) else { return [] }
+        return links.filter { $0.id != chosen.id && $0.protected }
+    }
+
+    func stillParticipates(_ shown: AccountLink, in current: SyncProfiles) -> Bool {
+        guard let epoch = shown.epoch, current.loginEpoch == epoch,
+              current.account.id == shown.id, current.account.join == shown.target.join,
+              current.account.displayLabel == shown.target.displayLabel,
+              current.account.person == shown.target.person else { return false }
+        return Self.grouped([current]).contains {
+            $0.id == id && $0.shared == shared && $0.name == name &&
+                $0.links.first?.local == shown.local && $0.links.first?.protected == shown.protected
+        }
+    }
+
     static func grouped(_ drafts: [SyncProfiles]) -> [Self] {
         var faces = [Self]()
         for draft in drafts where draft.account.consent == true && draft.active && !draft.disconnect {
             for row in draft.members + draft.locals {
                 let shared = row.sharedID.isEmpty ? nil : row.sharedID
                 if let shared {
-                    guard draft.selection.contains(shared), !draft.hidden.contains(shared),
+                    guard draft.members.contains(where: { $0.sharedID == shared && $0.localID == row.localID }),
+                          draft.selection.contains(shared), !draft.hidden.contains(shared),
+                          !draft.deleted.contains(shared), draft.pending[shared] == nil,
                           let sharedItem = draft.items.first(where: { $0.sharedID == shared }),
                           !sharedItem.requiresPINRecovery || row["has_pin"] as? Bool == true,
                           draft.matches[shared] == nil || draft.matches[shared] == row.localID else { continue }
                 }
                 let id = shared ?? "local/\(draft.account.id)/\(row.localID)"
-                let link = AccountLink(target: draft.account, local: row.localID, protected: row["has_pin"] as? Bool == true)
+                let link = AccountLink(target: draft.account, local: row.localID,
+                                       protected: row["has_pin"] as? Bool == true, epoch: draft.loginEpoch)
                 if let i = faces.firstIndex(where: { $0.id == id }) {
                     faces[i].links.append(link)
                 } else {
@@ -167,19 +189,21 @@ struct SyncProfilesPicker: View {
                 if AuthService.shared.openAccount?.localAccountId != account.localAccountId {
                     try await router.openAccount(account.localAccountId, onServer: account.serverId)
                 }
-                guard AuthService.shared.openAccount?.localAccountId == account.localAccountId else { throw SyncFailure.changed }
+                guard let opened = AuthService.shared.openAccount, opened.localAccountId == account.localAccountId,
+                      opened.epoch == link.epoch, opened.serverId == account.serverId else { throw SyncFailure.changed }
                 try await AuthService.shared.selectProfile(profileId: link.local, pin: link.protected ? digits : nil,
                                                           requiresPIN: link.protected)
                 showing = false
                 dismiss()
                 router.resetToHome()
-                // Only a successful unlock authorizes trying the same PIN on
-                // another selected member. Each server makes its own decision.
-                if link.protected && face.shared != nil {
-                    for other in face.links where other.id != link.id && other.protected {
-                        guard let reader = try? await checked(other, face: face, list: list) else { continue }
-                        _ = try? await reader.verify(other.local, pin: digits)
-                    }
+                let revision = TokenStore.shared.selectionRevision
+                for other in face.additionalRecipients(after: link) {
+                    guard !Task.isCancelled, revision == TokenStore.shared.selectionRevision,
+                          AuthService.shared.openAccount?.epoch == link.epoch,
+                          AuthService.shared.profileId == link.local else { break }
+                    guard let reader = try? await checked(other, face: face, list: list),
+                          revision == TokenStore.shared.selectionRevision else { continue }
+                    _ = try? await reader.verify(other.local, pin: digits)
                 }
             } catch {
                 self.error = error is SyncFailure ? SyncSettings.error(error as? SyncFailure) : .pinErrorIncorrectTryAgain
@@ -193,9 +217,13 @@ struct SyncProfilesPicker: View {
         else { throw SyncFailure.changed }
         let api = try await SyncProfilesAPI.connect(target)
         let draft = try await api.read(list)
-        guard SyncProfilesFace.grouped([draft]).contains(where: {
-            $0.id == face.id && $0.links.first?.local == link.local && $0.links.first?.protected == link.protected
-        }) else { throw SyncFailure.changed }
+        guard !Task.isCancelled, face.stillParticipates(link, in: draft),
+              let current = store.verifiedAccounts.first(where: { $0.id == link.id && $0.join == link.target.join }),
+              try store.profileList().profileAccount(current).syncData == draft.entry.syncData,
+              try AccountStore.shared.accounts().contains(where: {
+                  $0.isSignedIn && $0.epoch == link.epoch && $0.serverUserId == current.account &&
+                      current.contains($0.origin) && $0.accessToken.map({ "Bearer " + $0 }) == api.headers["Authorization"]
+              }) else { throw SyncFailure.changed }
         return api
     }
 }

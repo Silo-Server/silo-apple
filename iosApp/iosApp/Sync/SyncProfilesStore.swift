@@ -21,6 +21,7 @@ struct SyncProfilesAPI {
     let transport: SyncTransport
     let headers: [String: String]
     let signed: Bool
+    var loginEpoch: UUID? = nil
     var skippedKey: String { target.skippedSettingsKey }
 
     @MainActor static func connect(_ target: SyncAccount) async throws -> Self {
@@ -40,7 +41,7 @@ struct SyncProfilesAPI {
         guard me["id"] as? String == target.account else { throw SyncFailure.identity }
         let signed = target.person != nil && me.syncAccountRole == .user &&
             info["state"] as? String == "available" && info["profile_set"] as? Bool == true
-        return Self(target: target, transport: transport, headers: headers, signed: signed)
+        return Self(target: target, transport: transport, headers: headers, signed: signed, loginEpoch: verified.epoch)
     }
 
     func read(_ list: SyncJSON, review: Bool = false) async throws -> SyncProfiles {
@@ -61,6 +62,7 @@ struct SyncProfilesAPI {
             }
             await SyncLibraryReminders.shared.set(target, waiting: waiting)
         }
+        draft.loginEpoch = loginEpoch
         draft.skippedSettings = Set(UserDefaults.standard.stringArray(forKey: skippedKey) ?? [])
         return draft
     }

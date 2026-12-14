@@ -89,6 +89,7 @@ struct SyncProfiles {
     var selection: Set<String>
     var followAll: Bool
     var matches: [String: String]
+    var loginEpoch: UUID?
     var skippedSettings = Set<String>()
     var adoptOverrides = Set<String>()
     var bringing = Set<String>()
