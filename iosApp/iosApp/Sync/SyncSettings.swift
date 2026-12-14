@@ -46,14 +46,22 @@ struct SyncLinks: ViewModifier {
             }
             .task(id: phase) {
                 guard phase == .active else { return }
-                var deferred = store.busy
-                if !deferred { await store.run { try await store.reconcile() } }
+                var foreground = true
+                var retry: Data?
                 while !Task.isCancelled {
+                    if !store.busy, foreground || (retry != nil && retry == store.vault?.remote?.record) || store.hasRetryableSyncWork {
+                        retry = nil
+                        await store.run {
+                            do { try await store.reconcile() }
+                            catch {
+                                // Allow one retry for a transient foreground failure even with no local edits.
+                                if foreground, SyncStore.storeUnavailable(error) { retry = store.vault?.remote?.record }
+                                throw error
+                            }
+                        }
+                        foreground = false
+                    }
                     do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                    guard !store.busy, deferred || store.hasUnpublishedChanges ||
-                            store.pendingSignOuts.contains(where: { !store.needsServerCleanup($0) }) else { continue }
-                    deferred = false
-                    await store.run { try await store.reconcile() }
                 }
             }
             #if os(iOS)
@@ -631,6 +639,8 @@ struct SyncSettings: View {
             unlocked = true
             if store.restoringAccounts.contains(where: { store.vault?.restoration?[$0.id]?.status == .pending }) {
                 perform { try await finishRestore() }
+            } else if store.shouldReadOnOpen, link.isEmpty, !store.busy {
+                perform { try await store.reconcile() }
             }
         } catch { store.failure = .storage }
     }

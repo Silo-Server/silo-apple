@@ -187,6 +187,28 @@ final class SyncStore {
         vault?.publication != nil || vault?.pending.isEmpty == false
     }
 
+    // A delivered invitation waits for a viewer. Retry its delivery or
+    // expiry cleanup, without polling its status throughout that wait.
+    var hasRetryableSyncWork: Bool {
+        if hasUnpublishedChanges || hasRetryableRemovalWork { return true }
+        guard let state = vault, let remote = state.remote, state.uncertainDelete == nil else { return false }
+        if state.skippedOpeners?.isEmpty == false || !pendingNotices.isEmpty { return true }
+        if state.tvOffers?.values.contains(where: { !$0.delivered || $0.expiry <= Date() }) == true { return true }
+        func belongsToRecord(_ data: Data) -> Bool {
+            guard let draft = try? data.syncObject else { return false }
+            return draft["record"] as? String == remote.record.syncEncoded && draft["store"] as? String == remote.store
+        }
+        return state.tvPendingReaders?.values.contains(where: belongsToRecord) == true ||
+            state.tvReservations?.values.contains(where: belongsToRecord) == true
+    }
+
+    @ObservationIgnored private var lastRead: (record: Data, time: ContinuousClock.Instant)?
+    var shouldReadOnOpen: Bool {
+        guard let remote = vault?.remote else { return false }
+        guard let lastRead, lastRead.record == remote.record else { return true }
+        return lastRead.time.duration(to: .now) >= .seconds(60)
+    }
+
     static func storeUnavailable(_ error: Error) -> Bool {
         if let url = error as? URLError { return url.code != .cancelled }
         if case .server(let code) = error as? SyncFailure { return code == 429 || code >= 500 }
@@ -248,6 +270,7 @@ final class SyncStore {
             try save(state)
             try await detachDepartures()
         }
+        lastRead = (remote.record, .now)
         if settle {
             try await rekey()
             try await publish()

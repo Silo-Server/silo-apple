@@ -178,6 +178,38 @@ final class SyncTVReliabilityTests: XCTestCase {
     }
 
     #if !os(tvOS)
+    @MainActor func testPersonalRetryTracksOnlyActionableJobsForCurrentRecord() async throws {
+        var state = try SyncVault.fresh()
+        let remote = try SyncVault.Remote(store: "https://store.example", record: .syncRandom(16), token: .syncRandom(),
+                                          wrappingKey: .syncRandom(), listKey: .syncRandom(), epoch: 1, version: 1)
+        state.remote = remote
+        let store = SyncStore(vault: state, persist: { _ in })
+        XCTAssertTrue(store.shouldReadOnOpen)
+        store.recordRequest = { _, _, _, _ in [:] }
+        try await store.refresh(settle: false)
+        XCTAssertFalse(store.shouldReadOnOpen)
+        XCTAssertFalse(store.hasRetryableSyncWork)
+        let draft: SyncJSON = ["store": remote.store, "record": remote.record.syncEncoded]
+        state.tvPendingReaders = ["reader": try draft.syncData]
+        try store.save(state)
+        XCTAssertTrue(store.hasRetryableSyncWork)
+        state.tvPendingReaders = nil
+        state.tvReservations = ["approval": try draft.syncData]
+        try store.save(state)
+        XCTAssertTrue(store.hasRetryableSyncWork)
+        let stale: SyncJSON = ["store": remote.store, "record": "other"]
+        state.tvReservations = ["approval": try stale.syncData]
+        try store.save(state)
+        XCTAssertFalse(store.hasRetryableSyncWork)
+        state.tvOffers = ["offer": SyncTVOffer(tv: "tv", inboxID: "mail", server: "server", account: "a",
+            address: "https://server.example", approval: "approval", expiry: Date().addingTimeInterval(600), body: Data())]
+        try store.save(state)
+        XCTAssertTrue(store.hasRetryableSyncWork)
+        state.tvOffers?["offer"]?.delivered = true
+        try store.save(state)
+        XCTAssertFalse(store.hasRetryableSyncWork)
+    }
+
     @MainActor func testBoundedOfferUsesPublicRouteAndDeclineMatchesOneOffer() throws {
         let hashes = Array(try slot().secrets.keys)
         var entry = offer(hashes[0], account: "a")
