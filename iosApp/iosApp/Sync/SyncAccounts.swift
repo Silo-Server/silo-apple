@@ -168,6 +168,21 @@ enum SyncSignIn {
     }
 }
 
+// Local only. A server acceptance can outlive the write to AccountStore.
+// Keep the device key separate from active keys until that exact login is durable.
+struct SyncEnrollment: Codable {
+    let patch: Data
+    let device: SyncDeviceKey
+    let deviceID: String
+    let record: Data?
+    let serverID: String
+    let slot: String?
+    let epoch: UUID?
+    let credentialCommit: Data
+    let installed: Bool
+    let forgetPrior: Bool
+}
+
 extension SyncStore {
     var accounts: [SyncAccount] { (try? SyncAccount.all(servers)) ?? [] }
 
@@ -264,10 +279,9 @@ extension SyncStore {
                     // A changed list or login expires confirmation, even if
                     // the user is still looking at the same account label.
                     try await refresh(force: true)
-                    guard let latest = vault, latest.listBytes == state.listBytes,
-                          try AccountStore.shared.account(current.localAccountId, onServer: current.serverId)?.epoch == epoch
+                    guard try AccountStore.shared.account(current.localAccountId, onServer: current.serverId)?.epoch == epoch
                     else { throw SyncFailure.changed }
-                    state = latest
+                    state = try enrollmentState(state, scope: scopeID)
                     if state.replacements == nil { state.replacements = [:] }
                     state.replacements?[scopeID] = SyncReplacement(review: review, key: person.rawRepresentation)
                     try save(state)
@@ -294,10 +308,10 @@ extension SyncStore {
         } catch SyncFailure.approvalDenied {
             // Keep an administrator's next explicit request independent of
             // the denied or expired introduction.
-            if let existing, state.sessionEpochs?[existing.id] == nil,
-               vault?.listBytes == state.listBytes {
-                state.keys[existing.id] = nil
-                try save(state)
+            if let existing, var latest = try? enrollmentState(state, scope: existing.id),
+               latest.sessionEpochs?[existing.id] == nil {
+                latest.keys[existing.id] = nil
+                try save(latest)
             }
             throw SyncFailure.approvalDenied
         } catch SyncFailure.signatureInvalid {
@@ -312,8 +326,9 @@ extension SyncStore {
         guard local == nil || local?.serverUserId == account, synced == nil || synced?.account == account
         else { throw SyncFailure.identity }
         if reply["status"] as? String == "approval_required", existing != nil {
-            state.keys[scope] = device
-            try save(state)
+            var latest = try enrollmentState(state, scope: scope)
+            latest.keys[scope] = device
+            try save(latest)
             throw SyncFailure.approvalRequired
         }
         guard let proof = transport.proof, reply["status"] as? String == "signed_in" else { throw SyncFailure.identity }
@@ -346,7 +361,6 @@ extension SyncStore {
                                                  headers: ["Authorization": "Bearer " + credentials.accessToken])
                 throw error
             }
-            state.forgetHoldings(prior)
         }
         markActivation("E06")
         let installed = reply["person_key_id"] as? String == personID
@@ -357,9 +371,7 @@ extension SyncStore {
         // changed the person key. Never install an unconfirmed scalar.
         if !installed && purpose == "enroll" { throw SyncFailure.identity }
 
-        // Store the returned device session locally. The only private scalar in
-        // this edit is the confirmed person key, never a bearer or a device key.
-        state.keys[scope] = device
+        // The list edit contains only the confirmed person key and public device ID.
         let now = SyncPlatform.now
         let kid = try device.point.syncHash.prefix(16).syncEncoded
         var fields: SyncJSON = ["account_id": account, "name": credentials.username ?? account]
@@ -385,11 +397,15 @@ extension SyncStore {
         markActivation("E07")
         try await SyncConnection.refresh(transport, server: server, token: credentials.accessToken,
                                          held: held, address: endpoint, patch: &patch)
-        guard vault?.listBytes == state.listBytes else { throw SyncFailure.changed }
-        if !installed { state.requireKeyCheck(scope, join: prior?.join ?? now) }
-        else { state.keyChecks?[scope] = nil }
-        state.pending[scope] = try patch.syncData
-        try save(state)
+        // A sign-in using an existing local device key keeps the current login.
+        let expectedToken = local != nil && enrollment == nil ? local?.refreshToken : credentials.refreshToken
+        guard let expectedToken, !expectedToken.isEmpty else { throw SyncFailure.changed }
+        let acceptedLogin = try SyncEnrollment(
+            patch: patch.syncData, device: device, deviceID: state.id, record: state.remote?.record,
+            serverID: local?.serverId ?? ServerRegistry.serverId(for: registeredURL),
+            slot: local?.localAccountId, epoch: local?.epoch,
+            credentialCommit: Data(expectedToken.utf8).syncHash, installed: installed, forgetPrior: uncertain)
+        let staged = try stageEnrollment(acceptedLogin, scope: scope, snapshot: state)
         if let local = enrollment {
             // Enrollment opens a device session. Rotate this account in
             // place without switching the active server or profile.
@@ -413,16 +429,63 @@ extension SyncStore {
             guard await ReceiverPairingCoordinator.persistServer(credentials) != nil else { throw SyncFailure.storage }
             AccountDirectory.shared.reload()
         }
-        if let registered = try AccountStore.shared.accounts().first(where: {
-            $0.origin == registeredURL && $0.serverUserId == account && $0.isSignedIn
-        }), let epoch = registered.epoch {
-            if state.sessionEpochs == nil { state.sessionEpochs = [:] }
-            state.sessionEpochs?[scope] = epoch
-            try save(state)
+        guard try promoteEnrollment(staged, scope: scope, saved: AccountStore.shared.accounts()) else {
+            throw SyncFailure.changed
         }
         markActivation("E09")
         try await flushPending(only: scope)
         markActivation(nil)
+    }
+
+    // Refresh can save key checks while the sign-in awaits the server.
+    // Check the selected account against the snapshot, then change only that account.
+    private func enrollmentState(_ snapshot: SyncVault, scope: String) throws -> SyncVault {
+        guard let latest = vault, latest.id == snapshot.id, latest.remote?.record == snapshot.remote?.record,
+              latest.listBytes == snapshot.listBytes, latest.pending[scope] == snapshot.pending[scope],
+              latest.sessionEpochs?[scope] == snapshot.sessionEpochs?[scope],
+              latest.unverified?[scope] == snapshot.unverified?[scope] else { throw SyncFailure.changed }
+        return latest
+    }
+
+    func stageEnrollment(_ work: SyncEnrollment, scope: String, snapshot: SyncVault) throws -> Data {
+        var latest = try enrollmentState(snapshot, scope: scope)
+        let staged = try JSONEncoder().encode(work)
+        latest.pending[scope] = staged
+        try save(latest)
+        return staged
+    }
+
+    // A restart between credential installation and this save can recover from
+    // the exact committed token. An older login on the same slot is insufficient.
+    func promoteEnrollment(_ staged: Data, scope: String, saved: [Account]) throws -> Bool {
+        let work = try JSONDecoder().decode(SyncEnrollment.self, from: staged)
+        let patch = try work.patch.syncObject
+        let account = try patch.mergeMap("fields").syncString("account_id")
+        let server = try patch.syncString("server_id")
+        let prior = accounts.first { $0.id == scope }
+        guard var latest = vault, latest.pending[scope] == staged, latest.id == work.deviceID,
+              latest.remote?.record == work.record, scope == server + "/" + account,
+              prior?.join == patch["prior"] as? String else { throw SyncFailure.changed }
+        guard let registered = saved.first(where: { row in
+            guard row.isSignedIn, row.serverUserId == account,
+                  ServerRegistry.serverIdsMatch(row.serverId, work.serverID),
+                  work.slot == nil || row.localAccountId == work.slot,
+                  work.epoch == nil || row.epoch == work.epoch,
+                  let token = row.refreshToken else { return false }
+            return Data(token.utf8).syncHash == work.credentialCommit
+        }), let epoch = registered.epoch else { return false }
+        // Validate against the current list before changing local ownership.
+        var checked = try latest.list
+        try Self.applyAccount(patch, list: &checked, device: latest.id)
+        if work.forgetPrior, let prior { latest.forgetHoldings(prior) }
+        latest.keys[scope] = work.device
+        if work.installed { latest.keyChecks?[scope] = nil }
+        else { latest.requireKeyCheck(scope, join: prior?.join ?? patch.mergeText("at")) }
+        latest.pending[scope] = work.patch
+        if latest.sessionEpochs == nil { latest.sessionEpochs = [:] }
+        latest.sessionEpochs?[scope] = epoch
+        try save(latest)
+        return true
     }
 
     func rejectKey(_ account: SyncAccount) async throws {
@@ -506,13 +569,20 @@ extension SyncStore {
         return try Self.verifiedReplacement(patch, prior: prior, held: listed.mergeMap("person_key")["kid"] as? String)
     }
 
-    func flushPending(only target: String? = nil) async throws {
+    func flushPending(only target: String? = nil,
+                      savedAccounts: () throws -> [Account] = { try AccountStore.shared.accounts() }) async throws {
         guard let pending = vault?.pending else { return }
         var failure: Error?
-        for (scope, bytes) in pending where target == nil || target == scope {
+        for (scope, original) in pending where target == nil || target == scope {
             try Task.checkCancellation()
-            guard vault?.pending[scope] == bytes else { continue }
+            guard vault?.pending[scope] == original else { continue }
             do {
+                let bytes: Data
+                if try original.syncObject["credentialCommit"] != nil {
+                    guard try promoteEnrollment(original, scope: scope, saved: savedAccounts()),
+                          let promoted = vault?.pending[scope] else { continue }
+                    bytes = promoted
+                } else { bytes = original }
                 let patch = try await pendingPatch(bytes, scope: scope)
                 try await edit(offline: true) { list, state in
                     guard state.pending[scope] == bytes else { throw SyncFailure.changed }
