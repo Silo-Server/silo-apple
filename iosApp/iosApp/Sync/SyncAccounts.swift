@@ -178,14 +178,18 @@ extension SyncStore {
         let person = try (reset ? nil : existing?.person).map { try P256.Signing.PrivateKey(rawRepresentation: $0) }
             ?? P256.Signing.PrivateKey()
         var headers = [String: String]()
+        var enrollment: Account?
         let purpose: String
         if let local {
-            guard local.isSignedIn, let token = local.accessToken, local.serverUserId != nil,
+            guard local.isSignedIn, local.serverUserId != nil,
                   registry?.id == local.serverId, local.origin == registry?.url else { throw SyncFailure.identity }
             purpose = ownKey == nil ? "enroll" : "sign-in"
             if purpose == "enroll" {
                 if case .first = transport.proof { throw SyncFailure.identity }
-                let auth = await Self.sessionHeaders(local, token: token)
+                let current = try await Self.enrollmentAccount(local)
+                guard let token = current.accessToken else { throw SyncFailure.renewSignIn }
+                enrollment = current
+                let auth = await Self.sessionHeaders(current, token: token)
                 guard let main = try await mainProfileHeaders(server: transport, session: auth, pin: pin)
                 else { throw SyncFailure.server(403) }
                 headers = main
@@ -282,7 +286,7 @@ extension SyncStore {
         guard vault?.listBytes == state.listBytes else { throw SyncFailure.changed }
         state.pending[scope] = try patch.syncData
         try save(state)
-        if let local, purpose == "enroll" {
+        if let local = enrollment {
             // Enrollment opens a device session. Rotate this account in
             // place without switching the active server or profile.
             let tokens = TokenStore.shared
@@ -327,6 +331,30 @@ extension SyncStore {
             for member in members { state.unverified?[member.id] = member.join }
         }
         try save(state)
+    }
+
+    // The sheet can outlive a token refresh. Use the same saved login for
+    // both the enrollment request and the subsequent credential replacement.
+    static func enrollmentAccount(_ selected: Account, accounts: AccountStore = .shared,
+                                  http: HTTPClient = .shared) async throws -> Account {
+        func current() throws -> Account {
+            guard let row = try accounts.account(selected.localAccountId, onServer: selected.serverId),
+                  row.isSignedIn, row.epoch == selected.epoch, row.origin == selected.origin,
+                  row.serverUserId == selected.serverUserId else { throw SyncFailure.changed }
+            return row
+        }
+        let saved = try current()
+        guard saved.refreshToken?.isEmpty == false else { throw SyncFailure.renewSignIn }
+        let bearer = await http.freshAccessToken(serverId: saved.serverId, localAccountId: saved.localAccountId)
+        switch bearer {
+        case .token(let token):
+            let refreshed = try current()
+            guard refreshed.accessToken == token else { throw SyncFailure.changed }
+            return refreshed
+        case .rejected: throw SyncFailure.renewSignIn
+        case .providerUnavailable: throw SyncFailure.providerUnavailable
+        case .unreachable: throw SyncFailure.unavailable
+        }
     }
 
     static func sessionHeaders(_ local: Account, token: String) async -> [String: String] {

@@ -394,6 +394,41 @@ final class AccountSessionPersistenceTests: XCTestCase {
         let current = await store.getAccessToken()
         XCTAssertEqual(current, "new-login")
     }
+    #if !os(tvOS)
+    @MainActor
+    func testSavedSyncEnrollmentFollowsRotationButRefusesReplacementLogin() async throws {
+        let (store, _, _, accounts) = try await harness()
+        let origin = "https://second.example"
+        let server = ServerRegistry.serverId(for: origin)
+        let selected = try accounts.saveSignIn(serverId: server, origin: origin, serverUserId: "12",
+            username: "sam", accessToken: "old", refreshToken: "old-refresh", replacingOtherAccounts: false).account
+        try await store.installAccountSession(accessToken: "active", refreshToken: "active-refresh",
+                                              accountID: "12", username: "sam")
+        let expired = "h." + Data(#"{"exp":1}"#.utf8).syncEncoded + ".s"
+        _ = try accounts.rotateTokens(expected: selected.credentials, onServer: server,
+                                      accessToken: expired, refreshToken: "rotated")
+        let stub = APIv2TestStub()
+        stub.reply(200, #"{"access_token":"fresh","refresh_token":"fresh-refresh","expires_in":3600}"#)
+        let http = HTTPClient(session: stub.makeSession(), tokenStore: store)
+        let current = try await SyncStore.enrollmentAccount(selected, accounts: accounts, http: http)
+        XCTAssertEqual(stub.requests.first?.url?.host, "second.example")
+        XCTAssertEqual(current.accessToken, "fresh")
+        XCTAssertEqual(current.epoch, selected.epoch)
+        let committed = await store.saveInactiveServerRefresh(accessToken: "enrolled", refreshToken: "enrolled-refresh",
+                                                               replacing: current, for: server)
+        XCTAssertTrue(committed)
+        let active = await store.getAccessToken()
+        XCTAssertEqual(active, "active")
+        _ = try accounts.saveSignIn(serverId: server, origin: origin, serverUserId: "12",
+            username: "sam", accessToken: "new", refreshToken: "new-refresh", replacingOtherAccounts: false)
+        do {
+            _ = try await SyncStore.enrollmentAccount(selected, accounts: accounts, http: http)
+            XCTFail("A later login must not inherit the selection")
+        } catch SyncFailure.changed {}
+        XCTAssertEqual(stub.requestedPaths, ["/api/v2/auth/refresh"])
+    }
+    #endif
+
     @MainActor
     func testLoginInstallsIntoItsInjectedStore() async throws {
         let (store, _, defaults, _) = try await harness()
