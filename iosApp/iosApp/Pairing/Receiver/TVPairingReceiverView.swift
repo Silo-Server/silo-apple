@@ -94,7 +94,7 @@ struct TVPairingReceiverView: View {
             // No Cancel here: this server's sign-in is already committed, so a
             // cancel button would promise an undo that doesn't exist.
         case let .completed(serverNames):
-            let pending = coordinator.registrationPending || coordinator.inboxPending
+            let pending = coordinator.completionPending
             headline(Text(pending ? LocalizedStringResource.tvPairingSignedIn : .companionCompletedHeadline))
             MarqueeTVBody(completedSummary(serverNames))
                 .padding(.top, 28)
@@ -110,11 +110,12 @@ struct TVPairingReceiverView: View {
                         .focused($focused, equals: .secondary)
                 }
             }
-            .task {
-                guard !coordinator.registrationPending, !coordinator.inboxPending else { return }
+            .task(id: pending) {
+                guard !pending else { return }
                 // Auto-advance after a short dwell; the button skips the wait.
                 // A view torn down meanwhile (the host moved on) stays put.
                 do { try await Task.sleep(for: Self.successDwell) } catch { return }
+                guard !Task.isCancelled, !coordinator.completionPending else { return }
                 advance()
             }
         case let .reaching(serverName):
@@ -275,7 +276,7 @@ struct TVPairingReceiverView: View {
     private func completedSummary(_ names: [String]) -> String {
         var seen = Set<String>()
         let servers = names.filter { seen.insert($0).inserted }
-        if coordinator.registrationPending || coordinator.inboxPending { return servers.joined(separator: ", ") }
+        if coordinator.completionPending { return servers.joined(separator: ", ") }
         return servers.isEmpty
             ? AppLanguage.string(.tvPairingCompletedNone)
             : AppLanguage.string(.tvPairingCompletedNamed(servers.joined(separator: ", ")))

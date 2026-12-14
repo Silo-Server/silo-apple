@@ -1250,6 +1250,12 @@ actor TokenStore {
                                                  username: username, accessToken: accessToken,
                                                  refreshToken: refreshToken,
                                                  replacingOtherAccounts: replacingOtherAccounts)
+            } catch AccountStoreError.credentialsChanged {
+                // A conditional pairing refused the write. Keep the current
+                // session usable, including a login committed while waiting.
+                loadedForServerId = nil
+                ensureLoaded()
+                throw AccountStoreError.credentialsChanged
             } catch { blockRuntimeSession(); throw error }
         } catch {
             // Recorded here rather than by each caller so login, pairing and

@@ -198,7 +198,9 @@ final class ReceiverPairingCoordinator {
     private var scopedAccounts: [(CommittedAccount, SyncTVSlot.Scope)] = []
     private let registerGroup: @MainActor (String, [SyncTVSlot.Saved]) throws -> Void
     private(set) var registrationPending = false
-    var inboxPending: Bool { proposedStore != nil && !inboxInstalled && !scopedAccounts.isEmpty }
+    var inboxPending: Bool { proposedStore != nil && !receivedDone && !inboxInstalled && !scopedAccounts.isEmpty }
+    var completionPending: Bool { registrationPending || inboxPending }
+    private var receivedDone = false
     private var inboxInstalled = false
     private var awaitingResult = false
     /// The TV user's pending choice while `state` is `.unreachable`.
@@ -247,6 +249,7 @@ final class ReceiverPairingCoordinator {
         pairingID = UUID().uuidString
         scopedAccounts = []
         registrationPending = false
+        receivedDone = false
         inboxInstalled = false
         awaitingResult = false
         isCancelling = false
@@ -338,6 +341,9 @@ final class ReceiverPairingCoordinator {
                 case .done:
                     if session.v2 {
                         guard !awaitingResult else { throw SyncFailure.malformed }
+                        // A completed exchange may intentionally omit an inbox.
+                        // An interrupted exchange still needs the pending notice.
+                        receivedDone = true
                         if registrationPending { retryRegistration() }
                         try await session.send(.done)
                     }
@@ -670,8 +676,11 @@ final class ReceiverPairingCoordinator {
                 accountID: tokens.user.id,
                 username: tokens.user.username
             )
-            let installed = await TVPairingRenewal.$replacing.withValue(renewal) {
-                await TVAccountOwnership.$installing.withValue(association) { await persist(credentials) }
+            let approval = v2 ? TVPairingWriteExpectation(replacementEpoch: replacementEpoch) : nil
+            let installed = await TVPairingWriteExpectation.$approved.withValue(approval) {
+                await TVPairingRenewal.$replacing.withValue(renewal) {
+                    await TVAccountOwnership.$installing.withValue(association) { await persist(credentials) }
+                }
             }
             guard let committed = installed else {
                 // A cancellation before the first write is not a failure
@@ -958,8 +967,8 @@ final class ReceiverPairingCoordinator {
         }
         await TokenStore.shared.setServerUrl(url)
         await TokenStore.shared.switchActiveServer(serverId: id)
-        await TokenStore.shared.setProfileId(nil)
-        await TokenStore.shared.setProfileToken(nil)
+        // Only clear the profile once the account write succeeds. A stale
+        // pairing must leave a newer login and its profile proof intact.
         // One rollback for both failure points below. The slot is restored
         // first (a failed install has still blocked the runtime session
         // and may have adopted the slot; a failed commit has the candidate's
@@ -988,9 +997,16 @@ final class ReceiverPairingCoordinator {
                 refreshToken: refresh,
                 accountID: pairing.accountID,
                 username: pairing.username,
-                clearProfile: false,
+                clearProfile: true,
                 replacingOtherAccounts: AuthService.signInReplacesOtherAccounts
             )
+        } catch AccountStoreError.credentialsChanged {
+            // This refusal precedes the write. Restoring the old snapshot
+            // could undo the newer login that caused the refusal.
+            await TokenStore.shared.setServerUrl(previousServerURL)
+            await TokenStore.shared.switchActiveServer(serverId: previousTokenServerID)
+            await HTTPClient.shared.endIdentityTransition(transitionLease)
+            return nil
         } catch {
             Self.logger.error("pairing session install failed: \(String(describing: error), privacy: .private)")
             await rollBack()

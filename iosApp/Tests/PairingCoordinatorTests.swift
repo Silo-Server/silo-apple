@@ -644,6 +644,25 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         }
     }
 
+    func testLocalAccountRetainsScopeWithoutAdvertisingAnotherServersStore() async throws {
+        let channel = FakePairingChannel()
+        let sender = SyncLANFound(channel)
+        _ = try sender.accept(.hello(tvName: "TV", tvDeviceId: "tv", state: .setup, supportedVersions: [1, 2]))
+        try await sender.send(.select)
+        let store = "https://store.example"
+        let push = pushWithIdentity()
+        sender.scope(account: "local", join: nil, storeURL: store)
+        try await sender.send(push)
+        guard case let .found(local, _) = channel.lastSent else { return XCTFail("Missing local push") }
+        XCTAssertEqual(local.accountId, "local")
+        XCTAssertEqual(local.joinId, "0000-01-01T00:00:00.000Z")
+        XCTAssertNil(local.storeURL)
+        sender.scope(account: "member", join: "0000-01-01T00:00:00.000Z", storeURL: store)
+        try await sender.send(push)
+        guard case let .found(hosted, _) = channel.lastSent else { return XCTFail("Missing member push") }
+        XCTAssertEqual(hosted.storeURL, store)
+    }
+
     func testDiscoveryV2ConsentReplayFreshBindingsAndDone() async {
         let channel = FakePairingChannel()
         let api = FakePairingAPI()
@@ -711,12 +730,14 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
             }, persist: { _ in
                 commits += 1
                 owner = TVAccountOwnership.installing
+                XCTAssertNotNil(TVPairingWriteExpectation.approved)
+                XCTAssertNil(TVPairingWriteExpectation.approved?.replacementEpoch)
                 return stored
             })
         let run = Task { await coordinator.run(session: channel, stream: channel.stream) }
         channel.deliver(.found(.init(seq: 1, ack: 1), .select))
         channel.deliver(.found(.init(seq: 2, ack: 1, accountId: "account-1", joinId: join,
-                                     storeURL: disconnect ? SyncPlatform.store : nil), pushWithIdentity()))
+                                     storeURL: SyncPlatform.store), pushWithIdentity()))
         await expectEventually("consent") { coordinator.state == .consentRequested(serverName: "Home") }
         coordinator.allowPendingServer()
         await expectEventually("result") { channel.sent.count >= 3 }
@@ -733,11 +754,13 @@ final class ReceiverPairingCoordinatorTests: XCTestCase {
         await run.value
         XCTAssertEqual(coordinator.state, .completed(serverNames: ["Home"]))
         XCTAssertEqual(coordinator.inboxPending, disconnect)
+        XCTAssertTrue(coordinator.completionPending)
         XCTAssertTrue(coordinator.registrationPending)
         if !disconnect { XCTAssertEqual(channel.lastSent, .found(.init(seq: 4, ack: 3), .done)) }
         allowRegistration = true
         coordinator.retryRegistration()
         XCTAssertEqual(coordinator.registrationPending, epoch == nil)
+        XCTAssertEqual(coordinator.completionPending, disconnect || epoch == nil)
         XCTAssertEqual(registrations, disconnect ? 0 : 3)
         XCTAssertEqual(commits, 1)
         XCTAssertEqual(api.startedServers.count, 1)

@@ -16,6 +16,37 @@ final class AccountSessionPersistenceTests: XCTestCase {
         await store.setServerUrl("https://session.example")
         return (store, keychain, defaults, accounts)
     }
+    func testPairingApprovalCannotReplaceANewerManualSignIn() async throws {
+        let (store, _, _, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server") }
+        func install(_ token: String) async throws -> Account {
+            try await store.installAccountSession(accessToken: token, refreshToken: "refresh-" + token,
+                                                  accountID: "viewer", replacingOtherAccounts: false).account
+        }
+        let first = try await install("first")
+        let approved = TVPairingWriteExpectation(replacementEpoch: try XCTUnwrap(first.epoch))
+        let manual = try await install("manual")
+        _ = await store.setProfileToken("manual-proof")
+        for stale in [approved, TVPairingWriteExpectation(replacementEpoch: nil)] {
+            do {
+                _ = try await TVPairingWriteExpectation.$approved.withValue(stale) { try await install("late") }
+                XCTFail("A stale pairing replaced the new login")
+            } catch AccountStoreError.credentialsChanged {}
+            let current = try accounts.account(manual.localAccountId, onServer: "server")
+            XCTAssertEqual(current?.credentials, manual.credentials)
+            let access = await store.getAccessToken()
+            let proof = await store.getProfileToken()
+            XCTAssertEqual(access, "manual")
+            XCTAssertEqual(proof, "manual-proof")
+        }
+        let current = TVPairingWriteExpectation(replacementEpoch: try XCTUnwrap(manual.epoch))
+        let replacement = try await TVPairingWriteExpectation.$approved.withValue(current) {
+            try await install("approved")
+        }
+        XCTAssertEqual(replacement.localAccountId, manual.localAccountId)
+        XCTAssertNotEqual(replacement.epoch, manual.epoch)
+    }
+
     func testServerMergePreservesVerifiedPairingOwnerThroughExpiry() async throws {
         let (_, keys, defaults, accounts) = try await harness()
         _ = try accounts.commitMigration([], pendingLegacyCleanup: [])

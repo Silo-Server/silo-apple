@@ -50,10 +50,12 @@ final class SyncLANFound: PairingChannel {
         received = 0
     }
 
-    func scope(account: String, join: String, storeURL: String? = nil) {
-        self.storeURL = storeURL
+    func scope(account: String, join: String?, storeURL: String? = nil) {
+        // A saved login outside Sync still joins the local group. Only a
+        // Sync membership can cause the sender to create a hosted inbox.
+        self.storeURL = join == nil ? nil : storeURL
         self.account = account
-        self.join = join
+        self.join = join ?? "0000-01-01T00:00:00.000Z"
     }
 
     func bind(_ value: String) { binding = value }
