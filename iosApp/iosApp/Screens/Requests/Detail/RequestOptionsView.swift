@@ -39,7 +39,7 @@ struct RequestOptionsView: View {
                     }
                     if editing == nil { existingRequests }
                     if let draft {
-                        if editing != nil || model.primaryAction == .request || !draft.title.availableVersions.isEmpty {
+                        if editing != nil || model.canRequestFromOptions {
                             editor(draft)
                         }
                     }
@@ -57,7 +57,9 @@ struct RequestOptionsView: View {
             }
         }
         .padding()
-        #if os(macOS)
+        #if os(iOS)
+        .tint(.siloOnSurface)
+        #elseif os(macOS)
         .frame(minWidth: 450, minHeight: 480)
         #elseif os(tvOS)
         .frame(width: 1120, height: 860)
@@ -190,11 +192,24 @@ struct RequestOptionsView: View {
             if editing != nil && source.options.isEmpty {
                 Text(.requestsShortUnavailable)
             } else {
-                Button(editing == nil ? .requestsActionRequest : .commonSave) {
+                Button {
                     guard let settings = plan.settings else { return }
                     Task { await model.submit(settings: settings, seasons: plan.seasons, editing: editing) }
+                } label: {
+                    Label(editing == nil ? .requestsActionRequest : .commonSave, systemImage: editing == nil ? "plus" : "checkmark")
+                        #if os(iOS)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .background(Capsule().fill(Color.white))
+                        .contentShape(Capsule())
+                        #endif
                 }
+                #if os(iOS)
+                .buttonStyle(.plain)
+                #else
                 .buttonStyle(.borderedProminent)
+                #endif
                 .disabled(loading || plan.settings == nil || model.isSubmissionUnconfirmed)
             }
         }
@@ -225,9 +240,9 @@ struct RequestOptionsView: View {
     }
 
     @ViewBuilder private func seasonChoices(_ plan: RequestPlanDraft) -> some View {
-        let seasons = (model.detail?.seasons ?? []).filter { season in
-            plan.upgradeSeasons?.contains(season.seasonNumber) ?? (!season.requested && season.availability != "available")
-        }
+        let seasons = plan.upgradeSeasons.map { eligible in
+            (model.detail?.seasons ?? []).filter { eligible.contains($0.seasonNumber) }
+        } ?? model.detail?.requestableSeasons ?? []
         if !seasons.isEmpty {
             Text(.requestsDetailSeasons(seasons.count)).font(.headline)
             if plan.upgradeSeasons == nil {
@@ -275,7 +290,12 @@ struct RequestOptionsView: View {
             Label(label, systemImage: selected ? "checkmark.circle.fill" : "circle")
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        #if os(iOS)
+        .buttonStyle(SiloSecondaryButtonStyle())
+        .background(Capsule().fill(selected ? Color.siloChromeSelectedFill : Color.clear))
+        #else
         .buttonStyle(.bordered)
+        #endif
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

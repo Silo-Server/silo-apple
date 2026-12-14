@@ -154,4 +154,51 @@ final class RequestPlanTests: XCTestCase {
         XCTAssertEqual(RequestOption.heading(version: "uhd", displayVersion: "4K", destination: "Cinema",
                                              label: field), "4K · Cinema · Quality profile")
     }
+
+    func testPlayableSeriesCanStillRequestOnlyMissingSeasonsWithoutAVersionGrant() throws {
+        let data = Data(#"""
+        {"media_type":"series","tmdb_id":8,"title":"Test","availability":"available","library_content_id":"series-8",
+         "request":{"requestable":true},"seasons":[
+           {"season_number":1,"availability":"available","requested":false},
+           {"season_number":2,"availability":"missing","requested":false},
+           {"season_number":3,"availability":"missing","requested":true}]}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let detail = try decoder.decode(RequestMediaDetail.self, from: data)
+        XCTAssertEqual(detail.libraryContentId, "series-8")
+        XCTAssertEqual(detail.requestableSeasons.map(\.seasonNumber), [2])
+        let source = try offer(#"{"offer":"","options":[]}"#)
+        var draft = RequestPlanDraft(title: source, isSeries: true)
+        draft.selectSeasons([2])
+        draft.install(source, for: [2])
+        let settings = try XCTUnwrap(draft.settings)
+        XCTAssertNil(settings.intent)
+    }
+
+    func testApprovedListRowCannotInferCancellationFromEmptyTargets() throws {
+        let data = Data(#"""
+        {"id":"a","media_type":"movie","tmdb_id":1,"title":"Test","status":"approved","outcome":"active",
+         "requested_by_profile_id":"owner","targets":[],"created_at":0,"updated_at":0}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let record = try decoder.decode(MediaRequest.self, from: data)
+        XCTAssertFalse(record.canWithdraw(profileId: "owner"))
+    }
+
+    func testListCancellationAllowsProfilelessRecordsButNotOtherProfiles() throws {
+        let data = Data(#"""
+        {"id":"a","media_type":"movie","tmdb_id":1,"title":"Test","status":"pending","outcome":"active",
+         "requested_by_profile_id":"","created_at":0,"updated_at":0}
+        """#.utf8)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var record = try decoder.decode(MediaRequest.self, from: data)
+        XCTAssertTrue(record.canWithdraw(profileId: "owner"))
+        record.requestedByProfileId = nil
+        XCTAssertTrue(record.canWithdraw(profileId: "owner"))
+        record.requestedByProfileId = "sibling"
+        XCTAssertFalse(record.canWithdraw(profileId: "owner"))
+    }
 }

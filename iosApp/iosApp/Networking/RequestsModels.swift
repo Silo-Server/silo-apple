@@ -244,6 +244,11 @@ struct RequestMediaDetail: Codable {
     let libraryContentId: String?
     /// Mutable so a follow toggle can patch the viewer's state in place.
     var request: RequestState
+
+    var requestableSeasons: [RequestSeason] {
+        guard mediaType == .series, request.requestable else { return [] }
+        return (seasons ?? []).filter { !$0.requested && $0.availability != "available" }
+    }
 }
 
 // MARK: - Request records
@@ -298,12 +303,14 @@ struct MediaRequest: Codable, Identifiable, Hashable {
         outcome == .cancelled && targets?.contains { $0.closed == true } == true
     }
 
+    var hasRequestingProfile: Bool { requestedByProfileId?.isEmpty == false }
+
     func canWithdraw(profileId: String?) -> Bool {
-        guard outcome == .active, requestedByProfileId == nil || requestedByProfileId == profileId else { return false }
+        guard outcome == .active, !hasRequestingProfile || requestedByProfileId == profileId else { return false }
         switch status {
         case .pending: return true
         case .queued: return canWithdrawPrepared == true
-        case .approved: return (targets ?? []).allSatisfy { $0.status == .failed }
+        // Only a fresh selection can report whether dispatch holds an approved request.
         default: return false
         }
     }

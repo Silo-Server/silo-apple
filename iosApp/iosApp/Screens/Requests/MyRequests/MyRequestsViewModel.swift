@@ -108,10 +108,12 @@ final class MyRequestsViewModel {
     /// whether the read succeeded. The bus patches that list on success, so
     /// it runs only to settle an uncertain cancel.
     func cancel(_ request: MediaRequest, refresh: (() async -> Bool)? = nil) async {
-        guard let token = begin(request) else { return }
+        guard canCancel(request), let token = begin(request) else { return }
         defer { release(token) }
         do {
-            let updated = try await api.cancelRequest(id: request.id, selection: RequestsFeatureStore.shared.selectionsSupported)
+            // Profileless requests belong to the account, so only the request endpoint accepts them.
+            let selection = request.hasRequestingProfile && RequestsFeatureStore.shared.selectionsSupported
+            let updated = try await api.cancelRequest(id: request.id, selection: selection)
             RequestsEventBus.shared.publish(updated)
             if refresh == nil { await load() }
         } catch where RequestMutationFailure.isUncertain(error) {

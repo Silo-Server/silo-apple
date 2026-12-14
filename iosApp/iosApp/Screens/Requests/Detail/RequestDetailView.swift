@@ -181,9 +181,8 @@ struct RequestDetailView: View {
                     viewModel.showsOptions = true
                 } label: {
                     Label(RequestOptionsView.title, systemImage: "slider.horizontal.3")
-                        .frame(maxWidth: .infinity, minHeight: 36)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(SiloSecondaryButtonStyle())
                 .disabled(viewModel.isSubmitting)
             }
 

@@ -229,6 +229,34 @@ final class RequestsV2Tests: XCTestCase {
     // MARK: Mutations
 
     @MainActor
+    func testPlayableSeriesKeepsPlaybackAndOffersMissingSeasonsWithoutAVersionGrant() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let features = RequestsFeatureStore(api: api)
+        stub.reply(200, #"""
+        {"requests_enabled":true,"state":"available","allowed":true,
+         "season_requests_supported":true,"request_selections_supported":true}
+        """#)
+        await features.refresh()
+        let model = RequestDetailViewModel(mediaType: .series, tmdbId: 8, api: api,
+                                           cache: RequestDetailCache(), features: features)
+        stub.sequence([
+            .json(200, #"""
+            {"media_type":"series","tmdb_id":8,"title":"Test","availability":"available","library_content_id":"series-8",
+             "request":{"requestable":true},"seasons":[
+               {"season_number":1,"availability":"available","requested":false},
+               {"season_number":2,"availability":"missing","requested":false}]}
+            """#),
+            .json(200, #"{"offer":"","options":[]}"#),
+            .json(200, #"{"items":[]}"#),
+        ])
+        await model.load()
+        XCTAssertEqual(model.primaryAction, .openInLibrary(contentId: "series-8"))
+        XCTAssertTrue(model.canShowOptions)
+        XCTAssertTrue(model.canRequestFromOptions)
+    }
+
+    @MainActor
     func testOneTapUsesDefaultsOnceAndExpiredChoicesRequireConfirmation() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
@@ -263,6 +291,16 @@ final class RequestsV2Tests: XCTestCase {
         features.reset()
         await model.submitRequest()
         XCTAssertTrue(stub.requests.isEmpty)
+    }
+
+    @MainActor
+    func testProfilelessCancellationUsesAccountEndpoint() async throws {
+        addTeardownBlock { @MainActor in RequestsEventBus.shared.reset() }
+        let model = try await myRequestsModel()
+        let record = try HTTPClient.makeJSONDecoder().decode(MediaRequest.self, from: Data(Self.record.utf8))
+        stub.sequence([.json(200, Self.record), .json(200, #"{"items":[]}"#)])
+        await model.cancel(record)
+        XCTAssertEqual(stub.requests.first?.path, "/api/v2/requests/request-one/cancel")
     }
 
     func testSelectionMutationsAddressOnlyTheChosenRequest() async throws {

@@ -67,8 +67,8 @@ struct MovieDetailContent<BelowOverview: View>: View {
     @ViewBuilder let belowOverview: () -> BelowOverview
 
     @Environment(\.locale) private var locale
-    #if os(iOS)
     @Environment(AppRouter.self) private var router
+    #if os(iOS)
     @Environment(\.detailUsesDuoLandscapeCanvas) private var usesDuoLandscapeCanvas
     #endif
     /// The position the resume prompt offers; non-nil while it is shown.

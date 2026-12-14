@@ -79,11 +79,18 @@ final class RequestDetailViewModel {
     private var loadRevision = 0
 
     var canChooseSeasons: Bool { mediaType == .series && features.seasonsSupported }
+    /// Playback and requests can coexist when a series has missing seasons.
+    var canRequestFromOptions: Bool {
+        primaryAction == .request || (canChooseSeasons && detail?.requestableSeasons.isEmpty == false)
+            || offer?.availableVersions.isEmpty == false
+    }
     var managesSelections: Bool { features.selectionsSupported }
     var canShowOptions: Bool {
         guard hasFreshDetail, ownerIsCurrent else { return false }
-        if offerFailed || !(offer?.selections ?? []).isEmpty || !(offer?.availableVersions ?? []).isEmpty { return true }
-        if primaryAction == .request && (canChooseSeasons || !(offer?.options ?? []).isEmpty) { return true }
+        if offerFailed || offer?.selections?.isEmpty == false { return true }
+        if canRequestFromOptions && (canChooseSeasons || offer?.options.isEmpty == false || offer?.availableVersions.isEmpty == false) {
+            return true
+        }
         return titleRecords.contains { canEdit($0) || $0.options?.isEmpty == false || $0.targets?.isEmpty == false }
             && features.offersSupported
     }
@@ -414,7 +421,7 @@ final class RequestDetailViewModel {
 
     func canEdit(_ request: MediaRequest) -> Bool {
         features.optionsSupported && request.status == .pending && request.outcome == .active
-            && (request.targets ?? []).isEmpty && request.requestedByProfileId != nil
+            && (request.targets ?? []).isEmpty && request.hasRequestingProfile
             && request.requestedByProfileId == AuthService.shared.profileId
     }
 
