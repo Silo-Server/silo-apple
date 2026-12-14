@@ -37,7 +37,7 @@ final class SyncMergeTests: XCTestCase {
         // duplicate keys and discard invalid numbers before intake sees them.
         enum Intake { case writable, readOnly, invalid }
         let cases = try vectors("SyncListValidityVectors")
-        XCTAssertEqual(cases.count, 148)
+        XCTAssertEqual(cases.count, 152)
         for vector in cases {
             let name = try vector.syncString("name")
             let valid = try XCTUnwrap(vector["valid"] as? Bool, name)
@@ -58,7 +58,7 @@ final class SyncMergeTests: XCTestCase {
 
     func testSharedTwoCopyVectors() throws {
         let cases = try vectors().filter { $0.mergeText("type") == "list-merge" }
-        XCTAssertEqual(cases.count, 481)
+        XCTAssertEqual(cases.count, 485)
         for v in cases {
             let name = v.mergeText("name")
             func merge() throws -> SyncJSON {
