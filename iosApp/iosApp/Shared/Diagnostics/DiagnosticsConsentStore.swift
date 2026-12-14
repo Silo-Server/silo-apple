@@ -272,8 +272,7 @@ final class DiagnosticsConsentStore {
         ).mode != .never
     }
 
-    #if DEBUG
-    /// Test hook; the app removes by server with `remove(serverInstanceID:)`.
+    /// Removing a single login must preserve the other viewers on this server.
     func remove(binding: DiagnosticsBinding) {
         lock.lock()
         defer {
@@ -289,7 +288,6 @@ final class DiagnosticsConsentStore {
         history.removeValue(forKey: binding.storageKey)
         saveSentHistory(history)
     }
-    #endif
 
     func remove(serverInstanceID: String) {
         lock.lock()

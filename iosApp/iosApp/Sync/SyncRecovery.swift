@@ -127,12 +127,12 @@ struct SyncKitPreview: View {
 struct SyncRecoverySection: View {
     let store: SyncStore
     @Binding var offered: Bool
+    let requestSkip: () -> Void
     @State private var password = ""
     @State private var preview: SyncStore.RecoveryDraft?
     @State private var previous: String?
     @State private var confirming = false
     @State private var revoking = false
-    @State private var skipping = false
     @State private var outcome: LocalizedStringResource?
     @Environment(\.scenePhase) private var phase
 
@@ -164,7 +164,7 @@ struct SyncRecoverySection: View {
                 } else {
                     if offered { Text(.siloSyncSavingLater) }
                     createForm
-                    if offered { Button(.siloSyncSetupLater) { skipping = true } }
+                    if offered { Button(.siloSyncSetupLater, action: requestSkip) }
                 }
             }
         }
@@ -176,10 +176,6 @@ struct SyncRecoverySection: View {
             Button(.siloSyncRevokeRecovery, role: .destructive) { activate(nil) }
             Button(.commonCancel, role: .cancel) {}
         } message: { Text(.siloSyncRevokeWarning) }
-        .confirmationDialog(.siloSyncSkipKit, isPresented: $skipping, titleVisibility: .visible) {
-            Button(.siloSyncSetupLater) { offered = false }
-            Button(.commonCancel, role: .cancel) {}
-        } message: { Text(.siloSyncSkipWarning) }
         .onChange(of: phase) { _, phase in if phase == .background { clear() } }
     }
 

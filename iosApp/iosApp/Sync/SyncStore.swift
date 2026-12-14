@@ -306,11 +306,12 @@ final class SyncStore {
         if let failure { throw failure }
     }
 
-    func refresh(force: Bool = false, settle: Bool = true) async throws {
+    func refresh(force: Bool = false, settle: Bool = true, requireRecord: Bool = false) async throws {
         guard var state = vault, let remote = state.remote else { return }
         var headers = remote.headers
         if !force && state.uncertainDelete == nil { headers["If-None-Match"] = remote.headerForWrite["If-Match"] }
         let response = try await recordRequest(remote, "GET", headers, nil)
+        if requireRecord && response.isEmpty { throw SyncFailure.changed }
         guard vault?.listBytes == state.listBytes, vault?.remote?.version == remote.version,
               vault?.remote?.record == remote.record, let latest = vault else { throw SyncFailure.changed }
         state = latest

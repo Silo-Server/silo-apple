@@ -8,10 +8,7 @@ private struct OnboardingTourGateModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            // Profile IDs repeat across accounts, so the account is part of the id.
-            .task(id: "\(AccountScope.current?.localAccountId ?? "")|\(AuthService.shared.profileId ?? "")") {
-                await model.check(profileId: AuthService.shared.profileId)
-            }
+            .modifier(SyncAfterLogin(router: router, tour: model))
             .fullScreenCover(isPresented: Binding(
                 // The tour opens once the startup splash has lifted.
                 get: { model.showTour && !isStartupSplashVisible },

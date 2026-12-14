@@ -777,6 +777,18 @@ actor DiagnosticsCoordinator {
     /// and remain independent of hosted erasure-ledger health.
     @discardableResult
     func turnOffAndDelete(binding: DiagnosticsBinding) async -> Bool {
+        let erased = eraseLocalReports(for: binding)
+        // Also drops the pre-consent staging buffer: it is evidence for this
+        // binding that has not been written yet, and flushing it after an
+        // erasure would undo the erasure.
+        Self.purgeBreadcrumbJournal()
+        DiagLog.ring.clear()
+        guard erased else { return false }
+        guard binding.destinationChoice == .hosted else { return true }
+        return await drainHostedDeletionIntents(maximumAttempts: 4)
+    }
+
+    private func eraseLocalReports(for binding: DiagnosticsBinding) -> Bool {
         #if os(iOS)
         MetricKitCapture.shared.discardSessions(for: binding)
         #elseif os(tvOS)
@@ -804,15 +816,31 @@ actor DiagnosticsCoordinator {
             }
         }
         RecentSessionTracker.shared.purge(binding: binding)
-        // Also drops the pre-consent staging buffer: it is evidence for this
-        // binding that has not been written yet, and flushing it after an
-        // erasure would undo the erasure.
-        Self.purgeBreadcrumbJournal()
-        DiagLog.ring.clear()
-        guard erased else { return false }
-        guard binding.destinationChoice == .hosted else { return true }
-        return await drainHostedDeletionIntents(maximumAttempts: 4)
+        return erased
     }
+
+    #if os(iOS)
+    /// Sign-out after switching to another viewer must not clear the new
+    /// viewer's journal, in-memory log, consent or pending reports.
+    func purgeDiagnosticsForAccount(serverID: String, userID: String) -> Bool {
+        let hosted = DiagnosticsBinding.hosted(serverRegistryID: serverID, accountUserID: userID)
+        let instances = Self.ServerBindingIndex.serverInstanceIDs(for: serverID)
+        let local = (instances.isEmpty ? [serverID] : instances).compactMap {
+            DiagnosticsBinding.selfHosted(serverInstanceID: $0, accountUserID: userID)
+        }
+        var complete = true
+        for binding in [hosted] + local {
+            guard eraseLocalReports(for: binding) else {
+                complete = false
+                continue
+            }
+            clearContext(for: binding)
+            consentStore.remove(binding: binding)
+        }
+        if complete { scheduleHostedDeletionMaintenance() }
+        return complete
+    }
+    #endif
 
     #if DEBUG
     /// Test hook; the app drains through `scheduleHostedDeletionMaintenance()`.

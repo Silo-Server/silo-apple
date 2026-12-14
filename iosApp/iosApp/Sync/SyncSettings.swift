@@ -140,6 +140,8 @@ struct SyncSettings: View {
     private let localID: String?
     @State private var offeredKit = false
     @State private var confirmSkip = false
+    @State private var matchReview: SyncDeviceMatch?
+    @State private var matchLoaded = false
     @State private var appCode = ""
     @State private var typedAddress = ""
     @State private var scanKit = false
@@ -175,9 +177,9 @@ struct SyncSettings: View {
 
     private var join: SyncJoin? { try? SyncJoin(link) }
 
-    var body: some View {
+    private var navigation: some View {
         NavigationStack {
-            alerts
+            destinations
             .confirmationDialog(.siloSyncSkipKit, isPresented: $confirmSkip, titleVisibility: .visible) {
                 Button(.siloSyncSetupLater) { offeredKit = false; dismiss() }
                 Button(.commonCancel, role: .cancel) {}
@@ -232,6 +234,8 @@ struct SyncSettings: View {
         }
         .onChange(of: phase) { _, value in
             if value == .background {
+                matchReview = nil
+                matchLoaded = false
                 automaticAction = false
                 unlockAttempt = nil
                 unlocked = false
@@ -297,8 +301,10 @@ struct SyncSettings: View {
             }
             if store.enabled {
                 Section {
-                    Button(.siloSyncRecoveryKit) { destination = .recovery }
-                    Button(.setupAdvancedShow) { destination = .advanced }
+                    SyncMatchLink { matchPage }
+                        .disabled(!router.canOpenSyncAccount)
+                    Button(.siloSyncRecoveryKit, systemImage: "key") { destination = .recovery }
+                    Button(.setupAdvancedShow, systemImage: "gearshape") { destination = .advanced }
                 }
             }
         case .advanced:
@@ -336,7 +342,7 @@ struct SyncSettings: View {
             importConsent
             SyncDevicesSection(store: store) { receiving = true }
         case .recovery:
-            SyncRecoverySection(store: store, offered: $offeredKit)
+            SyncRecoverySection(store: store, offered: $offeredKit) { confirmSkip = true }
         case .join:
             joinSection
         case .options, .transfer, .receive:
@@ -465,8 +471,8 @@ struct SyncSettings: View {
             }
     }
 
-    private var alerts: some View {
-        destinations
+    var body: some View {
+        navigation
             .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
                 if let local = enrollmentFailure?.renewal {
                     Button(.accountSignInAgain) {
@@ -630,6 +636,116 @@ struct SyncSettings: View {
         try await store.introducePending()
         destination = .accounts
         if setup && router.canResumeSyncSetup { try await open(store.connectedRestorations) }
+    }
+
+    private var matchPage: some View {
+        Form {
+            if unlocked {
+                matchSection.disabled(store.busy)
+            } else {
+                Button(.siloSyncUnlock) { unlockAttempt = UUID() }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(Text(.accountsTitle))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(store.busy)
+        #endif
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(.commonDone) { dismiss() }.disabled(store.busy)
+            }
+        }
+        .task(id: unlocked) {
+            guard unlocked else { return }
+            await store.runWhenIdle {
+                try await AccountSessions.resumeMatchCleanup()
+                matchReview = try await store.readDeviceMatch()
+            }
+            if unlocked && !Task.isCancelled { matchLoaded = true }
+        }
+        .onDisappear {
+            matchReview = nil
+            matchLoaded = false
+        }
+    }
+
+    @ViewBuilder private var matchSection: some View {
+        if let review = matchReview {
+            let remaining = store.restoringAccounts.filter { member in
+                review.add.contains { $0.id == member.id && $0.join == member.join } &&
+                    store.vault?.restoration?[member.id]?.status != .connected
+            }
+            let needsSignIn = !review.blocked && !remaining.isEmpty && remaining.count == review.add.count
+            if needsSignIn {
+                signInForMatch(remaining)
+            }
+            SyncMatchSummary(review: review, needsSignIn: needsSignIn) {
+                matchReview = nil
+                perform {
+                    guard router.canOpenSyncAccount else { throw SyncFailure.changed }
+                    try await store.restoreForMatch(review)
+                    matchReview = try await store.readDeviceMatch()
+                }
+            } remove: {
+                confirmRemoval(review)
+            }
+            .disabled(!router.canOpenSyncAccount)
+        } else if !matchLoaded || store.busy {
+            ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear)
+        }
+        if matchLoaded && !store.busy && (matchReview == nil || matchReview?.blocked == true) {
+            Button(.commonTryAgain) {
+                matchReview = nil
+                perform {
+                    try await AccountSessions.resumeMatchCleanup()
+                    matchReview = try await store.readDeviceMatch()
+                }
+            }
+        }
+    }
+
+    private func signInForMatch(_ accounts: [SyncAccount]) -> some View {
+        SyncRestoreSection(store: store, members: accounts, direct: directSignIn) { account in
+            matchReview = nil
+            perform {
+                try await store.introduce(account)
+                matchReview = try await store.readDeviceMatch()
+            }
+        }
+        .disabled(!router.canOpenSyncAccount)
+    }
+
+    private func confirmRemoval(_ review: SyncDeviceMatch) {
+        matchReview = nil
+        perform {
+            guard review.canRemove, router.canOpenSyncAccount, !router.isSigningOut,
+                  try await store.readDeviceMatch() == review, unlocked, phase == .active,
+                  router.canOpenSyncAccount else { throw SyncFailure.changed }
+            let snapshot = try AccountStore.shared.accounts()
+            let ids = Set(review.remove.map(\.id))
+            let active = AuthService.shared.openAccount
+            let kept = snapshot.filter { login in review.keep.contains { $0.id == login.id && $0.epoch == login.epoch } }
+            guard let login = kept.first(where: { $0.id == active?.id }) ?? kept.first,
+                  try store.deviceMatch(saved: snapshot) == review else { throw SyncFailure.changed }
+            let switching = active?.id != login.id
+            if switching {
+                router.isReceivingCompanionSetup = true
+                defer { router.isReceivingCompanionSetup = false }
+                try await router.openAccount(login.id, onServer: login.serverId)
+            }
+            try await AccountSessions.matchSync(ids, snapshot: snapshot, keeping: login) {
+                guard try await store.readDeviceMatch() == review else { throw SyncFailure.changed }
+                guard unlocked, phase == .active, router.canOpenSyncAccount, !router.isSigningOut,
+                      AuthService.shared.openAccount?.epoch == login.epoch,
+                      try store.deviceMatch(saved: AccountStore.shared.accounts()) == review else {
+                    throw SyncFailure.changed
+                }
+            }
+            matchReview = try store.deviceMatch(saved: AccountStore.shared.accounts())
+            if switching { dismiss() }
+        }
     }
 
     private var restoreSection: some View {
@@ -905,8 +1021,14 @@ struct SyncSettings: View {
                 }
             } else if initial, let selected {
                 guard let login = available.first(where: selected.matches) else { throw SyncFailure.changed }
+                if localID != nil {
+                    guard let current = AuthService.shared.openAccount, selected.matches(current),
+                          CurrentProfileStore.shared.profile?.isChild == false else { throw SyncFailure.changed }
+                }
                 chosen = [login.id]
-                if destination == .enroll && canCreate && !store.hasLocalData && available.count == 1 {
+                if destination == .accounts && store.enabled {
+                    try await enroll(login)
+                } else if destination == .enroll && canCreate && !store.hasLocalData && available.count == 1 {
                     try await enableSync([login])
                 }
             } else if initial, destination == .accounts, localID == nil, router.canResumeSyncSetup,
@@ -968,6 +1090,7 @@ struct SyncSettings: View {
         case .server(403): .errorPermissionDenied
         case .tooLarge: .siloSyncFull
         case .storage: .siloSyncStorageError
+        case .diagnosticsCleanup: .diagnosticsNoticeDeleteFailed
         case .pairExpired: .siloSyncPairExpired
         case .approvalRequired: .siloSyncApproval
         case .providerUnavailable: .signInProviderReasonUnavailable
