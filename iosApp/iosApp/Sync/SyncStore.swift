@@ -15,7 +15,10 @@ final class SyncStore {
         try await SyncTransport(remote.store).request(method, remote.path, headers: headers, body: body)
     }
     private let persist: (SyncVault) throws -> Void
-    private(set) var vault: SyncVault?
+    @ObservationIgnored private var vaultRevision: UInt64 = 0
+    private(set) var vault: SyncVault? {
+        didSet { vaultRevision &+= 1 }
+    }
 
     init(vault: SyncVault? = nil, persist: @escaping (SyncVault) throws -> Void = { try $0.save() }) {
         usesKeychain = vault == nil
@@ -251,11 +254,22 @@ final class SyncStore {
         }
     }
 
+    // Even a local save that leaves listBytes unchanged can update pending
+    // work. Never issue a PUT or commit an edit based on a superseded vault.
+    private func admit(_ bytes: Data, revoking: Bool) async throws -> Data {
+        let revision = vaultRevision
+        let padded = try await SyncListCodec.admitSnapshot(bytes, revoking: revoking)
+        try Task.checkCancellation()
+        guard revision == vaultRevision else { throw SyncFailure.changed }
+        return padded
+    }
+
     private func publish() async throws {
         for attempt in 0..<4 {
             guard var state = vault, let pending = state.publication, var remote = state.remote else { return }
             guard state.uncertainDelete == nil else { throw SyncFailure.changed }
-            let body = try ["sealed_list": remote.seal(state.list, revoking: pending == .removal)]
+            let padded = try await admit(state.listBytes, revoking: pending == .removal)
+            let body = try ["sealed_list": remote.sealAdmitted(padded)]
             do {
                 let response = try await recordRequest(remote, "PUT", remote.headerForWrite, body)
                 guard try response.syncNumber("version") == remote.version + 1,
@@ -283,7 +297,7 @@ final class SyncStore {
             var list = try state.list
             guard try apply(&list, state).isEmpty else { throw SyncFailure.changed }
             list["version"] = try list.syncNumber("version") + 1
-            _ = try SyncListCodec.admitted(list, revoking: revoking)
+            _ = try await admit(list.syncData, revoking: revoking)
             if state.remote != nil {
                 state.publication = revoking || state.publication == .removal ? .removal : .ordinary
             }
@@ -305,8 +319,9 @@ final class SyncStore {
             var list = try state.list
             var body = try apply(&list, state)
             list["version"] = try list.syncNumber("version") + 1
+            let padded = try await admit(list.syncData, revoking: revoking)
             if var remote = state.remote {
-                body["sealed_list"] = try remote.seal(list, revoking: revoking)
+                body["sealed_list"] = try remote.sealAdmitted(padded)
                 do {
                     let result = try await recordRequest(remote, "PUT", remote.headerForWrite, body)
                     guard try result.syncNumber("version") == remote.version + 1,
@@ -316,8 +331,6 @@ final class SyncStore {
                     remote.version += 1
                 } catch SyncFailure.server(let code) where code == 409 || code == 412 { continue }
                 state.remote = remote
-            } else {
-                _ = try SyncListCodec.admitted(list, revoking: revoking)
             }
             try state.adopt(list, remote: state.remote)
             try save(state)

@@ -92,11 +92,25 @@ enum SyncListCodec {
     }
 
     #if !os(tvOS)
-    /// A removal also copies every current and historical person ID into
-    /// its record. The compressed cost depends on which device is removed.
+    // Only immutable bytes cross executors. Decode the projection input here
+    // so no nested Foundation objects are shared with the editor.
+    static func admitSnapshot(_ bytes: Data, revoking: Bool) async throws -> Data {
+        try await Task.detached {
+            let padded = try pad(bytes, revoking: revoking)
+            if !revoking { try checkRemovals(bytes.syncObject) }
+            return padded
+        }.value
+    }
+
     static func admitted(_ list: SyncJSON, revoking: Bool = false) throws -> Data {
         let padded = try pad(list.syncData, revoking: revoking)
-        guard !revoking else { return padded }
+        if !revoking { try checkRemovals(list) }
+        return padded
+    }
+
+    /// A removal also copies every current and historical person ID into
+    /// its record. The compressed cost depends on which device is removed.
+    private static func checkRemovals(_ list: SyncJSON) throws {
         let appOwners = Set(list.mergeRows("openers").filter { $0.mergeText("type") == "app-key" }
             .compactMap { $0["device"] as? String })
         let now = SyncPlatform.now
@@ -111,7 +125,6 @@ enum SyncListCodec {
             projected["version"] = try list.syncNumber("version") + 1
             _ = try pad(projected.syncData, revoking: true)
         }
-        return padded
     }
     #endif
 

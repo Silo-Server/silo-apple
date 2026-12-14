@@ -141,6 +141,37 @@ final class AppleSyncTests: XCTestCase {
 
     #if !os(tvOS)
     @MainActor
+    func testEditChecksLaterDeviceRemovalBeforeSaving() async throws {
+        let state = try SyncVault.fresh()
+        let store = SyncStore(vault: state, persist: { _ in XCTFail("Saved an unrevokable edit") })
+        let ids = (0..<7000).map { (Data(count: 8) + Data.syncBE(UInt64($0))).syncEncoded }
+        var candidate = try state.list
+        candidate["servers"] = [["server_id": "s", "accounts": [
+            ["account_id": "a", "retired_person_key_ids": ids]
+        ]]] as [SyncJSON]
+        // Removing the first device frees enough room for the history.
+        // Removing the second retains the first device's extension data.
+        candidate["devices"] = [
+            ["id": "first", "kind": "phone", "extension": String(repeating: "x", count: 60_000)],
+            ["id": "second", "kind": "phone"]
+        ]
+        candidate["padding"] = String(repeating: "a", count: 665_000)
+        var first = candidate
+        try SyncDeviceRemoval.apply(to: &first, own: "", removing: "first", openers: [], now: SyncPlatform.now)
+        first["version"] = 3
+        _ = try SyncListCodec.pad(first.syncData, revoking: true)
+        _ = try SyncListCodec.pad(candidate.syncData)
+        do {
+            try await store.edit(offline: true) { list, _ in
+                list = candidate
+                return [:]
+            }
+            XCTFail("The second removal exceeds the expanded limit")
+        } catch SyncFailure.tooLarge {}
+        XCTAssertEqual(store.vault?.listBytes, state.listBytes)
+    }
+
+    @MainActor
     func testAccountEditPreservesOtherAccountsAndRejectsStaleJoin() throws {
         let state = try SyncVault.fresh()
         var list = try state.list

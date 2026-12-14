@@ -24,8 +24,11 @@ struct SyncVault: Codable {
         }
 
         func seal(_ list: SyncJSON, revoking: Bool = false) throws -> String {
-            try SyncCrypto.seal(SyncListCodec.admitted(list, revoking: revoking), key: listKey,
-                                aad: SyncCrypto.aad("list", record, epoch)).syncEncoded
+            try sealAdmitted(SyncListCodec.admitted(list, revoking: revoking))
+        }
+
+        func sealAdmitted(_ padded: Data) throws -> String {
+            try SyncCrypto.seal(padded, key: listKey, aad: SyncCrypto.aad("list", record, epoch)).syncEncoded
         }
 
         func open(_ response: SyncJSON, secret: Data, opener: P256.KeyAgreement.PrivateKey? = nil,
