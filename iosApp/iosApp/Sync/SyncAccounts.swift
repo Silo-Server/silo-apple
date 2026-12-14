@@ -105,9 +105,16 @@ enum SyncSignIn {
 
     enum CapabilityError: Error { case passwordOnly }
 
+    // The code itself can be redeemed with a different set of keys. A sealed
+    // reply protects the returned credentials only after the code is sent.
+    static func requireRedemptionTransport(_ proof: SyncAddress.Proof?) throws {
+        guard proof == .validated || proof == .matched else { throw SyncFailure.identity }
+    }
+
     static func request(_ transport: SyncTransport, server: String, purpose: String,
                         person: P256.Signing.PrivateKey?, device: SyncDeviceKey, code: String? = nil,
                         authorization: () async throws -> [String: String] = { [:] }) async throws -> SyncJSON {
+        if purpose == "redeem" || code != nil { try requireRedemptionTransport(transport.proof) }
         let capability: SyncJSON
         do { capability = try await transport.request("GET", "/api/v2/auth/keys/capability") }
         catch SyncFailure.server(404) { throw CapabilityError.passwordOnly }

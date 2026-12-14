@@ -60,6 +60,45 @@ final class SyncServerRouteTests: XCTestCase {
         XCTAssertNotEqual(restored.credentialOrigin, restored.account.address)
     }
 
+    @MainActor
+    func testLegacyDepartureWithoutOriginOrPinRequiresManualCleanupAfterRestart() async throws {
+        let member = try SyncAccount(server: ["server_id": "server", "addresses": [["url": base, "source": "reached"]]],
+                                     account: ["account_id": "user", "added_at": time])
+        let work = SyncDeparture(account: member, epoch: UUID(), bindings: ["binding"], keys: [], own: "",
+                                 access: "session", refresh: "refresh", detached: true)
+        var state = try SyncVault.fresh()
+        state.departures = [work.id: work]
+        var saved = Data()
+        let store = SyncStore(vault: state, persist: { saved = try JSONEncoder().encode($0) })
+        XCTAssertFalse(store.canReceiveDevice)
+        try await store.settleDepartures()
+        let restored = try JSONDecoder().decode(SyncVault.self, from: saved)
+        let manual = try XCTUnwrap(restored.departures?[work.id])
+        XCTAssertNil(manual.access)
+        XCTAssertNil(manual.refresh)
+        XCTAssertNil(manual.confirmedAt)
+        XCTAssertNil(manual.logoutDone)
+        XCTAssertEqual(manual.bindings, work.bindings)
+        let restarted = SyncStore(vault: restored, persist: { _ in XCTFail("Already settled locally") })
+        try await restarted.settleDepartures()
+        XCTAssertTrue(restarted.needsServerCleanup(member))
+        XCTAssertTrue(restarted.canReceiveDevice)
+    }
+
+    func testInvitationCodeRequiresValidatedTLSOrAnExistingPin() async throws {
+        for proof: SyncAddress.Proof? in [nil, .plain, .first(first)] {
+            XCTAssertThrowsError(try SyncSignIn.requireRedemptionTransport(proof))
+        }
+        try SyncSignIn.requireRedemptionTransport(.validated)
+        try SyncSignIn.requireRedemptionTransport(.matched)
+        let plain = try SyncTransport(serverAddress: "http://nas.invalid", reached: true)
+        do {
+            _ = try await SyncSignIn.request(plain, server: "server", purpose: "redeem", person: nil,
+                                             device: SyncDeviceKey(), code: first.syncEncoded)
+            XCTFail("Sent the redemption code over HTTP")
+        } catch { XCTAssertEqual(error as? SyncFailure, .identity) }
+    }
+
     func testDiscoverySkipsAnUnauthenticatedEnrollmentTransport() async throws {
         let endpoint = SyncAddress("http://nas.invalid", reached: true)
         let transport = try SyncTransport(serverAddress: endpoint.url, reached: true)

@@ -424,6 +424,19 @@ extension SyncStore {
             try await confirmDeparture(work, scope: scope)
             return
         }
+        // An older detached session with neither its original URL nor a pin
+        // can never authenticate a route. Preserve the cleanup references for
+        // manual recovery without claiming a successful server logout.
+        if work.credentialOrigin == nil, work.account.pin == nil, work.access != nil || work.refresh != nil {
+            guard var current = vault?.departures?[scope], current.sameWork(as: work),
+                  current.credentialOrigin == nil, current.account.pin == nil,
+                  current.access == work.access, current.refresh == work.refresh else { throw SyncFailure.changed }
+            current.manual = true
+            current.access = nil
+            current.refresh = nil
+            try remember(current, scope: scope)
+            return
+        }
         guard work.access != nil else {
             // An observing phone may have an independent login. Only use
             // it to check this old membership's precise references. Never
