@@ -55,7 +55,11 @@ struct SyncAccountEntries: View {
             }
             Button { target = .settings } label: {
                 LabeledContent {
-                    Text(store.enabled ? LocalizedStringResource.settingsOn : .settingsOff)
+                    if !store.attention.isEmpty {
+                        Text(.siloSyncAttention)
+                    } else {
+                        Text(store.enabled ? LocalizedStringResource.settingsOn : .settingsOff)
+                    }
                 } label: {
                     Label(.siloSyncTitle, systemImage: "lock.icloud")
                 }
@@ -157,6 +161,7 @@ struct SyncSettings: View {
     @State private var mainPIN = ""
     @State private var profileChoice: SyncAccount?
     @State private var removing: SyncAccount?
+    @State private var shownAccount: String?
     @State private var removingServer: SyncServerGroup?
     @State private var scanning = false
     @State private var access: SyncGrantRequest?
@@ -196,6 +201,7 @@ struct SyncSettings: View {
         destinations(NavigationStack(path: $path) {
             form(root)
                 .navigationDestination(for: SyncDestination.self) { form($0) }
+                .navigationDestination(item: $shownAccount) { accountPage($0) }
         })
         .confirmationDialog(.siloSyncSkipKit, isPresented: $confirmSkip, titleVisibility: .visible) {
             Button(.siloSyncSetupLater) { offeredKit = false; dismiss() }
@@ -228,6 +234,7 @@ struct SyncSettings: View {
             if failure == nil { enrollmentFailure = nil }
         }
         .onChange(of: path) { _, _ in
+            shownAccount = nil
             mainPIN = ""
             verifying = nil
             store.acceptImport = false
@@ -288,17 +295,33 @@ struct SyncSettings: View {
                 Button(.siloSyncUnlock) { unlockAttempt = UUID() }
             }
         }
-        .formStyle(.grouped)
         .navigationTitle(title(shown))
-        .navigationBarBackButtonHidden(hidesBack)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(.commonDone) {
-                    if offeredKit { confirmSkip = true } else { dismiss() }
-                }
-                .disabled(store.busy)
+        .modifier(pageChrome)
+    }
+
+    private var pageChrome: some ViewModifier {
+        SyncPageChrome(hidesBack: hidesBack, busy: store.busy) {
+            if offeredKit { confirmSkip = true } else { dismiss() }
+        }
+    }
+
+    /// One account, pushed from the list. It leaves when the account does.
+    private func accountPage(_ id: String) -> some View {
+        let account = store.accounts.first { $0.id == id }
+        return Form {
+            if !unlocked {
+                Button(.siloSyncUnlock) { unlockAttempt = UUID() }
+            } else if let account {
+                accountSections(account).disabled(store.busy)
             }
-            if store.busy { ToolbarItem(placement: .primaryAction) { ProgressView() } }
+        }
+        .navigationTitle(Text(verbatim: account?.username ?? ""))
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .modifier(pageChrome)
+        .onChange(of: account == nil) { _, gone in
+            if gone { shownAccount = nil }
         }
     }
 
@@ -543,42 +566,41 @@ struct SyncSettings: View {
         return logins.filter { $0.id == localID }
     }
 
+    private var transferNeedsRetry: Bool {
+        guard store.usesKeychain, let remote = store.vault?.remote, remote.appSecret != nil else { return false }
+        return transferred?.record != remote.record
+    }
+
+    private var upToDate: Bool {
+        store.succeeded && !store.accounts.isEmpty && store.attention.isEmpty &&
+            !store.restoringAccounts.contains { store.vault?.restoration?[$0.id]?.status != .connected }
+    }
+
     @ViewBuilder private var syncSection: some View {
-        Section {
-            Text(.siloSyncIntro).foregroundStyle(.secondary)
-            if store.enabled {
-                if store.hasUnpublishedChanges { Button(.commonTryAgain) { perform { try await store.reconcile() } } }
-                if store.vault?.uncertainDelete != nil { Text(.siloSyncDeleteUncertain) }
-                if store.hasUnpublishedChanges { Text(.siloSyncPendingChanges) }
-                if !store.pendingNotices.isEmpty { Label(.siloSyncPendingTV, systemImage: "clock") }
-                if store.succeeded && !store.accounts.isEmpty && !store.hasUnpublishedChanges &&
-                    !store.restoringAccounts.contains(where: { store.vault?.restoration?[$0.id]?.status != .connected }) &&
-                    store.pendingNotices.isEmpty && store.pendingSignOuts.isEmpty {
-                    Label(.siloSyncReady, systemImage: "checkmark.circle")
-                }
-                if store.usesKeychain, let remote = store.vault?.remote, remote.appSecret != nil,
-                   transferred?.record != remote.record {
-                    Text(.siloSyncTransferUnavailable)
-                    Button(.commonTryAgain) { perform {
-                        try SyncPlatformTransfer.store(remote)
-                        transferred = try SyncPlatformTransfer.read()
-                    } }
-                }
-            } else {
+        SyncAttentionSection(store: store) { perform { try await store.reconcile() } }
+        if !store.enabled {
+            Section {
+                Text(.siloSyncIntro).foregroundStyle(.secondary)
                 #if os(macOS)
                 if base == SyncPlatform.hosted { Text(.siloSyncSetupMac) }
                 #endif
                 if canCreate { Button(.siloSyncEnable) { destination = .enroll } }
                 NavigationLink(value: SyncDestination.options) { Text(.siloSyncExisting) }
             }
-        }
-        if !store.pendingSignOuts.isEmpty {
-            Section(.siloSyncSignOutPending) {
-                ForEach(store.pendingSignOuts) { account in
-                    Text(verbatim: account.displayLabel)
-                    if store.needsServerCleanup(account) { Text(.siloSyncManualCleanup) }
+        } else if store.attention.isEmpty || transferNeedsRetry {
+            Section {
+                if upToDate {
+                    Label(.siloSyncReady, systemImage: "checkmark.circle")
+                } else if store.attention.isEmpty {
+                    Text(.siloSyncIntro).foregroundStyle(.secondary)
                 }
-                Button(.commonTryAgain) { perform { try await store.reconcile() } }
+                if transferNeedsRetry, let remote = store.vault?.remote {
+                    Text(.siloSyncTransferUnavailable)
+                    Button(.commonTryAgain) { perform {
+                        try SyncPlatformTransfer.store(remote)
+                        transferred = try SyncPlatformTransfer.read()
+                    } }
+                }
             }
         }
     }
@@ -816,8 +838,7 @@ struct SyncSettings: View {
             if let member = store.accounts.first(where: {
                 $0.server == server && $0.account == login.serverUserId && $0.contains(login.origin)
             }) {
-                let password = store.servers.first { $0["server_id"] as? String == member.server }?["sign_in"] as? String
-                Section { serverAccount(member, password: password == "password") }
+                accountSections(member)
             }
             if store.enabled && available.contains(where: { $0.id == id }) {
                 Section(.siloSyncLocalAccounts) { addLogin(login) }
@@ -848,9 +869,9 @@ struct SyncSettings: View {
                         ForEach(group.routes, id: \.url) { address in
                             Text(verbatim: address.url).font(.callout).textSelection(.enabled)
                         }
+                        Button(.accountsRemoveServer, role: .destructive) { removingServer = group }
                     } label: { Label { Text(verbatim: group.name) } icon: { Image(systemName: "server.rack") } }
-                    ForEach(group.accounts) { serverAccount($0, password: group.password) }
-                    Button(.accountsRemoveServer, role: .destructive) { removingServer = group }
+                    ForEach(group.accounts) { accountRow($0) }
                 }
             }
         }
@@ -875,46 +896,74 @@ struct SyncSettings: View {
         }
     }
 
-    private func serverAccount(_ account: SyncAccount, password: Bool) -> some View {
-        let needsSignIn = store.vault?.unverified?[account.id] == account.join
-        return DisclosureGroup {
-            Button(.siloSyncDirectSignIn) { directSignIn(account) }
-                .disabled(!router.canOpenSyncAccount)
-            if !needsSignIn {
-                if !password {
-                    Button(.siloSyncConnect) {
-                        perform {
-                            if store.vault?.restoration?[account.id]?.join == account.join {
-                                if let failure = try await store.introduce(account) { throw failure }
-                            } else { try await store.newSession(synced: account) }
-                            try await open([account])
-                        }
-                    }
-                    .disabled(!router.canOpenSyncAccount)
-                    if saved.contains(where: { $0.serverUserId == account.account && account.contains($0.origin) }) {
-                        NavigationLink { SyncApprovalView(store: store, account: account) } label: {
-                            Label(.siloSyncPendingSignIns, systemImage: "person.badge.clock")
-                        }
+    private func needsSignIn(_ account: SyncAccount) -> Bool {
+        store.vault?.unverified?[account.id] == account.join
+    }
+
+    private func accountRow(_ account: SyncAccount) -> some View {
+        Button { shownAccount = account.id } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(verbatim: account.displayLabel)
+                    if needsSignIn(account) {
+                        Label(.accountSignInAgain, systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if account.consent == nil {
+                        Label(.siloSyncProfileChoice, systemImage: "person.2")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Button(.siloSyncProfileChoice) { profileChoice = account }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }
+    }
+
+    private func profilesValue(_ account: SyncAccount) -> LocalizedStringResource {
+        switch account.consent {
+        case true: .siloSyncProfilesShared
+        case false: .siloSyncProfilesSeparate
+        default: .siloSyncProfilesUndecided
+        }
+    }
+
+    @ViewBuilder private func accountSections(_ account: SyncAccount) -> some View {
+        let needsSignIn = needsSignIn(account)
+        let password = store.servers.first { $0["server_id"] as? String == account.server }?["sign_in"] as? String == "password"
+        Section {
+            if needsSignIn { Label(.accountSignInAgain, systemImage: "exclamationmark.triangle") }
+            if !needsSignIn && !password {
+                Button(.siloSyncConnect) {
+                    perform {
+                        if store.vault?.restoration?[account.id]?.join == account.join {
+                            if let failure = try await store.introduce(account) { throw failure }
+                        } else { try await store.newSession(synced: account) }
+                        try await open([account])
+                    }
+                }
+                .disabled(!router.canOpenSyncAccount)
+            }
+            Button(.siloSyncDirectSignIn) { directSignIn(account) }
+                .disabled(!router.canOpenSyncAccount)
+            if !needsSignIn && !password,
+               saved.contains(where: { $0.serverUserId == account.account && account.contains($0.origin) }) {
+                NavigationLink { SyncApprovalView(store: store, account: account) } label: {
+                    Label(.siloSyncPendingSignIns, systemImage: "person.badge.clock")
+                }
+            }
+        } header: { Text(verbatim: account.displayLabel) }
+        if !needsSignIn {
+            Section {
+                Button { profileChoice = account } label: {
+                    LabeledContent { Text(profilesValue(account)) } label: { Text(.accountProfiles) }
+                }
                 #if os(iOS)
                 if !store.pairedTVs.isEmpty { SyncTVInviteMenu(store: store, account: account) }
                 #endif
             }
+        }
+        Section {
             Button(.siloSyncRemoveAccount, role: .destructive) { removing = account }
-        } label: {
-            VStack(alignment: .leading) {
-                Text(verbatim: account.displayLabel)
-                if account.consent == nil && !needsSignIn {
-                    Label(.siloSyncProfileChoice, systemImage: "person.2")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if needsSignIn {
-                    Label(.accountSignInAgain, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
         }
     }
 
@@ -1130,6 +1179,24 @@ struct SyncSettings: View {
         case .unsupported: .siloSyncUnsupported
         default: .siloSyncError
         }
+    }
+}
+
+private struct SyncPageChrome: ViewModifier {
+    let hidesBack: Bool
+    let busy: Bool
+    let done: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .formStyle(.grouped)
+            .navigationBarBackButtonHidden(hidesBack)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(.commonDone, action: done).disabled(busy)
+                }
+                if busy { ToolbarItem(placement: .primaryAction) { ProgressView() } }
+            }
     }
 }
 
