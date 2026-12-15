@@ -352,6 +352,7 @@ struct PlaybackV3StartRequest: Codable, Equatable {
     let clientPlaybackContext: PlaybackV3ClientContext
     /// Room playback keeps one source timeline across all participant plans.
     var allowAlternateVersions: Bool? = nil
+    var watchPartyPreparation: WatchPartyPreparation? = nil
     /// `buffering_quality_v1` members, taken from a
     /// ``PlaybackV3BufferingQualityRequest``. The wire body sends them only
     /// alongside the feature.

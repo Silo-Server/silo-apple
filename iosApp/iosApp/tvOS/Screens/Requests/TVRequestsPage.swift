@@ -42,6 +42,10 @@ struct TVRequestsPage: View {
     @Environment(AppRouter.self) private var router
 
     var body: some View {
+        RequestsAccessGate(onBack: onTopMenuFocusRequest) { authorizedContent }
+    }
+
+    @ViewBuilder private var authorizedContent: some View {
         // Built once per body pass: `focusedKey` re-runs body on every move.
         let rows = self.rows
         Group {

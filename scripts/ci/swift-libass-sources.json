@@ -1,5 +1,5 @@
 {
-  "swift_libass_revision": "6513c488e377a26c06db327fb2acfc2653a041d5",
+  "swift_libass_revision": "59ebafb826f1909c018bc1df10e16af3dc3ea1b7",
   "builder": {
     "repository": "https://github.com/mihai8804858/ffmpeg-kit",
     "revision": "a1898a49b6405228a708103e6347f987452bcc21"

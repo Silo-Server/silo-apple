@@ -644,6 +644,7 @@ final class ServerRegistry {
             DiagnosticsCoordinator.activeProfileDidChange()
             #endif
             await httpClient.endIdentityTransition(transitionLease)
+            await MainActor.run { SessionConfiguration.shared.seed() }
             return false
         }
         if resolveDestinationProfile, AuthService.shared.isLoggedIn {
@@ -782,30 +783,8 @@ final class ServerRegistry {
             CardDescriptionTranslation.shared.reset()
             ImageSizeCapability.shared.reset()
             WatchPartySession.shared.leave(forgetRecent: true)
-            RequestsFeatureStore.shared.reset()
-            ShuffleFeatureStore.shared.reset()
-            RatingSourcesStore.shared.reset()
-            CurrentProfileStore.shared.reset()
-            SubtitleProvidersStore.shared.reset()
-            RequestsEventBus.shared.reset()
-            // Re-probe against the just-activated server: a switch between
-            // signed-in servers can keep authState at .authenticated, so
-            // without this the Requests entry points would stay hidden
-            // until the next foreground. Fire-and-forget — the probe
-            // degrades to disabled on any failure.
-            Task { await RequestsFeatureStore.shared.refresh() }
-            Task { await ShuffleFeatureStore.shared.refresh() }
-            Task { await RatingSourcesStore.shared.refresh() }
-            Task { await SectionItemLimitSupport.shared.refresh() }
-            Task { await CurrentProfileStore.shared.refresh() }
-            // Same shape: without a re-probe the destination server's
-            // image-size support would stay unknown, and TV requests would
-            // silently fall back to the server's default image variants.
-            Task { await ImageSizeCapability.shared.refresh() }
-            // Same reason, opposite default: the reset above restored
-            // "available", so this re-probe is what *dims* the search row on
-            // a destination server that has no providers configured.
-            Task { await SubtitleProvidersStore.shared.refresh() }
+            // The committed selection drives the shared configuration task.
+            SessionConfiguration.shared.seed()
             #if os(iOS) || os(tvOS)
             // Watch Party entry points likewise need the destination's support.
             if WatchPartyEntry.isEnabled { Task { await WatchPartySession.shared.refreshCapabilities() } }
@@ -834,8 +813,11 @@ final class ServerRegistry {
         }
         let removed = await removeEntry(serverId: serverId, resolveFallbackProfile: resolveFallbackProfile,
                                         onlyIf: stillRemovable)
-        if turnsPushOff, !removed {
-            await restorePush(serverId)
+        if !removed {
+            if activeServerId == serverId {
+                await MainActor.run { SessionConfiguration.shared.seed() }
+            }
+            if turnsPushOff { await restorePush(serverId) }
         }
         return removed
     }

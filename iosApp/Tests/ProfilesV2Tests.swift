@@ -124,6 +124,53 @@ final class ProfilesV2Tests: XCTestCase {
         XCTAssertEqual(request.header("X-Profile-Token"), "proof")
     }
 
+    func testAvatarCatalogRequestsAppLanguageAtAccountScopeAndKeepsServerOrder() async throws {
+        let (api, tokens) = try await client(profileId: "p-owner")
+        await tokens.setServerUrl("https://profiles.example/prefix")
+        stub.reply(200, """
+            {"categories":[
+              {"id":"new","label":"Novidades","presets":[
+                {"id":"farm-red-tractor","label":"Trator vermelho","url":"/profile-avatars/farm-red-tractor.png"}]},
+              {"id":"animals","label":"Animais","presets":[
+                {"id":"farm-cow","label":"Vaca","url":"/profile-avatars/farm-cow.png"}]}
+            ]}
+            """)
+
+        let categories = await api.profileAvatarCatalog(locale: "pt-BR")
+
+        let request = try XCTUnwrap(stub.requests.first)
+        XCTAssertEqual(request.url?.absoluteString,
+                       "https://profiles.example/prefix/api/v2/profiles/avatar-catalog?locale=pt-BR")
+        XCTAssertEqual(request.header("X-Profile-Id") ?? "", "")
+        XCTAssertEqual(categories.map(\.label), ["Novidades", "Animais"])
+        let preset = try XCTUnwrap(categories.first?.presets.first)
+        XCTAssertEqual(preset.label, "Trator vermelho")
+        XCTAssertEqual(preset.ref, "preset:farm-red-tractor")
+        XCTAssertEqual(ProfileAvatarCatalog.imagePath(for: preset.id), preset.url)
+    }
+
+    func testMissingOrUnsafeCatalogFallsBackToLegacyChoices() async throws {
+        let api = try await api()
+        func catalog(id: String, url: String) -> APIv2TestStub.Reply {
+            .json(200, """
+                {"categories":[{"id":"new","label":"New","presets":[
+                  {"id":"\(id)","label":"Cow","url":"\(url)"}]}]}
+                """)
+        }
+
+        let replies: [APIv2TestStub.Reply] = [
+            .json(404, Self.problem("not_found", status: 404, detail: "No catalog")),
+            catalog(id: "farm-cow", url: "https://other.example/profile-avatars/farm-cow.png"),
+            catalog(id: "farm-../other", url: "/profile-avatars/farm-../other.png"),
+        ]
+        for reply in replies {
+            stub.reply(reply)
+            let categories = await api.profileAvatarCatalog(locale: "en")
+            XCTAssertEqual(categories.flatMap(\.presets).count, 40)
+            XCTAssertEqual(categories.first?.presets.first?.ref, "preset:farm-cow")
+        }
+    }
+
     func testProfileListReportsWhetherTheServerAcceptsRequestsAllowed() async throws {
         let api = try await api()
         stub.reply(200, #"{"items":[\#(try profileJSON())],"requests_allowed_supported":true}"#)
@@ -297,7 +344,7 @@ final class ProfilesV2Tests: XCTestCase {
         stub.reply(201, try profileJSON(id: "p-new"), headers: ["Location": "/api/v2/profiles/p-new"])
 
         let created = try await api.createProfile(
-            name: "Kid", avatarEmoji: "preset:fox", pin: nil, isChild: true, maxContentRating: "PG",
+            name: "Kid", avatarEmoji: "preset:farm-red-tractor", pin: nil, isChild: true, maxContentRating: "PG",
             libraryRestrictionsEnabled: true, allowedLibraryIds: [3, 12]
         )
 
@@ -305,6 +352,7 @@ final class ProfilesV2Tests: XCTestCase {
         XCTAssertEqual(stub.methods, ["POST"])
         XCTAssertEqual(stub.requestedPaths, ["/api/v2/profiles"])
         let sent = try body(XCTUnwrap(stub.requests.first))
+        XCTAssertEqual(sent["avatar"] as? String, "preset:farm-red-tractor")
         XCTAssertEqual(sent["allowed_library_ids"] as? [String], ["3", "12"])
         XCTAssertEqual(sent["max_content_rating"] as? String, "PG")
         XCTAssertEqual(sent["library_restrictions_enabled"] as? Bool, true)

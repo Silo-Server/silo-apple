@@ -142,8 +142,20 @@ class ProfileSelectionViewModel {
             ?? (candidates.count == 1 ? candidates.first : nil)
     }
 
+    /// Reserve the picker before starting a task so a second tap cannot
+    /// start another selection while the first one is suspended.
+    private(set) var selectingProfileID: String?
+
+    func beginSelection(_ profile: UserProfile) -> Bool {
+        guard selectingProfileID == nil, rememberOffer == nil else { return false }
+        selectingProfileID = profile.id
+        return true
+    }
+
     /// Select a profile that has no PIN and navigate to home.
-    func selectProfile(_ profile: UserProfile, router: AppRouter) async {
+    func completeSelection(_ profile: UserProfile, router: AppRouter) async {
+        guard selectingProfileID == profile.id else { return }
+        defer { selectingProfileID = nil }
         do {
             try await select(profile, pin: nil, router: router)
         } catch {

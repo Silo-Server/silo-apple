@@ -468,10 +468,10 @@ extension SyncTVReliabilityTests {
         XCTAssertFalse(stale.durable)
         await store.switchActiveServer(serverId: "other")
         let id = latest.localAccountId
-        let inactive = await store.signOutInactiveAccount(id, onServer: "server", expected: current)
+        let inactive = await store.signOutInactiveAccount(current, paired: true)
         XCTAssertFalse(inactive.durable)
         XCTAssertEqual(try accounts.account(id, onServer: "server")?.epoch, latest.epoch)
-        let removed = await store.signOutInactiveAccount(id, onServer: "server", expected: latest)
+        let removed = await store.signOutInactiveAccount(latest, paired: true)
         XCTAssertTrue(removed.durable)
         XCTAssertNil(try accounts.account(id, onServer: "server"))
 

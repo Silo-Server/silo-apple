@@ -123,7 +123,7 @@ enum SyncPage {
             let id = try row.syncString("sync_id")
             var item: SyncJSON = ["syncId": id, "main": group["main"] as? String == id]
             item["name"] = row["name"] as? String
-            if let picture = row["picture"] as? String, ProfileAvatarPresets.contains(reference: picture) { item["picture"] = picture }
+            if let picture = row["picture"] as? String, ProfileAvatarCatalog.syncPagePictures.contains(picture) { item["picture"] = picture }
             return item
         }
         var view: SyncJSON = ["version": try list.syncNumber("version"), "servers": servers, "devices": devices,

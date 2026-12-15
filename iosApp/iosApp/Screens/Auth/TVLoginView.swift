@@ -40,10 +40,9 @@ struct TVLoginView: View {
         return NearbyScope(server: entry.id, url: entry.url, verified: entry.verifiedServerId, account: router.accountSignIn)
     }
 
-    @State private var nearbyGeneration = UUID()
     @State private var syncIdentity: (scope: NearbyScope, identity: String)?
     @State private var syncingTV = false
-    @State private var advertiser = TVPairingAdvertiser()
+    @State private var advertiser: TVPairingAdvertiser?
     @State private var receiver = ReceiverPairingCoordinator()
     @State private var showPassword: Bool = false
     @State private var showPasswordForm: Bool = false
@@ -157,7 +156,7 @@ struct TVLoginView: View {
             announce(newValue)
         }
         .onChange(of: receiver.state) { _, state in
-            if case .idle = state { advertiser.release() }
+            if case .idle = state { advertiser?.release() }
             router.isReceivingCompanionSetup = state != .idle
         }
         .onChange(of: scenePhase) { _, phase in
@@ -171,7 +170,8 @@ struct TVLoginView: View {
         }
         .onDisappear {
             router.isReceivingCompanionSetup = false
-            advertiser.stop()
+            advertiser?.stop()
+            advertiser = nil
             Task { await receiver.cancel() }
             qrVM.stop()
         }
@@ -249,7 +249,7 @@ struct TVLoginView: View {
         if !isUpdateRequired, let scope = syncIdentity?.scope, scope == nearbyScope {
             Button(.siloSyncShowQR) {
                 guard scope == nearbyScope else { return }
-                advertiser.stop()
+                advertiser?.stop()
                 qrVM.stop()
                 syncingTV = true
             }
@@ -709,26 +709,29 @@ struct TVLoginView: View {
     /// update either: a phone could only end on a failure.
     private func startNearbyAdvertising(_ scope: NearbyScope) async {
         guard PairingProtocol.advertisesSignInTVs, !Task.isCancelled else { return }
-        let generation = UUID()
-        nearbyGeneration = generation
         syncIdentity = nil
-        defer { if nearbyGeneration == generation { nearbyGeneration = UUID() } }
-        let current: @MainActor () -> Bool = { nearbyGeneration == generation && scope == nearbyScope }
+        // A cancelled advertise loop calls stop() when its sleep finishes.
+        // Give each task its own listener so it cannot stop its successor.
+        advertiser?.stop()
+        let owner = TVPairingAdvertiser()
+        advertiser = owner
+        defer { if advertiser === owner { advertiser = nil } }
+        let current: @MainActor () -> Bool = { advertiser === owner && scope == nearbyScope }
         let probed = await ServerIdentityResolver().fetchServerIdentity(serverURL: scope.url)
         guard !Task.isCancelled, current(),
               let identity = ServerIdentity.usable(probed) ?? ServerIdentity.usable(scope.verified) else { return }
         syncIdentity = (scope, identity)
         receiver.mode = .login(serverIdentity: identity, source: qrVM)
-        await advertiser.advertise(state: .login, serverIdentity: identity,
+        await owner.advertise(state: .login, serverIdentity: identity,
                                    while: { current() && qrVM.offersNearbySignIn }) { session, stream in
             Task {
                 guard current(), qrVM.offersNearbySignIn else {
-                    if current() { advertiser.release() }
+                    if current() { owner.release() }
                     await session.close()
                     return
                 }
                 await receiver.run(session: session, stream: stream)
-                if current(), case .idle = receiver.state { advertiser.release() }
+                if current(), case .idle = receiver.state { owner.release() }
             }
         }
     }

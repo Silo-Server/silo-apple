@@ -36,6 +36,20 @@ To try fixes and features before they reach the App Store, join the beta:
   <img src="project-images/app-store/apple-tv/04-profiles.jpg" width="400" alt="tvOS profile picker" />
 </p>
 
+## Watch Party
+
+Enable Watch Party under Extra Features in Settings. On Apple TV open
+Settings > Server. On Mac open Settings > General. Open your profile menu
+to host a party or join with a code. On Mac the profile is at the bottom
+of the sidebar.
+
+When the host picks a series, the picker focuses the suggested episode.
+Continue Together uses shared progress and Continue Watching shows the
+current profile’s picks. With a compatible server and players, a ten second
+countdown lets everyone load the next episode. The host can play now,
+cancel, change titles or choose to wait between episodes. The Everyone
+playback setting also lets guests seek and skip intros and recaps.
+
 ## Layout
 
 - `iosApp/iosApp/` - shared SwiftUI app code for iOS, tvOS, and macOS

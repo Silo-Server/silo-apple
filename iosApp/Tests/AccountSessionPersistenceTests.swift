@@ -231,6 +231,51 @@ final class AccountSessionPersistenceTests: XCTestCase {
                                                              hasProfile: auth.profileId != nil), .needsProfile)
     }
 
+    private final class RefusingSelectionDefaults: UserDefaults, @unchecked Sendable {
+        override func set(_ value: Any?, forKey key: String) {
+            if key == SharedStorage.activeAccountKey, data(forKey: key) != nil { return }
+            super.set(value, forKey: key)
+        }
+    }
+
+    func testRefusedSelectionRestoresPreviousViewerAcrossRestart() async throws {
+        let name = "RefusedSelection.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(RefusingSelectionDefaults(suiteName: name))
+        defer { suite.removePersistentDomain(forName: name) }
+        let defaults = SharedDefaults(suite: suite, standard: suite)
+        let keys = SharedKeychain(service: name, accessGroup: nil)
+        let accounts = AccountStore(keychain: keys, defaults: defaults)
+        defer { _ = try? accounts.removeServer("server") }
+        let store = await restarted(keys, defaults)
+        await store.setServerUrl("https://session.example")
+        let original = try await store.installAccountSession(accessToken: "original", refreshToken: "refresh",
+                                                              accountID: "12").account
+        await store.setProfileId("profile")
+        _ = await store.setProfileToken("proof")
+        for explicit in [false, true] {
+            let expected = await store.captureAccountInstallationExpectation()
+            do {
+                if explicit {
+                    try await store.installAccountSessionForServer(serverID: "server", origin: original.origin,
+                        accessToken: "rejected", refreshToken: "new-refresh", accountID: "34", expected: expected)
+                } else {
+                    try await store.installAccountSession(accessToken: "rejected", refreshToken: "new-refresh",
+                        accountID: "34", replacingOtherAccounts: false, expectedAccount: expected.account)
+                }
+                XCTFail("Sign-in succeeded without selecting the new viewer")
+            } catch AccountStoreError.writeFailed {}
+            XCTAssertEqual(accounts.selection()?.localAccountId, original.id)
+            XCTAssertEqual(try accounts.accounts(onServer: "server").map(\.credentials), [original.credentials])
+            let reopened = await restarted(keys, defaults)
+            for session in [store, reopened] {
+                let auth = await session.captureOrdinaryRequestAuth()
+                XCTAssertEqual(auth?.accessToken, "original")
+                XCTAssertEqual(auth?.profileId, "profile")
+                XCTAssertEqual(auth?.profileToken, "proof")
+            }
+        }
+    }
+
     func testRefreshingInactiveServerDoesNotClearActiveProfile() async throws {
         let (store, _, _, accounts) = try await harness()
         defer { _ = try? accounts.removeServer("server"); _ = try? accounts.removeServer("other") }
@@ -538,6 +583,50 @@ final class AccountSessionPersistenceTests: XCTestCase {
         XCTAssertEqual(try accounts.checkedProfileToken(for: account, onServer: "server"), "new-proof")
     }
 
+    @MainActor
+    func testRefusedPairingCommitRestoresSelectedViewerAndBothProofs() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        let previous = try XCTUnwrap(h.registry.entry(with: "server"))
+        let viewerA = try XCTUnwrap(h.accounts.selection())
+        let viewerB = try h.accounts.saveSignIn(serverId: "server", origin: previous.url, serverUserId: "34",
+            username: nil, accessToken: "saved", refreshToken: "saved-refresh", replacingOtherAccounts: false).account
+        XCTAssertTrue(h.accounts.setProfileToken("saved-proof", for: viewerB.id, onServer: "server"))
+        var candidate = previous
+        candidate.fetchedName = "Pairing name"
+        var refusedName: String?
+        let registry = ServerRegistry(defaults: h.defaults, keychain: h.keys, accounts: h.accounts,
+            launchPreferences: ProfileLaunchPreferences(defaults: h.defaults), persistenceOverride: { entries, _ in
+                refusedName = entries.first { $0.id == "server" }?.fetchedName
+                return false
+            },
+            tokenStore: h.store, httpClient: h.http)
+        let acquired = await h.http.beginIdentityTransition()
+        let lease = try XCTUnwrap(acquired)
+        let attempt = try await h.store.installPairing(serverID: "server", origin: previous.url, accessToken: "paired",
+            refreshToken: "paired-refresh", accountID: "34", username: nil, replacingOtherAccounts: false,
+            expectedRevision: h.store.selectionRevision)
+        XCTAssertEqual(h.accounts.selection()?.localAccountId, viewerB.id)
+        let committed = await registry.commitSwitchTo(serverId: "server", holding: lease, installation: attempt,
+                                                       saving: (candidate, previous))
+        let restored = await h.store.rollbackPairing(attempt)
+        await h.http.endIdentityTransition(lease)
+        XCTAssertFalse(committed)
+        XCTAssertTrue(restored)
+        XCTAssertEqual(refusedName, "Pairing name")
+        XCTAssertEqual(registry.entry(with: "server"), previous)
+        XCTAssertEqual(h.accounts.selection(), viewerA)
+        XCTAssertEqual(try h.accounts.account(viewerB.id, onServer: "server")?.credentials, viewerB.credentials)
+        XCTAssertEqual(h.accounts.profileToken(for: viewerB.id, onServer: "server"), "saved-proof")
+        let reopened = await restarted(h.keys, h.defaults)
+        for store in [h.store, reopened] {
+            let auth = await store.captureOrdinaryRequestAuth()
+            XCTAssertEqual(auth?.accessToken, "original")
+            XCTAssertEqual(auth?.profileId, "profile")
+            XCTAssertEqual(auth?.profileToken, "proof")
+        }
+    }
+
     private func restarted(_ keychain: SharedKeychain, _ defaults: SharedDefaults) async -> TokenStore {
         let store = TokenStore(keychain: keychain, defaults: defaults)
         await store.switchActiveServer(serverId: "server")
@@ -828,6 +917,102 @@ final class AccountSessionPersistenceTests: XCTestCase {
         await fresh.switchActiveServer(serverId: "candidate")
         let access = await fresh.getAccessToken()
         XCTAssertEqual(access, "setup")
+    }
+
+    @MainActor
+    func testSignOutAfterLocalCleanupRejectsReplacementEvenWhenInactive() async throws {
+        let h = try await lifecycleHarness()
+        defer { _ = try? h.accounts.removeServer("server") }
+        let original = try XCTUnwrap(h.accounts.accounts(onServer: "server").first)
+        try await h.store.installAccountSession(accessToken: "next", refreshToken: "new", accountID: "12")
+        let active = await h.auth.signOut(expecting: original)
+        XCTAssertEqual(active.outcome, .refused)
+
+        await h.store.switchActiveServer(serverId: "other")
+        let inactive = await h.store.signOutInactiveAccount(original)
+        XCTAssertFalse(inactive.durable)
+        let saved = try XCTUnwrap(h.accounts.account(original.localAccountId, onServer: "server"))
+        XCTAssertEqual(saved.accessToken, "next")
+        let current = await h.store.signOutInactiveAccount(saved)
+        XCTAssertTrue(current.durable)
+    }
+
+    func testDelayedSignOutCannotRemoveANewerLoginToTheSameAccount() async throws {
+        let (store, keys, defaults, accounts) = try await harness()
+        defer { _ = try? accounts.removeServer("server") }
+        try await store.installAccountSession(accessToken: "first", refreshToken: "old", accountID: "12")
+        let previous = await store.refreshAccountIdentity()
+        XCTAssertNotNil(previous)
+        try await store.installAccountSession(accessToken: "next", refreshToken: "new", accountID: "12")
+        let result = await store.signOutActiveAccount(ifCurrent: previous)
+        XCTAssertNil(result)
+        let restored = await restarted(keys, defaults)
+        let token = await restored.getAccessToken()
+        XCTAssertEqual(token, "next")
+    }
+
+    /// Seed the stored JSON directly, without a secondary pairing index or a completed enrollment.
+    private func pairedRecord() async throws -> (SharedKeychain, SharedDefaults, String, String) {
+        let (store, keys, defaults, accounts) = try await harness()
+        addTeardownBlock {
+            _ = try? accounts.removeServer("server")
+            let shared = keys.withAudience(AccountStore.audience)
+            _ = shared.delete(SharedStorage.accountIndexAccount)
+            _ = shared.delete(SharedStorage.accountIndexBackupAccount)
+        }
+        try await store.installAccountSession(accessToken: "one", refreshToken: "original", accountID: "12")
+        let id = try XCTUnwrap(accounts.accounts(onServer: "server").first?.localAccountId)
+        let key = SharedStorage.accountRecordAccount(serverID: "server", localAccountID: id)
+        let shared = keys.withAudience(AccountStore.audience)
+        let raw = try XCTUnwrap(shared.getChecked(key))
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+        record["tvOwner"] = ["pairing": "pair", "server": "remote", "account": "12", "join": "join"]
+        // SHA256 of the original refresh token.
+        record["enrollmentReceipt"] = "BoLF8gdvCZw0z90VqeBjhJ7UN6SWd+b8xbQZjHZXW+U="
+        let data = try JSONSerialization.data(withJSONObject: record)
+        XCTAssertTrue(shared.set(String(decoding: data, as: UTF8.self), for: key))
+        return (keys, defaults, id, key)
+    }
+
+    func testPairingAndEnrollmentSurviveRotationAndProfileWriteAcrossRestart() async throws {
+        let (keys, defaults, id, _) = try await pairedRecord()
+        let accounts = AccountStore(keychain: keys, defaults: defaults)
+        let original = try XCTUnwrap(accounts.account(id, onServer: "server"))
+        _ = try accounts.rotateTokens(expected: original.credentials, onServer: "server",
+            accessToken: "two", refreshToken: "rotated")
+        try accounts.updateCachedProfiles([], maxProfiles: 2, for: id, onServer: "server")
+
+        let restarted = AccountStore(keychain: keys, defaults: defaults)
+        let saved = try XCTUnwrap(restarted.account(id, onServer: "server"))
+        XCTAssertEqual(saved.refreshToken, "rotated")
+        XCTAssertEqual(saved.maxProfiles, 2)
+        XCTAssertEqual(saved.tvOwner, TVAccountOwnership(pairing: "pair", server: "remote", account: "12", join: "join"))
+        XCTAssertEqual(saved.enrollmentReceipt, Data(base64Encoded: "BoLF8gdvCZw0z90VqeBjhJ7UN6SWd+b8xbQZjHZXW+U="))
+
+        try restarted.markNeedsSignIn(expected: saved.credentials, onServer: "server")
+        let expired = try XCTUnwrap(restarted.account(id, onServer: "server"))
+        XCTAssertEqual(expired.tvOwner, saved.tvOwner)
+        XCTAssertNil(expired.enrollmentReceipt)
+    }
+
+    func testManualReplacementDiscardsPairingAndEnrollment() async throws {
+        let (keys, defaults, id, _) = try await pairedRecord()
+        let accounts = AccountStore(keychain: keys, defaults: defaults)
+        _ = try accounts.saveSignIn(serverId: "server", origin: "https://session.example",
+            serverUserId: "12", username: nil, accessToken: "manual", refreshToken: "new",
+            replacingOtherAccounts: false)
+        let restarted = AccountStore(keychain: keys, defaults: defaults)
+        let saved = try XCTUnwrap(restarted.account(id, onServer: "server"))
+        XCTAssertEqual(saved.accessToken, "manual")
+        XCTAssertNil(saved.tvOwner)
+        XCTAssertNil(saved.enrollmentReceipt)
+    }
+
+    func testSignOutRemovesPairedRecord() async throws {
+        let (keys, defaults, id, key) = try await pairedRecord()
+        let accounts = AccountStore(keychain: keys, defaults: defaults)
+        try accounts.signOut(id, onServer: "server")
+        XCTAssertNil(try keys.withAudience(AccountStore.audience).getChecked(key))
     }
 
     /// The profile limit read with a profile list is kept with the account,

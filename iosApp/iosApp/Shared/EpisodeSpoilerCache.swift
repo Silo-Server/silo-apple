@@ -13,10 +13,6 @@ import Foundation
 enum EpisodeSpoilerCache {
     static let prefix = "silo.episodeSpoilers"
 
-    /// Whether the profile's last confirmed answer hides unwatched episode
-    /// images. False without an answer, like the app before its first read.
-    /// Never writes: until the app moves an answer saved before accounts,
-    /// only the account that owns it reads the old key.
     static func hidesImages(
         scope: AccountScope?,
         in defaults: UserDefaults = SharedStorage.suite,
@@ -31,9 +27,15 @@ enum EpisodeSpoilerCache {
             contains: { defaults.object(forKey: $0) != nil },
             legacyOwner: legacyOwner
         )
+        let scopedKey = AccountScopedKeyAdoption.key(prefix, serverId: scope.serverId,
+            localAccountId: scope.localAccountId, profileId: profileId)
+        if defaults.bool(forKey: scopedKey + ".unsupported") {
+            // Conflicting evidence stays masked until the app resolves it.
+            return defaults.object(forKey: key) != nil
+        }
         guard let data = defaults.data(forKey: key),
               let stored = try? JSONDecoder().decode(Stored.self, from: data)
-        else { return false }
+        else { return true }
         return stored.values.hidesImages
     }
 

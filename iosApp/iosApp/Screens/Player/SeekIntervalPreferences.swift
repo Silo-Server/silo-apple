@@ -72,6 +72,8 @@ final class SeekIntervalPreferences {
     /// landed.
     @ObservationIgnored private var confirmed: [SettingKey: Int] = [:]
     @ObservationIgnored private var latestWriteGeneration: [SettingKey: Int] = [:]
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
     @ObservationIgnored private var localMutationRevision = 0
     /// Writes still in flight, per profile cache key.

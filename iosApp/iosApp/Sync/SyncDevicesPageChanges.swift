@@ -1,10 +1,9 @@
 #if !os(tvOS)
 import Foundation
 
-extension ProfileAvatarPresets {
-    static func contains(reference: String) -> Bool {
-        categories.contains { category in category.presets.contains { $0.ref == reference } }
-    }
+extension ProfileAvatarCatalog {
+    // The Sync page offers the bundled presets even when connected servers have different catalogs.
+    static let syncPagePictures = Set(legacyCategories.flatMap(\.presets).map(\.ref))
 }
 
 /// Browser requests carry identifiers. All names and affected accounts
@@ -62,7 +61,7 @@ private enum SyncPageAction {
                 self = .profile(id, old, "name", name)
             } else {
                 let picture = try request.syncString("picture")
-                guard ProfileAvatarPresets.contains(reference: picture) else { throw SyncFailure.malformed }
+                guard ProfileAvatarCatalog.syncPagePictures.contains(picture) else { throw SyncFailure.malformed }
                 self = .profile(id, old, "picture", picture)
             }
         case "deleteSavedCopy":

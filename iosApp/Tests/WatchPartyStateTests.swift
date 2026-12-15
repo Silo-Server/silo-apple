@@ -25,6 +25,218 @@ final class WatchPartyStateTests: XCTestCase {
             contentId: "movie:123", contentType: "movie", title: "Movie", voteCount: count, votedByMe: voted, createdAt: now)
     }
 
+    func testPreparationStartRetriesFailureAndReconnectWithoutDuplicatingFrames() throws {
+        var notice = WatchPartyStartNotice()
+        let first = UUID(), replacement = UUID()
+        let attempt = try XCTUnwrap(notice.begin(session: "episode", connection: first))
+        XCTAssertNil(notice.begin(session: "episode", connection: first))
+        notice.finish(attempt, delivered: false)
+        let retry = try XCTUnwrap(notice.begin(session: "episode", connection: first))
+        notice.finish(retry, delivered: true)
+        XCTAssertNil(notice.begin(session: "episode", connection: first))
+
+        let reattached = try XCTUnwrap(notice.begin(session: "episode", connection: replacement))
+        notice.finish(retry, delivered: false)
+        XCTAssertNil(notice.begin(session: "episode", connection: replacement))
+        notice.finish(reattached, delivered: true)
+        XCTAssertNotNil(notice.begin(session: "different", connection: replacement))
+    }
+
+    func testMemberHistoryRejectsLateReadsAfterAReplacementRequestRoomOrOwner() {
+        let engagement = UUID(), selection = UUID()
+        let owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        func query(_ room: String = "one", generation: UUID? = nil, user: CredentialOwnerSnapshot? = nil,
+                   revision: UUID? = nil) -> WatchPartyMemberHistory.Query {
+            .init(scope: .init(engagement: generation ?? engagement, owner: user ?? owner,
+                               selection: revision ?? selection, roomId: room), contentIds: ["episode"])
+        }
+        let season = query()
+        let changedOwner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        let changedProfile = CredentialOwnerSnapshot(credentialGenerationID: owner.credentialGenerationID, profileId: "two")
+        let response = WatchPartyMemberState(members: [], items: [.init(contentId: "episode", members: [])])
+        var history = WatchPartyMemberHistory()
+        let first = history.begin(season)
+        let replacement = history.begin(season)
+        history.finish(response, request: first, current: season)
+        XCTAssertNil(history.value(for: season))
+        XCTAssertTrue(history.isLoading)
+        history.finish(response, request: replacement, current: season)
+        XCTAssertEqual(history.value(for: season), response)
+        for next in [query("two"), query(generation: UUID()), query(user: changedOwner), query(user: changedProfile),
+                     query(revision: UUID())] {
+            XCTAssertNil(history.value(for: next))
+            let request = history.begin(season)
+            history.finish(response, request: request, current: next)
+            XCTAssertNil(history.value(for: season))
+        }
+    }
+
+    func testHideAndUndoRequireAFreshPickerForTheCorrectShelf() throws {
+        var picker = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode", "other"], watchlistUnion: [])
+        let hide = WatchPartyVisibilityChange(id: "episode", personal: true, hidden: true)
+        let undo = WatchPartyVisibilityChange(id: "episode", personal: true, hidden: false)
+        let shared = WatchPartyVisibilityChange(id: "episode", personal: false, hidden: true)
+        XCTAssertTrue(hide.matches(picker))
+        XCTAssertFalse(undo.matches(picker), "An old hidden list must not complete Undo")
+        XCTAssertFalse(shared.matches(picker), "An unavailable shared shelf is not confirmation")
+        picker.hiddenPersonal = ["other"]
+        XCTAssertTrue(undo.matches(picker))
+        XCTAssertFalse(hide.matches(picker))
+        picker.sharedHistory = []
+        XCTAssertTrue(shared.matches(picker))
+        let data = Data(#"{"item":{"content_id":"episode","title":"Sample","type":"episode"},"members":[]}"#.utf8)
+        picker.sharedHistory = [try HTTPClient.makeJSONDecoder().decode(WatchPartyPickerEntry.self, from: data)]
+        XCTAssertFalse(shared.matches(picker))
+        XCTAssertTrue(WatchPartyVisibilityChange(id: "episode", personal: false, hidden: false).matches(picker))
+    }
+
+    private func visibilityRead() -> WatchPartyPickerRead {
+        let owner = CredentialOwnerSnapshot(credentialGenerationID: UUID(), profileId: "one")
+        let scope = WatchPartyMemberHistory.Scope(engagement: UUID(), owner: owner, selection: UUID(), roomId: "room")
+        return WatchPartyPickerRead(requestId: "hide", scope: scope,
+                                    change: .init(id: "episode", personal: true, hidden: true))
+    }
+
+    func testPickerCompletionBeforeTheFirstReadQueuesOneFollowUpWithoutReplacingTheReader() {
+        var read = visibilityRead()
+        let scope = read.scope
+        let stale = WatchPartyPicker(members: [], continueTogether: [], watchlistUnion: [])
+        let saved = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
+        XCTAssertFalse(read.requestRetry(in: scope, after: "hide"), "The first read already owns the request")
+        XCTAssertFalse(read.requestRetry(in: scope, after: nil), "Coalesce a simultaneous reconnect")
+        XCTAssertEqual(read.didRead(stale), .retry)
+        XCTAssertFalse(read.requestRetry(in: scope, after: "hide"), "A late receipt cannot interrupt the follow-up")
+        XCTAssertEqual(read.didRead(saved), .confirmed, "A matching read wins over a queued retry")
+    }
+
+    func testStaleReconnectReadRetainsTheWriteUntilTheMatchingShelfArrives() {
+        var read = visibilityRead()
+        let scope = read.scope
+        let stale = WatchPartyPicker(members: [], continueTogether: [], watchlistUnion: [])
+        XCTAssertEqual(read.didRead(nil), .waiting, "The first HTTP read failed while offline")
+        XCTAssertTrue(read.requestRetry(in: scope, after: nil))
+        XCTAssertEqual(read.didRead(stale), .waiting, "Reconnecting alone cannot confirm the write")
+        XCTAssertTrue(read.requestRetry(in: scope, after: "hide"))
+        let saved = WatchPartyPicker(members: [], continueTogether: [], hiddenPersonal: ["episode"], watchlistUnion: [])
+        XCTAssertEqual(read.didRead(saved), .confirmed)
+    }
+
+    func testPickerReadRetriesOnlyForTheSameRoomProfileAndWrite() {
+        var read = visibilityRead()
+        let scope = read.scope
+        XCTAssertEqual(read.didRead(nil), .waiting)
+        XCTAssertFalse(read.requestRetry(in: scope, after: "previous"))
+        XCTAssertFalse(read.requestRetry(in: nil, after: "hide"))
+        let changed = CredentialOwnerSnapshot(credentialGenerationID: scope.owner.credentialGenerationID, profileId: "two")
+        XCTAssertFalse(read.requestRetry(in: .init(engagement: scope.engagement, owner: changed,
+                                                  selection: scope.selection, roomId: scope.roomId), after: nil))
+        XCTAssertFalse(read.requestRetry(in: .init(engagement: scope.engagement, owner: scope.owner,
+                                                  selection: scope.selection, roomId: "other"), after: nil))
+        XCTAssertTrue(read.requestRetry(in: scope, after: "hide"))
+        XCTAssertEqual(read.didRead(nil), .waiting, "Rejected signals must not schedule a retry")
+    }
+
+    private func titleChangeRooms() -> (WatchPartyRoom, WatchPartyRoom) {
+        var preparing = room(revision: 4)
+        preparing.selfCanManageRoom = true
+        preparing.upNext = .init(transitionId: "one", startsAt: now, readyCount: 1, participantCount: 2)
+        var lobby = room(revision: 5, phase: .lobby)
+        lobby.selfCanManageRoom = true
+        return (preparing, lobby)
+    }
+
+    @MainActor
+    func testWrittenChangeTitleSurvivesReceiptTimeoutUntilLateLobby() async {
+        let (preparing, lobby) = titleChangeRooms()
+        let receipt = WatchPartyControlReceipt(action: "advance_action")
+        var change = WatchPartyTitleChange(requestId: receipt.id, roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        receipt.didWrite(true)
+        let timeout = await receipt.outcome(timeout: .zero)
+        XCTAssertEqual(timeout, .unconfirmed)
+        change.update(preparing, outcome: timeout)
+        change.update(preparing)
+        XCTAssertEqual(change.state, .awaitingLobby)
+        change.update(lobby)
+        XCTAssertEqual(change.state, .ready)
+    }
+
+    func testChangeTitleWaitsForBothWriteAndLobbyInEitherOrder() {
+        let (preparing, lobby) = titleChangeRooms()
+        var change = WatchPartyTitleChange(requestId: "request", roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        var earlyReceipt = change
+        earlyReceipt.update(preparing, outcome: .accepted)
+        XCTAssertEqual(earlyReceipt.state, .awaitingLobby)
+        earlyReceipt.update(lobby)
+        XCTAssertEqual(earlyReceipt.state, .ready)
+
+        change.update(lobby)
+        XCTAssertEqual(change.state, .awaitingResult)
+        var denied = change
+        denied.update(lobby, outcome: .rejected)
+        XCTAssertEqual(denied.state, .cancelled)
+        change.update(lobby, outcome: .unconfirmed)
+        XCTAssertEqual(change.state, .ready)
+    }
+
+    func testChangeTitleCannotSurviveDenialOrInterveningRoomChanges() {
+        let (preparing, lobby) = titleChangeRooms()
+        var change = WatchPartyTitleChange(requestId: "request", roomId: preparing.roomId,
+                                          transitionId: "one", revision: 4, contentId: "movie:123")
+        change.update(preparing, outcome: .unconfirmed)
+        for failed in [WatchPartyControlReceipt.Outcome.dropped, .rejected] {
+            var pending = change
+            pending.update(preparing, outcome: failed)
+            pending.update(lobby)
+            XCTAssertEqual(pending.state, .cancelled)
+        }
+        var replacement = preparing
+        replacement.upNext = .init(transitionId: "two", startsAt: now, readyCount: 0, participantCount: 2)
+        var started = preparing
+        started.upNext = nil
+        var placeholder = lobby
+        placeholder.preparationPending = true
+        var newer = lobby
+        newer.selectionRevision = 7
+        var demoted = preparing
+        demoted.selfCanManageRoom = false
+        var other = lobby
+        other.selectedContentId = "another-episode"
+        var otherRoom = lobby
+        otherRoom.roomId = "another-room"
+        for incoming in [replacement, started, placeholder, newer, demoted, other, otherRoom] {
+            var pending = change
+            pending.update(incoming)
+            pending.update(lobby, outcome: .accepted)
+            XCTAssertEqual(pending.state, .cancelled)
+        }
+    }
+
+    func testTVGuestControlsToggleRevokesBothLimitedAndFullGrants() {
+        var current = room()
+        current.guestControlPolicy = .guestPlayPause
+        for canSeek in [false, true] {
+            current.guestsCanSeek = canSeek
+            XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .hostOnly)
+        }
+        // A seek grant still displays Everyone if the policy field disagrees.
+        current.guestControlPolicy = .hostOnly
+        current.guestsCanSeek = true
+        XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .hostOnly)
+        current.guestsCanSeek = false
+        XCTAssertEqual(WatchPartyLobbyPolicy.toggledGuestPolicy(for: current), .guestPlayPause)
+    }
+
+    func testResumePickerAcceptsMovieAndEpisodeAliasesButExcludesOtherMedia() {
+        for value in ["episode", "  EpIsOdEs ", "film", "Movies"] {
+            XCTAssertTrue(WatchPartyLobbyPolicy.canResume(value), value)
+        }
+        for value in ["series", "audiobook", "book", "mixed"] {
+            XCTAssertFalse(WatchPartyLobbyPolicy.canResume(value), value)
+        }
+    }
+
     func testSocketReadinessSurvivesAnOlderSameGenerationHTTPRead() {
         var state = WatchPartyRoomState()
         XCTAssertTrue(state.accept(room()))
@@ -558,6 +770,23 @@ final class WatchPartyStateTests: XCTestCase {
         XCTAssertFalse(store.save(WatchPartyRecentRoom(roomId: "room-one", code: "CODE", selectedTitle: nil),
             owner: try recentOwner(), now: now, expectedGeneration: pendingGeneration))
         XCTAssertNil(keychain.get(WatchPartyRecentStore.key))
+    }
+
+    @MainActor
+    func testMenuRetriesFailedStartupProbeAndKeepsResolvedSupport() async throws {
+        let stub = APIv2TestStub()
+        let session = try await sessionClient(urlSession: stub.makeSession())
+        defer { session.leave() }
+        stub.fail(.notConnectedToInternet)
+        await session.refreshSupportIfNeeded()
+        XCTAssertFalse(session.supportsSynchronizedParty)
+
+        stub.reply(200, sessionCapabilities)
+        await session.refreshSupportIfNeeded()
+        XCTAssertTrue(session.supportsSynchronizedParty)
+        let requestCount = stub.requests.count
+        await session.refreshSupportIfNeeded()
+        XCTAssertEqual(stub.requests.count, requestCount)
     }
 
     @MainActor

@@ -272,7 +272,7 @@ struct LibrariesTabView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) {
             notification in
-            guard let response = notification.object as? LibrariesResponse else { return }
+            guard let response = (notification.object as? StartupContentPrefetcher.LibraryUpdate)?.current else { return }
             acceptRefreshedLibraries(response)
         }
     }

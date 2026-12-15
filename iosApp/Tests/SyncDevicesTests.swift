@@ -658,7 +658,7 @@ final class SyncDevicesTests: XCTestCase {
             ["kind": "setProfilePIN", "syncId": "shared"]
         ]
         for change in denied { XCTAssertThrowsError(try store.describePageChange(change)) }
-        for preset in ProfileAvatarPresets.categories.flatMap(\.presets) {
+        for preset in ProfileAvatarCatalog.legacyCategories.flatMap(\.presets) {
             let change = ["kind": "setProfilePicture", "syncId": "shared", "picture": preset.ref]
             XCTAssertNoThrow(try store.describePageChange(change))
         }

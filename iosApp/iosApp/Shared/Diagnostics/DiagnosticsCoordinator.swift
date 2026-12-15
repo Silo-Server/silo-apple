@@ -422,13 +422,14 @@ actor DiagnosticsCoordinator {
     }
 
     func refreshStatus(
-        destination: DiagnosticsDestinationChoice? = nil
+        destination: DiagnosticsDestinationChoice? = nil,
+        foreground: StartupContentPrefetcher.ForegroundProfiles? = nil
     ) async throws -> DiagnosticsStatusSnapshot {
         let destination = destination ?? destinationStore.selectedDestination
         let requestGeneration = statusRefreshEpoch.begin(destination: destination)
         if destination == .hosted {
             do {
-                return try await refreshHostedStatus(requestGeneration: requestGeneration)
+                return try await refreshHostedStatus(requestGeneration: requestGeneration, foreground: foreground)
             } catch {
                 guard statusRefreshEpoch.isCurrent(requestGeneration, destination: destination) else {
                     throw DiagnosticsCoordinatorError.identityChanged
@@ -499,7 +500,7 @@ actor DiagnosticsCoordinator {
         // Fire-and-forget so a status refresh is not gated on getProfiles.
         let eligibilityGeneration = Self.beginActiveProfileEligibilityResolution(invalidateCurrent: false)
         Task {
-            await reevaluateActiveProfileBreadcrumbEligibility(generation: eligibilityGeneration)
+            await reevaluateActiveProfileBreadcrumbEligibility(generation: eligibilityGeneration, foreground: foreground)
         }
         if let serverId = ServerRegistry.activeServerIDSnapshot {
             Self.ServerBindingIndex.record(
@@ -512,7 +513,8 @@ actor DiagnosticsCoordinator {
     }
 
     private func refreshHostedStatus(
-        requestGeneration: UInt64
+        requestGeneration: UInt64,
+        foreground: StartupContentPrefetcher.ForegroundProfiles?
     ) async throws -> DiagnosticsStatusSnapshot {
         let requestServerRegistryID = ServerRegistry.activeServerIDSnapshot
         guard let requestServerRegistryID,
@@ -565,7 +567,7 @@ actor DiagnosticsCoordinator {
         )
         let eligibilityGeneration = Self.beginActiveProfileEligibilityResolution(invalidateCurrent: false)
         Task {
-            await reevaluateActiveProfileBreadcrumbEligibility(generation: eligibilityGeneration)
+            await reevaluateActiveProfileBreadcrumbEligibility(generation: eligibilityGeneration, foreground: foreground)
         }
 
         let generation = consentStore.mutationGeneration
@@ -2926,15 +2928,21 @@ actor DiagnosticsCoordinator {
         }
     }
 
-    func reevaluateActiveProfileBreadcrumbEligibility(generation: UInt64) async {
+    func reevaluateActiveProfileBreadcrumbEligibility(
+        generation: UInt64,
+        foreground: StartupContentPrefetcher.ForegroundProfiles? = nil
+    ) async {
         guard let binding = Self.currentDiagnosticsBinding else {
             _ = Self.publishActiveProfileBreadcrumbEligibility(false, generation: generation)
             return
         }
-        let isChild = await activeProfileIsChild(
-            binding: binding,
-            persistResult: false
-        )
+        let isChild: Bool?
+        if let verified = await foreground?.verifiedChildFlag() {
+            isChild = verified
+        } else {
+            isChild = await activeProfileIsChild(binding: binding, persistResult: false)
+        }
+        guard binding == Self.currentDiagnosticsBinding else { return }
         publishEligibility(isChild: isChild, binding: binding, generation: generation)
     }
 

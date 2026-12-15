@@ -112,6 +112,7 @@ struct ItemDetailRemotePlaybackPresentation: ViewModifier {
                 StatusColumnLayout(safeArea: proxy.safeAreaInsets)
             } action: { statusColumn = $0 }
             .modifier(RemotePlaybackPrompts(router: router, siloControl: siloControl, isActive: true))
+            .modifier(WatchPartyDeparturePrompt(router: router, overDetail: true))
             .siloRemoteControl(
                 isPresented: Binding(
                     get: { siloControl.isShowingRemoteControl },

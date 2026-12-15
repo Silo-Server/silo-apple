@@ -582,6 +582,26 @@ final class ProfileAndQualitySettingsTests: XCTestCase {
         XCTAssertNil(harness.transport.writesByKey()[key])
     }
 
+    func testRemoteInvalidationDuringReadBeforeReplacementDiscardsTheOldAnswer() async throws {
+        let harness = try PlayerSettingsHarness()
+        let transport = harness.transport
+        let settings = PlayerSettings(
+            defaults: harness.defaults,
+            flusher: PlayerSettingsFlusher(transport: transport, journal: InMemoryWriteJournal())
+        )
+        let gate = SettingsWriteGate()
+        await gate.block()
+        transport.nextUpResponseGate = gate
+        let refresh = Task { await settings.refreshFromServer() }
+        await gate.waitUntilEntered()
+        settings.invalidateRemoteSettings()
+        await gate.release()
+        let old = await refresh.value
+        XCTAssertEqual(old, .unavailable)
+        let replacement = await settings.refreshFromServer()
+        XCTAssertEqual(replacement, .refreshed)
+    }
+
     func testAcknowledgedOffWinsOverAnEarlierNextUpRead() async throws {
         for restored in [false, true] {
             let harness = try PlayerSettingsHarness()

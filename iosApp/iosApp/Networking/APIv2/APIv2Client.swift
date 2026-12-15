@@ -147,8 +147,17 @@ struct APIv2Client: Sendable {
     }
 
     /// Account discovery is valid before selecting a household profile.
-    func userLibraries() async throws -> [APIv2UserLibrary] {
-        let collection: APIv2CatalogReadCollection<APIv2UserLibrary> = try await requestGet("/api/v2/user/libraries")
+    func userLibraries(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> [APIv2UserLibrary] {
+        let collection: APIv2CatalogReadCollection<APIv2UserLibrary>
+        if let expectedIdentity {
+            let raw = try await settingsResponse("/api/v2/user/libraries", expectedIdentity: expectedIdentity,
+                                                 profileRequired: true)
+            collection = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(
+                APIv2CatalogReadCollection<APIv2UserLibrary>.self, from: raw.data
+            )
+        } else {
+            collection = try await requestGet("/api/v2/user/libraries")
+        }
         return try collection.completeItems()
     }
 
@@ -252,7 +261,7 @@ struct APIv2Client: Sendable {
     /// longer the captured one. The captured account URL is normalized; a
     /// caller's identity may carry the registry spelling, which HTTPClient
     /// normalizes the same way.
-    private static func requireSettingsIdentity(_ expected: HTTPRequestIdentity?,
+    static func requireSettingsIdentity(_ expected: HTTPRequestIdentity?,
                                                 matches identity: HTTPRequestIdentity?) throws {
         guard let expected else { return }
         let normalizedExpected = HTTPRequestIdentity(
@@ -384,6 +393,11 @@ struct APIv2Client: Sendable {
                     expectedAccount: auth.account, expectedAuth: auth)
             }
         }
+    }
+
+    func profileAvatarCatalog(locale: String) async throws -> ProfileAvatarCatalog {
+        try await householdRequest("GET", path: "/api/v2/profiles/avatar-catalog",
+            query: ["locale": locale], status: 200, namesProfile: false)
     }
 
     func householdProfiles() async throws -> [UserProfile] {

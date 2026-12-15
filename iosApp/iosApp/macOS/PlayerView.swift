@@ -22,7 +22,9 @@ struct PlayerView: View {
         startFromBeginning: Bool = false,
         resumePositionOverride: Double? = nil,
         prefersLastUsedVersion: Bool = false,
-        offlineDownloadId: String? = nil
+        offlineDownloadId: String? = nil,
+        watchPartyContext: WatchPartyPlaybackContext? = nil,
+        onCloseParty: (() -> Void)? = nil
     ) {
         self.libraryId = libraryId
         request = MacPlayerRequest(
@@ -34,7 +36,9 @@ struct PlayerView: View {
             startFromBeginning: startFromBeginning,
             resumePositionOverride: resumePositionOverride,
             prefersLastUsedVersion: prefersLastUsedVersion,
-            offlineDownloadId: offlineDownloadId
+            offlineDownloadId: offlineDownloadId,
+            watchPartyContext: watchPartyContext,
+            onCloseParty: onCloseParty
         )
     }
 
@@ -66,6 +70,8 @@ private struct MacPlayerRequest {
     /// + local media file, no server session) so playback works with no
     /// network.
     let offlineDownloadId: String?
+    let watchPartyContext: WatchPartyPlaybackContext?
+    let onCloseParty: (() -> Void)?
 }
 
 private struct MacPlayerScreen: View {
@@ -80,6 +86,7 @@ private struct MacPlayerScreen: View {
     /// True while a native macOS HUD menu (Chapters, Quality, Speed) is open
     /// and tracking pointer/keyboard input, pinning the HUD visible underneath.
     @State private var isTrackingMenu = false
+    @State private var showsParty = false
     /// How far up from the bottom edge the control bar reaches.
     @State private var controlBarHeight: CGFloat = 0
     /// The loading spinner is up, on its show delay and minimum time.
@@ -100,6 +107,10 @@ private struct MacPlayerScreen: View {
 
             if let error = viewModel.error {
                 errorView(error)
+                if request.watchPartyContext != nil {
+                    Button(.watchPartyTitle) { showsParty = true }
+                        .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
             } else {
                 playerSurface
 
@@ -126,12 +137,13 @@ private struct MacPlayerScreen: View {
                     .transition(.opacity)
                 }
 
-                if let pill = viewModel.introSkipPrompt.pill {
+                if let pill = viewModel.introSkipPrompt.pill ?? viewModel.segmentSkipPill {
                     // The untimed pill stays hidden while the timeline is
                     // dragged, where it would sit over the scrub preview.
                     let hidesForScrub = !pill.isTimed && viewModel.showsScrubPreview
                     MacIntroSkipPill(pill: pill) {
-                        viewModel.activateIntroSkipPrompt()
+                        if viewModel.showSegmentSkip { viewModel.skipCurrentSegment() }
+                        else { viewModel.activateIntroSkipPrompt() }
                     }
                     .padding(.trailing, 32)
                     // Above the controls while they show; toward the corner
@@ -144,7 +156,7 @@ private struct MacPlayerScreen: View {
                 }
 
                 if viewModel.showNextUpScreen {
-                    MacNextUpCard(viewModel: viewModel, onClose: { dismiss() })
+                    MacNextUpCard(viewModel: viewModel, onClose: closePlayer)
                         .frame(maxWidth: 520)
                         .padding(.trailing, 32)
                         // Above the controls while they show.
@@ -190,7 +202,23 @@ private struct MacPlayerScreen: View {
                     .transition(.opacity)
                 }
 
-                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu, controlHasFocus: hudHasFocus == true) { command in
+                if request.watchPartyContext != nil {
+                    if let countdown = WatchPartySession.shared.countdown {
+                        WatchPartyCountdownView(session: .shared, transition: countdown)
+                    } else {
+                        if shouldShowControls {
+                            Button(.watchPartyTitle, systemImage: "person.3") { showsParty = true }
+                                .buttonStyle(.bordered)
+                                .padding(28)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        }
+                        if let activity = WatchPartySession.shared.activity {
+                            WatchPartyActivityView(activity: activity)
+                        }
+                    }
+                }
+
+                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu && !showsParty, controlHasFocus: hudHasFocus == true) { command in
                     handleCommand(command)
                 }
                 .frame(width: 0, height: 0)
@@ -247,9 +275,17 @@ private struct MacPlayerScreen: View {
         }
         .onChange(of: viewModel.remoteDismissToken) { _, newValue in
             guard newValue != nil else { return }
-            dismiss()
+            closePlayer()
+        }
+        .sheet(isPresented: $showsParty) {
+            WatchPartyRoomPanel(session: .shared, playbackEnded: viewModel.hasReachedEndOfFile)
+                .frame(minWidth: 640, minHeight: 520)
         }
         .onAppear {
+            if let context = request.watchPartyContext {
+                WatchPartySession.shared.bind(WatchPartyPlaybackAdapter(player: viewModel), context: context)
+                return
+            }
             viewModel.loadAndPlay(
                 contentId: request.contentId,
                 preferredFileId: request.preferredFileId,
@@ -305,7 +341,20 @@ private struct MacPlayerScreen: View {
         .ignoresSafeArea(edges: .vertical)
     }
 
+    private func closePlayer() {
+        if let onCloseParty = request.onCloseParty { onCloseParty() }
+        else { dismiss() }
+    }
+
     private func handleCommand(_ command: MacPlayerCommand) {
+        if request.watchPartyContext != nil, let countdown = WatchPartySession.shared.countdown {
+            switch command {
+            case .escape: showsParty = true
+            case .playPause, .confirm: WatchPartySession.shared.advance(countdown, playNow: true)
+            default: break
+            }
+            return
+        }
         switch command {
         case .playPause:
             viewModel.togglePlayPause()
@@ -338,15 +387,16 @@ private struct MacPlayerScreen: View {
             } else if viewModel.dismissBufferingPill() {
                 // Back on the buffering pill, before the window takes Escape;
                 // the next Escape closes the player as usual.
-            } else if viewModel.dismissIntroSkipPrompt() {
-                // The intro pill takes Escape before the window does; the next
-                // Escape closes the player as usual.
+            } else if viewModel.dismissIntroSkipPrompt() || viewModel.dismissSegmentSkipPrompt() {
+                // The timed skip pill consumes Escape before the room or window.
+            } else if request.watchPartyContext != nil {
+                showsParty = true
             } else if isFullScreen {
                 // Leave full screen first, as other Mac players do; the next
                 // Escape closes the player.
                 toggleFullScreen()
             } else {
-                dismiss()
+                closePlayer()
             }
         case .confirm:
             // Return acts on the timed pill or the Up Next card that is up;
@@ -360,6 +410,8 @@ private struct MacPlayerScreen: View {
                 if viewModel.nextUpEpisode != nil, !viewModel.isNextUpTransitioning {
                     viewModel.playNextEpisodeNow()
                 }
+            } else if viewModel.segmentSkipPill?.isTimed == true {
+                viewModel.skipCurrentSegment()
             } else {
                 viewModel.selectIntroSkipPrompt()
             }
@@ -410,7 +462,7 @@ private struct MacPlayerScreen: View {
                 }
 
                 Button("Close") {
-                    dismiss()
+                    closePlayer()
                 }
                 .keyboardShortcut(.cancelAction)
             }

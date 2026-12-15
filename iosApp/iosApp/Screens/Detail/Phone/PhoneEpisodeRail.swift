@@ -359,10 +359,13 @@ private struct PhoneEpisodeCard: View {
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: stillCornerRadius))
         #endif
         .contextMenu {
-            #if os(iOS)
+            if EpisodeSpoilerPreferences.shared.awaitingAnswer {
+                Button(.commonRetry, systemImage: "arrow.clockwise") {
+                    Task { await EpisodeSpoilerPreferences.shared.refresh() }
+                }
+            }
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload (D44)
                 episode: episode)
-            #endif
             MediaStateMenuItems(
                 isWatched: episode.userData?.played == true,
                 isFavorite: isFavorite,

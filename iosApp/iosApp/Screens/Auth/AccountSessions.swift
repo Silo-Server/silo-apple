@@ -31,6 +31,10 @@ enum AccountSessions {
         guard !(await TokenStore.shared.hasTemporaryScope()) else {
             throw ProfileTransitionError.temporaryIdentityActive
         }
+        let session = SessionConfiguration.shared
+        guard !session.switchingAccounts else { throw CancellationError() }
+        session.beginAccountSwitch()
+        defer { session.finishAccountSwitch() }
         let registry = ServerRegistry.shared
         if registry.activeServerId != serverId {
             guard await registry.switchTo(serverId: serverId) else { throw AccountSwitchError.serverSwitchFailed }
@@ -78,13 +82,16 @@ enum AccountSessions {
                   account.localAccountId == pairedLogin.localAccountId, account.serverId == pairedLogin.serverId else {
                 return .refused
             }
-        } else {
-            await deleteLocalData(of: account)
         }
+        let fence = AccountLocalData.beginRemoval(serverId: serverId, localAccountId: localAccountId)
+        var removed = false
+        defer { finishRemoval(fence, committed: removed) }
+        if pairedLogin == nil { await deleteLocalData(of: account) }
 
         defer { AccountDirectory.shared.reload() }
         let ownsLegacy = LegacyLocalDataOwner.localAccountId(forServer: serverId) == localAccountId
         let outcome = await removeCredentials(of: account, pairedLogin: pairedLogin)
+        removed = outcome != .refused
         // A replacement login can reuse the local ID until the conditional
         // credential removal succeeds. Later sign-ins receive a fresh ID.
         if pairedLogin != nil, outcome == .completed || outcome == .diagnosticsCleanupFailed {
@@ -100,7 +107,7 @@ enum AccountSessions {
         // Only a loaded session signs out through AuthService; a selected
         // account that needs to sign in again has none and signs out below.
         if await tokenStore.loadedAccountId(onServer: serverId) == localAccountId {
-            return await AuthService.shared.signOut(expecting: localAccountId, pairedLogin: pairedLogin).outcome
+            return await AuthService.shared.signOut(expecting: account, pairedLogin: pairedLogin).outcome
         }
 
         #if os(iOS)
@@ -112,7 +119,7 @@ enum AccountSessions {
             await ApplePushRegistrationCoordinator.shared.unregister(serverID: serverId, signingOutActiveAccount: true)
         }
         #endif
-        let result = await tokenStore.signOutInactiveAccount(localAccountId, onServer: serverId, expected: pairedLogin)
+        let result = await tokenStore.signOutInactiveAccount(pairedLogin ?? account, paired: pairedLogin != nil)
         guard result.durable else {
             #if os(iOS)
             if holdsPush { await ApplePushRegistrationCoordinator.shared.restore(serverID: serverId) }
@@ -139,6 +146,11 @@ enum AccountSessions {
             }
         }
         #endif
+        let fences = snapshot.filter { ids.contains($0.id) }.map {
+            AccountLocalData.beginRemoval(serverId: $0.serverId, localAccountId: $0.localAccountId)
+        }
+        var committed = false
+        defer { for fence in fences { finishRemoval(fence, committed: committed) } }
         let removed: [Account]
         do {
             try Task.checkCancellation()
@@ -146,6 +158,7 @@ enum AccountSessions {
             // on another device after that read belongs to the next review.
             try await validate()
             removed = try await tokens.signOutForSyncMatch(ids, snapshot: snapshot, keeping: login)
+            committed = true
         } catch {
             #if os(iOS)
             for id in retired { await ApplePushRegistrationCoordinator.shared.restore(serverID: id) }
@@ -207,13 +220,22 @@ enum AccountSessions {
     static func removeServer(_ serverId: String, onlyIf stillRemovable: (@MainActor () -> Bool)? = nil) async -> Bool {
         guard !(await TokenStore.shared.hasTemporaryScope()) else { return false }
         let accounts = (try? AccountStore.shared.accounts(onServer: serverId)) ?? []
+        let fences = accounts.map { AccountLocalData.beginRemoval(serverId: serverId, localAccountId: $0.localAccountId) }
         for account in accounts { await deleteLocalData(of: account) }
         let wasActive = ServerRegistry.shared.activeServerId == serverId
         let removed = await ServerRegistry.shared.remove(serverId: serverId, resolveFallbackProfile: wasActive,
                                                          onlyIf: stillRemovable)
+        for fence in fences { finishRemoval(fence, committed: removed) }
         if removed { accounts.forEach(revoke) }
         AccountDirectory.shared.reload()
         return removed
+    }
+
+    private static func finishRemoval(_ account: AccountScope, committed: Bool) {
+        AccountLocalData.endRemoval(account, committed: committed)
+        if !committed {
+            Task { await RequestsFeatureStore.shared.recheckAfterRefusedRemoval(account) }
+        }
     }
 
     /// Whether no account, signed in or waiting to sign in again, is saved

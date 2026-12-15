@@ -42,9 +42,37 @@ enum StartupContentPrefetcher {
     private static var homeSectionsGeneration = 0
     private static var librarySectionsGeneration: [Int: Int] = [:]
     private static var profilesGeneration = 0
+    private static var librariesRevision: UInt64 = 0
+    private static var librariesOwner: CredentialOwnerSnapshot?
+
+    struct LibraryUpdate {
+        let scope: AccountScope?
+        let revision: UInt64
+        let response: LibrariesResponse
+
+        @MainActor
+        var current: LibrariesResponse? {
+            scope == AccountScope.current && revision == librariesRevision ? response : nil
+        }
+    }
+
+    static func invalidateLibraries(keepSnapshot: Bool = false) {
+        librariesRevision &+= 1
+        userLibraries.reset()
+        if !keepSnapshot { ResponseCache.shared.remove(CacheKey.userLibraries) }
+    }
+
+    static func invalidateProfiles() {
+        profilesGeneration += 1
+        profiles.reset()
+        CurrentProfileStore.shared.invalidateRead()
+        ProfilePrefsStore.shared.invalidateRead()
+    }
+
 
     static func resetProfileScopedPrefetches() {
         profileScopedGeneration += 1
+        librariesRevision &+= 1
         homeSections.reset()
         recommendations.reset()
         userLibraries.reset()
@@ -63,6 +91,50 @@ enum StartupContentPrefetcher {
         profilesGeneration += 1
         profiles.reset()
         resetProfileScopedPrefetches()
+    }
+
+    /// One return to the app owns this read. Only the foreground UI and
+    /// diagnostics status refresh receive it. Consent and upload decisions
+    /// always perform their own verification.
+    @MainActor
+    final class ForegroundProfiles {
+        private let owner = TokenStore.shared.ownerSnapshot
+        private let scope = AccountScope.current
+        private let revision = profilesGeneration
+        private let started = ContinuousClock.now
+        private let task: Task<[UserProfile], Error>
+
+        init(fetch: @escaping @MainActor () async throws -> [UserProfile] = { try await fetchProfiles() }) {
+            task = Task { [scope, owner, revision] in
+                try Self.validate(scope: scope, owner: owner, revision: revision)
+                return try await fetch()
+            }
+        }
+
+        func values() async throws -> [UserProfile] {
+            let result = try await task.value
+            try Self.validate(scope: scope, owner: owner, revision: revision)
+            return result
+        }
+
+        private static func validate(scope: AccountScope?, owner: CredentialOwnerSnapshot, revision: Int) throws {
+            try Task.checkCancellation()
+            try validateProfilesGeneration(revision)
+            guard scope == AccountScope.current, owner == TokenStore.shared.ownerSnapshot,
+                  TokenStore.shared.temporaryOwnerSnapshot == nil else { throw CancellationError() }
+        }
+
+        /// A slow status exchange must recheck the profile independently.
+        func verifiedChildFlag() async -> Bool? {
+            guard let profiles = try? await values(), let id = scope?.profileId,
+                  id == owner.profileId, id == AuthService.shared.profileId else { return nil }
+            return Self.childFlag(in: profiles, profileID: id, elapsed: ContinuousClock.now - started)
+        }
+
+        static func childFlag(in profiles: [UserProfile], profileID: String, elapsed: Duration) -> Bool? {
+            guard elapsed < .seconds(2) else { return nil }
+            return profiles.first { $0.id == profileID }?.isChild
+        }
     }
 
     static func prefetchProfiles() {
@@ -397,11 +469,28 @@ enum StartupContentPrefetcher {
     /// less the ones it hid from navigation (`ui.disabled_library_ids`).
     /// `reusingRecent: false` is for an explicit refresh by the user.
     static func fetchUserLibraries(reusingRecent: Bool = true) async throws -> LibrariesResponse {
+        let snapshot = TokenStore.shared.ownerSnapshot
+        if librariesOwner != snapshot {
+            librariesOwner = snapshot
+            librariesRevision &+= 1
+            userLibraries.reset()
+        }
+        let revision = librariesRevision
+        let scope = AccountScope.current
+        let identity = TokenStore.shared.temporaryOwnerSnapshot == nil ? HTTPRequestIdentity.activeProfile() : nil
         if reusingRecent, let recent = userLibraries.recentValue() { return recent }
         let generation = profileScopedGeneration
         let prefetch = Prefetch("user_libraries", sharing: userLibraries) {
-            async let hidden = HiddenLibraryPreference.hiddenLibraryIds()
-            let response = try await SiloAPI.shared.libraries()
+            async let hidden = HiddenLibraryPreference.hiddenLibraryIds(
+                requestIdentity: { identity },
+                isCurrent: {
+                    revision == librariesRevision && snapshot == TokenStore.shared.ownerSnapshot
+                        && scope == AccountScope.current && identity != nil
+                        && identity == HTTPRequestIdentity.activeProfile()
+                        && TokenStore.shared.temporaryOwnerSnapshot == nil
+                }
+            )
+            let response = try await SiloAPI.shared.libraries(requestIdentity: identity)
             return LibrariesResponse(
                 libraries: HiddenLibraryPreference.visibleLibraries(response.libraries, hiding: await hidden)
             )
@@ -409,16 +498,25 @@ enum StartupContentPrefetcher {
         do {
             let response = try await prefetch.task.value
             try validateProfileScopedGeneration(generation)
+            guard revision == librariesRevision, scope == AccountScope.current,
+                  snapshot == TokenStore.shared.ownerSnapshot,
+                  !ResponseCache.shared.wasInvalidated(CacheKey.userLibraries, after: prefetch.writeToken) else {
+                throw CancellationError()
+            }
             // Only the first caller to resume announces the refresh; waiters
             // that joined the same request would repeat it.
             let isFirstToLand = prefetch.finish(value: response)
             ResponseCache.shared.set(response, for: CacheKey.userLibraries, fetchedAt: prefetch.writeToken)
             if isFirstToLand {
-                NotificationCenter.default.post(name: .userLibrariesDidRefresh, object: response)
+                let update = LibraryUpdate(scope: scope, revision: revision, response: response)
+                NotificationCenter.default.post(name: .userLibrariesDidRefresh, object: update)
             }
             return response
         } catch {
             prefetch.finish(error: error)
+            // A cancelled transport can throw URLError instead of CancellationError.
+            guard revision == librariesRevision, scope == AccountScope.current,
+                  snapshot == TokenStore.shared.ownerSnapshot else { throw CancellationError() }
             throw error
         }
     }

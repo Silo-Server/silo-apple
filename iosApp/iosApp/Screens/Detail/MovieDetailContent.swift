@@ -318,6 +318,8 @@ struct MovieDetailContent<BelowOverview: View>: View {
                     DownloadActionButton(actions: downloads, target: downloadTarget)
                 } else if showsUnavailableDownload {
                     DownloadUnavailableButton()
+                } else if detail.type == "movie", DownloadManager.shared.showsDownloads {
+                    DownloadUnavailableButton().disabled(true)
                 }
                 if hasOverflowMenu {
                     PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
@@ -385,14 +387,14 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Download is offered for movies once the
     /// server advertises the capability for this profile.
     private var showsDownloadButton: Bool {
-        DownloadManager.shared.downloadsEnabled
+        DownloadManager.shared.selectedAccess == .usable
             && detail.type == "movie"
     }
 
     /// The server offers downloads but this account may not use them:
     /// Download stays in its place, unavailable, and says why when tapped.
     private var showsUnavailableDownload: Bool {
-        DownloadManager.shared.downloadsRestricted
+        DownloadManager.shared.selectedAccess == .restricted
             && detail.type == "movie"
     }
 
@@ -404,10 +406,8 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
     private var overflowMenuItems: some View {
-        #if os(iOS)
         WatchPartyMenuButton(contentId: detail.contentId, title: detail.title, type: detail.type,
             fileId: watchPartyFileId, preview: WatchPartySelectedItem(previewing: detail))
-        #endif
         Button {
             #if os(iOS)
             if !hasDeferredRefitForCollectionSheet {

@@ -12,11 +12,13 @@ import Foundation
 final class RatingSourcesStore {
     static let shared = RatingSourcesStore()
 
-    private(set) var shown: Set<String> = []
+    private var confirmed: Set<String>?
+    var shown: Set<String> {
+        confirmed ?? (api === SiloAPI.shared ? SessionConfiguration.shared.layout.ratings : nil) ?? []
+    }
 
-    /// Bumped on every `reset()` so a probe that finishes after a sign-out or
-    /// profile switch discards its result.
-    private var generation = 0
+    private var started: UInt64 = 0
+    private var applied: UInt64 = 0
 
     private let api: SiloAPI
 
@@ -25,14 +27,18 @@ final class RatingSourcesStore {
     }
 
     func refresh() async {
-        let gen = generation
+        started &+= 1
+        let read = started
+        let owner = api.ownerSnapshot
         let probed = try? await api.shownRatingSources()
-        guard gen == generation else { return }
-        if let probed { shown = probed }
+        guard read > applied, owner == api.ownerSnapshot, let probed, !Task.isCancelled else { return }
+        applied = read
+        confirmed = probed
+        if api === SiloAPI.shared { SessionConfiguration.shared.record { $0.ratings = probed } }
     }
 
     func reset() {
-        generation &+= 1
-        shown = []
+        applied = started // Retire every read issued before the reset.
+        confirmed = nil
     }
 }

@@ -32,6 +32,26 @@ final class SessionReturnNavigationTests: XCTestCase {
         return router
     }
 
+    func testSignedOutRoutePreservesOnlyTheCurrentRenewal() {
+        let router = AppRouter()
+        let expired = SavedAccountSummary(Account(
+            localAccountId: "old", serverId: "server-a", origin: "https://a.example",
+            username: "viewer", accessToken: nil, refreshToken: nil, epoch: nil, needsSignIn: true
+        ))
+        router.routeSignedOut(to: .signIn(renewing: expired))
+        XCTAssertEqual(router.authState, .needsLogin)
+        XCTAssertEqual(router.accountSignIn, AccountSignInRequest(
+            serverId: "server-a", username: "viewer", renewingAccountId: "old"
+        ))
+
+        router.routeSignedOut(to: .signIn(renewing: nil))
+        XCTAssertNil(router.accountSignIn)
+        router.routeSignedOut(to: .signIn(renewing: expired))
+        router.routeSignedOut(to: .changeAccount)
+        XCTAssertEqual(router.authState, .needsProfile)
+        XCTAssertNil(router.accountSignIn)
+    }
+
     func testSameProfileReturnsToTheScreensItWasOn() {
         let router = expireAndSignBackIn(as: owner)
 

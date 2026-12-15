@@ -61,7 +61,7 @@ enum Route: Hashable {
 
     /// Media-requests hub: discover carousels + search-to-request. Entry
     /// points (profile menu / tvOS profile dropdown) only render when
-    /// `RequestsFeatureStore.shared.isEnabled`.
+    /// `RequestsFeatureStore.shared.showsEntry`.
     case requestsHub
 
     /// TMDB title detail with the single server-state-computed request

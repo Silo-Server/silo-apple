@@ -499,26 +499,7 @@ final class AuthService: @unchecked Sendable {
             rememberSelection: rememberSelection,
             expectedAccount: expectedAccount
         )
-        refreshProfileCapabilities()
-    }
-
-    /// Re-probe capabilities for the newly-opened profile. Fire and forget so
-    /// profile navigation is never held behind an optional feature probe.
-    /// Artwork-bearing API methods await the coalesced image probe at their
-    /// own request boundary before dispatching.
-    private func refreshProfileCapabilities() {
-        Task { @MainActor in
-            await AICapabilities.shared.refresh()
-            await ImageSizeCapability.shared.refresh()
-            await RequestsFeatureStore.shared.refresh()
-            await ShuffleFeatureStore.shared.refresh()
-            await RatingSourcesStore.shared.refresh()
-            await CurrentProfileStore.shared.refresh(force: true)
-            // Unlike the two above, this one gates *enablement* of an entry
-            // point that stays visible either way, and it defaults to
-            // available — so a slow or failing probe never hides anything.
-            await SubtitleProvidersStore.shared.refresh()
-        }
+        await MainActor.run { SessionConfiguration.shared.seed() }
     }
 
     /// Checks the open profile's PIN and replaces its stored proof with the
@@ -714,7 +695,7 @@ final class AuthService: @unchecked Sendable {
             // A profile chosen meanwhile wins over a late Back.
             requiringNoOpenProfile: true
         )
-        refreshProfileCapabilities()
+        await MainActor.run { SessionConfiguration.shared.seed() }
     }
     #endif
 
@@ -787,7 +768,7 @@ final class AuthService: @unchecked Sendable {
         try await activateProfile(profileID: profile.id, profileToken: selection.proof,
                                   requiresPIN: profile.hasPin, rememberSelection: true,
                                   expectedAccount: identity, requiringNoOpenProfile: true, pairedAttempt: attempt)
-        refreshProfileCapabilities()
+        await MainActor.run { SessionConfiguration.shared.seed() }
     }
     #endif
 
@@ -986,7 +967,7 @@ final class AuthService: @unchecked Sendable {
         CardDescriptionTranslation.shared.reset()
         ImageSizeCapability.shared.reset()
         WatchPartySession.shared.leave(forgetRecent: forgetWatchPartyRecent)
-        RequestsFeatureStore.shared.reset()
+        SessionConfiguration.shared.invalidate()
         ShuffleFeatureStore.shared.reset()
         RatingSourcesStore.shared.reset()
         // Theme music and its capability belong to the outgoing profile.
@@ -1069,10 +1050,10 @@ final class AuthService: @unchecked Sendable {
     }
 
     /// Signs out of the active server's account and reports which account
-    /// it removed. The server stays saved. With `expectedAccountId`, the
-    /// sign-out is refused unless that account is the one requests use.
+    /// it removed. Cleanup can suspend before entering this method. A new
+    /// login to the same saved account supersedes that cleanup request.
     /// A TV removal also names the exact login and owns its durable revocation job.
-    func signOut(expecting expectedAccountId: String? = nil, pairedLogin: Account? = nil) async -> SignOutResult {
+    func signOut(expecting expected: Account? = nil, pairedLogin: Account? = nil) async -> SignOutResult {
         let refused = SignOutResult(outcome: .refused, localAccountId: nil)
         let serverID = serverRegistry.activeServerId
         let capturedAuth: CapturedOrdinaryRequestAuth?
@@ -1089,7 +1070,11 @@ final class AuthService: @unchecked Sendable {
         guard case .allowed(let account) = Self.signOutAuthorization(
             activeServerId: serverID, capturedAuth: capturedAuth
         ) else { return refused }
-        if let expectedAccountId, account?.localAccountId != expectedAccountId { return refused }
+        if let expected {
+            guard account?.localAccountId == expected.localAccountId,
+                  account?.serverId == expected.serverId, account?.serverURL == expected.origin,
+                  accounts.stillOwnsLogin(expected) else { return refused }
+        }
         // Signing out leaves the server's registration for this device in
         // place, so its pushes stop the same way as for a removal: a
         // retirement, retried after the credentials are gone, or a session
@@ -1112,8 +1097,7 @@ final class AuthService: @unchecked Sendable {
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.activeProfileWillChange()
         #endif
-        let signedOut = await tokenStore.signOutActiveAccount(expected: pairedLogin)
-        if pairedLogin != nil, !signedOut.durable || signedOut.localAccountId == nil {
+        guard let signedOut = await tokenStore.signOutActiveAccount(ifCurrent: account, pairedLogin: pairedLogin) else {
             await httpClient.endIdentityTransition(lease)
             #if os(iOS) || os(tvOS)
             DiagnosticsCoordinator.activeProfileDidChange()
