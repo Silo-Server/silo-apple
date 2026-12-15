@@ -195,7 +195,15 @@ struct SyncPageSession: View {
                     Button(title, role: granting ? nil : .destructive) { answer(true) }
                     Button(.commonCancel, role: .cancel) { answer(false) }
                 } else if connected {
-                    Label(.siloSyncReady, systemImage: "safari")
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(.siloSyncPageConnected)
+                            Text(.siloSyncPageConnectedHelp).font(.callout).foregroundStyle(.secondary)
+                        }
+                    } icon: { Image(systemName: "safari") }
+                    if store.enabled && !store.hasPasskey {
+                        Label(.siloSyncPagePasskeyHint, systemImage: "person.badge.key").foregroundStyle(.secondary)
+                    }
                 } else {
                     ProgressView()
                 }
@@ -204,6 +212,8 @@ struct SyncPageSession: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(.commonDone) { dismiss() } } }
         }
         .task { await run() }
+        .sensoryFeedback(.success, trigger: connected) { _, connected in connected }
+        .sensoryFeedback(.warning, trigger: decision != nil) { _, asking in asking }
         .onChange(of: phase) { _, phase in if phase == .background { dismiss() } }
         .onDisappear {
             answer(false)
@@ -218,17 +228,17 @@ struct SyncPageSession: View {
     }
 
     private func run() async {
+        relay = channel
         guard !store.busy else { error = true; return }
         store.busy = true
         defer { store.busy = false }
         do {
-            relay = channel
             try await store.refresh()
-            connected = true
             var seen = Set<String>()
             while !Task.isCancelled {
                 guard let state = store.vault else { throw SyncFailure.storage }
                 try await SyncPage.send(state, relay: channel)
+                connected = true
                 let frame = try await channel.next()
                 let type = try frame.syncString("type")
                 if type == "cancel" { dismiss(); return }

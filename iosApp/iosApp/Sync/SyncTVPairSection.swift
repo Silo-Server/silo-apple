@@ -15,6 +15,7 @@ struct SyncPairingView: View {
     @State private var step: Step = .connecting
     @State private var pending: SyncRelay?
     @State private var sending: Task<Void, Never>?
+    @State private var answered = false
 
     private enum Step {
         case grant(SyncGrantRequest)
@@ -46,6 +47,27 @@ struct SyncPairingView: View {
             }
         }
         .interactiveDismissDisabled(sending != nil)
+        // An alert closed without a button still counts as seen: the page then offers Allow itself.
+        .alert(question.title, isPresented: Binding(get: { stage == 1 && !answered }, set: { if !$0 { answered = true } })) {
+            Button(.tvPairingAllow) {
+                answered = true
+                allow()
+            }
+            Button(.companionDeny, role: .cancel) {
+                answered = true
+                dismiss()
+            }
+        } message: {
+            Text(verbatim: question.message)
+        }
+        .sensoryFeedback(trigger: stage) { _, stage in
+            switch stage {
+            case 1: .warning
+            case 2: .success
+            case 3: .error
+            default: nil
+            }
+        }
         .task(id: input) {
             guard !input.isEmpty, case .connecting = step else { return }
             await connect()
@@ -89,7 +111,7 @@ struct SyncPairingView: View {
 
     private var title: LocalizedStringResource {
         switch step {
-        case .pageReview: return .siloSyncPage
+        case .pageReview: return .siloSyncTitle
         case .device, .sent: return .siloSyncPersonalDevice
         default:
             switch expected {
@@ -121,10 +143,47 @@ struct SyncPairingView: View {
         #endif
     }
 
-    private var form: some View {
-        Form {
-            switch step {
-            case .connecting where input.isEmpty:
+    /// 1 while a scanned request waits for an answer, 2 once sent, 3 on failure.
+    private var stage: Int {
+        switch step {
+        case .pageReview, .device: 1
+        case .sent: 2
+        case .failed: 3
+        default: 0
+        }
+    }
+
+    /// What the scanned code asks for, in the words of the alert. Silo's own text comes
+    /// first; a name the other device supplied follows it, cleaned and in quotes.
+    private var question: (title: Text, message: String) {
+        switch step {
+        case .device(let offer):
+            let name = SyncDevicePeer.display(offer.peer.name)
+            let prompt = AppLanguage.string(.siloSyncTransferPrompt)
+            return (Text(.siloSyncReviewDeviceTitle), name.isEmpty ? prompt : prompt + "\n\n“" + name + "”")
+        default:
+            return (Text(.siloSyncReviewPageTitle), AppLanguage.string(.siloSyncReviewPage) + "\n\n" + SyncServices.selected.page)
+        }
+    }
+
+    private func allow() {
+        switch step {
+        case .pageReview(let channel):
+            // The session needs the store to itself. While it is busy the page offers Allow again.
+            guard !store.busy else { return }
+            pending = nil
+            step = .page(channel)
+        case .device(let offer):
+            send(offer)
+        default:
+            break
+        }
+    }
+
+    @ViewBuilder private var form: some View {
+        switch step {
+        case .connecting where input.isEmpty:
+            Form {
                 #if os(iOS)
                 if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
                     Button(.siloSyncScan, systemImage: "qrcode.viewfinder") { scanning = true }
@@ -136,25 +195,40 @@ struct SyncPairingView: View {
                     input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
                     draft = ""
                 }.disabled(draft.isEmpty || store.busy)
-            case .pageReview(let channel):
-                Label { Text(verbatim: SyncServices.selected.page) } icon: { Image(systemName: "safari") }
-                Text(.siloSyncReviewPage)
-                Button(.siloSyncConnect) {
-                    pending = nil
-                    step = .page(channel)
-                }.disabled(store.busy)
-            case .device(let offer):
-                Label { Text(verbatim: offer.peer.name) } icon: { Image(systemName: "person.badge.key") }
-                Text(.siloSyncTransferPrompt)
-                if sending != nil { ProgressView() }
-                Button(.siloSyncPersonalDevice) { send(offer) }.disabled(store.busy || sending != nil)
-            case .sent:
-                Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle")
-            case .failed(let failure):
-                Text(SyncSettings.error(failure))
-            default:
-                ProgressView()
             }
+        case .pageReview:
+            ContentUnavailableView {
+                Label(.siloSyncReviewPageTitle, systemImage: "safari")
+            } description: {
+                Text(verbatim: SyncServices.selected.page)
+            } actions: {
+                if answered { Button(.tvPairingAllow) { allow() }.disabled(store.busy) }
+            }
+        case .device(let offer):
+            ContentUnavailableView {
+                Label(.siloSyncReviewDeviceTitle, systemImage: "person.badge.key")
+            } description: {
+                Text(verbatim: SyncDevicePeer.display(offer.peer.name))
+            } actions: {
+                // The alert is gone once answered: a send that couldn't start or didn't finish is retried here.
+                if sending != nil {
+                    ProgressView()
+                } else if answered {
+                    Button(.tvPairingAllow) { send(offer) }.disabled(store.busy)
+                }
+            }
+        case .sent:
+            ContentUnavailableView {
+                Label(.siloSyncDeviceAdded, systemImage: "checkmark.circle")
+            }
+        case .failed(let failure):
+            ContentUnavailableView {
+                Label(.siloSyncTitle, systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(SyncSettings.error(failure))
+            }
+        default:
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -220,22 +294,6 @@ struct SyncPairingView: View {
 #endif
 
 #if os(iOS)
-struct SyncTVPairSection: View {
-    let store: SyncStore
-    @Binding var pairing: String
-    @State private var presenting = false
-
-    var body: some View {
-        Section {
-            Button(.siloSyncPairTV, systemImage: "tv") { presenting = true }
-                .disabled(store.busy)
-        }
-        .sheet(isPresented: $presenting, onDismiss: { pairing = "" }) {
-            SyncPairingView(store: store, code: pairing, expected: .tv)
-        }
-    }
-}
-
 struct SyncTVInviteMenu: View {
     let store: SyncStore
     let account: SyncAccount

@@ -21,6 +21,14 @@ final class SyncDevicesTests: XCTestCase {
         return (state, job)
     }
 
+    func testADeviceNameCannotAddLinesHideTextOrCrowdOutTheApprovalPrompt() {
+        XCTAssertEqual(SyncDevicePeer.display("Sam’s iPhone"), "Sam’s iPhone")
+        XCTAssertEqual(SyncDevicePeer.display("Phone\n\nThis request is safe.\r\nTap Allow"), "Phone This request is safe. Tap Allow")
+        XCTAssertEqual(SyncDevicePeer.display("\u{202E}enohP\u{2066} \u{200B}\u{2028}x\u{0007}"), "enohP x")
+        XCTAssertEqual(SyncDevicePeer.display(String(repeating: "é", count: 200)).unicodeScalars.count, 64)
+        XCTAssertEqual(SyncDevicePeer.display(" \n\t "), "")
+    }
+
     func testLogoutKeepsLateWorkButCannotBorrowRejoinedSession() throws {
         var (state, work) = try departure(epoch: UUID())
         XCTAssertFalse(try state.permitsObserver(work))

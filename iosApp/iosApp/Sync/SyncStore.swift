@@ -88,6 +88,10 @@ final class SyncStore {
         (try? vault?.list.syncObjects("openers").contains { $0["type"] as? String == "recovery" }) == true
     }
 
+    var hasPasskey: Bool {
+        (try? vault?.list.syncObjects("openers").contains { $0["type"] as? String == "passkey" }) == true
+    }
+
     func load() throws {
         if vault == nil { vault = try SyncVault.load() }
     }

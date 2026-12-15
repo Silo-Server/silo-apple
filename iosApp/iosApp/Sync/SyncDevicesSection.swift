@@ -78,21 +78,51 @@ extension SyncStore {
     }
 }
 
+/// One way in for every kind of device. The scanner keeps the purpose picked here.
+struct SyncAddDeviceSection: View {
+    let store: SyncStore
+    let scanOther: () -> Void
+    @State private var adding: SyncPairIntent?
+
+    private var canAddPersonal: Bool { store.enabled || !store.accounts.isEmpty }
+
+    var body: some View {
+        Section {
+            Menu {
+                #if os(iOS)
+                Button(.siloSyncPairTV, systemImage: "tv") { adding = .tv }
+                #endif
+                if canAddPersonal {
+                    Button(.siloSyncPersonalDevice, systemImage: "iphone") { adding = .device }
+                }
+                Button(.siloSyncScanOther, systemImage: "qrcode.viewfinder", action: scanOther)
+            } label: {
+                // A menu takes taps only on its label, so the label spans the row.
+                Label(.siloSyncAddDevice, systemImage: "plus")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+            }
+            .disabled(store.busy)
+        } footer: {
+            if canAddPersonal { Text(.siloSyncPersonalAccess) }
+        }
+        .sheet(item: $adding) { intent in
+            SyncPairingView(store: store, code: "", expected: intent)
+        }
+    }
+}
+
+extension SyncPairIntent: Identifiable {
+    var id: Self { self }
+}
+
 struct SyncDevicesSection: View {
     let store: SyncStore
     let receive: () -> Void
-    @State private var scanning = false
     @State private var target: SyncAccessEntry?
 
     private var devices: [SyncAccessEntry] {
         store.devices.compactMap { try? SyncAccessEntry($0, accounts: store.accounts, app: false) }
-    }
-
-    private var pendingApps: [String] {
-        guard let state = store.vault, let work = try? SyncPage.pending(state) else { return [] }
-        return work.filter { $0["kind"] as? String == "app" }.map { row in
-            ["account", "server", "name"].compactMap { row[$0] as? String }.joined(separator: " · ")
-        }
     }
 
     var body: some View {
@@ -103,10 +133,6 @@ struct SyncDevicesSection: View {
             if store.canReceiveDevice {
                 Button(.siloSyncReceiveDevice, systemImage: "qrcode") { receive() }
             }
-            if store.enabled || !store.accounts.isEmpty {
-                Button(.siloSyncPersonalDevice, systemImage: "iphone") { scanning = true }
-                Text(.siloSyncPersonalAccess).foregroundStyle(.secondary)
-            }
             ForEach(devices) { entry in
                 if entry.id == store.vault?.id {
                     Label { Text(verbatim: entry.name) } icon: { Image(systemName: "checkmark.circle") }
@@ -114,34 +140,6 @@ struct SyncDevicesSection: View {
                     removalRow(entry)
                 }
             }
-            ForEach(store.pendingTVRemovals) { tv in
-                VStack(alignment: .leading) {
-                    Label(.siloSyncRemovalPending, systemImage: "tv")
-                    Text(verbatim: tv.name).foregroundStyle(.secondary)
-                    if store.legacyReviewNeeded(tv.id) { Text(.siloSyncManualCleanup) }
-                    Button(.siloSyncUpdate) {
-                        Task { await store.run {
-                            try await store.refresh()
-                            try await store.settleRemovedTVs()
-                        } }
-                    }
-                }
-            }
-            ForEach(store.pendingDeviceAccounts) { account in
-                VStack(alignment: .leading) {
-                    Label(.siloSyncRemovalPending, systemImage: "clock")
-                    Text(verbatim: account.displayLabel).foregroundStyle(.secondary)
-                    Button(.siloSyncUpdate) {
-                        Task { await store.run {
-                            try await store.refresh()
-                            try await store.settleRemovedDevices()
-                        } }
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $scanning) {
-            SyncPairingView(store: store, code: "", expected: .device)
         }
         .confirmationDialog(target?.app == true ? .siloSyncDisconnectApp : .siloSyncRemoveDevice,
             isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
@@ -153,17 +151,9 @@ struct SyncDevicesSection: View {
             Text(entry.prompt)
         }
         let apps = store.connectedApps
-        let pending = pendingApps
-        if !apps.isEmpty || !pending.isEmpty {
+        if !apps.isEmpty {
             Section(.siloSyncConnectedApps) {
                 ForEach(apps) { entry in removalRow(entry) }
-                ForEach(pending.indices, id: \.self) { index in
-                    VStack(alignment: .leading) {
-                        Label(.siloSyncRemovalPending, systemImage: "clock")
-                        Text(verbatim: pending[index]).foregroundStyle(.secondary)
-                        Button(.siloSyncUpdate) { Task { await store.run { try await store.reconcile() } } }
-                    }
-                }
             }
         }
     }

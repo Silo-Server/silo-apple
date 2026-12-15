@@ -11,6 +11,19 @@ struct SyncDevicePeer {
     let hash: Data
     let point: Data
 
+    /// The other device chose its name. Inside an approval prompt it must not add lines,
+    /// hide or reorder text, or crowd out the warning: one line, at most 64 characters.
+    static func display(_ name: String) -> String {
+        let visible = name.unicodeScalars.map { scalar -> Character in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned: " "
+            default: Character(scalar)
+            }
+        }
+        let line = String(visible).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return String(String.UnicodeScalarView(line.unicodeScalars.prefix(64)))
+    }
+
     init(_ message: SyncJSON) throws {
         name = try message.syncString("name")
         kind = try message.syncString("kind")
