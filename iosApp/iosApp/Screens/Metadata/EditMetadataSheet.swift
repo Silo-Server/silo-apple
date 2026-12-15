@@ -550,7 +550,7 @@ final class EditMetadataViewModel {
 
     private func formatDecimal(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "" }
-        return LocaleFormat.localized(String(value), locale: locale)
+        return LocaleFormat.trimmed(value, maxFractionDigits: 6, locale: locale)
     }
 }
 
@@ -599,26 +599,29 @@ struct EditMetadataSheet: View {
             Form {
                 if let error = model.errorMessage, model.original == nil {
                     Text(error).foregroundStyle(Color.siloErrorInk)
-                    if model.original == nil {
-                        Button(.commonRetry) { Task { await model.loadIfNeeded() } }
-                    }
+                    Button(.commonRetry) { Task { await model.loadIfNeeded() } }
                 }
                 if model.isLoading {
                     ProgressView()
                 } else if model.original != nil {
+                    general
+                    if model.isMovieOrSeries { tags }
+                    datesAndRatings
+                    if model.isMovieOrSeries || model.isEpisode { externalIds }
                     Section {
                         NavigationLink {
-                            Form { lockSection }.navigationTitle(Text(.curationSectionFieldLocks))
+                            Form { lockSection }
+                                .statusColumnSheetWidth()
+                                .navigationTitle(Text(.curationSectionFieldLocks))
+                                .navigationBarTitleDisplayMode(.inline)
                         } label: {
-                            Label {
+                            LabeledContent {
                                 Text(.curationLockedCount(model.effectiveLocks.count))
-                            } icon: { Image(systemName: "lock") }
+                            } label: {
+                                Label(.curationSectionFieldLocks, systemImage: "lock")
+                            }
                         }
-                    } header: { Text(model.target.displayTitle) } footer: { Text(.curationLockFooter) }
-                    general
-                    datesAndRatings
-                    if model.isMovieOrSeries { tags }
-                    if model.isMovieOrSeries || model.isEpisode { externalIds }
+                    } footer: { Text(.curationLockFooter) }
                     if AICapabilities.shared.metadataEnabled { translation }
                     Section {
                         Button(.curationResetToProviderButton, role: .destructive) { reset = true }
@@ -627,24 +630,32 @@ struct EditMetadataSheet: View {
                     }
                 }
             }
+            .statusColumnSheetWidth()
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(Text(.curationEditMetadataTitle))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(.commonCancel) {
+                    Button {
                         if model.hasUnsavedChanges { discard = true } else { dismiss() }
+                    } label: {
+                        Label(.commonCancel, systemImage: "xmark")
                     }
+                    .labelStyle(.iconOnly)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(.commonSave) {
+                    Button {
                         Task {
                             if await model.save() {
                                 jobs.show(AppLanguage.string(.curationMetadataSavedToast))
                                 dismiss()
                             }
                         }
-                    }.disabled(!model.hasUnsavedChanges)
+                    } label: {
+                        Label(.commonSave, systemImage: "checkmark")
+                    }
+                    .labelStyle(.iconOnly)
+                    .disabled(!model.hasUnsavedChanges)
                 }
             }
             .disabled(busy)
@@ -671,43 +682,53 @@ struct EditMetadataSheet: View {
         } message: { Text(.curationResetAlertMessage) }
     }
 
-    private var general: some View {
+    @ViewBuilder private var general: some View {
         Section {
-            field(.curationFieldTitle, $model.title, .name)
+            field(.curationFieldTitle, $model.title)
             if model.isMovieOrSeries {
-                field(.curationFieldSortTitle, $model.sortTitle, .name)
-                field(.curationFieldOriginalTitle, $model.originalTitle, .name)
-                field(.curationFieldTagline, $model.tagline, .overview)
-                field(.curationFieldContentRating, $model.contentRating, .contentRating)
+                field(.curationFieldSortTitle, $model.sortTitle)
+                field(.curationFieldOriginalTitle, $model.originalTitle)
+                field(.curationFieldContentRating, $model.contentRating)
             } else {
                 field(.curationFieldSeasonNumber, $model.seasonNumberText).keyboardType(.numberPad)
                 if model.isEpisode { field(.curationFieldEpisodeNumber, $model.episodeNumberText).keyboardType(.numberPad) }
             }
-            field(.curationFieldOverview, $model.overview, .overview)
-        } header: { Text(.curationSectionGeneral) }
+        }
+        Section {
+            if model.isMovieOrSeries {
+                TextField(text: $model.tagline, axis: .vertical) { Text(.curationFieldTagline) }
+                    .font(.headline)
+            }
+            TextField(text: $model.overview, axis: .vertical) { Text(.curationFieldOverview) }
+                .lineLimit(2...)
+        } header: {
+            Text(model.isMovieOrSeries ? LocalizedStringResource.curationOverview : .curationFieldOverview)
+        }
     }
 
-    private var datesAndRatings: some View {
+    @ViewBuilder private var datesAndRatings: some View {
         Section {
-            if model.isMovieOrSeries { field(.curationFieldYear, $model.yearText, .releaseDates).keyboardType(.numberPad) }
-            if model.isMovie || model.isEpisode { field(.curationFieldRuntime, $model.runtimeText, .runtime).keyboardType(.numberPad) }
+            if model.isMovieOrSeries { field(.curationFieldYear, $model.yearText).keyboardType(.numberPad) }
+            if model.isMovie || model.isEpisode { field(.curationFieldRuntime, $model.runtimeText).keyboardType(.numberPad) }
             if model.isMovie {
                 date(.curationFieldReleaseDate, $model.releaseDate)
             } else if model.isSeries {
                 date(.curationFieldFirstAirDate, $model.firstAirDate)
                 date(.curationFieldLastAirDate, $model.lastAirDate)
-                field(.curationFieldAirTime, $model.airTime, .airSchedule)
-                field(.curationFieldAirTimezone, $model.airTimezone, .airSchedule).autocorrectionDisabled()
+                field(.curationFieldAirTime, $model.airTime)
+                field(.curationFieldAirTimezone, $model.airTimezone).autocorrectionDisabled()
             } else {
                 date(.curationFieldAirDate, $model.airDate)
             }
-            if model.isMovieOrSeries {
-                field(.curationFieldRatingImdb, $model.ratingImdb, .rating).keyboardType(.decimalPad)
-                field(.curationFieldRatingTmdb, $model.ratingTmdb, .rating).keyboardType(.decimalPad)
-                field(.curationFieldRatingRtCritic, $model.ratingRtCritic, .rating).keyboardType(.numberPad)
-                field(.curationFieldRatingRtAudience, $model.ratingRtAudience, .rating).keyboardType(.numberPad)
-            }
-        } header: { Text(.curationSectionDatesRatings) }
+        } header: { Text(.curationDates) }
+        if model.isMovieOrSeries {
+            Section {
+                field(.curationFieldRatingImdb, $model.ratingImdb).keyboardType(.decimalPad)
+                field(.curationFieldRatingTmdb, $model.ratingTmdb).keyboardType(.decimalPad)
+                field(.curationFieldRatingRtCritic, $model.ratingRtCritic).keyboardType(.numberPad)
+                field(.curationFieldRatingRtAudience, $model.ratingRtAudience).keyboardType(.numberPad)
+            } header: { Text(.curationRatings) }
+        }
     }
 
     private var externalIds: some View {
@@ -719,23 +740,13 @@ struct EditMetadataSheet: View {
         .autocorrectionDisabled().textInputAutocapitalization(.never)
     }
 
-    private func field(_ label: LocalizedStringResource, _ text: Binding<String>, _ lock: MetadataFieldLock? = nil) -> some View {
-        HStack {
-            VStack(alignment: .leading) {
-                Text(label).font(.caption).foregroundStyle(.secondary)
-                TextField(text: text, axis: .vertical) { Text(label) }
-            }
-            if let lock {
-                let locked = model.isLocked(lock)
-                let name = AppLanguage.string(label)
-                Button { model.toggleLock(lock) } label: {
-                    Image(systemName: locked ? "lock.fill" : "lock.open")
-                        .foregroundStyle(locked ? Color.siloStatusWarning : .secondary)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(Text(locked ? LocalizedStringResource.curationUnlockField(name) : .curationLockField(name)))
-            }
+    private func field(_ label: LocalizedStringResource, _ text: Binding<String>) -> some View {
+        LabeledContent {
+            TextField(text: text, prompt: Text("—"), axis: .vertical) { Text(label) }
+                .multilineTextAlignment(.trailing)
+                .foregroundStyle(.primary)
+        } label: {
+            Text(label).fixedSize(horizontal: false, vertical: true).layoutPriority(1)
         }
     }
 
@@ -747,14 +758,26 @@ struct EditMetadataSheet: View {
                 value.wrappedValue = String(format: "%04d-%02d-%02d", date.year!, date.month!, date.day!)
             }
         )
-        return Group {
-            Toggle(isOn: Binding(get: { !value.wrappedValue.isEmpty }, set: { enabled in
-                if enabled { selection.wrappedValue = Date() } else { value.wrappedValue = "" }
-            })) { Text(label) }
-            if !value.wrappedValue.isEmpty {
-                DatePicker(selection: selection, displayedComponents: .date) { Text(label) }
+        return LabeledContent {
+            if value.wrappedValue.isEmpty {
+                Button(.curationAddedValue) { selection.wrappedValue = Date() }
+                    .buttonStyle(.borderless)
+            } else {
+                HStack {
+                    DatePicker(selection: selection, displayedComponents: .date) { Text(label) }
+                        .labelsHidden()
+                    Button {
+                        value.wrappedValue = ""
+                    } label: {
+                        Label(.curationRemoveValue(AppLanguage.string(label)), systemImage: "xmark.circle.fill")
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                }
             }
-        }.tint(.siloSwitchOn)
+        } label: { Text(label) }
     }
 
     private var tags: some View {
@@ -768,22 +791,40 @@ struct EditMetadataSheet: View {
 
     private func tokens(_ label: LocalizedStringResource, _ name: String,
                         _ key: ReferenceWritableKeyPath<EditMetadataViewModel, [String]>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.headline)
-            FlowLayout(spacing: 8) {
-                ForEach(model[keyPath: key], id: \.self) { token in
-                    Button { model[keyPath: key].removeAll { $0 == token } } label: {
-                        Label(token, systemImage: "xmark.circle")
+        let values = model[keyPath: key]
+        let pending = Binding(get: { model.pendingTags[name] ?? "" }, set: { model.pendingTags[name] = $0 })
+        return NavigationLink {
+            List {
+                Section {
+                    HStack {
+                        TextField(text: pending) { Text(.curationAddTagPlaceholder) }
+                            .onSubmit { model.commitTag(name, to: key) }
+                        Button(.curationAddedValue) { model.commitTag(name, to: key) }
+                            .buttonStyle(.borderless)
+                            .disabled(pending.wrappedValue.trimmed.isEmpty)
                     }
-                    .buttonStyle(.bordered)
-                    .accessibilityLabel(Text(.curationRemoveValue(token)))
+                }
+                Section {
+                    ForEach(Array(model[keyPath: key].enumerated()), id: \.offset) { _, value in
+                        Text(value)
+                    }
+                    .onDelete { model[keyPath: key].remove(atOffsets: $0) }
                 }
             }
-            HStack {
-                TextField(text: Binding(get: { model.pendingTags[name] ?? "" }, set: { model.pendingTags[name] = $0 })) { Text(.curationAddTagPlaceholder) }
-                    .onSubmit { model.commitTag(name, to: key) }
-                Button(.curationAddedValue) { model.commitTag(name, to: key) }
-                    .buttonStyle(.borderless).disabled(model.pendingTags[name, default: ""].trimmed.isEmpty)
+            .statusColumnSheetWidth()
+            .navigationTitle(Text(label))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { EditButton() }
+            .onDisappear { model.commitTag(name, to: key) }
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                if !values.isEmpty {
+                    Text(values.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
         }
     }

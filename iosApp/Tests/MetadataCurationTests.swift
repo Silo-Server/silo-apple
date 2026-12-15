@@ -489,12 +489,13 @@ final class MetadataCurationTests: XCTestCase {
 
     @MainActor
     func testIndividualLocksTagsAndLocalizedNumbers() throws {
-        let data = Data(#"{"content_id":"movie:10","type":"movies","title":"Title","rating_imdb":8.175,"locked_fields":[14,92]}"#.utf8)
+        let data = Data(#"{"content_id":"movie:10","type":"movies","title":"Title","rating_imdb":8.175,"rating_tmdb":7.787999999999999,"locked_fields":[14,92]}"#.utf8)
         let item = try HTTPClient.makeJSONDecoder().decode(ItemDetail.self, from: data)
         let model = EditMetadataViewModel(target: .from(detail: item), preloadedDetail: item, locale: Locale(identifier: "fr_FR"))
         XCTAssertTrue(model.isMovie)
         XCTAssertTrue(model.isLocked(.poster))
         XCTAssertEqual(model.ratingImdb, "8,175")
+        XCTAssertEqual(model.ratingTmdb, "7,788")
         XCTAssertTrue(model.buildPatch().isEmpty)
         model.pendingTags["genres"] = "Drama, Comedy, drama"
         XCTAssertTrue(model.hasUnsavedChanges)
@@ -504,6 +505,7 @@ final class MetadataCurationTests: XCTestCase {
         let patch = model.buildPatch()
         XCTAssertEqual(patch.genres, ["Drama", "Comedy"])
         XCTAssertEqual(patch.ratingImdb, .set(8.25))
+        XCTAssertEqual(patch.ratingTmdb, .unchanged)
         XCTAssertEqual(patch.lockedFields, [92])
         // Another edit removed 92 and pinned the backdrop while this draft was open.
         XCTAssertEqual(model.reconciledLocks([92], latest: [14, 15]), [15])
