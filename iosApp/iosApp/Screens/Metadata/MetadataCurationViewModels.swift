@@ -239,7 +239,7 @@ final class FixMatchViewModel {
             MetadataCurationCache.invalidate(target, replacedBy: response.contentId, libraryId: selectedLibraryId)
             return response.contentId
         } catch {
-            errorMessage = ErrorState(error).message
+            errorMessage = Self.matchError(error, libraryId: selectedLibraryId)
             return nil
         }
     }
@@ -299,13 +299,23 @@ final class FixMatchViewModel {
             return
         } catch {
             guard !Task.isCancelled, gen == searchGeneration else { return }
-            let state = ErrorState(error)
-            errorMessage = scopeLibraryId == nil && state.message.contains("library_id")
-                ? AppLanguage.string(.curationLibraryRequired) : state.message
+            errorMessage = Self.matchError(error, libraryId: scopeLibraryId)
         }
         if gen == searchGeneration {
             isSearching = false
         }
+    }
+
+    static func matchError(_ error: Error, libraryId: Int?) -> String {
+        // Search and Apply both report ambiguous scope on the request body.
+        // The top-level problem detail is a generic validation message.
+        if libraryId == nil, case APIv2Error.problem(let problem) = error,
+           problem.errors?.contains(where: {
+               $0.location == "body.library_id" || ($0.location == "body" && $0.detail.hasPrefix("library_id is required"))
+           }) == true {
+            return AppLanguage.string(.curationLibraryRequired)
+        }
+        return ErrorState(error).message
     }
 
     func buildSearchRequest(libraryId: Int?) -> AdminMatchSearchRequest {

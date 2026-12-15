@@ -451,6 +451,19 @@ final class MetadataCurationTests: XCTestCase {
         vm.cancelPendingWork()
     }
 
+    @MainActor
+    func testFixMatchExplainsAmbiguousLibraryFromValidationFields() throws {
+        let json = Data("""
+        {"type":"/problems/validation_failed","title":"Validation failed","status":422,
+         "detail":"The request did not pass validation; see errors.",
+         "errors":[{"location":"body","code":"invalid",
+                    "detail":"library_id is required for items in multiple libraries"}]}
+        """.utf8)
+        let error = APIv2Error.problem(try JSONDecoder().decode(APIv2Problem.self, from: json))
+        XCTAssertEqual(FixMatchViewModel.matchError(error, libraryId: nil), AppLanguage.string(.curationLibraryRequired))
+        XCTAssertEqual(FixMatchViewModel.matchError(error, libraryId: 2), ErrorState(error).message)
+    }
+
     func testCurationTargetCapabilitiesRejectNonVideoTypes() {
         let audiobook = MetadataCurationTarget(
             contentId: "audiobook:7",
