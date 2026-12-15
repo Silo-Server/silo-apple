@@ -345,8 +345,12 @@ struct SyncSettings: View {
         }
     }
 
+    /// Sign-in requests can be approved here, so a locked sheet shows none of them.
     @ViewBuilder private func approvalsPage(_ id: String) -> some View {
-        if let account = store.accounts.first(where: { $0.id == id }) {
+        if !unlocked {
+            Form { Button(.siloSyncUnlock) { unlockAttempt = UUID() } }
+                .modifier(chrome(.approvals(id)))
+        } else if let account = store.accounts.first(where: { $0.id == id }) {
             SyncApprovalView(store: store, account: account)
         }
     }
