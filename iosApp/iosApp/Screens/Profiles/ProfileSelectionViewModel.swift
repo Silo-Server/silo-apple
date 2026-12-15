@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 class ProfileSelectionViewModel {
     var profiles: [UserProfile] = []
+    private var pickerGeneration = UUID()
     var isLoading: Bool = false
     var isRefreshing: Bool = false
     var error: ErrorState?
@@ -49,6 +50,14 @@ class ProfileSelectionViewModel {
     /// Fetch the open account's profiles from the server. When it can't be
     /// reached, the account's cached list stays on screen.
     func loadProfiles() async {
+        let generation = UUID()
+        pickerGeneration = generation
+        let revision = TokenStore.shared.selectionRevision
+        let epoch = auth.activeAccount?.epoch
+        func current() -> Bool {
+            !Task.isCancelled && generation == pickerGeneration &&
+                revision == TokenStore.shared.selectionRevision && epoch == auth.activeAccount?.epoch
+        }
         if profiles.isEmpty {
             isLoading = true
         } else {
@@ -56,14 +65,18 @@ class ProfileSelectionViewModel {
         }
         error = nil
         defer {
-            isLoading = false
-            isRefreshing = false
+            if generation == pickerGeneration {
+                isLoading = false
+                isRefreshing = false
+            }
         }
 
         do {
             let fresh = try await StartupContentPrefetcher.fetchProfiles()
+            guard current() else { return }
             profiles = fresh
         } catch {
+            guard current() else { return }
             if Self.handsOffToPasswordChange(error) {
                 requiresPasswordChange = true
             } else if profiles.isEmpty {
@@ -77,7 +90,9 @@ class ProfileSelectionViewModel {
     private(set) var accountName: String?
 
     func loadAccount() async {
-        if let username = try? await SiloAPI.shared.currentUser().username {
+        let revision = TokenStore.shared.selectionRevision
+        if let username = try? await SiloAPI.shared.currentUser().username,
+           !Task.isCancelled, revision == TokenStore.shared.selectionRevision {
             accountName = username
         }
     }
@@ -87,8 +102,20 @@ class ProfileSelectionViewModel {
             ?? (profiles.count == 1 ? profiles.first : nil)
     }
 
+    /// Reserve the picker before starting a task so a second tap cannot
+    /// start another selection while the first one is suspended.
+    private(set) var selectingProfileID: String?
+
+    func beginSelection(_ profile: UserProfile) -> Bool {
+        guard selectingProfileID == nil, rememberOffer == nil else { return false }
+        selectingProfileID = profile.id
+        return true
+    }
+
     /// Select a profile that has no PIN and navigate to home.
-    func selectProfile(_ profile: UserProfile, router: AppRouter) async {
+    func completeSelection(_ profile: UserProfile, router: AppRouter) async {
+        guard selectingProfileID == profile.id else { return }
+        defer { selectingProfileID = nil }
         do {
             try await select(profile, pin: nil, router: router)
         } catch {
@@ -133,15 +160,6 @@ class ProfileSelectionViewModel {
         #endif
         router.resetToHome()
         #endif
-    }
-
-    /// Records the answer to the TV's offer and continues to Home. If the
-    /// answer cannot be saved, the offer stays open so it can be answered
-    /// again.
-    func answerRememberOffer(remember: Bool, router: AppRouter) {
-        guard launchPreferences.answerRememberOffer(remember: remember) else { return }
-        rememberOffer = nil
-        router.resetToHome()
     }
 
     /// The picker itself has no active profile, but the server requires the

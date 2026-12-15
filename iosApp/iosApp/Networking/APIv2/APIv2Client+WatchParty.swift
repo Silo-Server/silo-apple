@@ -33,7 +33,7 @@ extension APIv2Client {
         let roomId = UUID().uuidString.lowercased()
         struct Body: Encodable { let roomId: String; let selectionMode: WatchPartySelectionMode }
         return try await watchPartyRoomResponse(method: "POST", path: Self.watchPartyBase + "/rooms", expectedRoomId: roomId,
-            body: watchPartyEncode(Body(roomId: roomId, selectionMode: selectionMode)), status: 201, auth: auth)
+            body: Self.snakeCaseEncoder.encode(Body(roomId: roomId, selectionMode: selectionMode)), status: 201, auth: auth)
     }
 
     func joinWatchPartyRoom(code: String? = nil, joinToken: String? = nil,
@@ -41,7 +41,7 @@ extension APIv2Client {
         guard !(code?.isEmpty ?? true) || !(joinToken?.isEmpty ?? true) else { throw WatchPartyAPIError.invalidRequest }
         struct Body: Encodable { let code: String?; let joinToken: String? }
         return try await watchPartyRoomResponse(method: "POST", path: Self.watchPartyBase + "/join",
-            body: watchPartyEncode(Body(code: code, joinToken: joinToken)), auth: auth)
+            body: Self.snakeCaseEncoder.encode(Body(code: code, joinToken: joinToken)), auth: auth)
     }
 
     func watchPartyRoom(id: String, token: String, auth: CapturedOrdinaryRequestAuth) async throws -> WatchPartyRoomResponse {
@@ -52,14 +52,14 @@ extension APIv2Client {
                                   auth: CapturedOrdinaryRequestAuth) async throws -> WatchPartyRoomResponse {
         try validateWatchPartySelection(selection)
         return try await watchPartyRoomResponse(method: "PUT", path: watchPartyRoomPath(roomId) + "/staged-selection",
-            expectedRoomId: roomId, token: token, body: watchPartyEncode(selection), auth: auth)
+            expectedRoomId: roomId, token: token, body: Self.snakeCaseEncoder.encode(selection), auth: auth)
     }
 
     func setWatchPartySelection(roomId: String, token: String, selection: WatchPartySelection,
                                 auth: CapturedOrdinaryRequestAuth) async throws -> WatchPartyRoomResponse {
         try validateWatchPartySelection(selection)
         return try await watchPartyRoomResponse(method: "PUT", path: watchPartyRoomPath(roomId) + "/selection",
-            expectedRoomId: roomId, token: token, body: watchPartyEncode(selection), auth: auth)
+            expectedRoomId: roomId, token: token, body: Self.snakeCaseEncoder.encode(selection), auth: auth)
     }
 
     func startWatchPartyPlayback(roomId: String, token: String,
@@ -79,7 +79,7 @@ extension APIv2Client {
         guard [.hostPick, .vote].contains(mode) else { throw WatchPartyAPIError.invalidRequest }
         struct Body: Encodable { let selectionMode: WatchPartySelectionMode }
         return try await watchPartyRoomResponse(method: "PATCH", path: watchPartyRoomPath(roomId) + "/selection-mode",
-            expectedRoomId: roomId, token: token, body: watchPartyEncode(Body(selectionMode: mode)), auth: auth)
+            expectedRoomId: roomId, token: token, body: Self.snakeCaseEncoder.encode(Body(selectionMode: mode)), auth: auth)
     }
 
     func setWatchPartyPolicy(roomId: String, token: String, policy: WatchPartyGuestControlPolicy,
@@ -87,7 +87,7 @@ extension APIv2Client {
         guard [.hostOnly, .guestPlayPause].contains(policy) else { throw WatchPartyAPIError.invalidRequest }
         struct Body: Encodable { let guestControlPolicy: WatchPartyGuestControlPolicy }
         return try await watchPartyRoomResponse(method: "PATCH", path: watchPartyRoomPath(roomId) + "/policy",
-            expectedRoomId: roomId, token: token, body: watchPartyEncode(Body(guestControlPolicy: policy)), auth: auth)
+            expectedRoomId: roomId, token: token, body: Self.snakeCaseEncoder.encode(Body(guestControlPolicy: policy)), auth: auth)
     }
 
     func closeWatchPartyRoom(roomId: String, token: String, auth: CapturedOrdinaryRequestAuth) async throws {
@@ -112,7 +112,7 @@ extension APIv2Client {
             throw WatchPartyAPIError.invalidRequest
         }
         let raw = try await watchPartyRequest(method: "POST", path: watchPartyRoomPath(roomId) + "/suggestions",
-            token: token, body: watchPartyEncode(suggestion), status: 201, auth: auth)
+            token: token, body: Self.snakeCaseEncoder.encode(suggestion), status: 201, auth: auth)
         let receipt = try watchPartyDecode(WatchPartySuggestionReceipt.self, raw)
         guard receipt.suggestionId == suggestion.suggestionId else { throw WatchPartyAPIError.invalidResponse }
         return receipt
@@ -135,7 +135,7 @@ extension APIv2Client {
         guard !suggestionId.isEmpty else { throw WatchPartyAPIError.invalidRequest }
         struct Body: Encodable { let suggestionId: String }
         return try await watchPartyRoomResponse(method: "POST", path: watchPartyRoomPath(roomId) + "/suggestions/promote",
-            expectedRoomId: roomId, token: token, body: watchPartyEncode(Body(suggestionId: suggestionId)), auth: auth)
+            expectedRoomId: roomId, token: token, body: Self.snakeCaseEncoder.encode(Body(suggestionId: suggestionId)), auth: auth)
     }
 
     func watchPartyMemberState(roomId: String, token: String, contentIds: [String],
@@ -145,7 +145,7 @@ extension APIv2Client {
         }
         struct Body: Encodable { let contentIds: [String] }
         let raw = try await watchPartyRequest(method: "POST", path: watchPartyRoomPath(roomId) + "/member-state",
-            token: token, body: watchPartyEncode(Body(contentIds: contentIds)), auth: auth)
+            token: token, body: Self.snakeCaseEncoder.encode(Body(contentIds: contentIds)), auth: auth)
         let state = try watchPartyDecode(WatchPartyMemberState.self, raw)
         let requested = Set(contentIds)
         guard state.items.allSatisfy({ requested.contains($0.contentId) }) else { throw WatchPartyAPIError.invalidResponse }
@@ -176,7 +176,7 @@ extension APIv2Client {
         struct Body: Encodable { let selectionRevision: Int64; let failedFileId: String; let reason: WatchPartySourceFallbackReason }
         return try await watchPartyRoomResponse(method: "POST", path: watchPartyRoomPath(roomId) + "/source-fallback",
             expectedRoomId: roomId, token: token,
-            body: watchPartyEncode(Body(selectionRevision: selectionRevision, failedFileId: failedFileId, reason: reason)),
+            body: Self.snakeCaseEncoder.encode(Body(selectionRevision: selectionRevision, failedFileId: failedFileId, reason: reason)),
             auth: auth)
     }
 
@@ -210,27 +210,15 @@ extension APIv2Client {
             guard !token.isEmpty, !token.contains("\r"), !token.contains("\n") else { throw WatchPartyAPIError.invalidRequest }
             headers["X-Room-Token"] = token
         }
-        let requestHeaders = headers
         let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: method, path: path, query: query, body: body, headers: requestHeaders,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
+        let raw = try await sendProfileRequest(method, path: path, query: query, body: body, headers: headers,
+            identity: identity, auth: auth)
         guard raw.statusCode == status else { throw APIv2Error.httpStatus(raw.statusCode) }
         return raw
     }
 
     private func watchPartyDecode<T: Decodable>(_ type: T.Type, _ raw: HTTPRawResponse) throws -> T {
         try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(type, from: raw.data)
-    }
-
-    private func watchPartyEncode<T: Encodable>(_ value: T) throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        return try encoder.encode(value)
     }
 
     private func watchPartyRoomPath(_ id: String) throws -> String {

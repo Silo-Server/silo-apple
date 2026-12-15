@@ -126,12 +126,16 @@ private struct MarqueeButtonBody: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .font(.system(size: compact ? MarqueeMetrics.buttonFont * 0.85 : MarqueeMetrics.buttonFont,
-                      weight: kind == .plain && !isFocusedTV ? .medium : .semibold))
+        .siloScaledFont(
+            size: compact ? MarqueeMetrics.buttonFont * 0.85 : MarqueeMetrics.buttonFont,
+            weight: kind == .plain && !isFocusedTV ? .medium : .semibold,
+            relativeTo: compact ? .subheadline : .body
+        )
         .foregroundStyle(inkColor)
         .padding(.horizontal, compact ? MarqueeMetrics.buttonPadding * 0.7 : MarqueeMetrics.buttonPadding)
+        .padding(.vertical, compact ? 4 : 6)
         .frame(maxWidth: fullWidth ? .infinity : nil)
-        .frame(height: height)
+        .frame(minHeight: height)
         .background { background }
         .contentShape(Capsule())
         .scaleEffect(isFocusedTV && !reduceMotion ? 1.06 : 1)
@@ -265,7 +269,7 @@ struct MarqueeHeadline: View {
     var body: some View {
         VStack(alignment: alignment, spacing: leadSpacing) {
             Text(title)
-                .font(.system(size: MarqueeMetrics.heroFont, weight: .heavy))
+                .siloScaledFont(size: MarqueeMetrics.heroFont, weight: .heavy, relativeTo: .title)
                 .kerning(-MarqueeMetrics.heroFont * 0.025)
                 .foregroundStyle(Color.siloOnSurface)
                 .multilineTextAlignment(textAlignment)
@@ -273,7 +277,7 @@ struct MarqueeHeadline: View {
                 .accessibilityAddTraits(.isHeader)
             if let lead {
                 Text(lead)
-                    .font(.system(size: MarqueeMetrics.leadFont))
+                    .siloScaledFont(size: MarqueeMetrics.leadFont, relativeTo: .callout)
                     .foregroundStyle(Color.siloOnSurface.opacity(0.62))
                     .multilineTextAlignment(textAlignment)
                     .lineSpacing(2)
@@ -309,7 +313,7 @@ struct MarqueeErrorText: View {
         } icon: {
             Image(systemName: "exclamationmark.circle")
         }
-        .font(.system(size: font))
+        .siloScaledFont(size: font, relativeTo: .subheadline)
         .foregroundStyle(Color.siloErrorInk)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -433,11 +437,11 @@ struct MarqueeServerCard: View {
                 MarqueeServerMark(name: showsInitial ? name : nil, imageURL: markURL, size: markSize)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(name)
-                        .font(.system(size: nameFont, weight: .bold))
+                        .siloScaledFont(size: nameFont, weight: .bold, relativeTo: .headline)
                         .foregroundStyle(Color.siloOnSurface)
                         .lineLimit(1)
                     Text(address)
-                        .font(.system(size: addressFont))
+                        .siloScaledFont(size: addressFont, relativeTo: .footnote)
                         .foregroundStyle(Color.siloOnSurface.opacity(0.4))
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -454,7 +458,7 @@ struct MarqueeServerCard: View {
                         .fill(status.tone == .live ? Color.siloStatusLive : Color.siloStatusWarning)
                         .frame(width: dot, height: dot)
                     Text(status.text)
-                        .font(.system(size: addressFont))
+                        .siloScaledFont(size: addressFont, relativeTo: .footnote)
                         .foregroundStyle(Color.siloOnSurface.opacity(0.4))
                 }
                 .padding(.top, gap * 0.8)
@@ -501,14 +505,18 @@ struct MarqueeBadge: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            if let systemImage { Image(systemName: systemImage).font(.system(size: font - 1, weight: .bold)) }
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .siloScaledFont(size: font - 1, weight: .bold, relativeTo: .caption2)
+            }
             Text(text.uppercased(with: locale))
         }
-        .font(.system(size: font, weight: .semibold))
+        .siloScaledFont(size: font, weight: .semibold, relativeTo: .caption2)
         .kerning(0.8)
         .foregroundStyle(warning ? Color.siloStatusWarning : Color.siloOnSurface)
         .padding(.horizontal, font * 0.9)
-        .frame(height: font * 2.1)
+        .padding(.vertical, 3)
+        .frame(minHeight: font * 2.1)
         .background(
             Capsule()
                 .fill(warning ? Color.siloStatusWarning.opacity(0.08) : Color.black.opacity(0.45))
@@ -535,18 +543,19 @@ struct MarqueeServerChipLabel: View {
         HStack(spacing: 8) {
             MarqueeServerMark(imageURL: markURL, size: markSize, fallsBackToProjectIcon: true)
             Text(name)
-                .font(.system(size: font, weight: .semibold))
+                .siloScaledFont(size: font, weight: .semibold, relativeTo: .subheadline)
                 .foregroundStyle(Color.siloOnSurface)
                 .lineLimit(1)
             if showsChevron {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: font - 3, weight: .semibold))
+                    .siloScaledFont(size: font - 3, weight: .semibold, relativeTo: .caption2)
                     .foregroundStyle(Color.siloOnSurface.opacity(0.4))
             }
         }
         .padding(.leading, 6)
         .padding(.trailing, 12)
-        .frame(height: height)
+        .padding(.vertical, 4)
+        .frame(minHeight: height)
         .background(
             Capsule()
                 .fill(Color.white.opacity(0.08))
@@ -625,7 +634,7 @@ struct MarqueeNetworkSignInLabel: View {
                 Text(title)
                 if let via {
                     Text(via)
-                        .font(.system(size: viaSize, weight: .medium))
+                        .siloScaledFont(size: viaSize, weight: .medium, relativeTo: .caption)
                         .opacity(0.7)
                 }
             }
@@ -686,7 +695,7 @@ struct MarqueeLabeledDivider: View {
         HStack(spacing: 12) {
             line
             Text(text)
-                .font(.system(size: font))
+                .siloScaledFont(size: font, relativeTo: .footnote)
                 .foregroundStyle(Color.siloOnSurface.opacity(0.4))
                 .fixedSize()
             line

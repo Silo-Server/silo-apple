@@ -11,15 +11,24 @@ struct PlaybackV2SessionAuthority: Sendable {
     /// Starts `request`, and resends the identical body once after a
     /// transport failure. The server replays the stored decision for the same
     /// `playback_attempt_id` and body, so an ambiguous first response cannot
-    /// allocate a second logical attempt.
+    /// allocate a second logical attempt. The plan summaries on their way go
+    /// first (``PlanSummaryJournal/waitForSends()``), so the server plans
+    /// with the headroom the ending plan reported.
     func start(_ request: PlaybackV3StartRequest,
                api: APIv2Client = SiloAPI.shared.apiV2Client) async throws -> PlaybackV3DecisionResponse {
+        await PlanSummaryJournal.shared.waitForSends()
         do {
             return try await api.startPlayback(request, installationID: installationID, auth: owner)
         } catch let error as HTTPError {
             guard case .network = error else { throw error }
             return try await api.startPlayback(request, installationID: installationID, auth: owner)
         }
+    }
+
+    /// Use the media challenge path for a prepared session. If the account
+    /// already rotated its token, this reuses it without a second refresh.
+    func refreshPreparedMedia(rejectedHeaders: [String: String], http: HTTPClient = SiloAPI.shared.http) async throws {
+        _ = try await http.mediaRequestHeaders(expectedAuth: owner, baseHeaders: [:], rejectedHeaders: rejectedHeaders)
     }
 
     /// Stops `sessionID`, carrying the final sample when there is one. One

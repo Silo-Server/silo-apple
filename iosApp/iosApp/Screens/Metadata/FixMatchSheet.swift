@@ -2,660 +2,159 @@
 import SwiftUI
 
 struct FixMatchSheet: View {
-    let target: MetadataCurationTarget
-    var preloadedDetail: ItemDetail? = nil
-    let onMatchApplied: () -> Void
-
-    @State private var viewModel: FixMatchViewModel
-    @State private var isExternalIdsExpanded = false
-    @State private var isFilesExpanded = false
-    @State private var showReplaceConfirmation = false
-
+    @State private var model: FixMatchViewModel
+    @State private var confirm = false
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    init(
-        target: MetadataCurationTarget,
-        preloadedDetail: ItemDetail? = nil,
-        onMatchApplied: @escaping () -> Void
-    ) {
-        self.target = target
-        self.preloadedDetail = preloadedDetail
-        self.onMatchApplied = onMatchApplied
-        _viewModel = State(initialValue: FixMatchViewModel(target: target, preloadedDetail: preloadedDetail))
-    }
-
-    private var usesSplitLayout: Bool {
-        horizontalSizeClass == .regular
+    init(target: MetadataCurationTarget, access: MetadataAccess) {
+        _model = State(initialValue: FixMatchViewModel(target: target, access: access))
     }
 
     var body: some View {
-        Group {
-            if usesSplitLayout {
-                splitLayout
-            } else {
-                compactLayout
-            }
-        }
-        .preferredColorScheme(.dark)
-        .tint(Color.siloPrimary)
-        .task {
-            await viewModel.loadInitial()
-        }
-        .onDisappear {
-            viewModel.cancelPendingWork()
-        }
-        .alert(
-            MetadataStrings.replaceMatchAlertTitle,
-            isPresented: $showReplaceConfirmation
-        ) {
-            Button(MetadataStrings.replaceMatchConfirm, role: .destructive) {
-                commitApply()
-            }
-            Button(MetadataStrings.cancelButton, role: .cancel) {}
-        } message: {
-            if let candidate = viewModel.selectedCandidate {
-                Text(MetadataStrings.replaceMatchMessage(
-                    currentTitle: viewModel.currentDisplayTitle,
-                    candidate: candidate
-                ))
-            }
-        }
-    }
-
-    // MARK: - Compact (iPhone) Layout
-
-    private var compactLayout: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        currentMatchHeader
-                        searchControlsCard
-                        if let error = viewModel.errorMessage {
-                            errorBanner(error)
-                        }
-                        resultsSection
-                    }
-                    .padding(16)
-                }
-                .background(MetadataPalette.sheetCanvas)
-
-                bottomApplyBar
+            List {
+                currentItem
+                searchOptions
+                results
             }
-            .navigationTitle(MetadataStrings.fixMatchTitle)
+            .searchable(text: Binding(get: { model.queryText }, set: model.editQuery),
+                        placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: Text(.curationSearchTitlePlaceholder))
+            .onSubmit(of: .search) { model.triggerSearch() }
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(Text(.curationFixMatchTitle))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(.commonCancel) { dismiss() }
-                        .disabled(viewModel.isApplying)
+                ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(.curationApplyMatchDefault) {
+                        if model.isCurrentlyMatched { confirm = true } else { apply() }
+                    }.disabled(!model.canApply)
                 }
+            }
+            .disabled(model.isApplying)
+            .alert(Text(.curationReplaceMatchAlertTitle), isPresented: $confirm, presenting: model.selectedCandidate) { _ in
+                Button(.curationReplaceMatchConfirm, role: .destructive) { apply() }
+                Button(.commonCancel, role: .cancel) {}
+            } message: { candidate in
+                Text(.curationReplaceMessage(model.currentDisplayTitle, candidate.displayTitle))
             }
         }
-        .presentationDetents([.large])
-        .presentationBackground(MetadataPalette.sheetCanvas)
+        .interactiveDismissDisabled(model.isApplying)
+        .task { await model.loadInitial() }
+        .onDisappear { model.cancelPendingWork() }
     }
 
-    // MARK: - Split (iPadOS Regular) Layout
-
-    private var splitLayout: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        HStack {
-                            Text(MetadataStrings.fixMatchTitle)
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(MetadataPalette.primaryText)
-                            Spacer()
-                        }
-
-                        currentMatchHeader
-                        searchControlsCard
-                    }
-                    .padding(18)
+    private var currentItem: some View {
+        Section {
+            HStack {
+                if let url = model.currentPosterUrl {
+                    AsyncImageView(url: url, contentMode: .fill)
+                        .frame(width: 48, height: 72).clipShape(.rect(cornerRadius: 6))
                 }
-                .frame(width: 310)
-                .background(MetadataPalette.sidebarCanvas)
-
-                Divider().overlay(MetadataPalette.hairline)
-
-                VStack(spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            if let error = viewModel.errorMessage {
-                                errorBanner(error)
-                            }
-                            resultsSection
-                        }
-                        .padding(18)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(MetadataPalette.sheetCanvas)
+                VStack(alignment: .leading) {
+                    Text(model.currentDisplayTitle).font(.headline)
+                    if let year = model.currentYear { Text(verbatim: String(year)) }
+                    Text(model.currentExternalIdBadges.map { $0.0 + " " + $0.1 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
-
-            Divider().overlay(MetadataPalette.hairline)
-
-            HStack(spacing: 12) {
-                if let candidate = viewModel.selectedCandidate {
-                    Text(candidate.year > 0 ? "\(candidate.displayTitle) (\(candidate.year))" : candidate.displayTitle)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(MetadataPalette.secondaryText)
-                        .lineLimit(1)
-                }
-                Spacer()
-                Button(.commonCancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .disabled(viewModel.isApplying)
-                applyButton
-                    .keyboardShortcut(.defaultAction)
+            if model.libraryOptions.count > 1 {
+                Picker(selection: Binding(get: { model.selectedLibraryId }, set: model.switchLibrary)) {
+                    ForEach(model.libraryOptions) { Text($0.name).tag(Optional($0.id)) }
+                } label: { Text(.curationLibraryScopeLabel) }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(MetadataPalette.sidebarCanvas)
-        }
-    }
-
-    // MARK: - Shared Sections
-
-    private var currentMatchHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                Group {
-                    if let url = viewModel.currentPosterUrl, !url.isEmpty {
-                        AsyncImageView(
-                            url: url,
-                            targetSize: CGSize(width: 44, height: 66),
-                            contentMode: .fill
-                        )
-                    } else {
-                        MetadataPalette.elevatedSurface
-                            .overlay {
-                                Image(systemName: viewModel.effectiveMediaType == "series" ? "tv" : "film")
-                                    .foregroundStyle(MetadataPalette.secondaryText)
+            if !model.localPaths.isEmpty {
+                DisclosureGroup {
+                    ForEach(model.localPaths, id: \.self) { path in
+                        Text(verbatim: path).font(.caption.monospaced()).textSelection(.enabled)
+                            .contextMenu {
+                                Button(.curationCopyPathLabel, systemImage: "doc.on.doc") { UIPasteboard.general.string = path }
                             }
                     }
-                }
-                .frame(width: 44, height: 66)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(viewModel.isCurrentlyMatched ? MetadataStrings.currentlyMatchedHeader : MetadataStrings.unmatchedLabel)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(viewModel.isCurrentlyMatched ? MetadataPalette.secondaryText : MetadataPalette.lockedAmber)
-                        .textCase(.uppercase)
-
-                    Text(viewModel.currentDisplayTitle)
-                        .font(.headline)
-                        .foregroundStyle(MetadataPalette.primaryText)
-                        .lineLimit(2)
-
-                    HStack(spacing: 6) {
-                        if let year = viewModel.currentYear, year > 0 {
-                            Text(verbatim: String(year))
-                                .font(.caption)
-                                .foregroundStyle(MetadataPalette.secondaryText)
-                        }
-                        ForEach(viewModel.currentExternalIdBadges, id: \.0) { label, value in
-                            Text("\(label) \(value)")
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(MetadataPalette.secondaryText)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.white.opacity(0.08), in: Capsule())
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-
-            if !viewModel.localPaths.isEmpty {
-                DisclosureGroup(
-                    isExpanded: $isFilesExpanded,
-                    content: {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(viewModel.localPaths, id: \.self) { path in
-                                HStack(alignment: .top, spacing: 8) {
-                                    Text(path)
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(MetadataPalette.secondaryText)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Button {
-                                        viewModel.copyPath(path)
-                                    } label: {
-                                        Text(viewModel.copiedPath == path ? MetadataStrings.copiedPathLabel : MetadataStrings.copyPathLabel)
-                                            .font(.caption2.weight(.medium))
-                                            .foregroundStyle(MetadataPalette.primaryText)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 4)
-                                            .background(Color.white.opacity(0.10), in: Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                        .padding(.top, 6)
-                    },
-                    label: {
-                        Label(
-                            viewModel.effectiveMediaType == "series" && viewModel.itemFiles.isEmpty
-                                ? MetadataStrings.localFoldersHeader
-                                : MetadataStrings.localFilesHeader,
-                            systemImage: "doc.text.magnifyingglass"
-                        )
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(MetadataPalette.secondaryText)
-                    }
-                )
-            }
-        }
-        .padding(12)
-        .background(MetadataPalette.cellSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MetadataPalette.hairline, lineWidth: 1)
-        )
-    }
-
-    private var searchControlsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if !viewModel.libraryOptions.isEmpty {
-                HStack {
-                    Text(MetadataStrings.libraryScopeLabel)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(MetadataPalette.secondaryText)
-                    Spacer()
-                    Picker(
-                        MetadataStrings.libraryScopeLabel,
-                        selection: Binding(
-                            get: { viewModel.selectedLibraryId ?? viewModel.libraryOptions.first?.id ?? 0 },
-                            set: { viewModel.switchLibrary(to: $0) }
-                        )
-                    ) {
-                        ForEach(viewModel.libraryOptions) { option in
-                            Text(option.name).tag(option.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
+                } label: {
+                    Text(model.effectiveMediaType == "series" && model.itemFiles.isEmpty
+                         ? LocalizedStringResource.curationLocalFoldersHeader : .curationLocalFilesHeader)
                 }
             }
-
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.subheadline)
-                        .foregroundStyle(MetadataPalette.secondaryText)
-                    TextField(MetadataStrings.searchTitlePlaceholder, text: $viewModel.queryText)
-                        .textFieldStyle(.plain)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .submitLabel(.search)
-                        .onSubmit { viewModel.triggerSearch() }
-                    if !viewModel.queryText.isEmpty {
-                        Button {
-                            viewModel.queryText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(MetadataPalette.secondaryText)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 9)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                TextField(MetadataStrings.yearPlaceholder, text: $viewModel.yearText)
-                    .textFieldStyle(.plain)
-                    .keyboardType(.numberPad)
-                    .multilineTextAlignment(.center)
-                    .frame(width: 68)
-                    .padding(.vertical, 9)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .onSubmit { viewModel.triggerSearch() }
-            }
-
-            if let detectedChip = detectedQueryBadge {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.caption2)
-                    Text(detectedChip)
-                        .font(.caption.weight(.medium))
-                }
-                .foregroundStyle(MetadataPalette.lockedAmber)
-            }
-
-            DisclosureGroup(MetadataStrings.externalIdsDisclosure, isExpanded: $isExternalIdsExpanded) {
-                VStack(spacing: 8) {
-                    if viewModel.isVideoItem {
-                        idFieldRow(label: MetadataStrings.fieldImdbId, placeholder: "tt15239678", text: $viewModel.imdbIdText)
-                        idFieldRow(label: MetadataStrings.fieldTmdbId, placeholder: "693134", text: $viewModel.tmdbIdText)
-                        if viewModel.effectiveMediaType == "series" {
-                            idFieldRow(label: MetadataStrings.fieldTvdbId, placeholder: "371980", text: $viewModel.tvdbIdText)
-                        }
-                    } else {
-                        ForEach($viewModel.customProviders) { $entry in
-                            HStack(spacing: 8) {
-                                TextField(MetadataStrings.providerKeyPlaceholder, text: $entry.key)
-                                    .textFieldStyle(.plain)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 7)
-                                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                TextField(MetadataStrings.providerValuePlaceholder, text: $entry.value)
-                                    .textFieldStyle(.plain)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 7)
-                                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                Button(role: .destructive) {
-                                    viewModel.removeCustomProvider(id: entry.id)
-                                } label: {
-                                    Image(systemName: "minus.circle.fill")
-                                        .foregroundStyle(MetadataPalette.secondaryText)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        Button {
-                            viewModel.addCustomProvider()
-                        } label: {
-                            Label(MetadataStrings.addProviderIdButton, systemImage: "plus.circle")
-                                .font(.caption.weight(.medium))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.top, 8)
-            }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(MetadataPalette.secondaryText)
-
-            Button {
-                viewModel.triggerSearch()
-            } label: {
-                HStack(spacing: 8) {
-                    if viewModel.isSearching {
-                        ProgressView().controlSize(.small).tint(.black)
-                    } else {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    Text(MetadataStrings.searchButton)
-                        .fontWeight(.semibold)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .background(Color.siloPrimary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .foregroundStyle(Color.black)
-            }
-            .buttonStyle(.plain)
-            .disabled(viewModel.isSearching || viewModel.isApplying)
-        }
-        .padding(12)
-        .background(MetadataPalette.cellSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(MetadataPalette.hairline, lineWidth: 1)
-        )
-    }
-
-    private var detectedQueryBadge: String? {
-        let detected = viewModel.detectedQuery
-        if let imdb = detected.imdbId { return "Detected IMDb ID: \(imdb)" }
-        if let tmdb = detected.tmdbId { return "Detected TMDB ID: \(tmdb)" }
-        if let tvdb = detected.tvdbId { return "Detected TVDB ID: \(tvdb)" }
-        return nil
-    }
-
-    private func idFieldRow(label: String, placeholder: String, text: Binding<String>) -> some View {
-        HStack(spacing: 10) {
-            Text(label)
-                .font(.caption)
-                .foregroundStyle(MetadataPalette.secondaryText)
-                .frame(width: 72, alignment: .leading)
-            TextField(placeholder, text: text)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .font(.subheadline.monospaced())
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .onSubmit { viewModel.triggerSearch() }
+        } header: {
+            Text(model.isCurrentlyMatched ? LocalizedStringResource.curationCurrentlyMatchedHeader : .curationUnmatchedLabel)
         }
     }
 
-    @ViewBuilder
-    private var resultsSection: some View {
-        if viewModel.isLoadingInitial || (viewModel.isSearching && viewModel.candidates.isEmpty) {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .tint(Color.siloPrimary)
-                Text(viewModel.isLoadingInitial ? MetadataStrings.loadingHints : MetadataStrings.searchingMatches)
-                    .font(.subheadline)
-                    .foregroundStyle(MetadataPalette.secondaryText)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 48)
-        } else if viewModel.candidates.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.title2)
-                    .foregroundStyle(MetadataPalette.secondaryText)
-                Text(MetadataStrings.noMatchesTitle)
-                    .font(.headline)
-                    .foregroundStyle(MetadataPalette.primaryText)
-                Text(MetadataStrings.noMatchesMessage)
-                    .font(.subheadline)
-                    .foregroundStyle(MetadataPalette.secondaryText)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 48)
-            .padding(.horizontal, 16)
+    private var searchOptions: some View {
+        Section {
+            TextField(text: $model.yearText, prompt: Text(.curationFieldYear)) { Text(.curationFieldYear) }
+                .keyboardType(.numberPad)
+            DisclosureGroup {
+                TextField(text: $model.imdbIdText) { Text(.curationFieldImdbId) }
+                TextField(text: $model.tmdbIdText) { Text(.curationFieldTmdbId) }
+                if model.effectiveMediaType == "series" {
+                    TextField(text: $model.tvdbIdText) { Text(.curationFieldTvdbId) }
+                }
+                ForEach($model.customProviders) { $entry in
+                    HStack {
+                        TextField(text: $entry.key) { Text(.curationProviderKeyPlaceholder) }
+                        TextField(text: $entry.value) { Text(.curationProviderValuePlaceholder) }
+                        Button(role: .destructive) { model.removeCustomProvider(id: entry.id) } label: {
+                            Image(systemName: "minus.circle")
+                        }.buttonStyle(.borderless).accessibilityLabel(Text(.curationRemoveValue(entry.key)))
+                    }
+                }
+                Button(.curationAddProviderIdButton, systemImage: "plus", action: model.addCustomProvider)
+            } label: { Text(.curationExternalIdsDisclosure) }
+            Button(.curationSearchButton, systemImage: "magnifyingglass", action: model.triggerSearch)
+                .disabled(model.isSearching)
+        }
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .onSubmit { model.triggerSearch() }
+        .disabled(model.isLoadingInitial)
+    }
+
+    @ViewBuilder private var results: some View {
+        if model.isLoadingInitial || model.isSearching {
+            ProgressView { Text(model.isLoadingInitial ? LocalizedStringResource.curationLoadingHints : .curationSearchingMatches) }
+        } else if let error = model.errorMessage {
+            Text(error).foregroundStyle(Color.siloErrorInk)
+        } else if model.candidates.isEmpty && model.hasCompletedSearch {
+            ContentUnavailableView {
+                Label(.curationNoMatchesTitle, systemImage: "magnifyingglass")
+            } description: { Text(.curationNoMatchesMessage) }
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                if viewModel.isTruncated {
-                    HStack(spacing: 8) {
-                        Image(systemName: "info.circle")
-                        Text(MetadataStrings.truncatedResultsNotice)
+            if model.isTruncated { Text(.curationTruncatedResultsNotice).font(.footnote) }
+            ForEach(model.candidates) { item in
+                Button {
+                    model.selectedCandidate = item
+                } label: {
+                    HStack(alignment: .top) {
+                        if let url = item.imageUrl {
+                            AsyncImageView(url: url, contentMode: .fill)
+                                .frame(width: 54, height: 81).clipShape(.rect(cornerRadius: 6))
+                        }
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(item.displayTitle).font(.headline)
+                            if let secondary = item.secondaryTitle { Text(secondary).font(.subheadline) }
+                            Text(([item.year > 0 ? String(item.year) : nil, item.formattedMatchScore].compactMap { $0 }
+                                + item.sources).joined(separator: " · ")).font(.caption)
+                            if let overview = item.overview { Text(overview).font(.footnote).lineLimit(3) }
+                            Text(item.formattedMatchReasons.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if item == model.selectedCandidate { Image(systemName: "checkmark") }
                     }
-                    .font(.caption)
-                    .foregroundStyle(MetadataPalette.secondaryText)
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .contentShape(Rectangle())
                 }
-
-                ForEach(viewModel.candidates) { candidate in
-                    candidateRow(candidate)
-                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(item == model.selectedCandidate ? .isSelected : [])
             }
         }
     }
 
-    private func candidateRow(_ candidate: AdminMatchCandidate) -> some View {
-        let isSelected = viewModel.selectedCandidate == candidate
-        return Button {
-            viewModel.selectedCandidate = candidate
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 12) {
-                    Group {
-                        if let url = candidate.imageUrl, !url.isEmpty {
-                            AsyncImageView(
-                                url: url,
-                                targetSize: CGSize(width: 54, height: 81),
-                                contentMode: .fill
-                            )
-                        } else {
-                            MetadataPalette.elevatedSurface
-                                .overlay {
-                                    Image(systemName: "film")
-                                        .foregroundStyle(MetadataPalette.secondaryText)
-                                }
-                        }
-                    }
-                    .frame(width: 54, height: 81)
-                    .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(candidate.displayTitle)
-                                .font(.headline)
-                                .foregroundStyle(MetadataPalette.primaryText)
-                                .multilineTextAlignment(.leading)
-
-                            if candidate.year > 0 {
-                                Text(verbatim: String(candidate.year))
-                                    .font(.subheadline)
-                                    .foregroundStyle(MetadataPalette.secondaryText)
-                            }
-                            Spacer(minLength: 4)
-                            if let scoreLabel = candidate.formattedMatchScore {
-                                Text(scoreLabel)
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                                    .foregroundStyle(isSelected ? Color.black : MetadataPalette.primaryText)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(
-                                        isSelected ? Color.siloPrimary : Color.white.opacity(0.12),
-                                        in: Capsule()
-                                    )
-                            }
-                        }
-
-                        if let secondary = candidate.secondaryTitle {
-                            Text(secondary)
-                                .font(.caption)
-                                .foregroundStyle(MetadataPalette.secondaryText)
-                                .lineLimit(1)
-                        }
-
-                        if let overview = candidate.overview, !overview.isEmpty {
-                            Text(overview)
-                                .font(.caption)
-                                .foregroundStyle(MetadataPalette.secondaryText)
-                                .lineLimit(isSelected ? 4 : 2)
-                                .multilineTextAlignment(.leading)
-                        }
-
-                        HStack(spacing: 6) {
-                            ForEach(candidate.sources, id: \.self) { source in
-                                Text(source.uppercased())
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(MetadataPalette.primaryText)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.white.opacity(0.10), in: Capsule())
-                            }
-                            if let agreements = candidate.agreementHints, !agreements.isEmpty {
-                                Text(agreements.joined(separator: " · "))
-                                    .font(.caption2)
-                                    .foregroundStyle(MetadataPalette.lockedAmber)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-
-                let reasons = candidate.formattedMatchReasons
-                if isSelected, !reasons.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(MetadataStrings.matchReasonsTitle)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(MetadataPalette.secondaryText)
-                            .textCase(.uppercase)
-                        Text(reasons.joined(separator: " · "))
-                            .font(.caption)
-                            .foregroundStyle(MetadataPalette.primaryText)
-                    }
-                    .padding(.top, 2)
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                isSelected ? Color.white.opacity(0.10) : MetadataPalette.cellSurface,
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Color.siloPrimary : MetadataPalette.hairline,
-                        lineWidth: isSelected ? 1.5 : 1
-                    )
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var bottomApplyBar: some View {
-        VStack(spacing: 0) {
-            Divider().overlay(MetadataPalette.hairline)
-            applyButton
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(MetadataPalette.sidebarCanvas)
-        }
-    }
-
-    private var applyButton: some View {
-        Button {
-            if viewModel.isCurrentlyMatched {
-                showReplaceConfirmation = true
-            } else {
-                commitApply()
-            }
-        } label: {
-            HStack(spacing: 8) {
-                if viewModel.isApplying {
-                    ProgressView().controlSize(.small).tint(.black)
-                }
-                Text(
-                    viewModel.isApplying
-                        ? MetadataStrings.applyingMatch
-                        : viewModel.selectedCandidate.map(MetadataStrings.applyMatchButton)
-                            ?? MetadataStrings.applyMatchDefault
-                )
-                .fontWeight(.semibold)
-                .lineLimit(1)
-            }
-            .frame(maxWidth: usesSplitLayout ? nil : .infinity)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 11)
-            .background(
-                viewModel.canApply ? Color.siloPrimary : Color.white.opacity(0.18),
-                in: Capsule()
-            )
-            .foregroundStyle(viewModel.canApply ? Color.black : MetadataPalette.secondaryText)
-        }
-        .buttonStyle(.plain)
-        .disabled(!viewModel.canApply)
-    }
-
-    private func errorBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(MetadataPalette.destructiveRed)
-            Text(message)
-                .font(.caption)
-                .foregroundStyle(MetadataPalette.primaryText)
-            Spacer()
-        }
-        .padding(10)
-        .background(MetadataPalette.destructiveRed.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func commitApply() {
+    private func apply() {
         Task {
-            if await viewModel.applySelectedMatch() != nil {
-                onMatchApplied()
+            if await model.applySelectedMatch() != nil {
+                SessionConfiguration.shared.metadataJobs.show(AppLanguage.string(.curationMatchAppliedToast))
                 dismiss()
             }
         }

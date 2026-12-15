@@ -1,6 +1,6 @@
 //
 //  SubtitleTranslateMenu.swift
-//  Silo (iOS + tvOS)
+//  Silo (iOS, tvOS, and macOS)
 //
 //  In-player "AI subtitles" menu. One-tap, Ray-style: the user picks a single
 //  target language and the menu picks the method automatically — translate an
@@ -39,7 +39,6 @@
 
 import SwiftUI
 
-#if !os(macOS)
 struct SubtitleTranslateMenu: View {
     let viewModel: PlayerViewModel
     let onDismiss: () -> Void
@@ -683,5 +682,4 @@ private struct MenuRow: View {
         .disabled(isDisabled)
     }
 }
-#endif
 #endif

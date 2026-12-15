@@ -71,10 +71,7 @@ packages:
   # reviewed revision; Package.resolved also freezes its binary dependencies.
   AetherEngine:
     url: https://github.com/Silo-Server/AetherEngine
-    revision: f470d8dc610537929c83ef31877287e9d2ad9d28
-  SwiftAssRenderer:
-    url: https://github.com/mihai8804858/swift-ass-renderer
-    exactVersion: 1.3.1
+    revision: 16ee9d866a6dd48f7a171a23736936d9873db37a
   SwiftLibass:
     url: https://github.com/mihai8804858/swift-libass
     exactVersion: 1.4.0
@@ -133,8 +130,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
@@ -160,10 +155,6 @@ targets:
           - "**/*.xcworkspace"
           - "Info.plist"
           - "macOS/**"
-          - "Screens/Metadata/**"
-          - "Networking/MetadataCurationAuthorityStore.swift"
-          - "Networking/APIv2/APIv2Client+MetadataCuration.swift"
-          - "Networking/APIv2/APIv2MetadataCurationModels.swift"
       - path: Resources
         buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
@@ -196,8 +187,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
@@ -223,11 +212,6 @@ targets:
           - "Screens/Player/iOS/**"
           - "Screens/Player/tvOS/**"
           - "Screens/Player/PlayerView.swift"
-          - "Screens/WatchParty/**"
-          - "Screens/Metadata/**"
-          - "Networking/MetadataCurationAuthorityStore.swift"
-          - "Networking/APIv2/APIv2Client+MetadataCuration.swift"
-          - "Networking/APIv2/APIv2MetadataCurationModels.swift"
       - path: Resources
         buildPhase: resources
       # This app's permission prompt text (docs/i18n.md).
@@ -254,8 +238,6 @@ targets:
     dependencies:
       - package: AetherEngine
         product: AetherEngine
-      - package: SwiftAssRenderer
-        product: SwiftAssRenderer
       - package: SwiftLibass
         product: SwiftLibass
       - package: Nuke
@@ -406,6 +388,27 @@ targets:
         BUNDLE_LOADER: "$(TEST_HOST)"
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Silo.app/Silo"
 
+  # The Mac room and player use the same synchronization suite as iOS and tvOS.
+  SiloMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests
+        includes:
+          - "WatchParty*Tests.swift"
+          - "Support/APIv2TestStub.swift"
+          - "Support/StubURLProtocol.swift"
+    dependencies:
+      - target: SiloMac
+    settings:
+      base:
+        PRODUCT_NAME: SiloMacTests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SDKROOT: macosx
+        SUPPORTED_PLATFORMS: "macosx"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Silo.app/Contents/MacOS/Silo"
+
   # Unit-test bundle for the tvOS SiloTV app. Same Tests/ tree as SiloTests
   # minus the files that reference iOS-only declarations (each exclusion says
   # which). Everything else compiles against the tvOS module, so the
@@ -422,8 +425,6 @@ targets:
           # tvOS opens from its route seed and focus-time warm-up).
           - "DetailPrewarmerTests.swift"
           - "DetailSeedTests.swift"
-          # DetailFrameCommit (PhoneDetailPageLayout, #if os(iOS)).
-          - "DetailFrameCommitTests.swift"
           # PlayerOrientationCoordinator, AppRouter, DetailDismissalPolicy (iOS player/detail).
           - "DetailDismissalNavigationTests.swift"
           # Unguarded `import UIKit`, UIApplication.shared, phone home-feed rails.
@@ -440,12 +441,14 @@ targets:
           - "OnboardingInvitationTests.swift"
           # AutoDownloadRules / AutoDownloadSchedule are declared under #if !os(tvOS).
           - "AutoDownloadStatusTests.swift"
+          # DownloadVersionOptions / SeriesDownloadSheet are declared under #if !os(tvOS).
+          - "SeriesDownloadVersionTests.swift"
           # TrackpadScrub and the trackpad scrub API are declared under #if os(iOS) || os(macOS).
           - "TrackpadScrubTests.swift"
           # HomeFeedMeta is declared under #if !os(tvOS).
           - "CardYearsTests.swift"
-          # Metadata curation is iOS/iPadOS-only (excluded from SiloTV and SiloMac).
-          - "MetadataCurationTests.swift"
+          # CarPlayLibraryModel and CarPlayChapterWindow (iOS/CarPlay, #if os(iOS)).
+          - "CarPlayLibraryModelTests.swift"
           # Same non-fixture files as SiloTests, re-added below with no phase.
           - "Fixtures/ASS/README.md"
           - "Fixtures/ASS/generate-font.py"
@@ -539,10 +542,13 @@ schemes:
     build:
       targets:
         SiloMac: all
+        SiloMacTests: [test]
     run:
       config: Debug
     test:
       config: Debug
+      targets:
+        - SiloMacTests
     archive:
       config: Release
     analyze:

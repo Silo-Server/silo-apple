@@ -19,18 +19,9 @@
 
 import Foundation
 
-/// The settings slice theme music needs; the title-art transport already
-/// carries any key.
-typealias ThemeMusicTransport = TitleArtTransport
-
 struct ThemeMusicSetting: Equatable, Sendable {
     var enabled: Bool
     var loop: Bool
-
-    init(enabled: Bool, loop: Bool) {
-        self.enabled = enabled
-        self.loop = loop
-    }
 
     /// A missing or malformed row is the contract default, off.
     init(effective response: EffectiveSettingValuesResponse) {
@@ -61,13 +52,17 @@ final class ThemeMusicPreferences {
     var playsThemeMusic: Bool { currentSetting?.enabled ?? false }
     var loops: Bool { currentSetting?.loop ?? false }
     /// Whether settings should show the switches.
-    var isOffered: Bool { setting != nil }
+    var isOffered: Bool {
+        currentSetting != nil || (self === Self.shared && SessionConfiguration.shared.layout.themeSettings == true)
+    }
     var allowsEditing: Bool { currentSetting != nil }
 
-    @ObservationIgnored private let transport: ThemeMusicTransport
+    @ObservationIgnored private let transport: ScopedSettingTransport
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
     /// The last answer the server confirmed; a failed write rolls back to it.
     @ObservationIgnored private var confirmed: ThemeMusicSetting?
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
     /// Per identity, so a write still in flight for one profile never holds
     /// back the next profile's read.
@@ -75,8 +70,8 @@ final class ThemeMusicPreferences {
     @ObservationIgnored private var writeTail: Task<Void, Never>?
 
     init(
-        transport: ThemeMusicTransport = SiloTitleArtTransport(),
-        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = TitleArtPreferences.activeRequestIdentity
+        transport: ScopedSettingTransport = SiloSettingTransport(),
+        requestIdentity: @escaping @MainActor () -> HTTPRequestIdentity? = HTTPRequestIdentity.activeProfile
     ) {
         self.transport = transport
         self.requestIdentity = requestIdentity
@@ -105,6 +100,7 @@ final class ThemeMusicPreferences {
             && capabilities.supports(.uiThemeMusicLoop):
             break
         case .available, .serverUpgradeRequired:
+            if self === Self.shared { SessionConfiguration.shared.record { $0.themeSettings = false } }
             adopt(nil, for: identity)
             return
         case .unavailable, .failed:
@@ -125,6 +121,7 @@ final class ThemeMusicPreferences {
     private func adopt(_ value: ThemeMusicSetting?, for identity: HTTPRequestIdentity?) {
         loadedIdentity = identity
         setting = value
+        if value != nil, self === Self.shared { SessionConfiguration.shared.record { $0.themeSettings = true } }
         confirmed = value
         errorMessage = nil
     }

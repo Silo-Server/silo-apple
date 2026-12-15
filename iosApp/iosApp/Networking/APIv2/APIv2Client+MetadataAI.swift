@@ -27,9 +27,7 @@ extension APIv2Client {
         }
         let segment = try catalogPathSegment(contentID)
         let identity = Self.requestIdentity(auth, profile: profile)
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        let body = try encoder.encode(APIv2TranslateDescriptionBody(targetLanguage: language))
+        let body = try Self.snakeCaseEncoder.encode(APIv2TranslateDescriptionBody(targetLanguage: language))
         let raw = try await tokenStore.withOwnerFence(auth) {
             try await mapErrors {
                 try await http.requestData(method: "POST", path: "/api/v2/catalog/items/\(segment)/translate-description",

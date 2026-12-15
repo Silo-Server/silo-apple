@@ -1,20 +1,12 @@
 #if os(tvOS)
 import SwiftUI
 
-/// Variant 1 ("In-Place Direct") for tvOS: Skyline Grab & Slide Arrange Mode.
-///
-/// Built strictly as a single **Composite Focus Control** per `docs/tvos-focus.md`:
-/// - One `.focusable(true)` container owns `@FocusState private var isFocused`.
-/// - Rows and footer pills are 100% passive views — zero nested `Button`s or
-///   per-row `.focused(...)` bindings inside the arrange list.
-/// - One `.onMoveCommand`, one `.onTapGesture` (Select), one `.onPlayPauseCommand`
-///   (Row Options popover), and one `.onExitCommand` (Menu/Back).
-/// - When a popover (`TVActionPopoverMenu`) or modal (`TVAddRowModal`) opens,
-///   the composite disables itself so native focus moves cleanly into the overlay
-///   and returns immediately on close.
+/// One composite owns the arrange list. Rows and footer pills stay passive
+/// so directional presses and swipes reach the same movement handler.
+/// Popovers temporarily disable the composite while they own native focus.
 struct TVHomeCustomizeOverlay: View {
     @Bindable var editor: HomeSectionsEditorModel
-    let loadedSections: [ResolvedSection]
+    let sectionLookup: [String: ResolvedSection]
     /// The library's name when editing a library page, shown in the title.
     var pageName: String? = nil
     let onDone: () -> Void
@@ -50,10 +42,6 @@ struct TVHomeCustomizeOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.locale) private var locale
 
-    private var sectionLookup: [String: ResolvedSection] {
-        Dictionary(loadedSections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    }
-
     private var isOverlayOpen: Bool {
         rowOptionsRowId != nil || isShowingOptions || isShowingAddRow
     }
@@ -61,11 +49,7 @@ struct TVHomeCustomizeOverlay: View {
     private var grabbedRowTitle: String? {
         guard let grabbedRowId,
               let row = editor.rows.first(where: { $0.id == grabbedRowId }) else { return nil }
-        if let resolved = sectionLookup[row.id] {
-            let title = resolved.displayTitle(in: locale).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !title.isEmpty { return title }
-        }
-        return row.displayTitle
+        return row.previewTitle(resolved: sectionLookup[row.id], locale: locale)
     }
 
     private var activeFooterActions: [FooterAction] {
@@ -334,42 +318,21 @@ struct TVHomeCustomizeOverlay: View {
     // MARK: - Compact Live Poster-Strip Stack (5-6 rows visible at once)
 
     private var rowStackView: some View {
-        ScrollViewReader { proxy in
+        let visible = editor.visibleRows
+        let hidden = isHiddenExpanded ? editor.hiddenRows : []
+        return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(editor.visibleRows.enumerated()), id: \.element.id) { index, row in
-                        let isSelected = highlighted == .row(row.id)
-                        let isGrabbed = grabbedRowId == row.id
-                        TVArrangeRowCard(
-                            row: row,
-                            index: index,
-                            totalVisible: editor.visibleRows.count,
-                            resolved: sectionLookup[row.id],
-                            isHighlighted: isSelected,
-                            isGrabbed: isGrabbed,
-                            isHidden: false
-                        )
-                        .id(Target.row(row.id))
-                        .accessibilityAction {
-                            guard !isOverlayOpen, !isFinishingDone else { return }
-                            if grabbedRowId == nil {
-                                highlighted = .row(row.id)
-                            }
-                            handleSelect()
-                        }
-                        .accessibilityAction(named: AppLanguage.string(.homeCustomizeOptions, locale: locale)) {
-                            guard !isOverlayOpen, !isFinishingDone, grabbedRowId == nil else { return }
-                            highlighted = .row(row.id)
-                            handlePlayPause()
-                        }
+                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, row in
+                        rowCard(row, index: index, totalVisible: visible.count)
                     }
 
-                    if isHiddenExpanded && !editor.hiddenRows.isEmpty {
+                    if !hidden.isEmpty {
                         HStack(spacing: 10) {
                             Image(systemName: "eye.slash")
                                 .font(.system(size: 18, weight: .semibold))
                             Text(verbatim: AppLanguage.string(
-                                .homeCustomizeHiddenRows(LocaleFormat.integer(editor.hiddenRows.count, locale: locale)),
+                                .homeCustomizeHiddenRows(LocaleFormat.integer(hidden.count, locale: locale)),
                                 locale: locale
                             ).uppercased(with: locale))
                                 .font(.system(size: 16, weight: .bold, design: .monospaced))
@@ -379,27 +342,8 @@ struct TVHomeCustomizeOverlay: View {
                         .padding(.top, 14)
                         .padding(.leading, 10)
 
-                        ForEach(editor.hiddenRows) { row in
-                            TVArrangeRowCard(
-                                row: row,
-                                index: nil,
-                                totalVisible: editor.visibleRows.count,
-                                resolved: sectionLookup[row.id],
-                                isHighlighted: highlighted == .hiddenRow(row.id),
-                                isGrabbed: false,
-                                isHidden: true
-                            )
-                            .id(Target.hiddenRow(row.id))
-                            .accessibilityAction {
-                                guard !isOverlayOpen, !isFinishingDone, grabbedRowId == nil else { return }
-                                highlighted = .hiddenRow(row.id)
-                                handleSelect()
-                            }
-                            .accessibilityAction(named: AppLanguage.string(.homeCustomizeOptions, locale: locale)) {
-                                guard !isOverlayOpen, !isFinishingDone, grabbedRowId == nil else { return }
-                                highlighted = .hiddenRow(row.id)
-                                handlePlayPause()
-                            }
+                        ForEach(hidden) { row in
+                            rowCard(row, index: nil, totalVisible: visible.count)
                         }
                     }
                 }
@@ -429,7 +373,7 @@ struct TVHomeCustomizeOverlay: View {
                     proxy.scrollTo(target, anchor: .center)
                 }
             }
-            .onChange(of: editor.visibleRows.map(\.id)) { _, _ in
+            .onChange(of: visible.map(\.id)) { _, _ in
                 if let grabbedRowId {
                     withAnimation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.85)) {
                         proxy.scrollTo(Target.row(grabbedRowId), anchor: .center)
@@ -438,6 +382,31 @@ struct TVHomeCustomizeOverlay: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func rowCard(_ row: APIv2ProfileSectionSetting, index: Int?, totalVisible: Int) -> some View {
+        let isHidden = index == nil
+        let target: Target = isHidden ? .hiddenRow(row.id) : .row(row.id)
+        return TVArrangeRowCard(
+            row: row,
+            index: index,
+            totalVisible: totalVisible,
+            resolved: sectionLookup[row.id],
+            isHighlighted: highlighted == target,
+            isGrabbed: !isHidden && grabbedRowId == row.id,
+            isHidden: isHidden
+        )
+        .id(target)
+        .accessibilityAction {
+            guard !isOverlayOpen, !isFinishingDone, !isHidden || grabbedRowId == nil else { return }
+            if grabbedRowId == nil { highlighted = target }
+            handleSelect()
+        }
+        .accessibilityAction(named: AppLanguage.string(.homeCustomizeOptions, locale: locale)) {
+            guard !isOverlayOpen, !isFinishingDone, grabbedRowId == nil else { return }
+            highlighted = target
+            handlePlayPause()
+        }
     }
 
     private static let rowBleed: CGFloat = 32
@@ -554,23 +523,22 @@ struct TVHomeCustomizeOverlay: View {
         if let grabbedId = grabbedRowId {
             let title = rowTitle(for: grabbedId)
             let moving = AppLanguage.string(.homeCustomizeA11YReorderRow(title), locale: locale)
-            if let index = editor.visibleRows.firstIndex(where: { $0.id == grabbedId }) {
-                return "\(moving), \(LocaleFormat.integer(index + 1, locale: locale))/\(LocaleFormat.integer(editor.visibleRows.count, locale: locale))"
-            }
-            return moving
+            return positionedTitle(moving, id: grabbedId)
         }
         switch highlighted {
         case .row(let id):
-            let title = rowTitle(for: id)
-            if let index = editor.visibleRows.firstIndex(where: { $0.id == id }) {
-                return "\(title), \(LocaleFormat.integer(index + 1, locale: locale))/\(LocaleFormat.integer(editor.visibleRows.count, locale: locale))"
-            }
-            return title
+            return positionedTitle(rowTitle(for: id), id: id)
         case .hiddenRow(let id):
             return AppLanguage.string(.homeCustomizeA11YShowRow(rowTitle(for: id)), locale: locale)
         case .footer(let action):
             return footerTitle(for: action)
         }
+    }
+
+    private func positionedTitle(_ title: String, id: String) -> String {
+        let rows = editor.visibleRows
+        guard let index = rows.firstIndex(where: { $0.id == id }) else { return title }
+        return "\(title), \(LocaleFormat.integer(index + 1, locale: locale))/\(LocaleFormat.integer(rows.count, locale: locale))"
     }
 
     private var compositeAccessibilityHint: String {
@@ -1016,60 +984,11 @@ private struct TVArrangeRowCard: View {
     @Environment(\.locale) private var locale
 
     private var effectiveTitle: String {
-        if let resolved {
-            let title = resolved.displayTitle(in: locale).trimmingCharacters(in: .whitespacesAndNewlines)
-            if !title.isEmpty { return title }
-        }
-        return row.displayTitle
-    }
-
-    private struct PreviewArtwork {
-        let url: String
-        let thumbhash: String?
-        let hidesSpoiler: Bool
-    }
-
-    private var previewArtworks: [PreviewArtwork] {
-        guard let resolved else { return [] }
-        if resolved.holdsCollections {
-            return Array(resolved.collections.prefix(4)).compactMap { col in
-                guard let url = col.posterUrl, !url.isEmpty else { return nil }
-                return PreviewArtwork(url: url, thumbhash: col.posterThumbhash, hidesSpoiler: false)
-            }
-        }
-        let spoilers = EpisodeSpoilerPreferences.shared.settings
-        return Array(resolved.items.prefix(4)).compactMap { item in
-            let watchState = EpisodeWatchState(sectionItem: item)
-            if let poster = item.posterUrl, !poster.isEmpty {
-                let hides = item.isEpisodeItem && spoilers.hidesImage(for: watchState, isEpisodeStill: item.posterIsEpisodeStill)
-                return PreviewArtwork(
-                    url: poster,
-                    thumbhash: hides ? nil : item.posterThumbhash,
-                    hidesSpoiler: hides
-                )
-            }
-            if let backdrop = item.backdropUrl, !backdrop.isEmpty {
-                let hides = item.isEpisodeItem && spoilers.hidesImage(for: watchState, isEpisodeStill: item.backdropIsEpisodeStill)
-                return PreviewArtwork(
-                    url: backdrop,
-                    thumbhash: hides ? nil : item.backdropThumbhash,
-                    hidesSpoiler: hides
-                )
-            }
-            return nil
-        }
+        row.previewTitle(resolved: resolved, locale: locale)
     }
 
     private var itemCountText: String? {
-        guard let resolved else { return nil }
-        let count = resolved.holdsCollections
-            ? resolved.collections.count
-            : (resolved.totalCount ?? resolved.items.count)
-        guard count > 0 else { return nil }
-        return AppLanguage.string(
-            .collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)),
-            locale: locale
-        )
+        resolved?.previewItemCountText(locale: locale)
     }
 
     var body: some View {
@@ -1187,7 +1106,7 @@ private struct TVArrangeRowCard: View {
 
     @ViewBuilder
     private var filmstrip: some View {
-        let art = previewArtworks
+        let art = resolved?.previewArtworks(limit: 4) ?? []
         if art.isEmpty {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -1199,7 +1118,7 @@ private struct TVArrangeRowCard: View {
             .frame(width: 194, height: 68)
         } else {
             HStack(spacing: 6) {
-                ForEach(Array(art.prefix(4).enumerated()), id: \.offset) { _, entry in
+                ForEach(Array(art.enumerated()), id: \.offset) { _, entry in
                     AsyncImageView(
                         url: entry.url,
                         thumbhash: entry.thumbhash,
@@ -1286,11 +1205,9 @@ struct TVAddRowModal: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 26) {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(.homeCustomizeAddRow)
-                        .font(.system(size: 38, weight: .bold))
-                        .foregroundStyle(.white)
-                }
+                Text(.homeCustomizeAddRow)
+                    .font(.system(size: 38, weight: .bold))
+                    .foregroundStyle(.white)
                 Spacer()
                 Button(.commonDone, action: onClose)
                     .buttonStyle(.borderedProminent)
@@ -1335,9 +1252,40 @@ struct TVAddRowModal: View {
                     case .recipes:
                         recipesGrid
                     case .myCollections:
-                        myCollectionsGrid
+                        collectionsGrid(
+                            isEmpty: editor.personalCollections.isEmpty,
+                            error: editor.personalCollectionsError
+                        ) {
+                            ForEach(editor.personalCollections) { collection in
+                                collectionCard(
+                                    id: collection.id,
+                                    isUserCollection: true,
+                                    title: collection.name,
+                                    subtitle: collection.itemCount.map { countLabel($0) },
+                                    posterUrl: collection.posterUrl,
+                                    posterThumbhash: collection.posterThumbhash
+                                )
+                            }
+                        }
                     case .serverCollections:
-                        serverCollectionsGrid
+                        collectionsGrid(
+                            isEmpty: editor.serverCollections.isEmpty,
+                            error: editor.serverCollectionsError,
+                            isLoading: editor.isLoadingPickerCatalog
+                        ) {
+                            ForEach(editor.serverCollections) { collection in
+                                collectionCard(
+                                    id: collection.collectionId,
+                                    isUserCollection: collection.isUserCollection,
+                                    title: collection.title,
+                                    subtitle: collection.itemCount > 0
+                                        ? "\(collection.libraryName) · \(countLabel(collection.itemCount))"
+                                        : collection.libraryName,
+                                    posterUrl: collection.posterUrl,
+                                    posterThumbhash: collection.posterThumbhash
+                                )
+                            }
+                        }
                     }
                 }
                 .padding(.vertical, 8)
@@ -1456,77 +1404,22 @@ struct TVAddRowModal: View {
         }
     }
 
-    @ViewBuilder
-    private var myCollectionsGrid: some View {
-        let columns = [GridItem(.adaptive(minimum: 420), spacing: 24)]
-        if let error = editor.personalCollectionsError, editor.personalCollections.isEmpty {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(verbatim: error)
-                    .font(.system(size: 22))
-                    .foregroundStyle(.white.opacity(0.75))
-                Button(.commonRetry) {
-                    Task { await editor.loadPickerCatalogIfNeeded(force: true) }
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .padding(.top, 40)
-        } else if editor.personalCollections.isEmpty {
-            Text(.homeAddRowNoCollectionsTitle)
-                .font(.system(size: 24))
-                .foregroundStyle(.white.opacity(0.6))
-                .padding(.top, 40)
-        } else {
-            VStack(alignment: .leading, spacing: 20) {
-                if let error = editor.personalCollectionsError {
-                    HStack(spacing: 16) {
-                        Label(error, systemImage: "exclamationmark.triangle")
-                            .font(.system(size: 20))
-                            .foregroundStyle(.white.opacity(0.75))
-                        Spacer()
-                        Button(.commonRetry) {
-                            Task { await editor.loadPickerCatalogIfNeeded(force: true) }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                    ForEach(editor.personalCollections) { collection in
-                        let isAdded = editor.isCollectionPresent(collectionId: collection.id, isUserCollection: true)
-                            || addedKeys.contains("user:\(collection.id)")
-                        collectionCard(
-                            title: collection.name,
-                            subtitle: collection.itemCount.map {
-                                AppLanguage.string(.collectionsItemCount(count: $0, LocaleFormat.groupedCount($0, locale: locale)), locale: locale)
-                            },
-                            posterUrl: collection.posterUrl,
-                            posterThumbhash: collection.posterThumbhash,
-                            isAdded: isAdded
-                        ) {
-                            guard !isAdded, editor.canEditLayout else { return }
-                            let key = "user:\(collection.id)"
-                            addedKeys.insert(key)
-                            let task = editor.addCollectionRow(
-                                collectionId: collection.id,
-                                title: collection.name,
-                                isUserCollection: true
-                            )
-                            Task {
-                                await task.value
-                                if !editor.isCollectionPresent(collectionId: collection.id, isUserCollection: true) {
-                                    addedKeys.remove(key)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    private func countLabel(_ count: Int) -> String {
+        AppLanguage.string(
+            .collectionsItemCount(count: count, LocaleFormat.groupedCount(count, locale: locale)),
+            locale: locale
+        )
     }
 
     @ViewBuilder
-    private var serverCollectionsGrid: some View {
+    private func collectionsGrid(
+        isEmpty: Bool,
+        error: String?,
+        isLoading: Bool = false,
+        @ViewBuilder cards: () -> some View
+    ) -> some View {
         let columns = [GridItem(.adaptive(minimum: 420), spacing: 24)]
-        if let error = editor.serverCollectionsError, editor.serverCollections.isEmpty {
+        if let error, isEmpty {
             VStack(alignment: .leading, spacing: 16) {
                 Text(verbatim: error)
                     .font(.system(size: 22))
@@ -1537,14 +1430,14 @@ struct TVAddRowModal: View {
                 .buttonStyle(.borderedProminent)
             }
             .padding(.top, 40)
-        } else if editor.serverCollections.isEmpty {
-            Text(editor.isLoadingPickerCatalog ? .commonLoading : .homeAddRowNoCollectionsTitle)
+        } else if isEmpty {
+            Text(isLoading ? .commonLoading : .homeAddRowNoCollectionsTitle)
                 .font(.system(size: 24))
                 .foregroundStyle(.white.opacity(0.6))
                 .padding(.top, 40)
         } else {
             VStack(alignment: .leading, spacing: 20) {
-                if let error = editor.serverCollectionsError {
+                if let error {
                     HStack(spacing: 16) {
                         Label(error, systemImage: "exclamationmark.triangle")
                             .font(.system(size: 20))
@@ -1557,48 +1450,34 @@ struct TVAddRowModal: View {
                     }
                 }
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
-                    ForEach(editor.serverCollections) { collection in
-                        let key = collection.id
-                        let isAdded = editor.isCollectionPresent(collectionId: collection.collectionId, isUserCollection: collection.isUserCollection)
-                            || addedKeys.contains(key)
-                        collectionCard(
-                            title: collection.title,
-                            subtitle: collection.itemCount > 0
-                                ? "\(collection.libraryName) · \(AppLanguage.string(.collectionsItemCount(count: collection.itemCount, LocaleFormat.groupedCount(collection.itemCount, locale: locale)), locale: locale))"
-                                : collection.libraryName,
-                            posterUrl: collection.posterUrl,
-                            posterThumbhash: collection.posterThumbhash,
-                            isAdded: isAdded
-                        ) {
-                            guard !isAdded, editor.canEditLayout else { return }
-                            addedKeys.insert(key)
-                            let task = editor.addCollectionRow(
-                                collectionId: collection.collectionId,
-                                title: collection.title,
-                                isUserCollection: collection.isUserCollection
-                            )
-                            Task {
-                                await task.value
-                                if !editor.isCollectionPresent(collectionId: collection.collectionId, isUserCollection: collection.isUserCollection) {
-                                    addedKeys.remove(key)
-                                }
-                            }
-                        }
-                    }
+                    cards()
                 }
             }
         }
     }
 
     private func collectionCard(
+        id: String,
+        isUserCollection: Bool,
         title: String,
         subtitle: String?,
         posterUrl: String?,
-        posterThumbhash: String?,
-        isAdded: Bool,
-        action: @escaping () -> Void
+        posterThumbhash: String?
     ) -> some View {
-        Button(action: action) {
+        let key = "\(isUserCollection ? "user" : "lib"):\(id)"
+        let isAdded = editor.isCollectionPresent(collectionId: id, isUserCollection: isUserCollection)
+            || addedKeys.contains(key)
+        return Button {
+            guard !isAdded, editor.canEditLayout else { return }
+            addedKeys.insert(key)
+            let task = editor.addCollectionRow(collectionId: id, title: title, isUserCollection: isUserCollection)
+            Task {
+                await task.value
+                if !editor.isCollectionPresent(collectionId: id, isUserCollection: isUserCollection) {
+                    addedKeys.remove(key)
+                }
+            }
+        } label: {
             HStack(spacing: 18) {
                 if let posterUrl, !posterUrl.isEmpty {
                     AsyncImageView(
@@ -1666,19 +1545,20 @@ struct TVHomeSectionsSettingsSheet: View {
     }
 
     /// The page's rows as last loaded, so row cards show artwork right away.
-    private var cachedSections: [ResolvedSection] {
+    private var cachedSections: [String: ResolvedSection] {
         let key: String
         switch editor.scope {
         case .home: key = CacheKey.homeSections
         case .library(let libraryId): key = CacheKey.librarySections(libraryId)
         }
-        return (ResponseCache.shared.get(key) as SectionsResponse?)?.sections ?? []
+        let sections = (ResponseCache.shared.get(key) as SectionsResponse?)?.sections ?? []
+        return Dictionary(sections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     var body: some View {
         TVHomeCustomizeOverlay(
             editor: editor,
-            loadedSections: cachedSections,
+            sectionLookup: cachedSections,
             pageName: pageName,
             onDone: onDismiss
         )

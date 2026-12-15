@@ -17,11 +17,13 @@ private struct OnboardingTourGateModifier: ViewModifier {
                 get: { model.showTour && !isStartupSplashVisible },
                 set: { model.showTour = $0 }
             )) {
-                OnboardingTourView(
-                    router: router,
-                    resumeStepId: model.resumeStepId,
-                    onDismiss: model.dismiss
-                )
+                NavigationStack {
+                    OnboardingTourView(
+                        router: router,
+                        resumeStepId: model.resumeStepId,
+                        onDismiss: model.dismiss
+                    )
+                }
             }
     }
 }

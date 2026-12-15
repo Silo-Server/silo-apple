@@ -754,6 +754,32 @@ final class ASSSubtitleRendererTests: XCTestCase {
         XCTAssertFalse(session.isLoadingFonts)
     }
 
+    func testBrightnessScaleDimsRGBChannelsWhilePreservingAlpha() throws {
+        let renderer = ASSSubtitleRenderer()
+        let cues = [cue(1, [drawing(x: 20, y: 30, color: "FFFFFF")], start: 0, end: 4)]
+        _ = try renderer.update(header: header, fonts: [], cues: cues, window: everything)
+
+        let full = frame(renderer.render(time: 1, canvas: canvas, force: true, brightnessScale: 255))
+        let half = frame(
+            renderer.render(
+                time: 1,
+                canvas: canvas,
+                force: true,
+                brightnessScale: SubtitleBrightness.byteScale(forPercent: 50)
+            )
+        )
+
+        let fullPixel = pixel(full, x: 25, y: 35)
+        let halfPixel = pixel(half, x: 25, y: 35)
+
+        XCTAssertEqual(fullPixel.r, 255)
+        XCTAssertEqual(fullPixel.g, 255)
+        XCTAssertEqual(fullPixel.a, 255)
+        XCTAssertEqual(halfPixel.r, 128)
+        XCTAssertEqual(halfPixel.g, 128)
+        XCTAssertEqual(halfPixel.a, 255, "brightness must scale RGB luminance without making subtitles transparent")
+    }
+
     // MARK: - Pixels
 
     /// Premultiplied BGRA; opaque test drawings keep their authored channels.

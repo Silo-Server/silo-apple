@@ -1,92 +1,155 @@
 import Foundation
 
-/// Cached holder for the server's requests capability, gating
-/// every media-request entry point (profile-menu row, tvOS dropdown row,
-/// the "Available to request" search section).
-///
-/// Follows the `AICapabilities` precedent: a `@MainActor` `@Observable`
-/// singleton, probed once per session and reset on profile/server switch.
-/// The capability counts only when `allowed` and `state == available`
-/// (`RequestsFeatureStatus.isAvailable`). A failed probe keeps the previous
-/// value, which starts as "disabled", so entry points simply never render
-/// and no error surfaces.
-///
-/// Reset + refresh hooks live in `AuthService`/`ServerRegistry`/`ContentView`
-/// next to the existing `AICapabilities` calls.
+/// The slot is a layout hint. Only a response for this owner can grant access.
 @MainActor
 @Observable
 final class RequestsFeatureStore {
-    static let shared = RequestsFeatureStore()
+    static let shared = RequestsFeatureStore(api: .shared, persistent: true)
 
-    /// False until the first successful probe reports the feature available.
-    /// Hiding entry points during the brief startup probe is the correct
-    /// default, so no separate loading state exists.
-    private(set) var isEnabled = false
+    enum Access: Equatable {
+        case checking, granted, denied, failed
+    }
 
-    /// Whether the server lets a viewer follow a title someone else already
-    /// requested ("Notify Me"). False whenever `isEnabled` is.
+    private(set) var access: Access = .checking
+    private(set) var showsEntry = false
     private(set) var followSupported = false
-
-    /// Whether the server lets a viewer remove their own failed request
-    /// that delivered nothing. False whenever `isEnabled` is.
     private(set) var removeFailedSupported = false
+    var isEnabled: Bool { access == .granted }
+    var isResolved: Bool { isEnabled || isKnownUnavailable }
+    var isKnownUnavailable: Bool { access == .denied }
 
-    /// True once a probe for the current session has answered. `isEnabled`
-    /// reads false before that answer as well as after it, so only this pair
-    /// can tell "requests are off" from "not known yet".
-    private(set) var isResolved = false
+    /// The view identity changes only when the owner changes. A refused
+    /// operation supersedes reads without rebuilding the page that sent it.
+    private(set) var generation = 0
+    private(set) var revision = 0
+    private(set) var needsCheck = false
+    private(set) var checkFailed = false
+    var canSend: Bool { isEnabled && !needsCheck }
+    @ObservationIgnored private var identity: HTTPRequestIdentity?
+    @ObservationIgnored private var flight: Task<Void, Never>?
+    @ObservationIgnored private var probesStarted = 0
+    @ObservationIgnored private var newestAnswer = 0
+    private let probe: @MainActor (HTTPRequestIdentity?) async throws -> RequestsFeatureStatus
+    private let persistent: Bool
 
-    /// The server answered that requests are unavailable. Open Requests
-    /// screens close on this, never on the unknown state before the first
-    /// answer or after a reset, and never on a failed probe.
-    var isKnownUnavailable: Bool { isResolved && !isEnabled }
-
-    /// Bumped on every `reset()` so a probe that finishes after a sign-out
-    /// or profile switch discards its result instead of repopulating the
-    /// next account's flag.
-    private var generation = 0
-
-    /// Probes are numbered as they start, and an answer counts only if no
-    /// newer probe has answered yet: an older "available" can't undo a newer
-    /// "disabled", and a newer probe that fails doesn't discard an older
-    /// probe's answer.
-    private var probesStarted = 0
-    private var newestAnswer = 0
-
-    private let probe: @MainActor () async throws -> RequestsFeatureStatus
-
-    convenience init(api: SiloAPI = .shared) {
-        self.init(probe: { try await api.requestsStatus() })
+    init(api: SiloAPI = .shared, persistent: Bool = false) {
+        self.persistent = persistent
+        probe = { identity in
+            try await api.requestsStatus(expectedIdentity: identity)
+        }
     }
 
     init(probe: @escaping @MainActor () async throws -> RequestsFeatureStatus) {
-        self.probe = probe
+        persistent = false
+        self.probe = { _ in try await probe() }
     }
 
-    func refresh() async {
-        probesStarted &+= 1
-        let ordinal = probesStarted
-        let gen = generation
-        let status = try? await probe()
-        // On error, keep the previous value: a transient failure shouldn't
-        // yank an already-visible entry point, and foreground/auth-state
-        // transitions retry naturally.
-        guard gen == generation, ordinal > newestAnswer, let status else { return }
-        newestAnswer = ordinal
-        // Follow and remove support first, so nothing that watches `isEnabled` reads a
-        // stale value of it.
-        followSupported = status.isAvailable && status.followSupported == true
-        removeFailedSupported = status.isAvailable && status.removeFailedSupported == true
-        isEnabled = status.isAvailable
-        isResolved = true
+    /// One main actor turn, before the incoming shell chooses its destinations.
+    func select(_ owner: HTTPRequestIdentity?, hint: Bool? = nil) {
+        guard owner != identity || (owner == nil && showsEntry) else { return }
+        resetGrant()
+        identity = owner
+        showsEntry = owner != nil && hint == true
+    }
+
+    /// A reply discarded during removal cannot be used after rollback.
+    func recheckAfterRefusedRemoval(_ account: AccountScope) async {
+        guard let identity, identity.serverId == account.serverId,
+              identity.localAccountId == account.localAccountId, AccountLocalData.permitsWrite(identity) else { return }
+        requireFreshCheck()
+        await ensureAccess()
+    }
+
+    func requireFreshCheck() {
+        revision &+= 1
+        flight?.cancel()
+        flight = nil
+        needsCheck = true
+        checkFailed = false
+        newestAnswer = probesStarted
+    }
+
+    private func resetGrant() {
+        generation &+= 1
+        requireFreshCheck()
+        access = .checking
+        followSupported = false
+        removeFailedSupported = false
+    }
+
+    /// Keep the outgoing geometry until the transition commits. No probe
+    /// can run on behalf of the departing account during this interval.
+    func suspend() {
+        resetGrant()
+        identity = nil
     }
 
     func reset() {
-        generation &+= 1
-        isEnabled = false
-        followSupported = false
-        removeFailedSupported = false
-        isResolved = false
+        suspend()
+        showsEntry = false
+    }
+
+    func permits(_ request: HTTPRequestIdentity) -> Bool {
+        guard canSend, let identity else { return false }
+        return identity.serverId == request.serverId && identity.profileId == request.profileId
+            && identity.localAccountId == request.localAccountId && identity.clientFamily == request.clientFamily
+            && ServerRegistry.normalize(url: identity.serverURL) == ServerRegistry.normalize(url: request.serverURL)
+    }
+
+    /// Lifecycle and view demand join. Explicit invalidations supersede an old check.
+    func ensureAccess(force: Bool = false) async {
+        guard !persistent || identity != nil else { return }
+        if let flight {
+            await flight.value
+            return
+        }
+        guard force || needsCheck || !isResolved else { return }
+        let stamp = revision
+        let task = Task { @MainActor in
+            guard !Task.isCancelled, stamp == self.revision else { return }
+            await self.refresh()
+            if stamp == self.revision { self.flight = nil }
+        }
+        flight = task
+        await task.value
+    }
+
+    func refresh() async {
+        checkFailed = false
+        let owner = identity
+        let credentials = TokenStore.shared.ownerSnapshot
+        if persistent {
+            guard let owner, HTTPRequestIdentity.activeProfile() == owner,
+                  SessionConfiguration.shared.owner == owner,
+                  TokenStore.shared.temporaryOwnerSnapshot == nil else { return }
+        }
+        probesStarted &+= 1
+        let ordinal = probesStarted
+        let gen = generation
+        if access == .failed { access = .checking }
+        let status = try? await probe(owner)
+        guard !Task.isCancelled, gen == generation, ordinal > newestAnswer else { return }
+        if persistent {
+            guard credentials == TokenStore.shared.ownerSnapshot,
+                  TokenStore.shared.temporaryOwnerSnapshot == nil,
+                  HTTPRequestIdentity.activeProfile() == owner else { return }
+        }
+        guard let status else {
+            if needsCheck { checkFailed = true }
+            if !isResolved { access = .failed }
+            return
+        }
+        if let owner, !AccountLocalData.permitsWrite(owner) { return }
+        newestAnswer = ordinal
+        needsCheck = false
+        checkFailed = false
+        followSupported = status.isAvailable && status.followSupported == true
+        removeFailedSupported = status.isAvailable && status.removeFailedSupported == true
+        access = status.isAvailable ? .granted : .denied
+        showsEntry = status.isAvailable
+        if persistent {
+            SessionConfiguration.shared.record { $0.requests = status.isAvailable }
+        }
     }
 
     /// A requests call failed in a way that may mean the cached flag is

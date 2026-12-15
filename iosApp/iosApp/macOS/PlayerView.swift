@@ -1,5 +1,6 @@
 #if os(macOS)
 import AetherEngine
+import AppKit
 import SwiftUI
 
 struct PlayerView: View {
@@ -21,7 +22,9 @@ struct PlayerView: View {
         startFromBeginning: Bool = false,
         resumePositionOverride: Double? = nil,
         prefersLastUsedVersion: Bool = false,
-        offlineDownloadId: String? = nil
+        offlineDownloadId: String? = nil,
+        watchPartyContext: WatchPartyPlaybackContext? = nil,
+        onCloseParty: (() -> Void)? = nil
     ) {
         self.libraryId = libraryId
         request = MacPlayerRequest(
@@ -33,7 +36,9 @@ struct PlayerView: View {
             startFromBeginning: startFromBeginning,
             resumePositionOverride: resumePositionOverride,
             prefersLastUsedVersion: prefersLastUsedVersion,
-            offlineDownloadId: offlineDownloadId
+            offlineDownloadId: offlineDownloadId,
+            watchPartyContext: watchPartyContext,
+            onCloseParty: onCloseParty
         )
     }
 
@@ -65,6 +70,8 @@ private struct MacPlayerRequest {
     /// + local media file, no server session) so playback works with no
     /// network.
     let offlineDownloadId: String?
+    let watchPartyContext: WatchPartyPlaybackContext?
+    let onCloseParty: (() -> Void)?
 }
 
 private struct MacPlayerScreen: View {
@@ -72,13 +79,14 @@ private struct MacPlayerScreen: View {
     let viewModel: PlayerViewModel
 
     @Environment(\.dismiss) private var dismiss
-    /// The Playback Info popover is open.
-    @State private var isInfoPresented = false
     /// A HUD control has keyboard focus (keyboard navigation).
     @FocusedValue(\.macPlayerHUDHasFocus) private var hudHasFocus
-    /// The control-bar menu that is open, if any.
-    @State private var openMenu: MacPlayerMenu?
-    @State private var menuAnchors = MacPlayerMenuAnchors()
+    /// The control-bar popover that is open, if any.
+    @State private var openPanel: MacPlayerPanel?
+    /// True while a native macOS HUD menu (Chapters, Quality, Speed) is open
+    /// and tracking pointer/keyboard input, pinning the HUD visible underneath.
+    @State private var isTrackingMenu = false
+    @State private var showsParty = false
     /// How far up from the bottom edge the control bar reaches.
     @State private var controlBarHeight: CGFloat = 0
     /// The loading spinner is up, on its show delay and minimum time.
@@ -99,6 +107,10 @@ private struct MacPlayerScreen: View {
 
             if let error = viewModel.error {
                 errorView(error)
+                if request.watchPartyContext != nil {
+                    Button(.watchPartyTitle) { showsParty = true }
+                        .padding(28).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
             } else {
                 playerSurface
 
@@ -118,25 +130,39 @@ private struct MacPlayerScreen: View {
                     MacPlayerControls(
                         viewModel: viewModel,
                         isFullScreen: isFullScreen,
-                        menuAnchors: menuAnchors,
-                        isInfoPresented: $isInfoPresented,
-                        onOpenMenu: presentMenu,
+                        openPanel: $openPanel,
                         onToggleFullScreen: toggleFullScreen,
                         onHeightChange: { controlBarHeight = $0 }
                     )
                     .transition(.opacity)
                 }
 
-                if let pill = viewModel.introSkipPrompt.pill {
+                if let pill = viewModel.introSkipPrompt.pill ?? viewModel.segmentSkipPill {
+                    // The untimed pill stays hidden while the timeline is
+                    // dragged, where it would sit over the scrub preview.
+                    let hidesForScrub = !pill.isTimed && viewModel.showsScrubPreview
                     MacIntroSkipPill(pill: pill) {
-                        viewModel.selectIntroSkipPrompt()
+                        if viewModel.showSegmentSkip { viewModel.skipCurrentSegment() }
+                        else { viewModel.activateIntroSkipPrompt() }
                     }
                     .padding(.trailing, 32)
                     // Above the controls while they show; toward the corner
                     // once they hide.
                     .padding(.bottom, shouldShowControls ? controlBarHeight + 16 : 24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .opacity(hidesForScrub ? 0 : 1)
+                    .accessibilityHidden(hidesForScrub)
                     .transition(.opacity)
+                }
+
+                if viewModel.showNextUpScreen {
+                    MacNextUpCard(viewModel: viewModel, onClose: closePlayer)
+                        .frame(maxWidth: 520)
+                        .padding(.trailing, 32)
+                        // Above the controls while they show.
+                        .padding(.bottom, shouldShowControls ? controlBarHeight + 16 : 32)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
 
                 if showsLoadingSpinner {
@@ -158,6 +184,7 @@ private struct MacPlayerScreen: View {
                             onSecondary: { viewModel.selectBufferingKeep() }
                         )
                         .padding(.horizontal, SiloTheme.safePadding)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                         .transition(.move(edge: .top).combined(with: .opacity))
                         .playerNoticeStackPill()
                     }
@@ -175,7 +202,23 @@ private struct MacPlayerScreen: View {
                     .transition(.opacity)
                 }
 
-                MacPlayerKeyMonitor(isEnabled: openMenu == nil, controlHasFocus: hudHasFocus == true) { command in
+                if request.watchPartyContext != nil {
+                    if let countdown = WatchPartySession.shared.countdown {
+                        WatchPartyCountdownView(session: .shared, transition: countdown)
+                    } else {
+                        if shouldShowControls {
+                            Button(.watchPartyTitle, systemImage: "person.3") { showsParty = true }
+                                .buttonStyle(.bordered)
+                                .padding(28)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        }
+                        if let activity = WatchPartySession.shared.activity {
+                            WatchPartyActivityView(activity: activity)
+                        }
+                    }
+                }
+
+                MacPlayerKeyMonitor(isEnabled: openPanel == nil && !isTrackingMenu && !showsParty, controlHasFocus: hudHasFocus == true) { command in
                     handleCommand(command)
                 }
                 .frame(width: 0, height: 0)
@@ -185,7 +228,7 @@ private struct MacPlayerScreen: View {
             // The picture runs under the title bar, so swipes there count too.
             MacPlayerTrackpadScrubCapture(
                 viewModel: viewModel,
-                isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && !isInfoPresented && openMenu == nil
+                isEnabled: viewModel.error == nil && !viewModel.isStartingPlayback && openPanel == nil && !isTrackingMenu
             )
             .ignoresSafeArea()
         }
@@ -217,15 +260,32 @@ private struct MacPlayerScreen: View {
             // first look at the subtitles menu already shows it.
             if !isStarting { viewModel.refreshSubtitleSync() }
         }
-        .onChange(of: isInfoPresented) { _, isPresented in
-            // The bar stays for the usual time after the popover closes.
-            if !isPresented { viewModel.revealControls() }
+        .onChange(of: openPanel) { _, panel in
+            // The bar stays for the usual time after a popover closes.
+            if panel == nil { viewModel.revealControls() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in
+            guard shouldShowControls || isPointerOver else { return }
+            isTrackingMenu = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in
+            guard isTrackingMenu else { return }
+            isTrackingMenu = false
+            viewModel.revealControls()
         }
         .onChange(of: viewModel.remoteDismissToken) { _, newValue in
             guard newValue != nil else { return }
-            dismiss()
+            closePlayer()
+        }
+        .sheet(isPresented: $showsParty) {
+            WatchPartyRoomPanel(session: .shared, playbackEnded: viewModel.hasReachedEndOfFile)
+                .frame(minWidth: 640, minHeight: 520)
         }
         .onAppear {
+            if let context = request.watchPartyContext {
+                WatchPartySession.shared.bind(WatchPartyPlaybackAdapter(player: viewModel), context: context)
+                return
+            }
             viewModel.loadAndPlay(
                 contentId: request.contentId,
                 preferredFileId: request.preferredFileId,
@@ -243,6 +303,10 @@ private struct MacPlayerScreen: View {
         }
         // Pills and notices wait while this window can't be seen.
         .background(MacWindowVisibilityReader { viewModel.playerWindowVisibilityChanged($0) })
+        // The intro pill that timed out returns while the controls show.
+        .onChange(of: shouldShowControls, initial: true) { _, visible in
+            viewModel.playerControlsVisibilityChanged(visible)
+        }
         // In full screen the title bar comes and goes with the controls, so
         // the picture has the screen to itself while they're hidden.
         .background(MacPlayerFullScreenBridge(hidesToolbar: !shouldShowControls) { isFullScreen = $0 })
@@ -255,13 +319,14 @@ private struct MacPlayerScreen: View {
         .animation(.easeOut(duration: 0.16), value: shouldShowControls)
         .animation(.easeOut(duration: 0.2), value: viewModel.showIntroSkip)
         .animation(.easeOut(duration: 0.2), value: viewModel.showBufferingPill)
+        .animation(.easeOut(duration: 0.25), value: viewModel.showNextUpScreen)
     }
 
     /// The controls come in at the first frame; a later stall leaves them as
     /// they are.
     private var shouldShowControls: Bool {
         guard !viewModel.isStartingPlayback else { return false }
-        return viewModel.showControls || !viewModel.isPlaying || isInfoPresented || openMenu != nil
+        return viewModel.showControls || !viewModel.isPlaying || openPanel != nil || isTrackingMenu
     }
 
     private var playerSurface: some View {
@@ -276,7 +341,20 @@ private struct MacPlayerScreen: View {
         .ignoresSafeArea(edges: .vertical)
     }
 
+    private func closePlayer() {
+        if let onCloseParty = request.onCloseParty { onCloseParty() }
+        else { dismiss() }
+    }
+
     private func handleCommand(_ command: MacPlayerCommand) {
+        if request.watchPartyContext != nil, let countdown = WatchPartySession.shared.countdown {
+            switch command {
+            case .escape: showsParty = true
+            case .playPause, .confirm: WatchPartySession.shared.advance(countdown, playNow: true)
+            default: break
+            }
+            return
+        }
         switch command {
         case .playPause:
             viewModel.togglePlayPause()
@@ -295,40 +373,56 @@ private struct MacPlayerScreen: View {
         case .toggleSubtitle:
             viewModel.toggleSubtitles()
         case .trackMenu:
-            guard viewModel.hasTrackSelectionOptions else { return }
-            presentMenu(.tracks)
+            guard viewModel.hasTrackSelectionOptions || viewModel.subtitleSearchEnabled else { return }
+            viewModel.revealControls()
+            openPanel = .tracks
         case .playbackInfo:
-            isInfoPresented.toggle()
+            viewModel.revealControls()
+            openPanel = openPanel == .playbackInfo ? nil : .playbackInfo
         case .toggleFullScreen:
             toggleFullScreen()
         case .escape:
-            if isInfoPresented {
-                isInfoPresented = false
+            if openPanel != nil {
+                openPanel = nil
             } else if viewModel.dismissBufferingPill() {
                 // Back on the buffering pill, before the window takes Escape;
                 // the next Escape closes the player as usual.
-            } else if viewModel.dismissIntroSkipPrompt() {
-                // The intro pill takes Escape before the window does; the next
-                // Escape closes the player as usual.
+            } else if viewModel.dismissIntroSkipPrompt() || viewModel.dismissSegmentSkipPrompt() {
+                // The timed skip pill consumes Escape before the room or window.
+            } else if request.watchPartyContext != nil {
+                showsParty = true
             } else if isFullScreen {
                 // Leave full screen first, as other Mac players do; the next
                 // Escape closes the player.
                 toggleFullScreen()
             } else {
-                dismiss()
+                closePlayer()
             }
         case .confirm:
-            // Return acts on the pill that is up; with none showing it does
-            // nothing. The controller never shows the two pills together.
+            // Return acts on the timed pill or the Up Next card that is up;
+            // with none showing, or only the untimed intro pill that returns
+            // with the controls, it does nothing. The controller never shows
+            // the two pills together.
             if viewModel.showBufferingPill {
                 viewModel.selectBufferingPrimary()
+            } else if viewModel.showNextUpScreen {
+                // Return plays what Up Next offers, as its Play Now button.
+                if viewModel.nextUpEpisode != nil, !viewModel.isNextUpTransitioning {
+                    viewModel.playNextEpisodeNow()
+                }
+            } else if viewModel.segmentSkipPill?.isTimed == true {
+                viewModel.skipCurrentSegment()
             } else {
                 viewModel.selectIntroSkipPrompt()
             }
         case .speedDown:
-            viewModel.setPlaybackSpeed(MacPlayerMenuContent.adjacentSpeed(to: viewModel.settings.playbackSpeed, offset: -1))
+            if let slower = viewModel.playbackSpeedChoices.last(where: { $0 < viewModel.effectivePlaybackSpeed }) {
+                viewModel.setPlaybackSpeed(slower)
+            }
         case .speedUp:
-            viewModel.setPlaybackSpeed(MacPlayerMenuContent.adjacentSpeed(to: viewModel.settings.playbackSpeed, offset: 1))
+            if let faster = viewModel.playbackSpeedChoices.first(where: { $0 > viewModel.effectivePlaybackSpeed }) {
+                viewModel.setPlaybackSpeed(faster)
+            }
         case .volumeUp, .volumeDown:
             viewModel.stepVolume(by: command == .volumeUp ? 0.1 : -0.1)
             viewModel.revealControls()
@@ -342,38 +436,6 @@ private struct MacPlayerScreen: View {
 
     private func toggleFullScreen() {
         NSApp.keyWindow?.toggleFullScreen(nil)
-    }
-
-    /// Opens a control-bar menu, from its button or the keyboard. The bar
-    /// stays up while the menu is open and for the usual time after. A menu
-    /// asked for from the keyboard while the bar is hidden opens once the
-    /// bar is back.
-    private func presentMenu(_ menu: MacPlayerMenu) {
-        guard openMenu == nil else { return }
-        openMenu = menu
-        if menu == .tracks {
-            viewModel.refreshSubtitleSync()
-        }
-        // After this event, so the button finishes its click and a bar that
-        // was hidden is in the window to anchor the menu.
-        DispatchQueue.main.async {
-            let anchor = menuAnchors[menu]
-            let entries = { MacPlayerMenuContent.entries(for: menu, viewModel: viewModel) }
-            if !anchor.popUp(entries()) {
-                // The bar is still coming in; one more pass places it.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    anchor.popUp(entries())
-                    menuDidClose()
-                }
-                return
-            }
-            menuDidClose()
-        }
-    }
-
-    private func menuDidClose() {
-        openMenu = nil
-        viewModel.revealControls()
     }
 
     @ViewBuilder
@@ -400,7 +462,7 @@ private struct MacPlayerScreen: View {
                 }
 
                 Button("Close") {
-                    dismiss()
+                    closePlayer()
                 }
                 .keyboardShortcut(.cancelAction)
             }
@@ -432,6 +494,7 @@ private struct MacSubtitleLayer: View {
                 : [],
             appearance: viewModel.settings.effectiveSubtitleAppearance,
             subtitleSyncMs: viewModel.settings.subtitleSyncMs,
+            brightnessPercent: viewModel.activeSubtitleBrightness,
             bottomObstruction: bottomObstruction
         )
     }

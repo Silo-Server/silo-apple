@@ -3,6 +3,14 @@ import Foundation
 @testable import Silo
 
 final class DetailVersionSelectionTests: XCTestCase {
+    func testPlaybackSpeedsRespectTheTransportAndKeepIntermediateRates() {
+        let video = PlaybackSpeedOptions.choices(current: 1.1, maximum: 2)
+        XCTAssertEqual(video.filter { $0 >= 1 && $0 <= 1.25 }, [1, 1.1, 1.25])
+        XCTAssertEqual(video.last, 2)
+        XCTAssertEqual(PlaybackSpeedOptions.choices(current: 3, maximum: 2).last, 2)
+        XCTAssertEqual(PlaybackSpeedOptions.choices(current: 1, maximum: 3).last, 3)
+    }
+
 
     func testDeviceSettingsDoNotForwardServerSubtitleSeedAsManualChoice() {
         XCTAssertNil(DetailPlaybackFormatting.launchPreferredSubtitleIndex(
@@ -284,7 +292,7 @@ final class DetailVersionSelectionTests: XCTestCase {
         )
     }
 
-    func testAutoDisplayPrefersBestVersionOverFirstReturnedVersion() {
+    func testAutoDisplayPreservesServerVersionOrder() {
         let versions = [
             version(fileId: 10, resolution: "1080p"),
             version(fileId: 20, resolution: "4K")
@@ -297,9 +305,10 @@ final class DetailVersionSelectionTests: XCTestCase {
             lastFileInProgress: false
         )
 
-        XCTAssertTrue(
-            selected?.fileId == 20,
-            "Auto should display the best version playback will choose; got \(selected?.fileId.description ?? "nil")"
+        XCTAssertEqual(
+            selected?.fileId,
+            10,
+            "Auto should honor server order without re-sorting; got \(selected?.fileId.description ?? "nil")"
         )
     }
 
@@ -310,8 +319,8 @@ final class DetailVersionSelectionTests: XCTestCase {
         let versions = decodedVersions("""
         [
           { "file_id": 1, "edition_raw": "Extended", "edition_key": "extended", "resolution": "2160p" },
-          { "file_id": 2, "edition_raw": "Theatrical", "edition_key": "theatrical", "resolution": "720p" },
-          { "file_id": 3, "edition_raw": "Theatrical", "edition_key": "theatrical", "resolution": "1080p" }
+          { "file_id": 3, "edition_raw": "Theatrical", "edition_key": "theatrical", "resolution": "1080p" },
+          { "file_id": 2, "edition_raw": "Theatrical", "edition_key": "theatrical", "resolution": "720p" }
         ]
         """)
 

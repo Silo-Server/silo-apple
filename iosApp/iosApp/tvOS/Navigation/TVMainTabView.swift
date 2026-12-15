@@ -190,7 +190,14 @@ struct TVMainTabView: View {
     @State private var personalRoot: TVPersonalRootDestination?
     /// Seeded from the startup prefetch so the bar's first frame already
     /// shows the active profile's avatar instead of filling it in late.
-    @State private var currentProfile: UserProfile? = {
+    @State private var avatarAuthority = MainTabLibraryAuthority(
+        serverId: ServerRegistry.shared.activeServerId, profileId: ServerRegistry.shared.activeProfileId
+    )
+    private var currentProfile: UserProfile? {
+        guard let avatarAuthority, avatarAuthority == currentLibraryAuthority else { return nil }
+        return loadedProfile
+    }
+    @State private var loadedProfile: UserProfile? = {
         guard let profileId = AuthService.shared.profileId,
               let cached: [UserProfile] = ResponseCache.shared.get(CacheKey.profiles) else {
             return nil
@@ -209,13 +216,16 @@ struct TVMainTabView: View {
     /// Local, per-profile Audiobooks opt-in for the bar's Audiobooks tab.
     /// Kept here so `.task` can `refresh()` it for the now-known profile.
     @State private var navPrefs = AppNavPreferences.shared
-    @State private var uiCustomization = UICustomizationPreferences.shared
     /// Visible libraries for the active profile; drives which type tabs
     /// exist and which library each type tab scopes to. Seeded from the
     /// startup prefetch so all type tabs are in the bar's first frame —
     /// waiting for `.task` made the library tabs pop in a beat after the
     /// splash lifted.
-    @State private var libraries: [Library] =
+    private var libraries: [Library] {
+        guard let loadedLibraryAuthority, loadedLibraryAuthority == currentLibraryAuthority else { return [] }
+        return loadedLibraries
+    }
+    @State private var loadedLibraries: [Library] =
         ResponseCache.shared.get(CacheKey.userLibraries, as: LibrariesResponse.self)?.libraries ?? []
     @State private var loadedLibraryAuthority: MainTabLibraryAuthority? = {
         let registry = ServerRegistry.shared
@@ -338,7 +348,7 @@ struct TVMainTabView: View {
         TVShellPlace(root: selectedRoot, personalRoot: personalRoot, pillSelections: pillSelections)
     }
 
-    var body: some View {
+    private var presentedShell: some View {
         ZStack(alignment: .top) {
             NavigationStack(path: $router.path) {
                 rootContent
@@ -428,9 +438,10 @@ struct TVMainTabView: View {
         // A phone's Play on TV can arrive under the startup splash; the
         // player waits for it to lift instead of covering it.
         .fullScreenCover(item: Binding(
-            get: { isStartupSplashVisible ? nil : router.presentedPlayer },
-            set: { router.presentedPlayer = $0 }
-        )) { payload in
+            get: { isStartupSplashVisible ? nil : router.presentedPlayer.map(AppRouter.PlayerCover.init) },
+            set: { router.presentedPlayer = $0?.presentation }
+        )) { cover in
+            let payload = cover.presentation
             PlayerView(
                 contentId: payload.contentId,
                 libraryId: payload.libraryId,
@@ -457,6 +468,10 @@ struct TVMainTabView: View {
         // player) inherit the router — ErrorView requires it and traps
         // when it's absent.
         .environment(router)
+    }
+
+    var body: some View {
+        presentedShell
         .task {
             // Re-read tab-visibility prefs for the now-known profile (the
             // singleton may hold the previous profile's value after a switch).
@@ -466,9 +481,15 @@ struct TVMainTabView: View {
             // refresh below so a slow server can't hold it back; a later
             // menu change leaves the pushed Search in place.
             openRequestedSearch()
-            await uiCustomization.refresh()
             controlReceiver.start(router: router)
-            await loadCurrentProfile()
+        }
+        .task(id: currentLibraryAuthority) { await loadCurrentProfile() }
+        .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) { notification in
+            guard let response = (notification.object as? StartupContentPrefetcher.LibraryUpdate)?.current,
+                  let authority = currentLibraryAuthority else { return }
+            loadedLibraryAuthority = authority
+            loadedLibraries = response.libraries
+            ensureSelectedRootIsVisible()
         }
         .task(id: currentLibraryAuthority) {
             await loadLibraries(for: currentLibraryAuthority)
@@ -900,10 +921,11 @@ struct TVMainTabView: View {
     }
 
     private func cascadePanel(for type: TVLibraryTabType, isActive: Bool) -> some View {
-        TVCascadeSelector(
+        let available = libraries(of: type)
+        return TVCascadeSelector(
             type: type,
-            libraries: libraries(of: type),
-            currentScopeId: activeLibrary(for: type)?.id,
+            libraries: available,
+            currentScopeId: activeLibrary(for: type, in: available)?.id,
             entersPanel: isActive && panelEntersFocus,
             acceptsFocus: isActive,
             focusEntryGeneration: panelFocusEntryGeneration,
@@ -941,8 +963,8 @@ struct TVMainTabView: View {
             focusEntryGeneration: panelFocusEntryGeneration,
             focusEntryRetry: panelFocusEntryRetry,
             onPanelFocusChanged: { handlePanelFocusChanged($0) },
-            showsRequests: RequestsFeatureStore.shared.isEnabled,
-            showsWatchParty: WatchPartyEntry.isAvailable,
+            showsRequests: RequestsFeatureStore.shared.showsEntry,
+            showsWatchParty: WatchPartyEntry.showsMenuEntry,
             profileRow: profileMenuRow,
             onSwitchProfile: { closePanel(then: switchProfile) },
             onAddProfile: {
@@ -967,7 +989,12 @@ struct TVMainTabView: View {
         // phone's remote playback lists its own profile, not the account's.
         .task(id: isActive) {
             guard isActive, RemotePlaybackIdentityManager.shared.activeIdentity == nil else { return }
-            _ = try? await StartupContentPrefetcher.fetchProfiles()
+            async let profiles = StartupContentPrefetcher.fetchProfiles()
+            if WatchPartyEntry.isEnabled, !WatchPartyEntry.isAvailable,
+               await HTTPClient.shared.waitForRequestDispatchOpen() {
+                await WatchPartySession.shared.refreshSupportIfNeeded()
+            }
+            _ = try? await profiles
         }
     }
 
@@ -1334,10 +1361,6 @@ struct TVMainTabView: View {
         )
     }
 
-    private func tabType(for library: Library) -> TVLibraryTabType? {
-        TVLibraryTabType.allCases.first(where: { $0.matches(library) })
-    }
-
     private func libraries(of type: TVLibraryTabType) -> [Library] {
         libraries
             .filter { type.matches($0) }
@@ -1351,7 +1374,10 @@ struct TVMainTabView: View {
     /// first library by sort order (cold start). Returns `nil` only when the
     /// type has no visible libraries.
     private func activeLibrary(for type: TVLibraryTabType) -> Library? {
-        let available = libraries(of: type)
+        activeLibrary(for: type, in: libraries(of: type))
+    }
+
+    private func activeLibrary(for type: TVLibraryTabType, in available: [Library]) -> Library? {
         if let selectedId = scopeSelections[type],
            let match = available.first(where: { $0.id == selectedId }) {
             return match
@@ -1376,7 +1402,7 @@ struct TVMainTabView: View {
     private func loadLibraries(for authority: MainTabLibraryAuthority?) async {
         if loadedLibraryAuthority != authority {
             loadedLibraryAuthority = authority
-            libraries = []
+            loadedLibraries = []
             scopeSelections = [:]
             pillSelections = [:]
             ensureSelectedRootIsVisible()
@@ -1385,7 +1411,7 @@ struct TVMainTabView: View {
 
         if libraries.isEmpty,
            let cached: LibrariesResponse = ResponseCache.shared.get(CacheKey.userLibraries) {
-            libraries = cached.libraries
+            loadedLibraries = cached.libraries
             ensureSelectedRootIsVisible()
             prefetchActiveSeriesLanding()
         }
@@ -1394,7 +1420,7 @@ struct TVMainTabView: View {
             let response = try await StartupContentPrefetcher.fetchUserLibraries()
             guard !Task.isCancelled, currentLibraryAuthority == authority else { return }
             loadedLibraryAuthority = authority
-            libraries = response.libraries
+            loadedLibraries = response.libraries
             ensureSelectedRootIsVisible()
             prefetchActiveSeriesLanding()
         } catch {
@@ -1682,8 +1708,13 @@ struct TVMainTabView: View {
     }
 
     private func loadCurrentProfile() async {
-        guard let profileId = AuthService.shared.profileId else {
-            currentProfile = nil
+        let authority = currentLibraryAuthority
+        if avatarAuthority != authority {
+            loadedProfile = nil
+            avatarAuthority = authority
+        }
+        guard let profileId = authority?.profileId, profileId == AuthService.shared.profileId else {
+            loadedProfile = nil
             return
         }
 
@@ -1692,12 +1723,13 @@ struct TVMainTabView: View {
         // still in flight rather than issuing a second one).
         if currentProfile == nil,
            let cached: [UserProfile] = ResponseCache.shared.get(CacheKey.profiles) {
-            currentProfile = cached.first(where: { $0.id == profileId })
+            loadedProfile = cached.first(where: { $0.id == profileId })
         }
 
         do {
             let profiles = try await StartupContentPrefetcher.fetchProfiles()
-            currentProfile = profiles.first(where: { $0.id == profileId })
+            guard !Task.isCancelled, currentLibraryAuthority == authority else { return }
+            loadedProfile = profiles.first(where: { $0.id == profileId })
         } catch {
             // Keep the cached avatar on a transient failure; it already
             // matches the active profile id.
@@ -1706,23 +1738,15 @@ struct TVMainTabView: View {
 
     @ViewBuilder
     private func routeContent(for route: Route) -> some View {
+        RouteDestinationView(route) {
+            hostRouteContent(for: route)
+        }
+    }
+
+    /// Routes whose Apple TV page differs from the other shells.
+    @ViewBuilder
+    private func hostRouteContent(for route: Route) -> some View {
         switch route {
-        case .libraryCollection(let libraryId, let collectionId, let title, let kind, let mediaScope):
-            LibraryCollectionDetailView(
-                libraryId: libraryId,
-                collectionId: collectionId,
-                title: title,
-                kind: kind,
-                mediaScope: mediaScope
-            )
-        case .itemDetail(let contentId, let tvSeed, let libraryId, let context):
-            ItemDetailView(contentId: contentId, libraryId: libraryId, tvSeed: tvSeed, resumeContext: context)
-        case .personDetail(let personId):
-            PersonDetailView(personId: personId)
-        case .sectionCatalog(let target):
-            SectionCatalogView(target: target)
-        case .boxSet(let id, let libraryId):
-            BoxSetDetailView(id: id, libraryId: libraryId)
         case .player(let contentId, let startFromBeginning, let resumePosition, let prefersLastUsedVersion, let libraryId):
             PlayerView(
                 contentId: contentId,
@@ -1742,45 +1766,17 @@ struct TVMainTabView: View {
                 startFromBeginning: startFromBeginning,
                 resumePositionOverride: resumePosition
             )
-        case .favorites:
-            FavoritesView()
-        case .watchlist:
-            WatchlistView()
-        case .history:
-            HistoryView()
-        case .collections:
-            CollectionsView()
-        case .collectionDetail(let id, let title):
-            CollectionDetailView(collectionId: id, title: title)
-        case .watchParty:
-            #if os(iOS) || os(tvOS)
-            WatchPartyHubView(session: .shared)
-            #else
-            EmptyView()
-            #endif
         case .requestsHub:
             // The profile menu shows Requests as a root page under the bar
             // (`navigateFromBar`); nothing on tvOS pushes this route. A pushed
             // copy would lay out its own insets as the root content does.
             RequestsHubView()
                 .ignoresSafeArea(edges: [.top, .horizontal])
-        case .requestDetail(let mediaType, let tmdbId):
-            RequestDetailView(mediaType: mediaType, tmdbId: tmdbId)
-        case .myRequests:
-            MyRequestsView()
         case .requestDiscoverRow:
             // The tvOS hub has no See all link for Discover rows.
             EmptyView()
         case .search:
             SearchView(usesTVTopMenuInset: false, seededQuery: $siriSearchRequest)
-        case .settings:
-            TVSettingsView()
-        case .serverList:
-            ServerListView()
-        case .accounts:
-            TVAccountsSettingsView()
-        case .changeAccount:
-            TVChangeAccountView()
         case .serverSetup:
             // Pushed from the server list's "Add Server" button and
             // Settings › Accounts' "Add a server" — staying on the nav stack
@@ -1790,8 +1786,7 @@ struct TVMainTabView: View {
             // `.needsLogin` and replaces this view tree.
             TVServerSetupView(router: router)
         default:
-            EmptyStateView(icon: "questionmark.circle", title: AppLanguage.string(.shellRouteUnknown), subtitle: nil)
-                .siloBackground()
+            UnknownRouteView()
         }
     }
 }

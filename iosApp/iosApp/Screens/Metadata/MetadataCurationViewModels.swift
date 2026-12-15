@@ -1,6 +1,5 @@
 #if os(iOS)
 import Foundation
-import UIKit
 
 // MARK: - Fix Match ViewModel (iOS & iPadOS)
 
@@ -21,7 +20,7 @@ final class FixMatchViewModel {
     let target: MetadataCurationTarget
 
     private(set) var detail: ItemDetail?
-    private(set) var hints: AdminMatchHints?
+    var hints: AdminMatchHints?
     private(set) var candidates: [AdminMatchCandidate] = []
     private(set) var isTruncated = false
     private(set) var isLoadingInitial = true
@@ -48,13 +47,13 @@ final class FixMatchViewModel {
     private(set) var hasCompletedSearch = false
     private(set) var itemFiles: [AdminItemFile] = []
 
-    var copiedPath: String?
+    private let access: MetadataAccess?
     @ObservationIgnored private var searchGeneration = 0
     @ObservationIgnored private var searchTask: Task<Void, Never>?
 
-    init(target: MetadataCurationTarget, preloadedDetail: ItemDetail? = nil) {
+    init(target: MetadataCurationTarget, access: MetadataAccess? = nil) {
         self.target = target
-        self.detail = preloadedDetail
+        self.access = access
         self.queryText = target.title
         self.yearText = target.year.map(String.init) ?? ""
         self.selectedLibraryId = target.libraryId
@@ -63,10 +62,6 @@ final class FixMatchViewModel {
     var effectiveMediaType: String {
         if let detail { return MetadataCurationTarget.normalizedType(detail.type) }
         return target.mediaType
-    }
-
-    var isVideoItem: Bool {
-        effectiveMediaType == "movie" || effectiveMediaType == "series"
     }
 
     var isCurrentlyMatched: Bool {
@@ -89,9 +84,9 @@ final class FixMatchViewModel {
 
     var currentExternalIdBadges: [(String, String)] {
         var badges: [(String, String)] = []
-        if let imdb = detail?.imdbId, !imdb.isEmpty { badges.append(("IMDb", imdb)) }
-        if let tmdb = detail?.tmdbId, !tmdb.isEmpty { badges.append(("TMDB", tmdb)) }
-        if let tvdb = detail?.tvdbId, !tvdb.isEmpty { badges.append(("TVDB", tvdb)) }
+        if let imdb = detail?.imdbId, !imdb.isEmpty { badges.append((AppLanguage.string(.curationFieldImdbId), imdb)) }
+        if let tmdb = detail?.tmdbId, !tmdb.isEmpty { badges.append((AppLanguage.string(.curationFieldTmdbId), tmdb)) }
+        if let tvdb = detail?.tvdbId, !tvdb.isEmpty { badges.append((AppLanguage.string(.curationFieldTvdbId), tvdb)) }
         return badges
     }
 
@@ -100,7 +95,7 @@ final class FixMatchViewModel {
             let scoped: [AdminItemFile]
             if let selectedLibraryId {
                 let matching = itemFiles.filter { Int($0.libraryId) == selectedLibraryId }
-                scoped = matching.isEmpty ? itemFiles : matching
+                scoped = matching
             } else {
                 scoped = itemFiles
             }
@@ -116,10 +111,6 @@ final class FixMatchViewModel {
         return versionFiles.isEmpty ? target.fileNames : versionFiles
     }
 
-    var detectedQuery: DetectedMatchQuery {
-        DetectedMatchQuery.parse(queryText)
-    }
-
     var canApply: Bool {
         selectedCandidate != nil
             && hasCompletedSearch
@@ -129,56 +120,52 @@ final class FixMatchViewModel {
     }
 
     func loadInitial() async {
+        let initialGeneration = searchGeneration
         isLoadingInitial = true
+        defer { isLoadingInitial = false }
         errorMessage = nil
 
+        guard let access else { return }
         if detail == nil {
             if let fetched = try? await SiloAPI.shared.itemDetail(
                 contentId: target.contentId,
-                libraryId: target.libraryId
+                libraryId: target.libraryId, owner: access.auth
             ) {
                 detail = fetched
             }
         }
 
-        if MetadataCurationAuthorityStore.shared.isActingAdmin {
+        guard !Task.isCancelled, access.isCurrent else { return }
+        if access.canEditArtwork {
             await loadMultiLibraryContext()
         }
 
+        guard initialGeneration == searchGeneration, !Task.isCancelled else { return }
         await loadHintsAndSearch()
-        isLoadingInitial = false
     }
 
     func switchLibrary(to newLibraryId: Int?) {
         guard selectedLibraryId != newLibraryId else { return }
-        searchTask?.cancel()
-        searchGeneration &+= 1
+        discardResults()
         selectedLibraryId = newLibraryId
-        candidates = []
-        selectedCandidate = nil
-        hasCompletedSearch = false
-        errorMessage = nil
-
+        hints = nil
+        queryText = target.title
+        yearText = ""
+        clearExternalIds()
         searchTask = Task { @MainActor [weak self] in
             await self?.loadHintsAndSearch()
         }
     }
 
-    func cycleLibrary() {
-        guard libraryOptions.count > 1 else { return }
-        let idx = libraryOptions.firstIndex(where: { $0.id == selectedLibraryId }) ?? 0
-        let next = libraryOptions[(idx + 1) % libraryOptions.count]
-        switchLibrary(to: next.id)
-    }
-
     func loadHintsAndSearch() async {
+        guard let access, access.isCurrent else { return }
         let gen = searchGeneration
         let scopeLibraryId = selectedLibraryId
         isSearching = true
 
         if let fetchedHints = try? await SiloAPI.shared.apiV2Client.adminItemMatchHints(
             id: target.contentId,
-            libraryId: scopeLibraryId
+            libraryId: scopeLibraryId, auth: access.auth
         ) {
             guard !Task.isCancelled, gen == searchGeneration else { return }
             hints = fetchedHints
@@ -199,29 +186,47 @@ final class FixMatchViewModel {
         await runSearch(generation: gen, scopeLibraryId: scopeLibraryId)
     }
 
-    func triggerSearch(clearExternalIds: Bool = false) {
-        if clearExternalIds {
-            imdbIdText = ""
-            tmdbIdText = ""
-            tvdbIdText = ""
-            customProviders = []
+    private func clearExternalIds() {
+        imdbIdText = ""
+        tmdbIdText = ""
+        tvdbIdText = ""
+        customProviders = []
+    }
+
+    /// Drop scanner suggestions when the title changes, keeping deliberate edits.
+    func editQuery(_ value: String) {
+        if let hints, queryText != value {
+            if imdbIdText == hints.providerIds["imdb"] { imdbIdText = "" }
+            if tmdbIdText == hints.providerIds["tmdb"] { tmdbIdText = "" }
+            if tvdbIdText == hints.providerIds["tvdb"] { tvdbIdText = "" }
+            customProviders.removeAll { hints.providerIds[$0.key] == $0.value }
+            self.hints = nil
         }
-        searchTask?.cancel()
+        queryText = value
+        discardResults()
+    }
+
+    func discardResults() {
+        cancelPendingWork()
         searchGeneration &+= 1
-        let gen = searchGeneration
-        let scopeLibraryId = selectedLibraryId
+        isSearching = false
         candidates = []
         selectedCandidate = nil
         hasCompletedSearch = false
         errorMessage = nil
+    }
 
+    func triggerSearch() {
+        discardResults()
+        let gen = searchGeneration
+        let scopeLibraryId = selectedLibraryId
         searchTask = Task { @MainActor [weak self] in
             await self?.runSearch(generation: gen, scopeLibraryId: scopeLibraryId)
         }
     }
 
     func applyCandidate(_ candidate: AdminMatchCandidate) async -> String? {
-        guard !isApplying, !isSearching, searchedLibraryId == selectedLibraryId else { return nil }
+        guard canApply, let access, access.isCurrent else { return nil }
         isApplying = true
         errorMessage = nil
         defer { isApplying = false }
@@ -233,17 +238,13 @@ final class FixMatchViewModel {
             )
             let response = try await SiloAPI.shared.apiV2Client.applyAdminItemMatch(
                 id: target.contentId,
-                request: request
+                request: request, auth: access.auth
             )
-            let replaced = response.contentId != target.contentId ? response.contentId : nil
-            MetadataCurationCache.invalidateAfterMutation(
-                contentId: target.contentId,
-                replacedByContentId: replaced,
-                seriesId: target.seriesId
-            )
+            guard access.isCurrent else { return nil }
+            MetadataCurationCache.invalidate(target, replacedBy: response.contentId, libraryId: searchedLibraryId)
             return response.contentId
         } catch {
-            errorMessage = MetadataStrings.errorMessage(from: error)
+            errorMessage = ErrorState(error).message
             return nil
         }
     }
@@ -251,15 +252,6 @@ final class FixMatchViewModel {
     func applySelectedMatch() async -> String? {
         guard let candidate = selectedCandidate else { return nil }
         return await applyCandidate(candidate)
-    }
-
-    func copyPath(_ path: String) {
-        UIPasteboard.general.string = path
-        copiedPath = path
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            if self?.copiedPath == path { self?.copiedPath = nil }
-        }
     }
 
     func addCustomProvider() {
@@ -278,6 +270,7 @@ final class FixMatchViewModel {
     // MARK: - Private
 
     private func runSearch(generation gen: Int, scopeLibraryId: Int?) async {
+        guard let access, access.isCurrent else { return }
         let request = buildSearchRequest(libraryId: scopeLibraryId)
         guard request.title != nil || request.imdbId != nil || request.tmdbId != nil ||
               request.tvdbId != nil || !(request.providerIds?.isEmpty ?? true) else {
@@ -295,7 +288,7 @@ final class FixMatchViewModel {
         do {
             let response = try await SiloAPI.shared.apiV2Client.searchAdminItemMatches(
                 id: target.contentId,
-                request: request
+                request: request, auth: access.auth
             )
             guard !Task.isCancelled, gen == searchGeneration else { return }
             candidates = response.candidates
@@ -307,14 +300,16 @@ final class FixMatchViewModel {
             return
         } catch {
             guard !Task.isCancelled, gen == searchGeneration else { return }
-            errorMessage = MetadataStrings.errorMessage(from: error)
+            let state = ErrorState(error)
+            errorMessage = scopeLibraryId == nil && [400, 422].contains(state.statusCode ?? 0)
+                ? AppLanguage.string(.curationLibraryRequired) : state.message
         }
         if gen == searchGeneration {
             isSearching = false
         }
     }
 
-    private func buildSearchRequest(libraryId: Int?) -> AdminMatchSearchRequest {
+    func buildSearchRequest(libraryId: Int?) -> AdminMatchSearchRequest {
         let detected = DetectedMatchQuery.parse(queryText)
         let trimmedImdb = imdbIdText.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedTmdb = tmdbIdText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -347,8 +342,10 @@ final class FixMatchViewModel {
     }
 
     private func loadMultiLibraryContext() async {
-        async let filesFetch: [AdminItemFile]? = try? SiloAPI.shared.apiV2Client.adminItemFiles(id: target.contentId)
-        async let librariesFetch: LibrariesResponse? = try? SiloAPI.shared.libraries()
+        guard let access, let profile = access.auth.profileId else { return }
+        let identity = APIv2Client.requestIdentity(access.auth, profile: profile)
+        async let filesFetch: [AdminItemFile]? = try? SiloAPI.shared.apiV2Client.adminItemFiles(id: target.contentId, auth: access.auth)
+        async let librariesFetch: LibrariesResponse? = try? SiloAPI.shared.libraries(requestIdentity: identity)
         let (files, librariesResponse) = await (filesFetch, librariesFetch)
 
         guard let files else { return }
@@ -361,7 +358,7 @@ final class FixMatchViewModel {
         )
         libraryOptions = distinctLibraryIds
             .sorted()
-            .map { LibraryOption(id: $0, name: namesById[$0] ?? MetadataStrings.libraryFallbackName($0)) }
+            .map { LibraryOption(id: $0, name: namesById[$0] ?? AppLanguage.string(.curationLibrary(LocaleFormat.integer($0)))) }
 
         if let currentLib = selectedLibraryId, distinctLibraryIds.contains(currentLib) {
             return
@@ -384,6 +381,7 @@ final class ChooseArtworkViewModel {
     let availableSlots: [MetadataImageSlot]
 
     var activeSlot: MetadataImageSlot
+    var language: String?
     var textlessOnly = false
     var activeProvider: String? = nil
     var selectedImage: AdminItemImage?
@@ -391,18 +389,19 @@ final class ChooseArtworkViewModel {
     private(set) var images: [AdminItemImage] = []
     private(set) var current = AdminCurrentImages(posterUrl: nil, backdropUrl: nil, logoUrl: nil)
     private(set) var providerErrors: [String: String] = [:]
-    private(set) var appliedBySlot: [MetadataImageSlot: String] = [:]
 
     private(set) var isLoading = true
     private(set) var isApplying = false
     private(set) var isUploading = false
     var errorMessage: String?
 
-    init(target: MetadataCurationTarget, initialSlot: MetadataImageSlot = .poster) {
+    let access: MetadataAccess
+    init(target: MetadataCurationTarget, access: MetadataAccess) {
+        self.access = access
         self.target = target
         let slots = MetadataImageSlot.slots(forMediaType: target.mediaType)
         self.availableSlots = slots
-        self.activeSlot = slots.contains(initialSlot) ? initialSlot : (slots.first ?? .poster)
+        self.activeSlot = slots.first ?? .poster
     }
 
     var isBusy: Bool { isApplying || isUploading }
@@ -415,6 +414,7 @@ final class ChooseArtworkViewModel {
         if textlessOnly && activeSlot != .logo {
             return slotImages.filter(\.isTextless)
         }
+        if let language { return slotImages.filter { $0.language == language } }
         return slotImages
     }
 
@@ -447,7 +447,6 @@ final class ChooseArtworkViewModel {
 
     func isCurrent(_ image: AdminItemImage) -> Bool {
         if image.isUploaded { return true }
-        if let applied = appliedBySlot[activeSlot], applied == image.originalUrl { return true }
         if let stored = current.storedPath(for: activeSlot), !stored.isEmpty, stored == image.originalUrl {
             return true
         }
@@ -460,48 +459,28 @@ final class ChooseArtworkViewModel {
     }
 
     func resetFiltersForSlotChange() {
+        language = nil
         textlessOnly = false
         activeProvider = nil
         selectedImage = nil
-    }
-
-    func selectSlot(_ slot: MetadataImageSlot) {
-        guard activeSlot != slot else { return }
-        activeSlot = slot
-        resetFiltersForSlotChange()
-    }
-
-    func toggleTextless() {
-        textlessOnly.toggle()
-        if let selectedImage, !filteredImages.contains(selectedImage) {
-            self.selectedImage = nil
-        }
-    }
-
-    func selectProvider(_ providerId: String?) {
-        activeProvider = providerId
-        if let selectedImage, !filteredImages.contains(selectedImage) {
-            self.selectedImage = nil
-        }
     }
 
     func loadImages() async {
         isLoading = true
         errorMessage = nil
         do {
-            let response = try await SiloAPI.shared.apiV2Client.adminItemImages(id: target.contentId)
+            let response = try await SiloAPI.shared.apiV2Client.adminItemImages(id: target.contentId, auth: access.auth)
             images = response.images
             current = response.current
             providerErrors = response.providerErrors
         } catch {
-            errorMessage = MetadataStrings.errorMessage(from: error)
+            errorMessage = ErrorState(error).message
         }
         isLoading = false
     }
 
     func applyImage(_ image: AdminItemImage) async -> Bool {
-        guard !isBusy, !isCurrent(image) else { return false }
-        let slot = MetadataImageSlot(rawValue: image.type) ?? activeSlot
+        guard access.isCurrent, !isBusy, !isCurrent(image) else { return false }
         isApplying = true
         errorMessage = nil
         defer { isApplying = false }
@@ -514,80 +493,34 @@ final class ChooseArtworkViewModel {
             )
             _ = try await SiloAPI.shared.apiV2Client.applyAdminItemImage(
                 id: target.contentId,
-                request: request
+                request: request, auth: access.auth
             )
-            appliedBySlot[slot] = image.originalUrl
-            if selectedImage == image { selectedImage = nil }
-            MetadataCurationCache.invalidateAfterMutation(
-                contentId: target.contentId,
-                seriesId: target.seriesId
-            )
-            await refreshSilently()
+            guard access.isCurrent else { return false }
+            selectedImage = nil
+            MetadataCurationCache.invalidate(target)
             return true
         } catch {
-            errorMessage = MetadataStrings.errorMessage(from: error)
+            errorMessage = ErrorState(error).message
             return false
         }
     }
 
-    func applySelected() async -> Bool {
-        guard let image = selectedImage else { return false }
-        return await applyImage(image)
-    }
-
-    /// Marks an upload active before an async Photos download starts so
-    /// controls stay disabled while image bytes load.
-    func setUploadBusy(_ busy: Bool) {
-        isUploading = busy
-    }
-
-    func uploadRawData(_ rawData: Data, for slot: MetadataImageSlot) async -> Bool {
-        guard !isApplying else { return false }
+    func upload(slot: MetadataImageSlot, load: @escaping @Sendable () async throws -> ValidatedUploadImage) async -> Bool {
+        guard access.isCurrent, !isBusy else { return false }
         isUploading = true
         errorMessage = nil
         defer { isUploading = false }
-
         do {
-            let validated = try Self.validateOrTranscodeImage(rawData)
+            let image = try await Task.detached(priority: .userInitiated, operation: load).value
+            guard access.isCurrent, !Task.isCancelled else { return false }
             _ = try await SiloAPI.shared.apiV2Client.uploadAdminItemImage(
-                id: target.contentId,
-                slot: slot,
-                image: validated
-            )
-            appliedBySlot.removeValue(forKey: slot)
-            selectedImage = nil
-            MetadataCurationCache.invalidateAfterMutation(
-                contentId: target.contentId,
-                seriesId: target.seriesId
-            )
-            await refreshSilently()
+                id: target.contentId, slot: slot, image: image, auth: access.auth)
+            guard access.isCurrent else { return false }
+            MetadataCurationCache.invalidate(target)
             return true
         } catch {
-            errorMessage = MetadataStrings.errorMessage(from: error)
+            errorMessage = ErrorState(error).message
             return false
-        }
-    }
-
-    private static func validateOrTranscodeImage(_ data: Data) throws -> ValidatedUploadImage {
-        do {
-            return try ImageUploadValidator.validate(data)
-        } catch ImageUploadValidationError.unsupportedFormat {
-            if let jpegData = transcodeToJPEG(data) {
-                return try ImageUploadValidator.validate(jpegData)
-            }
-            throw ImageUploadValidationError.unsupportedFormat
-        }
-    }
-
-    private static func transcodeToJPEG(_ data: Data) -> Data? {
-        UIImage(data: data)?.jpegData(compressionQuality: 0.92)
-    }
-
-    private func refreshSilently() async {
-        if let response = try? await SiloAPI.shared.apiV2Client.adminItemImages(id: target.contentId) {
-            images = response.images
-            current = response.current
-            providerErrors = response.providerErrors
         }
     }
 }

@@ -71,7 +71,7 @@ final class AuthDeviceV2Tests: XCTestCase {
                     XCTFail("Failure expected for operation \(operation)")
                 } catch APIv2Error.httpStatus(401) where !transportFailure {
                     // A 401 on a public auth path is the answer, not a refresh trigger.
-                } catch HTTPError.network(let underlying) where transportFailure {
+                } catch HTTPError.network(let underlying, _) where transportFailure {
                     XCTAssertEqual((underlying as? URLError)?.code, .networkConnectionLost)
                 }
                 XCTAssertEqual(stub.requests.count, 1, "operation \(operation): exactly one dispatch, never a refresh or a replay")

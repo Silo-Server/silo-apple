@@ -57,24 +57,6 @@ struct MetadataCurationTarget: Identifiable, Hashable, Sendable {
         supportsEditMetadata
     }
 
-    /// Permitted card-level curation capabilities for the active profile.
-    struct CardCapabilities: Equatable, Sendable {
-        let canFixMatch: Bool
-        let canChooseArtwork: Bool
-
-        var hasAny: Bool { canFixMatch || canChooseArtwork }
-    }
-
-    @MainActor
-    func cardCapabilities(
-        using authority: MetadataCurationAuthorityStore = .shared
-    ) -> CardCapabilities {
-        CardCapabilities(
-            canFixMatch: authority.canCurateMetadata && supportsFixMatch,
-            canChooseArtwork: authority.canEditArtwork && supportsArtwork
-        )
-    }
-
     // MARK: - Factories
 
     static func from(detail: ItemDetail, libraryId: Int? = nil) -> MetadataCurationTarget {
@@ -126,26 +108,28 @@ struct MetadataCurationTarget: Identifiable, Hashable, Sendable {
 
     static func from(
         episode: EpisodeListItem,
+        part: EpisodePart? = nil,
         seriesDetail: ItemDetail,
         libraryId: Int? = nil,
         locale: Locale = AppLanguage.formattingLocale
     ) -> MetadataCurationTarget {
         let code = EpisodeLabel.code(
             season: episode.seasonNumber,
-            episode: episode.episodeNumber,
+            episode: part?.episodeNumber ?? episode.episodeNumber,
             style: .dotted,
             locale: locale
         )
-        let title = (episode.title?.isEmpty == false) ? "\(code) — \(episode.title!)" : code
+        let name = part?.title ?? episode.title ?? ""
+        let title = name.isEmpty ? code : "\(code) — \(name)"
         return MetadataCurationTarget(
-            contentId: episode.contentId,
+            contentId: part?.contentId ?? episode.contentId,
             mediaType: "episode",
             title: title,
             year: nil,
             libraryId: libraryId,
             seriesId: seriesDetail.seriesId ?? seriesDetail.contentId,
             seasonNumber: episode.seasonNumber,
-            episodeNumber: episode.episodeNumber,
+            episodeNumber: part?.episodeNumber ?? episode.episodeNumber,
             status: seriesDetail.status,
             posterUrl: episode.stillUrl,
             backdropUrl: nil,
@@ -185,13 +169,10 @@ struct MetadataCurationTarget: Identifiable, Hashable, Sendable {
 
     static func normalizedType(_ raw: String) -> String {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        switch lower {
-        case "tv", "show", "series": return "series"
-        case "film", "movie": return "movie"
-        case "season": return "season"
-        case "episode": return "episode"
-        default: return lower
-        }
+        if SiloMediaType.isSeries(lower) { return "series" }
+        if SiloMediaType.isMovieLibrary(lower) { return "movie" }
+        if SiloMediaType.isEpisode(lower) { return "episode" }
+        return lower == "seasons" ? "season" : lower
     }
 
     private static func inferredType(from contentId: String) -> String {
@@ -203,25 +184,4 @@ struct MetadataCurationTarget: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Active metadata curation sheet presentation.
-enum MetadataSheetPresentation: Identifiable, Hashable {
-    case fixMatch(MetadataCurationTarget)
-    case chooseArtwork(MetadataCurationTarget, initialSlot: MetadataImageSlot = .poster)
-    case editMetadata(MetadataCurationTarget)
-
-    var id: String {
-        switch self {
-        case .fixMatch(let target): return "fixMatch:\(target.contentId)"
-        case .chooseArtwork(let target, let slot): return "artwork:\(target.contentId):\(slot.rawValue)"
-        case .editMetadata(let target): return "edit:\(target.contentId)"
-        }
-    }
-
-    var target: MetadataCurationTarget {
-        switch self {
-        case .fixMatch(let target), .chooseArtwork(let target, _), .editMetadata(let target):
-            return target
-        }
-    }
-}
 #endif

@@ -24,6 +24,7 @@ struct APIv2PlaybackStartBody: Encodable {
     let clientCapabilities: PlaybackV3CodecCapabilities
     let clientPlaybackContext: PlaybackV3ClientContext
     let allowAlternateVersions: Bool?
+    let watchPartyPreparation: WatchPartyPreparation?
     let bandwidthEstimateSource: String?
     let learnedLimit: String?
 
@@ -48,6 +49,7 @@ struct APIv2PlaybackStartBody: Encodable {
         clientCapabilities = request.clientCapabilities
         clientPlaybackContext = request.clientPlaybackContext
         allowAlternateVersions = request.allowAlternateVersions
+        watchPartyPreparation = request.watchPartyPreparation
         // Only the buffering-quality members the server accepts.
         let permitted = PlaybackV3BufferingQualityRequest.permittedMembers(
             clientFeatures: request.clientFeatures,
@@ -293,9 +295,11 @@ struct APIv2PlaybackConnection: Decodable, Equatable, Sendable {
     let playbackSample: PlaybackSample?
     /// Computed by the server; clients display it and never compute it.
     let autoBudgetKbps: Int?
+    /// Earliest timestamp for an automatic recovery quick probe while constrained.
+    let retestAfter: Date?
 
     private enum CodingKeys: String, CodingKey {
-        case connection, learnedLimit, probe, playbackSample, autoBudgetKbps
+        case connection, learnedLimit, probe, playbackSample, autoBudgetKbps, retestAfter
     }
 
     init(from decoder: Decoder) throws {
@@ -305,6 +309,7 @@ struct APIv2PlaybackConnection: Decodable, Equatable, Sendable {
         probe = try? container.decodeIfPresent(Probe.self, forKey: .probe)
         playbackSample = try? container.decodeIfPresent(PlaybackSample.self, forKey: .playbackSample)
         autoBudgetKbps = try? container.decodeIfPresent(Int.self, forKey: .autoBudgetKbps)
+        retestAfter = try? container.decodeIfPresent(Date.self, forKey: .retestAfter)
     }
 }
 

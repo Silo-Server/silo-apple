@@ -12,6 +12,8 @@ struct TVBoxSetRow: View {
     let boxSet: CatalogBoxSetDetail
     /// The movie whose page this is.
     let currentContentId: String
+    /// Reports focus entering and leaving the row.
+    var onFocusChange: ((Bool) -> Void)? = nil
 
     @Environment(AppRouter.self) private var router
     @FocusState private var focusedItemId: String?
@@ -28,6 +30,9 @@ struct TVBoxSetRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+        .onChange(of: focusedItemId != nil) { _, focused in
+            onFocusChange?(focused)
+        }
     }
 
     private var rail: some View {

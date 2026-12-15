@@ -47,24 +47,20 @@ enum TVSettingsOptions {
     }
 
     static func audioLanguage(_ languages: [PlaybackLanguageOption], language: String) -> [TVSettingsOption] {
-        languageOptions(
-            languages,
-            language: language,
-            key: .playbackAudioLanguage,
-            unsetID: "",
-            fallbackUnsetLabel: "No preference"
-        )
+        [.init(
+            id: PlaybackPrefSentinel.originalLanguage,
+            label: .verbatim(SettingPresentationMetadata.audioLanguageUnsetLabel(language: language))
+        )]
+            + languages.map { .init(id: $0.code, label: .verbatim($0.label)) }
     }
 
-    /// The device's audio language choices. "No preference" is not stored on
-    /// a device, so it only appears for a value an earlier build stored.
+    /// The device's audio language choices: "Use Profile Setting", then
+    /// "Original language", then each language.
     static func deviceAudioLanguage(
         _ languages: [PlaybackLanguageOption],
-        includingNoPreference: Bool,
         language: String
     ) -> [TVSettingsOption] {
-        let options = audioLanguage(languages, language: language)
-        return [useProfileSetting] + (includingNoPreference ? options : Array(options.dropFirst()))
+        [useProfileSetting] + audioLanguage(languages, language: language)
     }
 
     static let bufferAhead: [TVSettingsOption] =
@@ -75,6 +71,9 @@ enum TVSettingsOptions {
 
     static let deinterlaceFieldRate: [TVSettingsOption] =
         DeinterlaceFieldRatePreference.allCases.map { .init(id: $0.rawValue, label: .verbatim($0.label)) }
+
+    /// Show Next Up's Off, listed first where the server stores it.
+    static let nextUpOff = TVSettingsOption(id: SettingsViewModel.offTag, label: .settingsOff)
 
     static let nextUpPrompt: [TVSettingsOption] = [
         .init(id: "0", label: .settingsNextUpAtEnd),
@@ -157,6 +156,11 @@ enum TVSettingsOptions {
 
     static func textOpacity(current: Int) -> [TVSettingsOption] {
         opacityOptions(current: current, from: 5)
+    }
+
+    static func brightness(current: Int) -> [TVSettingsOption] {
+        SubtitleBrightness.pickerValues(current: current, step: 5)
+            .map { .init(id: String($0), label: .verbatim(LocaleFormat.percent($0))) }
     }
 
     static let backgroundColor: [TVSettingsOption] =
@@ -281,7 +285,7 @@ private struct TVSettingsPaneRowBody: View {
 
     private var foreground: Color {
         if isDestructive {
-            return isFocused ? Color(hex: "#D22F3F") : .siloError
+            return isFocused ? .siloErrorFocused : .siloError
         }
         return isFocused ? .siloBackground : .siloOnSurface
     }
@@ -932,9 +936,10 @@ private struct TVSettingsPickerOptionRow: View {
 /// Rounded-card wrapper over the shared `SubtitleAppearancePreview`.
 struct TVSettingsSubtitlePreview: View {
     let appearance: SubtitleAppearance
+    var brightnessPercent: Int = SubtitleBrightness.maxPercent
 
     var body: some View {
-        SubtitleAppearancePreview(appearance: appearance)
+        SubtitleAppearancePreview(appearance: appearance, brightnessPercent: brightnessPercent)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }

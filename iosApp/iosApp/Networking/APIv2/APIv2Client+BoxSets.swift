@@ -41,26 +41,4 @@ extension APIv2Client {
         return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url)
             .decode(CatalogBoxSetList.self, from: raw.data).items
     }
-
-    /// A GET for the acting profile in `auth`, refused once that owner is no
-    /// longer current. Anything but 200 throws `httpStatus`.
-    func profileCatalogRead(path: String, query: [String: String],
-                            auth: CapturedOrdinaryRequestAuth) async throws -> HTTPRawResponse {
-        try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
-        let raw = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path, query: query,
-                    requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
-        return raw
-    }
 }

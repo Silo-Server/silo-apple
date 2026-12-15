@@ -126,7 +126,10 @@ enum HeroBackdropPalette {
         }
     }
 
-    private static func sampleTints(from image: PlatformImage) -> Tints? {
+    /// Draws `image` into an `edge` × `edge` RGBA8 bitmap and returns row-major
+    /// sRGB pixels. Shared by `HeroBackdropPalette` and `AudioCoverPaletteSampler`
+    /// so every artwork palette uses one single-pass `CGContext` sampler.
+    static func samplePixels(from image: PlatformImage, edge: Int = sampleEdge) -> [RGB]? {
         #if canImport(UIKit)
         guard let cgImage = image.cgImage else { return nil }
         #elseif canImport(AppKit)
@@ -135,7 +138,6 @@ enum HeroBackdropPalette {
         }
         #endif
 
-        let edge = sampleEdge
         var bitmap = [UInt8](repeating: 0, count: edge * edge * 4)
         let drawn = bitmap.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
@@ -153,14 +155,19 @@ enum HeroBackdropPalette {
         }
         guard drawn else { return nil }
 
-        let pixels = stride(from: 0, to: bitmap.count, by: 4).map { index in
+        return stride(from: 0, to: bitmap.count, by: 4).map { index in
             RGB(
                 r: Double(bitmap[index]) / 255.0,
                 g: Double(bitmap[index + 1]) / 255.0,
                 b: Double(bitmap[index + 2]) / 255.0
             )
         }
-        guard let sampled = sample(pixels: pixels),
+    }
+
+    private static func sampleTints(from image: PlatformImage) -> Tints? {
+        let edge = sampleEdge
+        guard let pixels = samplePixels(from: image, edge: edge),
+              let sampled = sample(pixels: pixels),
               let corners = sampleCorners(pixels: pixels, width: edge, height: edge) else { return nil }
         return Tints(
             base: sampled.base.color,

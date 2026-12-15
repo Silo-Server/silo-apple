@@ -4,12 +4,22 @@ struct WatchPartyClientMessage: Encodable, Sendable {
     let type: String
     var sessionId: String? = nil
     var commandId: String? = nil
-    var action: WatchPartyTransportAction? = nil
+    var action: String? = nil
     var positionSeconds: Double? = nil
     var isPaused: Bool? = nil
     var isReady: Bool? = nil
     var ready: Bool? = nil
     var clientSentAt: Date? = nil
+    var preparation: Bool?
+    var transitionId: String?
+    var autoAdvance: Bool?
+    var guestControlPolicy: WatchPartyGuestControlPolicy?
+    var guestsCanSeek: Bool?
+    var resume: Bool?
+    var intent: String?
+    var contentId: String?
+    var hidden: Bool?
+    var requestId: String?
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -26,9 +36,62 @@ struct WatchPartyClientMessage: Encodable, Sendable {
     }
 }
 
+struct WatchPartyControlResult: Decodable, Equatable, Sendable {
+    let requestId: String
+    let action: String
+    let ok: Bool
+}
+
+/// The room may reply before URLSession resumes the sender. Keep the first
+/// receipt and allow older servers to finish through a read of room state.
+@MainActor
+final class WatchPartyControlReceipt {
+    enum Outcome { case accepted, rejected, dropped, unconfirmed }
+
+    let id = UUID().uuidString
+    private let action: String
+    private let replies = AsyncStream<Outcome>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    private var writeStarted = false
+    private var returnedUnconfirmed = false
+
+    init(action: String) { self.action = action }
+
+    func receive(_ result: WatchPartyControlResult) {
+        guard result.requestId == id, result.action == action else { return }
+        replies.continuation.yield(result.ok ? .accepted : .rejected)
+        replies.continuation.finish()
+    }
+
+    func willWrite() { writeStarted = true }
+
+    /// A failed send after handoff does not establish whether the server
+    /// applied the frame. A late callback can require another picker read.
+    @discardableResult
+    func didWrite(_ sent: Bool) -> Bool {
+        if sent { writeStarted = true } else { close() }
+        return returnedUnconfirmed
+    }
+
+    func close() { replies.continuation.finish() }
+
+    func outcome(timeout: Duration = .seconds(2)) async -> Outcome {
+        let timer = Task {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            close()
+        }
+        defer { timer.cancel() }
+        for await result in replies.stream { return result }
+        guard writeStarted else { return .dropped }
+        returnedUnconfirmed = true
+        return .unconfirmed
+    }
+}
+
 enum WatchPartyServerMessage: Decodable {
+    case controlResult(WatchPartyControlResult)
     case snapshot(WatchPartyRoom)
     case transport(WatchPartyTransportCommand)
+    case activity(WatchPartyActivity)
     case suggestions([WatchPartySuggestion])
     /// `receivedAt` is this device's clock when the frame was decoded, before
     /// it queues behind other room frames for the session.
@@ -45,7 +108,9 @@ enum WatchPartyServerMessage: Decodable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(String.self, forKey: .type) {
+        case "party_result": self = .controlResult(try WatchPartyControlResult(from: decoder))
         case "snapshot": self = .snapshot(try c.decode(WatchPartyRoom.self, forKey: .room))
+        case "room_activity": self = .activity(try WatchPartyActivity(from: decoder))
         case "transport_command": self = .transport(try c.decode(WatchPartyTransportCommand.self, forKey: .command))
         case "suggestions_update": self = .suggestions(try c.decode([WatchPartySuggestion].self, forKey: .suggestions))
         case "pong": self = .pong(client: try c.decode(Date.self, forKey: .clientSentAt),
@@ -130,9 +195,11 @@ final class WatchPartySocket: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
-    func send(_ message: WatchPartyClientMessage) async throws {
+    func send(_ message: WatchPartyClientMessage, willWrite: (() -> Void)? = nil) async throws {
         guard let task, receiver != nil else { throw WatchPartySocketError.closed }
-        try await task.send(.string(message.encoded()))
+        let frame = try message.encoded()
+        willWrite?()
+        try await task.send(.string(frame))
     }
 
     func close() {

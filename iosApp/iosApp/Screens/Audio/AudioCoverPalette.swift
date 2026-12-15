@@ -1,13 +1,10 @@
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import Nuke
 import SwiftUI
 
-/// Color palette sampled from an audiobook cover, used to build the
-/// PlexAmp-style ambient backdrop behind the player. Four quadrant
-/// averages drive the mesh gradient corners, the full-frame average
-/// anchors its center, and the most vivid quadrant becomes the accent
-/// that tints the transport controls.
+/// Color palette sampled from an audiobook cover, used to build the ambient
+/// backdrop behind the player. Four quadrant averages drive the mesh gradient
+/// corners, the full-frame average anchors its center, and the most vivid
+/// quadrant becomes the accent that tints the transport controls.
 struct AudioCoverPalette: Equatable {
     /// Quadrant averages in [topLeading, topTrailing, bottomLeading,
     /// bottomTrailing] order, normalized toward the OLED-dark theme.
@@ -30,144 +27,114 @@ struct AudioCoverPalette: Equatable {
     )
 }
 
-/// Samples `AudioCoverPalette` values off the main actor. Mirrors
-/// `HeroBackdropPalette`: Nuke downsamples during decode, then
-/// `CIAreaAverage` collapses each region to a single color.
+/// Samples `AudioCoverPalette` values off the main actor using
+/// `HeroBackdropPalette`'s shared single-pass 24×24 `CGContext` bitmap sampler
+/// and a session URL cache.
 enum AudioCoverPaletteSampler {
-    private static let ciContext = CIContext(options: [
-        .workingColorSpace: NSNull(),
-    ])
+    private static let sampleEdge = 24
+    @MainActor private static var cache: [String: AudioCoverPalette] = [:]
 
+    @concurrent
     static func palette(for urlString: String?) async -> AudioCoverPalette? {
         guard let urlString, let url = URL(string: urlString) else { return nil }
-        // 64 px ImageIO thumbnail: decoded straight from the data instead of
-        // decoding the full cover and resizing it.
+        if let cached = await MainActor.run(body: { cache[url.absoluteString] }) {
+            return cached
+        }
         let request = PosterImageCache.paletteSampleRequest(for: url)
         guard let image = try? await ImagePipeline.shared.image(for: request) else {
             return nil
         }
-        return await Task.detached(priority: .utility) {
-            samplePalette(from: image)
-        }.value
+        guard !Task.isCancelled, let sampled = samplePalette(from: image), !Task.isCancelled else { return nil }
+        await MainActor.run { cache[url.absoluteString] = sampled }
+        return sampled
     }
 
     private static func samplePalette(from image: PlatformImage) -> AudioCoverPalette? {
-        #if canImport(UIKit)
-        guard let ciImage = CIImage(image: image) else { return nil }
-        #elseif canImport(AppKit)
-        guard let data = image.tiffRepresentation,
-              let ciImage = CIImage(data: data) else {
-            return nil
+        let edge = sampleEdge
+        guard let pixels = HeroBackdropPalette.samplePixels(from: image, edge: edge),
+              pixels.count == edge * edge else { return nil }
+
+        let half = edge / 2
+        // Top-leading, top-trailing, bottom-leading, bottom-trailing sums.
+        var rSum = [0.0, 0.0, 0.0, 0.0]
+        var gSum = [0.0, 0.0, 0.0, 0.0]
+        var bSum = [0.0, 0.0, 0.0, 0.0]
+        var counts = [0.0, 0.0, 0.0, 0.0]
+
+        for y in 0..<edge {
+            let rowBit = y < half ? 0 : 2
+            for x in 0..<edge {
+                let quadrant = rowBit + (x < half ? 0 : 1)
+                let pixel = pixels[y * edge + x]
+                rSum[quadrant] += pixel.r
+                gSum[quadrant] += pixel.g
+                bSum[quadrant] += pixel.b
+                counts[quadrant] += 1
+            }
         }
-        #endif
 
-        let extent = ciImage.extent
-        guard extent.width > 1, extent.height > 1 else { return nil }
-
-        let halfWidth = extent.width / 2
-        let halfHeight = extent.height / 2
-        // CIImage origin is bottom-left; order the rects so the palette
-        // reads in SwiftUI's top-leading-first orientation.
-        let quadrants = [
-            CGRect(x: extent.minX, y: extent.midY, width: halfWidth, height: halfHeight),
-            CGRect(x: extent.midX, y: extent.midY, width: halfWidth, height: halfHeight),
-            CGRect(x: extent.minX, y: extent.minY, width: halfWidth, height: halfHeight),
-            CGRect(x: extent.midX, y: extent.minY, width: halfWidth, height: halfHeight),
-        ]
-
-        var rawCorners: [RGB] = []
-        for rect in quadrants {
-            guard let rgb = averageColor(of: ciImage, in: rect) else { return nil }
-            rawCorners.append(rgb)
+        let rawCorners = (0..<4).map { q in
+            let n = max(counts[q], 1)
+            return HeroBackdropPalette.RGB(r: rSum[q] / n, g: gSum[q] / n, b: bSum[q] / n)
         }
-        guard let rawCenter = averageColor(of: ciImage, in: extent) else { return nil }
+        let total = max(counts.reduce(0, +), 1)
+        let rawCenter = HeroBackdropPalette.RGB(
+            r: rSum.reduce(0, +) / total,
+            g: gSum.reduce(0, +) / total,
+            b: bSum.reduce(0, +) / total
+        )
 
-        let accentSource = rawCorners.max(by: { $0.vividness < $1.vividness }) ?? rawCenter
+        let accentSource = rawCorners.max(by: { $0.audioVividness < $1.audioVividness }) ?? rawCenter
         return AudioCoverPalette(
-            corners: rawCorners.map { $0.dimmedForBackdrop().color },
-            center: rawCenter.dimmedForBackdrop().color,
-            accent: accentSource.boostedForAccent().color
-        )
-    }
-
-    private static func averageColor(of image: CIImage, in rect: CGRect) -> RGB? {
-        let filter = CIFilter.areaAverage()
-        filter.inputImage = image
-        filter.extent = rect
-        guard let output = filter.outputImage else { return nil }
-
-        var bitmap = [UInt8](repeating: 0, count: 4)
-        ciContext.render(
-            output,
-            toBitmap: &bitmap,
-            rowBytes: 4,
-            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
-            format: .RGBA8,
-            colorSpace: CGColorSpaceCreateDeviceRGB()
-        )
-        return RGB(
-            r: Double(bitmap[0]) / 255.0,
-            g: Double(bitmap[1]) / 255.0,
-            b: Double(bitmap[2]) / 255.0
+            corners: rawCorners.map { $0.dimmedForAudioBackdrop().color },
+            center: rawCenter.dimmedForAudioBackdrop().color,
+            accent: accentSource.boostedForAudioAccent().color
         )
     }
 }
 
-private struct RGB {
-    var r: Double
-    var g: Double
-    var b: Double
-
-    var color: Color { Color(red: r, green: g, blue: b) }
-
-    var luminance: Double { 0.2126 * r + 0.7152 * g + 0.0722 * b }
-
-    var saturation: Double {
-        let maxC = max(r, g, b)
-        let minC = min(r, g, b)
-        guard maxC > 0 else { return 0 }
-        return (maxC - minC) / maxC
-    }
-
+extension HeroBackdropPalette.RGB {
     /// Saturation weighted by brightness — favors colors that read as
     /// "the" cover color over both dark mud and washed-out highlights.
-    var vividness: Double { saturation * (0.35 + 0.65 * max(r, g, b)) }
+    var audioVividness: Double {
+        let (_, saturation, value) = hsv
+        return saturation * (0.35 + 0.65 * value)
+    }
 
     /// Pull the sample down toward the OLED background so the mesh sits
     /// behind controls without fighting them, keeping a floor so very
     /// dark covers still read as tinted.
-    func dimmedForBackdrop() -> RGB {
+    func dimmedForAudioBackdrop() -> HeroBackdropPalette.RGB {
         let target = 0.16
         let lum = luminance
         let scale: Double
         if lum <= 0.001 {
-            return RGB(r: 0.05, g: 0.05, b: 0.07)
+            return HeroBackdropPalette.RGB(r: 0.05, g: 0.05, b: 0.07)
         } else if lum > target {
             scale = target / lum
         } else {
             scale = min(1.6, target / max(lum, 0.04))
         }
-        return RGB(r: min(1, r * scale), g: min(1, g * scale), b: min(1, b * scale))
+        return HeroBackdropPalette.RGB(r: min(1, r * scale), g: min(1, g * scale), b: min(1, b * scale))
     }
 
     /// Lift the sample into a control tint: bright enough to pass on
-    /// the dark backdrop, desaturated enough to keep glyphs readable.
-    func boostedForAccent() -> RGB {
-        let maxC = max(r, g, b)
-        // Near-grey sample (black-and-white covers): keep the app's
-        // monochrome primary instead of inventing a hue.
-        guard saturation > 0.12, maxC > 0.001 else {
-            return RGB(r: 0.93, g: 0.93, b: 0.93)
+    /// dark glass, without turning monochrome covers neon.
+    func boostedForAudioAccent() -> HeroBackdropPalette.RGB {
+        guard hsv.saturation >= 0.15 else {
+            return HeroBackdropPalette.RGB(r: 0.93, g: 0.93, b: 0.93)
         }
-        let targetBrightness = 0.92
-        let scale = targetBrightness / maxC
-        var boosted = RGB(r: min(1, r * scale), g: min(1, g * scale), b: min(1, b * scale))
-        // Blend toward white a touch so saturated accents stay legible
-        // as fills behind dark glyphs.
-        let lift = 0.18
-        boosted.r = boosted.r + (1 - boosted.r) * lift
-        boosted.g = boosted.g + (1 - boosted.g) * lift
-        boosted.b = boosted.b + (1 - boosted.b) * lift
-        return boosted
+        let target = 0.62
+        guard luminance < target else { return self }
+        // Scaling alone clips saturated channels before dark blues reach
+        // the target. Mix in just enough white to keep black controls legible.
+        let scale = min(target / max(luminance, 0.001), 1 / max(r, g, b))
+        let lifted = HeroBackdropPalette.RGB(r: r * scale, g: g * scale, b: b * scale)
+        let white = max(0, (target - lifted.luminance) / (1 - lifted.luminance))
+        return HeroBackdropPalette.RGB(
+            r: lifted.r + (1 - lifted.r) * white,
+            g: lifted.g + (1 - lifted.g) * white,
+            b: lifted.b + (1 - lifted.b) * white
+        )
     }
 }

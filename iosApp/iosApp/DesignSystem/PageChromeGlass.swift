@@ -39,6 +39,10 @@ struct PageChromeGlass: View {
     /// The length of the soft edge's fade. Longer than the tail, so the
     /// fade is already under way at the chrome's lower edge.
     private static let softEdgeFadeLength: CGFloat = 70
+    #if os(macOS)
+    /// Height of the soft fade below the scrolling header strip on macOS.
+    private static let macFadeLength: CGFloat = 32
+    #endif
 
     let scrollState: PageChromeScrollState
 
@@ -94,7 +98,7 @@ struct PageChromeGlass: View {
             // Extend the strip a little below the chrome and fade only that
             // extension, so the title and pills keep a full blur behind them
             // while the strip still melts into the page with no hard line.
-            .padding(.bottom, -SiloTheme.macPageChromeFadeLength)
+            .padding(.bottom, -Self.macFadeLength)
             .mask {
                 VStack(spacing: 0) {
                     Color.black
@@ -103,7 +107,7 @@ struct PageChromeGlass: View {
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: SiloTheme.macPageChromeFadeLength)
+                    .frame(height: Self.macFadeLength)
                 }
             }
             // Run under the Mac sidebar too, so the strip does not end in a
@@ -139,7 +143,7 @@ extension View {
     func pageChromeBacking(scrollState: PageChromeScrollState, outset: EdgeInsets) -> some View {
         #if os(iOS)
         background {
-            PageChromeBackingGlass(scrollState: scrollState, outset: outset, besideStatusColumn: true)
+            PageChromeBackingGlass(scrollState: scrollState, outset: outset, onlyBesideStatusColumn: true)
         }
         #else
         self
@@ -147,11 +151,10 @@ extension View {
     }
 
     /// A glass pill behind one header control (the action cluster, and on
-    /// iPad the library selector and the sidebar button) on iPhone and
-    /// iPad, where the page's backing is a soft edge with no bar to hold it. It fades in on the soft
-    /// edge's schedule, like the glass circles on the Detail page's
-    /// buttons. Beside the iPhone Duo's status column `pageChromeBacking`
-    /// draws the glass instead.
+    /// iPad/Duo the library selector and the sidebar button) on iPhone and
+    /// iPad, where the page's backing is a soft edge with no bar to hold it.
+    /// Draws both on standard screens and beside the iPhone Duo's status column,
+    /// fading in on the soft edge's schedule.
     /// Every pill is `PageChromeGlass.pillHeight` tall, centred on the item,
     /// so pills match across pages and beside each other; one grows only
     /// when its item is taller, as at large text sizes. `sideOutset` extends
@@ -167,7 +170,7 @@ extension View {
                 PageChromeBackingGlass(
                     scrollState: scrollState,
                     outset: EdgeInsets(top: 0, leading: sideOutset.leading, bottom: 0, trailing: sideOutset.trailing),
-                    besideStatusColumn: false
+                    onlyBesideStatusColumn: false
                 )
             }
         } else {
@@ -183,15 +186,16 @@ extension View {
 private struct PageChromeBackingGlass: View {
     let scrollState: PageChromeScrollState
     let outset: EdgeInsets
-    /// Which layout draws this glass: the folded iPhone Duo's, beside its
-    /// status column, or every other.
-    let besideStatusColumn: Bool
+    /// When true, draws only beside the folded iPhone Duo's status column
+    /// (for leading titles/wordmarks that otherwise rely on the full-width
+    /// soft edge). When false, draws in every iOS layout including folded Duo.
+    let onlyBesideStatusColumn: Bool
 
     @Environment(\.statusColumn) private var statusColumn
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
-        if (statusColumn != nil) == besideStatusColumn {
+        if !onlyBesideStatusColumn || statusColumn != nil {
             PageChromeStaticGlass(reduceTransparency: reduceTransparency, cornerRadius: 28)
                 .equatable()
                 .padding(EdgeInsets(
@@ -200,7 +204,7 @@ private struct PageChromeBackingGlass: View {
                     bottom: -outset.bottom,
                     trailing: -outset.trailing
                 ))
-                .frame(minHeight: besideStatusColumn ? nil : PageChromeGlass.pillHeight)
+                .frame(minHeight: onlyBesideStatusColumn ? nil : PageChromeGlass.pillHeight)
                 .opacity(
                     pageChromeSmoothProgress(
                         scrollState.offset,

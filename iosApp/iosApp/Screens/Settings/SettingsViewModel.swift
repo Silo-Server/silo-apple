@@ -124,6 +124,15 @@ final class SettingsViewModel {
         set { PlayerSettings.shared.setNextUpPromptSeconds(newValue) }
     }
 
+    /// Show Next Up offers Off first, where the server stores it.
+    var offersNextUpOff: Bool { PlayerSettings.shared.offersNextUpOff }
+
+    /// The Show Next Up choice: ``offTag`` for Off, otherwise the seconds.
+    var nextUpChoiceTag: String {
+        let settings = PlayerSettings.shared
+        return settings.showsNextUp ? String(settings.nextUpPromptSeconds) : Self.offTag
+    }
+
     var introSkipMode: IntroSkipMode {
         get { PlayerSettings.shared.introSkipMode }
         set { PlayerSettings.shared.setIntroSkipMode(newValue) }
@@ -235,6 +244,20 @@ final class SettingsViewModel {
     /// False only when the server is known to predate subtitle text opacity.
     var offersSubtitleTextOpacity: Bool {
         PlayerSettings.shared.offersSubtitleTextOpacity
+    }
+
+    var subtitleBrightness: SubtitleBrightness { PlayerSettings.shared.subtitleBrightness }
+    var subtitleUsesDeviceBrightnessOverride: Bool {
+        PlayerSettings.shared.subtitleUsesDeviceBrightnessOverride
+    }
+
+    func effectiveSubtitleBrightness(for range: SubtitleDynamicRange) -> Int {
+        PlayerSettings.shared.effectiveSubtitleBrightness(for: range)
+    }
+
+    /// False only when the server is known to predate manifest revision 32.
+    var offersSubtitleBrightness: Bool {
+        PlayerSettings.shared.offersSubtitleBrightness
     }
 
     /// Profile-scoped preferences written through the canonical settings API.
@@ -535,6 +558,8 @@ final class SettingsViewModel {
         let auth = showsLearnedLimit || showsConnectionGroup
             ? await TokenStore.shared.captureOrdinaryRequestAuth()
             : nil
+        // A plan summary on its way can change what the server answers.
+        if auth != nil { await PlanSummaryJournal.shared.waitForSends() }
         let connection: APIv2PlaybackConnection? = if let auth {
             try? await SiloAPI.shared.apiV2Client.playbackConnection(auth: auth)
         } else {
@@ -805,22 +830,24 @@ final class SettingsViewModel {
         case .maxBitrate: return PlayerSettings.shared.maxBitrateKbps.map(String.init) ?? Self.noBitrateLimitTag
         case .cellularQuality: return cellularQualityPresetId ?? Self.customQualityTag
         case .bufferingQualityMode: return bufferingQualityMode.wireValue
-        case .audioLanguage: return preferredAudioLanguage
+        case .audioLanguage: return audioLanguageChoiceID
         case .introSkipMode: return introSkipMode.wireValue
         case .autoSkipCredits: return skipCredits ? Self.onTag : Self.offTag
         case .autoPlayNext: return autoPlayNext ? Self.onTag : Self.offTag
-        case .nextUpPrompt: return String(nextUpPromptSeconds)
+        case .nextUpPrompt: return nextUpChoiceTag
         }
     }
 
     /// Apply a picker choice for a profile-backed Playback row.
     func selectPlayback(_ tag: String, for setting: ProfileBackedPlaybackSetting) {
         // Choosing what is already checked changes nothing — in particular a
-        // stored "No preference" re-chosen must not fall back to the profile.
-        guard tag != playbackSelectionTag(setting) else { return }
-        // "No preference" is not stored on a device either: it clears the
-        // device's own language, exactly like "Use Profile Setting".
-        if tag == Self.useProfileSettingTag || (setting == .audioLanguage && tag.isEmpty) {
+        // stored "Original language" re-chosen must not fall back to the profile.
+        // A device null row from an earlier build also shows as "Original
+        // language", but a server before manifest revision 35 reads it as no
+        // preference, so choosing the row then stores the sentinel.
+        let storesNull = setting == .audioLanguage && !usesProfileSetting(setting) && preferredAudioLanguage.isEmpty
+        guard storesNull || tag != playbackSelectionTag(setting) else { return }
+        if tag == Self.useProfileSettingTag {
             useProfileSetting(setting)
             return
         }
@@ -841,6 +868,9 @@ final class SettingsViewModel {
             guard let mode = BufferingQualityMode(wireValue: tag) else { return }
             bufferingQualityMode = mode
         case .audioLanguage:
+            // "Original language" is stored as the contract's sentinel, not
+            // as null: a null device row is also "Original language" from
+            // revision 35, but an older server reads it as no preference.
             preferredAudioLanguage = tag
         case .introSkipMode:
             guard let mode = IntroSkipMode(wireValue: tag) else { return }
@@ -850,7 +880,16 @@ final class SettingsViewModel {
         case .autoPlayNext:
             autoPlayNext = tag == Self.onTag
         case .nextUpPrompt:
+            // Off leaves the timing alone. Where the server stores Off, a time
+            // writes both keys, so the row's choice is this device's whole
+            // choice and a later profile Off does not override half of it.
+            let settings = PlayerSettings.shared
+            if tag == Self.offTag {
+                settings.setNextUpEnabled(false)
+                return
+            }
             guard let seconds = Int(tag) else { return }
+            if settings.offersNextUpOff { settings.setNextUpEnabled(true) }
             nextUpPromptSeconds = seconds
         }
     }
@@ -863,11 +902,12 @@ final class SettingsViewModel {
         }
     }
 
-    /// A device "No preference" left by an earlier build, which stored it as
-    /// a value. It gets its own entry so the picker never shows a choice that
-    /// is not what is stored; choosing anything else replaces it.
-    var hasStoredNoAudioLanguagePreference: Bool {
-        !usesProfileSetting(.audioLanguage) && preferredAudioLanguage.isEmpty
+    /// The audio language picker's row for the resolved value. Unset and the
+    /// original-language sentinel are one row, "Original language", whose id
+    /// is the sentinel, whether this device stores it or the profile does.
+    var audioLanguageChoiceID: String {
+        let code = preferredAudioLanguage
+        return code.isEmpty ? PlaybackPrefSentinel.originalLanguage : PlaybackPrefSentinel.canonical(code)
     }
 
     // MARK: Use Profile Settings
@@ -899,6 +939,29 @@ final class SettingsViewModel {
     @MainActor
     func setSubtitleDeviceOverrideEnabled(_ enabled: Bool) async {
         await PlayerSettings.shared.setSubtitleDeviceOverrideEnabled(enabled)
+    }
+
+    @MainActor
+    func setSubtitleBrightness(_ brightness: SubtitleBrightness) async {
+        await PlayerSettings.shared.setSubtitleBrightness(brightness)
+    }
+
+    /// Stages a subtitle brightness edit synchronously so consecutive edits
+    /// across dynamic-range buckets compose before flushing asynchronously.
+    @MainActor
+    func updateSubtitleBrightness(_ mutate: (inout SubtitleBrightness) -> Void) {
+        var next = PlayerSettings.shared.subtitleBrightness
+        mutate(&next)
+        guard next != PlayerSettings.shared.subtitleBrightness || PlayerSettings.shared.subtitleMatchesSystemAppearance else {
+            return
+        }
+        PlayerSettings.shared.stageSubtitleBrightness(next)
+        Task { await PlayerSettings.shared.flushPendingDeviceSettings() }
+    }
+
+    @MainActor
+    func setSubtitleBrightnessDeviceOverrideEnabled(_ enabled: Bool) async {
+        await PlayerSettings.shared.setSubtitleBrightnessDeviceOverrideEnabled(enabled)
     }
 
     func setSubtitleMatchesSystemAppearance(_ enabled: Bool) {

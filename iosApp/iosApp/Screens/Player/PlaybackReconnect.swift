@@ -103,7 +103,7 @@ enum PlaybackReconnectPolicy {
             return status >= 500 || status == 408 || status == 429
         }
         var transport = error
-        if case HTTPError.network(let underlying) = error { transport = underlying }
+        if case HTTPError.network(let underlying, _) = error { transport = underlying }
         if let urlError = transport as? URLError { return urlError.code != .cancelled }
         if case HTTPError.network = error { return true }
         return false

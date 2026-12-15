@@ -4,14 +4,18 @@ import Foundation
 /// Admin and metadata-curator operations backed exclusively by `/api/v2/admin/...`.
 extension APIv2Client {
 
+    func metadataCatalogCapabilities(auth: CapturedOrdinaryRequestAuth) async throws -> MetadataCatalogCapabilities {
+        let raw = try await ownedRequest(method: "GET", path: "/api/v2/admin/catalog/capabilities", auth: auth)
+        return try HTTPClient.makeJSONDecoder().decode(MetadataCatalogCapabilities.self, from: raw.data)
+    }
+
     // MARK: - Fix Match
 
     func adminItemMatchHints(
         id: String,
         libraryId: Int? = nil,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> AdminMatchHints {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
         var query: [String: String] = [:]
         if let libraryId { query["library_id"] = String(libraryId) }
@@ -28,11 +32,10 @@ extension APIv2Client {
     func searchAdminItemMatches(
         id: String,
         request: AdminMatchSearchRequest,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> AdminMatchSearchResponse {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
-        let body = try Self.snakeCaseJSONEncoder().encode(request)
+        let body = try Self.sortedSnakeCaseEncoder.encode(request)
         let raw = try await ownedRequest(
             method: "POST",
             path: "/api/v2/admin/items/\(segment)/match/search",
@@ -47,11 +50,10 @@ extension APIv2Client {
     func applyAdminItemMatch(
         id: String,
         request: AdminMatchApplyRequest,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> AdminMatchApplyResponse {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
-        let body = try Self.snakeCaseJSONEncoder().encode(request)
+        let body = try Self.sortedSnakeCaseEncoder.encode(request)
         let raw = try await ownedRequest(
             method: "POST",
             path: "/api/v2/admin/items/\(segment)/match/apply",
@@ -67,9 +69,8 @@ extension APIv2Client {
 
     func adminItemImages(
         id: String,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> AdminItemImagesResponse {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
         var allImages: [AdminItemImage] = []
         var seenCursors: Set<String> = []
@@ -108,11 +109,10 @@ extension APIv2Client {
     func applyAdminItemImage(
         id: String,
         request: AdminImageApplyRequest,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> AdminImageApplyResponse {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
-        let body = try Self.snakeCaseJSONEncoder().encode(request)
+        let body = try Self.sortedSnakeCaseEncoder.encode(request)
         let raw = try await ownedRequest(
             method: "POST",
             path: "/api/v2/admin/items/\(segment)/images/apply",
@@ -128,9 +128,8 @@ extension APIv2Client {
         id: String,
         slot: MetadataImageSlot,
         image: ValidatedUploadImage,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> AdminImageApplyResponse {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
         let boundary = "SiloArtwork-\(UUID().uuidString)"
         let body = Self.artworkUploadMultipartBody(slot: slot.rawValue, image: image, boundary: boundary)
@@ -151,9 +150,8 @@ extension APIv2Client {
     func updateAdminItemMetadata(
         id: String,
         patch: AdminItemMetadataPatch,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> ItemDetail {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
         let body = try JSONEncoder().encode(patch)
         let raw = try await ownedRequest(
@@ -173,11 +171,11 @@ extension APIv2Client {
     func refreshAdminItemMetadata(
         id: String,
         mode: MetadataRefreshMode,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        libraryId: Int?,
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> AdminTaskJob {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
-        let body = try Self.snakeCaseJSONEncoder().encode(AdminRefreshItemMetadataRequest(mode: mode))
+        let body = try Self.sortedSnakeCaseEncoder.encode(AdminRefreshItemMetadataRequest(mode: mode, libraryId: libraryId.map(String.init)))
         let raw = try await ownedRequest(
             method: "POST",
             path: "/api/v2/admin/items/\(segment)/refresh-metadata",
@@ -187,14 +185,15 @@ extension APIv2Client {
         guard raw.statusCode == 200 || raw.statusCode == 202 else {
             throw APIv2Error.httpStatus(raw.statusCode)
         }
-        return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(AdminTaskJob.self, from: raw.data)
+        var job = try HTTPClient.makeJSONDecoder().decode(AdminTaskJob.self, from: raw.data)
+        job.retryAfter = raw.header("retry-after").flatMap(TimeInterval.init)
+        return job
     }
 
     func adminJob(
         id: String,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> AdminTaskJob {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
         let raw = try await ownedRequest(
             method: "GET",
@@ -202,16 +201,17 @@ extension APIv2Client {
             auth: auth
         )
         guard raw.statusCode == 200 else { throw APIv2Error.httpStatus(raw.statusCode) }
-        return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(AdminTaskJob.self, from: raw.data)
+        var job = try HTTPClient.makeJSONDecoder().decode(AdminTaskJob.self, from: raw.data)
+        job.retryAfter = raw.header("retry-after").flatMap(TimeInterval.init)
+        return job
     }
 
     // MARK: - Item Files (Multi-Library Disambiguation)
 
     func adminItemFiles(
         id: String,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
+        auth: CapturedOrdinaryRequestAuth
     ) async throws -> [AdminItemFile] {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
         let segment = try catalogPathSegment(id)
         var allFiles: [AdminItemFile] = []
         var seenCursors: Set<String> = []
@@ -244,11 +244,10 @@ extension APIv2Client {
     func translateAdminItemMetadata(
         id: String,
         request: AdminTranslateMetadataRequest,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
-    ) async throws -> AdminMetadataTranslationJob {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
+        auth: CapturedOrdinaryRequestAuth
+    ) async throws -> APIv2MetadataTranslationJob {
         let segment = try catalogPathSegment(id)
-        let body = try Self.snakeCaseJSONEncoder().encode(request)
+        let body = try Self.sortedSnakeCaseEncoder.encode(request)
         let raw = try await ownedRequest(
             method: "POST",
             path: "/api/v2/admin/items/\(segment)/metadata-translation",
@@ -259,14 +258,13 @@ extension APIv2Client {
             throw APIv2Error.httpStatus(raw.statusCode)
         }
         return try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url)
-            .decode(AdminMetadataTranslationJob.self, from: raw.data)
+            .decode(APIv2MetadataTranslationJob.self, from: raw.data)
     }
 
     func adminMetadataTranslationJobs(
         id: String,
-        auth suppliedAuth: CapturedOrdinaryRequestAuth? = nil
-    ) async throws -> [AdminMetadataTranslationJob] {
-        guard let auth = await ownerOrCurrent(suppliedAuth) else { throw HTTPError.requestIdentityChanged }
+        auth: CapturedOrdinaryRequestAuth
+    ) async throws -> [APIv2MetadataTranslationJob] {
         let segment = try catalogPathSegment(id)
         let raw = try await ownedRequest(
             method: "GET",
@@ -280,13 +278,6 @@ extension APIv2Client {
     }
 
     // MARK: - Helpers
-
-    private static func snakeCaseJSONEncoder() -> JSONEncoder {
-        let encoder = JSONEncoder()
-        encoder.keyEncodingStrategy = .convertToSnakeCase
-        encoder.outputFormatting = [.sortedKeys]
-        return encoder
-    }
 
     static func artworkUploadMultipartBody(
         slot: String,

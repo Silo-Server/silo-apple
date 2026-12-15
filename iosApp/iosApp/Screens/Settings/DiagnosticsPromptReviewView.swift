@@ -17,10 +17,12 @@ struct DiagnosticsPromptReviewView: View {
                 }
                 .disabled(model.isWorking)
 
-                DiagnosticsAlwaysSendButton(
-                    model: model,
-                    message: .diagnosticsAlwaysSendPromptMessageMany
-                )
+                if model.allowsAlwaysSend {
+                    DiagnosticsAlwaysSendButton(
+                        model: model,
+                        message: .diagnosticsAlwaysSendPromptMessageMany
+                    )
+                }
 
                 Button(.diagnosticsPromptDontSendButton, role: .cancel, action: model.declinePrompt)
                     .disabled(model.isWorking)

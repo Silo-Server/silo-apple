@@ -1,6 +1,7 @@
 import Foundation
 #if os(iOS)
 import XCTest
+import UIKit
 @testable import Silo
 
 final class MetadataCurationTests: XCTestCase {
@@ -98,14 +99,14 @@ final class MetadataCurationTests: XCTestCase {
     func testFieldLockMappingMatchesServerContract() {
         XCTAssertEqual(
             MetadataFieldLock.supportedLocks(for: "movie"),
-            [.name, .overview, .contentRating, .runtime, .releaseDates, .rating, .genres, .studios, .tags, .images]
+            [.name, .overview, .contentRating, .runtime, .releaseDates, .rating, .genres, .studios, .tags, .images, .poster, .backdrop, .logo]
         )
         XCTAssertEqual(
             MetadataFieldLock.supportedLocks(for: "series"),
-            [.name, .overview, .contentRating, .releaseDates, .airSchedule, .rating, .genres, .studios, .tags, .images]
+            [.name, .overview, .contentRating, .releaseDates, .airSchedule, .rating, .genres, .studios, .tags, .images, .poster, .backdrop, .logo]
         )
-        XCTAssertEqual(MetadataFieldLock.supportedLocks(for: "season"), [.name, .overview, .releaseDates])
-        XCTAssertEqual(MetadataFieldLock.supportedLocks(for: "episode"), [.name, .overview, .runtime, .releaseDates])
+        XCTAssertEqual(MetadataFieldLock.supportedLocks(for: "season"), [.name, .overview, .releaseDates, .poster, .backdrop])
+        XCTAssertEqual(MetadataFieldLock.supportedLocks(for: "episode"), [.name, .overview, .runtime, .releaseDates, .still])
 
         XCTAssertEqual(MetadataFieldLock.lock(forFieldKey: "sort_title", mediaType: "movie"), .name)
         XCTAssertEqual(MetadataFieldLock.lock(forFieldKey: "tagline", mediaType: "movie"), .overview)
@@ -150,25 +151,27 @@ final class MetadataCurationTests: XCTestCase {
         XCTAssertEqual(MetadataImageSlot.slots(forMediaType: "movie"), [.poster, .backdrop, .logo])
         XCTAssertEqual(MetadataImageSlot.slots(forMediaType: "series"), [.poster, .backdrop, .logo])
         XCTAssertEqual(MetadataImageSlot.slots(forMediaType: "season"), [.poster, .backdrop])
-        XCTAssertEqual(MetadataImageSlot.slots(forMediaType: "episode"), [])
+        XCTAssertEqual(MetadataImageSlot.slots(forMediaType: "episode"), [.still])
     }
 
-    func testImageUploadValidatorChecksMagicBytesAndSizeCap() throws {
+    func testImageUploadValidatorChecksFormatsAndSizeCap() throws {
         XCTAssertThrowsError(try ImageUploadValidator.validate(Data())) { error in
             XCTAssertEqual(error as? ImageUploadValidationError, .empty)
         }
 
-        let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).image { _ in }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.8))
         let validatedJpeg = try ImageUploadValidator.validate(jpeg)
         XCTAssertEqual(validatedJpeg.mimeType, "image/jpeg")
         XCTAssertEqual(validatedJpeg.fileExtension, "jpg")
 
-        let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00])
+        let png = try XCTUnwrap(image.pngData())
+        XCTAssertThrowsError(try ImageUploadValidator.validate(Data(png.prefix(8))))
         let validatedPng = try ImageUploadValidator.validate(png)
         XCTAssertEqual(validatedPng.mimeType, "image/png")
         XCTAssertEqual(validatedPng.fileExtension, "png")
 
-        let webp = Data([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50])
+        let webp = try XCTUnwrap(Data(base64Encoded: "UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoCAAIAAUAmJaQAA3AA/v02aAA="))
         let validatedWebp = try ImageUploadValidator.validate(webp)
         XCTAssertEqual(validatedWebp.mimeType, "image/webp")
         XCTAssertEqual(validatedWebp.fileExtension, "webp")
@@ -182,6 +185,12 @@ final class MetadataCurationTests: XCTestCase {
         oversized[0] = 0xFF
         oversized[1] = 0xD8
         oversized[2] = 0xFF
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try oversized.write(to: url)
+        XCTAssertThrowsError(try ImageUploadValidator.read(url)) { error in
+            XCTAssertEqual(error as? ImageUploadValidationError, .tooLarge(maxBytes: ImageUploadValidator.maxBytes))
+        }
         XCTAssertThrowsError(try ImageUploadValidator.validate(oversized)) { error in
             XCTAssertEqual(error as? ImageUploadValidationError, .tooLarge(maxBytes: ImageUploadValidator.maxBytes))
         }
@@ -427,11 +436,18 @@ final class MetadataCurationTests: XCTestCase {
         vm.tmdbIdText = "438631"
         vm.tvdbIdText = "999"
         vm.customProviders = [.init(key: "anilist", value: "123")]
-        vm.triggerSearch(clearExternalIds: true)
+        vm.hints = AdminMatchHints(title: "Dune", year: 2021,
+            providerIds: ["imdb": vm.imdbIdText, "tmdb": vm.tmdbIdText, "tvdb": vm.tvdbIdText, "anilist": "123"])
+        vm.editQuery("Another title")
         XCTAssertEqual(vm.imdbIdText, "")
         XCTAssertEqual(vm.tmdbIdText, "")
         XCTAssertEqual(vm.tvdbIdText, "")
         XCTAssertTrue(vm.customProviders.isEmpty)
+        vm.imdbIdText = "tt1234567"
+        vm.editQuery("User edit")
+        XCTAssertEqual(vm.buildSearchRequest(libraryId: 2).imdbId, "tt1234567")
+        vm.switchLibrary(to: 1)
+        XCTAssertNil(vm.buildSearchRequest(libraryId: 1).imdbId)
         vm.cancelPendingWork()
     }
 
@@ -456,6 +472,97 @@ final class MetadataCurationTests: XCTestCase {
         XCTAssertFalse(audiobook.supportsArtwork)
         XCTAssertFalse(audiobook.supportsEditMetadata)
         XCTAssertFalse(audiobook.supportsRefresh)
+    }
+
+    @MainActor
+    func testIndividualLocksTagsAndLocalizedNumbers() throws {
+        let data = Data(#"{"content_id":"movie:10","type":"movies","title":"Title","rating_imdb":8.175,"locked_fields":[14,92]}"#.utf8)
+        let item = try HTTPClient.makeJSONDecoder().decode(ItemDetail.self, from: data)
+        let model = EditMetadataViewModel(target: .from(detail: item), preloadedDetail: item, locale: Locale(identifier: "fr_FR"))
+        XCTAssertTrue(model.isMovie)
+        XCTAssertTrue(model.isLocked(.poster))
+        XCTAssertEqual(model.ratingImdb, "8,175")
+        XCTAssertTrue(model.buildPatch().isEmpty)
+        model.pendingTags["genres"] = "Drama, Comedy, drama"
+        XCTAssertTrue(model.hasUnsavedChanges)
+        model.commitTags()
+        model.ratingImdb = "8,25"
+        model.setAllLocks(false)
+        let patch = model.buildPatch()
+        XCTAssertEqual(patch.genres, ["Drama", "Comedy"])
+        XCTAssertEqual(patch.ratingImdb, .set(8.25))
+        XCTAssertEqual(patch.lockedFields, [92])
+        XCTAssertEqual(MetadataFieldLock.lock(forFieldKey: "title", mediaType: " TVSHOWS "), .name)
+        XCTAssertEqual(MetadataFieldLock.supportedLocks(for: "episodes").last, .still)
+    }
+
+    @MainActor
+    func testRematchReplacesOnlyTheAffectedLibraryAndSurvivesRefit() throws {
+        let router = AppRouter()
+        router.presentItemDetail(contentId: "old", libraryId: 1)
+        router.itemDetailSeriesSelectionDidChange(SeriesDetailContext(seriesContentId: "old", episodeContentId: "part", seasonNumber: 1))
+        router.presentItemDetail(contentId: "old", libraryId: 2)
+        router.applyMetadataChange(.init(contentId: "old", replacedByContentId: "split", seriesId: "old", libraryId: 2))
+        XCTAssertEqual(router.visibleItemDetailRoutes, [.itemDetail(contentId: "old", libraryId: 1),
+                                                      .itemDetail(contentId: "split", libraryId: 2)])
+        router.goBackInItemDetail()
+        router.applyMetadataChange(.init(contentId: "old", replacedByContentId: "new", seriesId: "old", libraryId: 1))
+        router.presentsItemDetailFullWindow = true
+        router.refitItemDetail()
+        XCTAssertEqual(router.presentedItemDetail?.contentId, "new")
+        XCTAssertNil(router.presentedItemDetail?.resumeContext)
+    }
+
+    @MainActor
+    func testTranslationFollowsTheAcceptedJobAmongOtherLanguages() throws {
+        let json = Data("""
+        {"jobs":[
+          {"id":"2","target_kind":"item","content_id":"movie","target_language":"es","status":"running"},
+          {"id":"1","target_kind":"item","content_id":"movie","target_language":"fr","status":"completed","fields_done":3}
+        ]}
+        """.utf8)
+        let jobs = try HTTPClient.makeJSONDecoder().decode(AdminMetadataTranslationJobsResponse.self, from: json).jobs
+        XCTAssertEqual(MetadataRefreshCenter.match(jobs[1], in: jobs)?.fieldsDone, 3)
+        XCTAssertNil(MetadataRefreshCenter.match(jobs[1], in: [jobs[0]]))
+    }
+
+    func testResetUsesOneScopedRequestAndStaleArtworkCannotFollowProfileSwitch() async throws {
+        let stub = APIv2TestStub()
+        let name = "MetadataTests.\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { suite.removePersistentDomain(forName: name) }
+        let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
+                                defaults: SharedDefaults(suite: suite, standard: suite))
+        await tokens.switchActiveServer(serverId: "test")
+        await tokens.setServerUrl("https://metadata.example")
+        _ = await tokens.saveTokens(accessToken: "test", refreshToken: "test")
+        await tokens.setProfileId("original")
+        let client = APIv2Client(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens),
+                                 tokenStore: tokens, isUpdateRequired: { false })
+        let captured = await tokens.captureOrdinaryRequestAuth()
+        let auth = try XCTUnwrap(captured)
+        stub.reply(422, #"{"type":"validation","status":422,"title":"Invalid","detail":"Cannot reset"}"#)
+        do {
+            _ = try await client.refreshAdminItemMetadata(id: "movie", mode: .reset, libraryId: 2, auth: auth)
+            XCTFail("Failed reset must surface the refusal")
+        } catch { XCTAssertEqual(ErrorState(error).statusCode, 422) }
+        XCTAssertEqual(stub.methods, ["POST"])
+        XCTAssertEqual(stub.requestedPaths, ["/api/v2/admin/items/movie/refresh-metadata"])
+        let body = try APIv2FixtureTestSupport.jsonObject(XCTUnwrap(stub.requests.first?.body))
+        XCTAssertEqual(body["library_id"] as? String, "2")
+        XCTAssertEqual(body["mode"] as? String, "reset")
+        stub.reply(202, #"{"id":"accepted","kind":"refresh_item_metadata","state":"queued","terminal":false}"#,
+                   headers: ["Retry-After": "8"])
+        let job = try await client.refreshAdminItemMetadata(id: "movie", mode: .complete, libraryId: nil, auth: auth)
+        XCTAssertEqual(job.retryAfter, 8)
+        XCTAssertNil(try APIv2FixtureTestSupport.jsonObject(XCTUnwrap(stub.requests.last?.body))["library_id"])
+        await tokens.setProfileId("other")
+        do {
+            _ = try await client.uploadAdminItemImage(id: "movie", slot: .poster,
+                image: ValidatedUploadImage(data: Data([1]), mimeType: "image/jpeg", fileExtension: "jpg"), auth: auth)
+            XCTFail("The upload belongs to the original profile")
+        } catch is APIv2OwnerChangedBeforeDispatch {}
+        XCTAssertEqual(stub.methods, ["POST", "POST"])
     }
 
     // MARK: - Helpers

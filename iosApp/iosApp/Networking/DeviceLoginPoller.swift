@@ -96,12 +96,18 @@ enum DeviceLoginPoller {
     static func waitForApproval(
         interval: Int,
         expiresIn: Int,
+        beforeFirstPoll: (() async throws -> Void)? = nil,
         poll: () async throws -> APIv2DevicePoll,
         sleep: (Int) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         now: () -> Date = Date.init
     ) async throws -> APIv2DevicePoll {
         let deadline = now().addingTimeInterval(TimeInterval(expiresIn))
         var wait = max(1, interval)
+        if let beforeFirstPoll, now() < deadline {
+            try Task.checkCancellation()
+            try await beforeFirstPoll()
+            try Task.checkCancellation()
+        }
         while now() < deadline {
             try Task.checkCancellation()
             let answer: APIv2DevicePoll

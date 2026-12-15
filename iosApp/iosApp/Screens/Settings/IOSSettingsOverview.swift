@@ -74,10 +74,9 @@ struct IOSSettingsOverview: View {
         .siloGroupedListStyle()
         .siloScrollContentBackgroundHidden()
         .scrollDismissesKeyboard(.interactively)
-        .frame(maxWidth: 760)
         .frame(maxWidth: .infinity)
         .background(Color.siloBackground.ignoresSafeArea())
-        .navigationTitle(Text(.settingsTitle))
+        .settingsPage(title: .settingsTitle)
         .siloNavigationTitleDisplayMode(.large)
         .siloToolbarColorSchemeDark()
         .onAppear(perform: navPrefs.refresh)
@@ -155,7 +154,7 @@ struct IOSSettingsOverview: View {
 
                 if matchesDownloads {
                     NavigationLink {
-                        DownloadsSettingsView()
+                        DownloadStoreGate { DownloadsSettingsView() }
                     } label: {
                         SettingsOverviewRow(
                             title: .settingsDownloadsTitle,
@@ -344,7 +343,7 @@ struct IOSSettingsOverview: View {
     }
 
     private var matchesDownloads: Bool {
-        DownloadManager.shared.downloadsEnabled
+        DownloadManager.shared.showsDownloads
             && matches(.settingsSearchIosTermsDownloads, "downloads", "offline", "quality", "cleanup", "storage")
     }
 

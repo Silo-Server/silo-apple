@@ -17,8 +17,11 @@ struct TVLibraryCollectionsView: View {
     let onMoveUp: (() -> Void)?
 
     @State private var collectionSections: [LibraryCollectionSection] = []
-    @State private var isLoadingCollections = true
+    @State private var isLoadingCollections = false
+    @State private var hasLoadedCollections = false
+    @State private var collectionsError: ErrorState?
     @State private var uiCustomization = UICustomizationPreferences.shared
+    @State private var gridWidth: CGFloat = 0
 
     @State private var hasPendingFocusClaim = false
     @State private var lastShellFocusRequest = 0
@@ -49,30 +52,36 @@ struct TVLibraryCollectionsView: View {
                 claimContentFocusIfReady()
             }
         }
+        .onChange(of: collectionsError != nil) { _, hasError in
+            if hasError, hasPendingFocusClaim {
+                claimContentFocusIfReady()
+            }
+        }
         .onChange(of: isTopMenuFocused) { _, menuOwnsFocus in
-            if menuOwnsFocus { hasPendingFocusClaim = false }
+            if menuOwnsFocus {
+                hasPendingFocusClaim = false
+                contentFocusToken = 0
+            }
         }
         .onDisappear { hasPendingFocusClaim = false }
     }
 
     @ViewBuilder
     private var gridContent: some View {
-        if collectionSections.isEmpty {
+        if let collectionsError {
+            ErrorView(
+                state: collectionsError,
+                onRetry: { Task { await loadCollections() } },
+                primaryFocusRequest: contentFocusToken,
+                onMoveUpFromPrimary: onMoveUp
+            )
+            .frame(maxWidth: .infinity, minHeight: 400)
+            .focusSection()
+        } else if collectionSections.isEmpty {
             emptyContent
         } else {
-            // Only the very first card of the first NON-EMPTY section
-            // claims default focus when the tab appears. Skipping empty
-            // sections matters: grouped responses can include groups with
-            // no collections, and falling back to `collectionSections.first`
-            // would leave the Collections pill without an initial focus
-            // target on tvOS.
-            let focusTarget = collectionSections
-                .first(where: { !$0.collections.isEmpty })
-            let firstSectionId = focusTarget?.id
-            let firstCardId = focusTarget?.collections.first?.id
-            let firstVisualRowIds = Set(
-                focusTarget?.collections.prefix(resolvedColumnCount).map(\.id) ?? []
-            )
+            let firstSectionId = collectionSections.first?.id
+            let columnCount = resolvedColumnCount
 
             VStack(alignment: .leading, spacing: 44) {
                 ForEach(collectionSections) { section in
@@ -90,46 +99,40 @@ struct TVLibraryCollectionsView: View {
                                 .lineLimit(1)
                                 .padding(.leading, SiloTheme.safePadding)
                         }
-                        LazyVGrid(
-                            columns: Array(
-                                repeating: GridItem(
-                                    .flexible(),
-                                    spacing: SiloTheme.Skyline.collectionGridColumnSpacing,
-                                    alignment: .top
-                                ),
-                                count: resolvedColumnCount
-                            ),
-                            alignment: .leading,
-                            spacing: SiloTheme.Skyline.collectionGridRowSpacing
-                        ) {
-                            ForEach(section.collections) { collection in
-                                let isFirstOverall =
-                                    section.id == firstSectionId && collection.id == firstCardId
-                                let isInFirstVisualRow =
-                                    section.id == firstSectionId
-                                    && firstVisualRowIds.contains(collection.id)
-                                TVCollectionCard(
-                                    collection: collection,
-                                    prefersDefaultFocus: isFirstOverall,
-                                    defaultFocusNamespace: collectionsFocusNamespace,
-                                    focusRequest: isFirstOverall ? contentFocusToken : 0,
-                                    onMoveUp: isInFirstVisualRow ? onMoveUp : nil,
-                                    action: {
-                                        router.navigate(to: .libraryCollection(
-                                            libraryId: library.id,
-                                            collectionId: collection.id,
-                                            title: collection.name,
-                                            kind: collection.kind,
-                                            mediaScope: mediaScope
-                                        ))
-                                    }
-                                )
-                                .frame(maxWidth: .infinity)
-                            }
+                        TVCatalogGridRows(
+                            items: section.collections,
+                            columnCount: columnCount,
+                            columnSpacing: SiloTheme.Skyline.collectionGridColumnSpacing,
+                            rowSpacing: SiloTheme.Skyline.collectionGridRowSpacing
+                        ) { index, collection in
+                            let isFirstSection = section.id == firstSectionId
+                            let isFirstOverall = isFirstSection && index == 0
+                            TVCollectionCard(
+                                collection: collection,
+                                prefersDefaultFocus: isFirstOverall,
+                                defaultFocusNamespace: collectionsFocusNamespace,
+                                focusRequest: isFirstOverall ? contentFocusToken : 0,
+                                onMoveUp: isFirstSection && index < columnCount ? onMoveUp : nil,
+                                action: {
+                                    router.navigate(to: .libraryCollection(
+                                        libraryId: library.id,
+                                        collectionId: collection.id,
+                                        title: collection.name,
+                                        kind: collection.kind,
+                                        mediaScope: mediaScope
+                                    ))
+                                }
+                            )
                         }
                         .padding(.horizontal, SiloTheme.safePadding)
                     }
                 }
+            }
+            .onGeometryChange(for: CGFloat.self) {
+                max(0, $0.size.width - 2 * SiloTheme.safePadding)
+            } action: { width in
+                guard abs(width - gridWidth) >= 0.5 else { return }
+                gridWidth = width
             }
             .focusScope(collectionsFocusNamespace)
             .focusSection()
@@ -138,7 +141,7 @@ struct TVLibraryCollectionsView: View {
 
     private var emptyContent: some View {
         ZStack {
-            if isLoadingCollections {
+            if !hasLoadedCollections {
                 Color.clear
             } else {
                 EmptyStateView(
@@ -152,7 +155,7 @@ struct TVLibraryCollectionsView: View {
         .tvPageFocusOwner(
             focusRequest: focusRequest,
             isTopMenuFocused: isTopMenuFocused,
-            accessibilityLabel: AppLanguage.string(isLoadingCollections ? .libraryLoadingCollections : .collectionsEmpty, locale: locale),
+            accessibilityLabel: AppLanguage.string(hasLoadedCollections ? .collectionsEmpty : .libraryLoadingCollections, locale: locale),
             onMoveUp: onMoveUp
         )
     }
@@ -170,57 +173,50 @@ struct TVLibraryCollectionsView: View {
             hasPendingFocusClaim = false
             return
         }
-        guard collectionSections.contains(where: { !$0.collections.isEmpty }) else {
+        guard collectionsError != nil || collectionSections.contains(where: { !$0.collections.isEmpty }) else {
             hasPendingFocusClaim = true
             return
         }
         hasPendingFocusClaim = false
-        contentFocusToken += 1
+        contentFocusToken = lastShellFocusRequest
     }
 
     // MARK: - Data
 
     private func loadCollections() async {
+        guard !isLoadingCollections else { return }
         isLoadingCollections = true
+        // Keep Retry mounted so a failed retry keeps its focus.
+        defer { isLoadingCollections = false }
         do {
             let response = try await SiloAPI.shared.libraryCollections(libraryId: library.id)
-            collectionSections = response.resolvedSections
+            guard !Task.isCancelled else { return }
+            collectionSections = response.resolvedSections.filter { !$0.collections.isEmpty }
+            hasLoadedCollections = true
+            collectionsError = nil
         } catch {
-            collectionSections = []
+            guard !Task.isCancelled else { return }
+            collectionsError = ErrorState(error)
         }
-        isLoadingCollections = false
     }
 
     private var resolvedColumnCount: Int {
-        let standard = SiloTheme.Skyline.collectionGridColumnCount
-        switch uiCustomization.cardPresentation.posterSize {
-        case .compact: return standard + 1
-        case .standard: return standard
-        case .large: return max(3, standard - 1)
-        }
+        let posterSize = uiCustomization.cardPresentation.posterSize
+        let count = AdaptiveColumns.tvPosterCount(
+            standardCount: SiloTheme.Skyline.collectionGridColumnCount, posterSize: posterSize
+        )
+        let minimumWidth = SiloTheme.posterCardWidth * posterSize.scale
+        let fit = AdaptiveColumns.widthFittedPosters(
+            containerWidth: gridWidth,
+            minimumCardWidth: minimumWidth,
+            spacing: SiloTheme.Skyline.collectionGridColumnSpacing,
+            minimumColumns: 1
+        )
+        return min(count, fit?.columnCount ?? count)
     }
 }
 
 // MARK: - Collection card
-
-/// Attaches an Up-move handler only when one is supplied, so lower grid rows
-/// do not intercept the command the focus engine needs to move upward.
-private struct TVCollectionCardMoveUpHandler: ViewModifier {
-    let onMoveUp: (() -> Void)?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if let onMoveUp {
-            content.onMoveCommand { direction in
-                if direction == .up {
-                    onMoveUp()
-                }
-            }
-        } else {
-            content
-        }
-    }
-}
 
 /// Grid wrapper around `TVCollectionPosterCard` (§6.3) that carries the
 /// Collections pill's focus machinery: the programmatic entry kick, the
@@ -246,7 +242,7 @@ private struct TVCollectionCard: View {
     /// enough — only the first card is ever handed a non-zero token.
     @FocusState private var focusedId: String?
     /// Last hand-down token applied, so each token claims focus exactly once.
-    /// The card lives in a `LazyVGrid`; without the guard, `onAppear` re-fires
+    /// The card lives in a lazy grid; without the guard, `onAppear` re-fires
     /// when the first card is recycled back into view on scroll-up and would
     /// yank focus away from the row the user was navigating.
     @State private var lastAppliedFocusRequest = 0
@@ -262,7 +258,7 @@ private struct TVCollectionCard: View {
         )
         .onAppear { applyFocusRequest(focusRequest) }
         .onChange(of: focusRequest) { _, request in applyFocusRequest(request) }
-        .modifier(TVCollectionCardMoveUpHandler(onMoveUp: onMoveUp))
+        .modifier(TVCatalogFirstRowBoundary(onMoveUp: onMoveUp))
     }
 
     private func applyFocusRequest(_ request: Int) {

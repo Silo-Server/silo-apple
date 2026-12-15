@@ -73,6 +73,7 @@ struct DownloadsSettingsView: View {
                 } label: {
                     Text(.downloadsSettingsSimultaneous)
                 }
+                .settingsPickerStyle()
                 .onChange(of: settings.simultaneousDownloads) {
                     manager.applyTransferLimit()
                 }
@@ -84,6 +85,7 @@ struct DownloadsSettingsView: View {
                     } label: {
                         Text(.downloadsSettingsQuality)
                     }
+                    .settingsPickerStyle()
                 }
             } header: {
                 Text(.downloadsSettingsTitle)
@@ -195,7 +197,8 @@ struct DownloadsSettingsView: View {
                 .listRowBackground(Color.siloGroupedCell)
             }
         }
-        .navigationTitle(Text(.downloadsSettingsTitle))
+        .settingsListChrome()
+        .settingsPage(title: .downloadsSettingsTitle)
         .task {
             await manager.refreshOtherDownloadStorage()
             // The quality picker is hidden when the cached capability only
@@ -206,7 +209,6 @@ struct DownloadsSettingsView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .settingsListChrome()
         .siloToolbarColorSchemeDark()
         // Centered alert: a confirmation dialog anchors to the whole form
         // and appears at the top of the page.

@@ -341,6 +341,7 @@ enum TrackSelectionPersistence {
                 }
             }
             if case .audio(let request)? = unsettled[.audio] {
+                var unsettledByFileId = detail.unsettledAudioTrackIndexByFileId
                 detail.versions = detail.versions.map { version in
                     guard let ordinal = TrackSelectionPersistence.audioOrdinal(matching: request, in: version) else {
                         return version
@@ -350,8 +351,10 @@ enum TrackSelectionPersistence {
                     // The matched track's own language, nil included: the
                     // start judges Auto subtitles by the audio's language.
                     version.effectiveAudioLanguage = version.audioTracks?[ordinal].language
+                    unsettledByFileId[version.fileId] = ordinal
                     return version
                 }
+                detail.unsettledAudioTrackIndexByFileId = unsettledByFileId
             }
             return detail
         }

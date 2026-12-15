@@ -31,6 +31,10 @@ enum AccountSessions {
         guard !(await TokenStore.shared.hasTemporaryScope()) else {
             throw ProfileTransitionError.temporaryIdentityActive
         }
+        let session = SessionConfiguration.shared
+        guard !session.switchingAccounts else { throw CancellationError() }
+        session.beginAccountSwitch()
+        defer { session.finishAccountSwitch() }
         let registry = ServerRegistry.shared
         if registry.activeServerId != serverId {
             guard await registry.switchTo(serverId: serverId) else { throw AccountSwitchError.serverSwitchFailed }
@@ -71,6 +75,9 @@ enum AccountSessions {
         let tokenStore = TokenStore.shared
         guard !(await tokenStore.hasTemporaryScope()),
               let account = try? AccountStore.shared.account(localAccountId, onServer: serverId) else { return .refused }
+        let fence = AccountLocalData.beginRemoval(serverId: serverId, localAccountId: localAccountId)
+        var removed = false
+        defer { finishRemoval(fence, committed: removed) }
         await deleteLocalData(of: account)
 
         defer { AccountDirectory.shared.reload() }
@@ -79,7 +86,9 @@ enum AccountSessions {
         // Only a loaded session signs out through AuthService; a selected
         // account that needs to sign in again has none and signs out below.
         if await tokenStore.loadedAccountId(onServer: serverId) == localAccountId {
-            return await AuthService.shared.signOut(expecting: localAccountId).outcome
+            let outcome = await AuthService.shared.signOut(expecting: account).outcome
+            removed = outcome != .refused
+            return outcome
         }
 
         #if os(iOS)
@@ -91,13 +100,14 @@ enum AccountSessions {
             await ApplePushRegistrationCoordinator.shared.unregister(serverID: serverId, signingOutActiveAccount: true)
         }
         #endif
-        let result = await tokenStore.signOutInactiveAccount(localAccountId, onServer: serverId)
+        let result = await tokenStore.signOutInactiveAccount(account)
         guard result.durable else {
             #if os(iOS)
             if holdsPush { await ApplePushRegistrationCoordinator.shared.restore(serverID: serverId) }
             #endif
             return .refused
         }
+        removed = true
         ProfileLaunchPreferences.shared.clearRememberedProfile(forAccount: localAccountId)
         revoke(account)
         return .completed
@@ -110,13 +120,22 @@ enum AccountSessions {
     static func removeServer(_ serverId: String, onlyIf stillRemovable: (@MainActor () -> Bool)? = nil) async -> Bool {
         guard !(await TokenStore.shared.hasTemporaryScope()) else { return false }
         let accounts = (try? AccountStore.shared.accounts(onServer: serverId)) ?? []
+        let fences = accounts.map { AccountLocalData.beginRemoval(serverId: serverId, localAccountId: $0.localAccountId) }
         for account in accounts { await deleteLocalData(of: account) }
         let wasActive = ServerRegistry.shared.activeServerId == serverId
         let removed = await ServerRegistry.shared.remove(serverId: serverId, resolveFallbackProfile: wasActive,
                                                          onlyIf: stillRemovable)
+        for fence in fences { finishRemoval(fence, committed: removed) }
         if removed { accounts.forEach(revoke) }
         AccountDirectory.shared.reload()
         return removed
+    }
+
+    private static func finishRemoval(_ account: AccountScope, committed: Bool) {
+        AccountLocalData.endRemoval(account, committed: committed)
+        if !committed {
+            Task { await RequestsFeatureStore.shared.recheckAfterRefusedRemoval(account) }
+        }
     }
 
     /// Whether no account, signed in or waiting to sign in again, is saved

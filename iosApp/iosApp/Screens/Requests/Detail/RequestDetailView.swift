@@ -32,6 +32,10 @@ struct RequestDetailView: View {
     }
 
     var body: some View {
+        RequestsAccessGate { authorizedContent }
+    }
+
+    private var authorizedContent: some View {
         Group {
             if let detail = viewModel.detail {
                 loadedContent(detail)
@@ -120,7 +124,7 @@ struct RequestDetailView: View {
                         sourceTokens: sourceTokens(detail),
                         ratingChip: detail.contentRating,
                         overview: detail.overview,
-                        factsLine: factTokens(detail).map { PhoneHeroFactToken.text($0) },
+                        factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
                         ratings: ratings(detail),
                         creditText: creditText(detail),
                         overlayData: nil,
@@ -137,13 +141,7 @@ struct RequestDetailView: View {
             .ignoresSafeArea(edges: .top)
             .coordinateSpace(name: PhoneDetailScrollCoordinateSpace.name)
             #if os(iOS)
-            .detailScrollDismissal()
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                let offset = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-                return offset <= 150 ? 0 : min(offset, 480)
-            } action: { _, offset in
-                scrollState.update(offset)
-            }
+            .phoneDetailScrollTracking(scrollState)
             #endif
         }
     }
@@ -267,7 +265,7 @@ struct RequestDetailView: View {
                         sourceTokens: sourceTokens(detail),
                         ratingChip: detail.contentRating,
                         overview: detail.overview,
-                        factsLine: factTokens(detail).map { TVHeroFactToken.text($0) },
+                        factsLine: factTokens(detail).map { DetailHeroFactToken.text($0) },
                         ratings: ratings(detail),
                         starringText: creditText(detail),
                         playbackSummary: TVPlaybackSelectionSummary(version: nil, audio: nil, subtitles: nil),
@@ -608,7 +606,7 @@ struct RequestStatusCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title(for: step, isCurrent: isCurrent))
                     .font(.subheadline.weight(isCurrent ? .bold : .medium))
-                    .foregroundColor(isDone || isCurrent ? .siloOnSurface : .siloOnSurface.opacity(0.45))
+                    .foregroundColor(isDone || isCurrent ? .siloOnSurface : .siloTertiaryText)
                 if let detail = detail(for: step, isDone: isDone, isCurrent: isCurrent) {
                     Text(detail)
                         .font(.caption)
@@ -703,7 +701,7 @@ struct RequestStepTrackWithLabels: View {
     private func color(for step: RequestStep) -> Color {
         if step == progress.currentStep { return progress.tint.color }
         if step.rawValue < progress.completedSteps { return .siloOnSurface }
-        return .siloOnSurface.opacity(0.45)
+        return .siloTertiaryText
     }
 }
 

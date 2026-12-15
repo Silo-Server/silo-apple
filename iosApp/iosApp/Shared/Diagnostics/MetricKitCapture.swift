@@ -1,15 +1,63 @@
 #if os(iOS)
 import Foundation
 import MetricKit
+import Synchronization
+
+/// A MetricKit payload has an interval but no profile or run identifier. Keep
+/// the last uninterrupted reporting window across a crash. An interval crossing
+/// an identity or destination boundary cannot be attributed safely.
+struct MetricKitSession: Codable, Equatable {
+    let binding: DiagnosticsBinding
+    let profileID: String
+    let start: Date
+
+    func covers(start: Date, end: Date, through: Date, binding: DiagnosticsBinding) -> Bool {
+        self.binding == binding && self.start <= start && start <= end && end <= through
+    }
+}
 
 final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
     static let shared = MetricKitCapture()
 
     private var isStarted = false
+    private static let key = "diagnostics.metricKitSession"
+    private let launch = Date()
+    private let previous = Mutex<MetricKitSession?>(
+        UserDefaults.standard.data(forKey: MetricKitCapture.key)
+            .flatMap { try? JSONDecoder().decode(MetricKitSession.self, from: $0) }
+    )
+    private let current = Mutex<MetricKitSession?>(nil)
+
+    var currentSession: MetricKitSession? { current.withLock { $0 } }
+
+    func beginSession(binding: DiagnosticsBinding, profileID: String) {
+        current.withLock { session in
+            guard session?.binding != binding || session?.profileID != profileID else { return }
+            let next = MetricKitSession(binding: binding, profileID: profileID, start: Date())
+            UserDefaults.standard.set(try? JSONEncoder().encode(next), forKey: Self.key)
+            session = next
+        }
+    }
+
+    func endSession(matching binding: DiagnosticsBinding? = nil) {
+        current.withLock { session in
+            if let binding, session?.binding != binding { return }
+            session = nil
+            UserDefaults.standard.removeObject(forKey: Self.key)
+        }
+    }
+
+    func discardSessions(for binding: DiagnosticsBinding) {
+        previous.withLock { session in
+            if session?.binding == binding { session = nil }
+        }
+        endSession(matching: binding)
+    }
 
     func start() {
         guard !isStarted else { return }
         isStarted = true
+        endSession()
         MXMetricManager.shared.add(self)
     }
 
@@ -44,16 +92,16 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
         periodEnd: Date
     ) {
         Task {
-            // Known limitation: MetricKit delivers crash/hang diagnostics
-            // later (often at the next launch), so this binds the report to
-            // the server/account active at delivery time via captureContext().
-            // If the user switched servers/accounts between the incident and
-            // delivery, the report binds to the current one.
-            guard let context = await DiagnosticsCoordinator.shared.captureContext(
-                applicationVersionOverride: applicationVersion
-            ) else {
-                return
-            }
+            let previousRun = periodEnd <= launch
+            let source = previousRun ? previous.withLock { $0 } : currentSession
+            guard let source,
+                  let context = await DiagnosticsCoordinator.shared.captureContext(
+                    applicationVersionOverride: applicationVersion
+                  ),
+                  source.covers(
+                    start: periodStart, end: periodEnd, through: previousRun ? launch : Date(),
+                    binding: context.binding
+                  ) else { return }
             // MetricKit exposes a reporting interval, not the instant or local
             // run that produced a crash/hang. A relaunch can occur before that
             // interval ends, so timestamp filtering cannot safely distinguish
@@ -65,10 +113,15 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
                 type: type,
                 periodStart: periodStart,
                 periodEnd: periodEnd,
-                context: context,
+                context: context.overridingProfileID(source.profileID),
                 store: PendingReportStore.shared,
                 deviceSnapshotBuilder: .live
-            )
+            ) {
+                let session = previousRun ? self.previous.withLock { $0 } : self.currentSession
+                return session == source && DiagnosticsCoordinator.canCommitMetricKitReport(
+                    context: context, source: source
+                )
+            }
             if report != nil {
                 NotificationCenter.default.post(name: .diagnosticsPendingReportCreated, object: nil)
             }
@@ -83,7 +136,8 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
         periodEnd: Date,
         context: DiagnosticsCaptureContext,
         store: PendingReportStore,
-        deviceSnapshotBuilder: DeviceSnapshotBuilder
+        deviceSnapshotBuilder: DeviceSnapshotBuilder,
+        canCommit: () -> Bool = { true }
     ) throws -> PendingReport? {
         let fingerprint = MetricKitDiagnosticParser.fingerprint(for: rawJSON)
         guard !store.hasSeenFingerprint(fingerprint, now: periodEnd) else {
@@ -126,7 +180,7 @@ final class MetricKitCapture: NSObject, MXMetricManagerSubscriber {
             manifest: manifest,
             deviceSnapshot: device,
             artifacts: artifacts
-        ))
+        ), canCommit: canCommit)
     }
 }
 

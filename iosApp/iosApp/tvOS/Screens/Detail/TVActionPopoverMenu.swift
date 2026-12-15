@@ -365,9 +365,11 @@ struct TVActionPopoverRequest: Equatable {
     let onSelect: (TVActionPopoverItem) -> Void
     let onClose: () -> Void
 
-    /// Identity only: closures are not comparable, and a request is the same
-    /// request while its id holds. Items are read live from the trigger.
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+    /// Closures are not comparable; compare identity plus title and items so
+    /// asynchronous submenu loads (e.g. collections) refresh an open popover.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.title == rhs.title && lhs.items == rhs.items
+    }
 }
 
 struct TVActionPopoverPreferenceKey: PreferenceKey {

@@ -78,29 +78,44 @@ enum DetailPlaybackFormatting {
 
     static func currentEdition(
         versions: [FileVersion],
-        currentVersion: FileVersion?
+        currentVersion: FileVersion?,
+        variants: [PlaybackVariant]? = nil
     ) -> PlaybackEditions.Edition? {
-        PlaybackEditions.edition(forFileId: currentVersion?.fileId, in: versions)
-            ?? PlaybackEditions.editions(from: versions).first
+        let editions = PlaybackEditions.editions(from: versions, variants: variants)
+        if let fileId = currentVersion?.fileId,
+           let matched = editions.first(where: { $0.versions.contains { $0.fileId == fileId } }) {
+            return matched
+        }
+        return editions.first
     }
 
     static func versionSelectorVersions(
         versions: [FileVersion],
-        currentVersion: FileVersion?
+        currentVersion: FileVersion?,
+        variants: [PlaybackVariant]? = nil
     ) -> [FileVersion] {
-        let editions = PlaybackEditions.editions(from: versions)
+        let editions = PlaybackEditions.editions(from: versions, variants: variants)
         if editions.count > 1,
-           let currentEdition = currentEdition(versions: versions, currentVersion: currentVersion) {
+           let currentEdition = currentEdition(
+               versions: versions,
+               currentVersion: currentVersion,
+               variants: variants
+           ) {
             return currentEdition.versions
         }
-        return versions
+        return editions.first?.versions ?? versions
     }
 
     static func shouldEnableVersionSelector(
         versions: [FileVersion],
-        currentVersion: FileVersion?
+        currentVersion: FileVersion?,
+        variants: [PlaybackVariant]? = nil
     ) -> Bool {
-        versionSelectorVersions(versions: versions, currentVersion: currentVersion).count > 1
+        versionSelectorVersions(
+            versions: versions,
+            currentVersion: currentVersion,
+            variants: variants
+        ).count > 1
     }
 
     static func shouldShowAudioValue(version: FileVersion?) -> Bool {
@@ -234,6 +249,30 @@ enum DetailPlaybackFormatting {
             tokens.append(AppLanguage.string(.detailTrackPreferred))
         }
         return tokens.joined(separator: " · ")
+    }
+
+    /// Short audio label for inline summary pills (`"English 5.1"`, `"Japanese 2.0"`),
+    /// omitting the codec token shown in the expanded selector card.
+    static func audioCompactValueLabel(
+        version: FileVersion?,
+        selectedAudioTrackIndex: Int?
+    ) -> String? {
+        guard let version,
+              let ordinal = resolvedAudioOrdinal(
+                  version: version,
+                  selectedAudioTrackIndex: selectedAudioTrackIndex
+              ),
+              let track = version.audioTracks?[safe: ordinal] else {
+            return nil
+        }
+        let tokens = [
+            languageDisplayName(track.language),
+            compactAudioLayout(track),
+        ].compactMap { $0 }
+        if !tokens.isEmpty {
+            return tokens.joined(separator: " ")
+        }
+        return audioSummary(track, ordinal: ordinal)
     }
 
     private static func audioSummary(_ track: AudioTrack, ordinal: Int) -> String {

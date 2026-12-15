@@ -6,23 +6,15 @@ import SwiftUI
 @MainActor
 @Observable
 final class EditMetadataViewModel {
-    enum SidebarSection: String, CaseIterable, Identifiable {
-        case general
-        case datesRatings
-        case tags
-        case externalIds
-        case locks
-        case translate
-
-        var id: String { rawValue }
-    }
+    let access: MetadataAccess?
+    var pendingTags: [String: String] = [:]
+    let locale: Locale
 
     let target: MetadataCurationTarget
 
     private(set) var original: ItemDetail?
     private(set) var isLoading = true
     private(set) var isSaving = false
-    private(set) var isResetting = false
     private(set) var errorMessage: String?
 
     // Draft fields
@@ -78,16 +70,15 @@ final class EditMetadataViewModel {
     var translateLanguage = ""
     var translateForce = false
     private(set) var isStartingTranslation = false
-    private(set) var activeTranslationJob: AdminMetadataTranslationJob?
-    private(set) var translationFeedback: String?
-    @ObservationIgnored private var translationPollTask: Task<Void, Never>?
-
     var translationLanguageOptions: [PlaybackLanguageOption] {
         PlaybackLanguageOption.options(for: .catalogMetadataLanguage)
             .filter { $0.code != PlaybackPrefSentinel.originalLanguage }
     }
 
-    init(target: MetadataCurationTarget, preloadedDetail: ItemDetail?) {
+    init(target: MetadataCurationTarget, preloadedDetail: ItemDetail? = nil,
+         access: MetadataAccess? = nil, locale: Locale = AppLanguage.formattingLocale) {
+        self.access = access
+        self.locale = locale
         self.target = target
         self.translateLanguage = PlaybackLanguageOption.options(for: .catalogMetadataLanguage)
             .first(where: { $0.code != PlaybackPrefSentinel.originalLanguage })?.code ?? "en"
@@ -110,24 +101,7 @@ final class EditMetadataViewModel {
     var isMovieOrSeries: Bool { isMovie || isSeries }
 
     var supportedLocks: [MetadataFieldLock] {
-        MetadataFieldLock.supportedLocks(for: mediaType)
-    }
-
-    var availableSections: [SidebarSection] {
-        var sections: [SidebarSection] = [.general, .datesRatings]
-        if isMovieOrSeries {
-            sections.append(.tags)
-            sections.append(.externalIds)
-        } else if isEpisode {
-            sections.append(.externalIds)
-        }
-        if !supportedLocks.isEmpty {
-            sections.append(.locks)
-        }
-        if AICapabilities.shared.metadataEnabled {
-            sections.append(.translate)
-        }
-        return sections
+        MetadataFieldLock.supportedLocks(for: mediaType, individualImages: access?.capabilities?.imageSlotLocks != false)
     }
 
     var effectiveLocks: Set<MetadataFieldLock> {
@@ -136,6 +110,7 @@ final class EditMetadataViewModel {
 
     var hasUnsavedChanges: Bool {
         guard original != nil else { return false }
+        if pendingTags.values.contains(where: { !$0.trimmed.isEmpty }) { return true }
         let diff = computeFieldDiff()
         if !diff.patch.isEmpty || diff.validationError != nil { return true }
         return effectiveLocks(for: diff) != originalLocks
@@ -146,6 +121,7 @@ final class EditMetadataViewModel {
     }
 
     func loadIfNeeded() async {
+        guard let access, access.isCurrent else { return }
         if original != nil {
             isLoading = false
             return
@@ -155,12 +131,12 @@ final class EditMetadataViewModel {
         do {
             let fetched = try await SiloAPI.shared.itemDetail(
                 contentId: target.contentId,
-                libraryId: target.libraryId
+                libraryId: target.libraryId, owner: access.auth
             )
             original = fetched
             populateDraft(from: fetched)
         } catch {
-            errorMessage = MetadataStrings.errorMessage(from: error)
+            errorMessage = ErrorState(error).message
         }
         isLoading = false
     }
@@ -213,7 +189,23 @@ final class EditMetadataViewModel {
         return patch
     }
 
+    func commitTag(_ field: String, to key: ReferenceWritableKeyPath<EditMetadataViewModel, [String]>) {
+        let values = (pendingTags.removeValue(forKey: field) ?? "").split(separator: ",").map { String($0).trimmed }
+        for value in values where !value.isEmpty && !self[keyPath: key].contains(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) {
+            self[keyPath: key].append(value)
+        }
+    }
+
+    func commitTags() {
+        commitTag("genres", to: \.genres)
+        commitTag("networks", to: \.networks)
+        commitTag("studios", to: \.studios)
+        commitTag("countries", to: \.countries)
+    }
+
     func save() async -> Bool {
+        guard let access, access.isCurrent, !isSaving, !isStartingTranslation else { return false }
+        commitTags()
         let diff = computeFieldDiff()
         if let validationError = diff.validationError {
             errorMessage = validationError
@@ -227,71 +219,41 @@ final class EditMetadataViewModel {
         defer { isSaving = false }
 
         do {
-            let updated = try await SiloAPI.shared.apiV2Client.updateAdminItemMetadata(
-                id: target.contentId,
-                patch: patch
-            )
-            original = updated
-            populateDraft(from: updated)
-            MetadataCurationCache.invalidateAfterMutation(
-                contentId: target.contentId,
-                seriesId: target.seriesId
-            )
-            return true
-        } catch {
-            errorMessage = MetadataStrings.errorMessage(from: error)
-            return false
-        }
-    }
-
-    func resetToProvider() async -> Bool {
-        isResetting = true
-        errorMessage = nil
-        defer { isResetting = false }
-
-        do {
-            let unlockPatch = AdminItemMetadataPatch(lockedFields: [])
             _ = try await SiloAPI.shared.apiV2Client.updateAdminItemMetadata(
                 id: target.contentId,
-                patch: unlockPatch
+                patch: patch, auth: access.auth
             )
-            MetadataCurationCache.invalidateAfterMutation(
-                contentId: target.contentId,
-                seriesId: target.seriesId
-            )
+            guard access.isCurrent else { return false }
+            MetadataCurationCache.invalidate(target)
             return true
         } catch {
-            errorMessage = MetadataStrings.errorMessage(from: error)
+            errorMessage = ErrorState(error).message
             return false
         }
     }
 
-    func startTranslation() async {
-        guard !translateLanguage.isEmpty else { return }
+    func startTranslation() async -> Bool {
+        guard let access, access.isCurrent, !hasUnsavedChanges, !isStartingTranslation,
+              !isSaving, !translateLanguage.isEmpty else { return false }
         isStartingTranslation = true
-        translationFeedback = nil
         errorMessage = nil
         defer { isStartingTranslation = false }
-
         do {
             let job = try await SiloAPI.shared.apiV2Client.translateAdminItemMetadata(
                 id: target.contentId,
-                request: AdminTranslateMetadataRequest(
-                    targetLanguage: translateLanguage,
-                    includeChildren: isSeries,
-                    force: translateForce
-                )
+                request: AdminTranslateMetadataRequest(targetLanguage: translateLanguage,
+                                                       includeChildren: isSeries, force: translateForce),
+                auth: access.auth
             )
-            activeTranslationJob = job
-            pollTranslationJobs()
+            guard access.isCurrent, job.contentId == target.contentId, !job.id.isEmpty else {
+                throw APIv2Error.incompleteCatalogRead
+            }
+            SessionConfiguration.shared.metadataJobs.track(job, target: target, access: access)
+            return true
         } catch {
-            errorMessage = MetadataStrings.errorMessage(from: error)
+            errorMessage = ErrorState(error).message
+            return false
         }
-    }
-
-    func cancelBackgroundTasks() {
-        translationPollTask?.cancel()
-        translationPollTask = nil
     }
 
     // MARK: - Private Helpers
@@ -303,10 +265,10 @@ final class EditMetadataViewModel {
         tagline = detail.tagline ?? ""
         overview = detail.overview ?? ""
         contentRating = detail.contentRating ?? ""
-        yearText = (detail.year ?? 0) > 0 ? String(detail.year!) : ""
-        runtimeText = (detail.runtime ?? 0) > 0 ? String(detail.runtime!) : ""
-        seasonNumberText = detail.seasonNumber.map(String.init) ?? ""
-        episodeNumberText = detail.episodeNumber.map(String.init) ?? ""
+        yearText = (detail.year ?? 0) > 0 ? LocaleFormat.integer(detail.year!, locale: locale) : ""
+        runtimeText = (detail.runtime ?? 0) > 0 ? LocaleFormat.integer(detail.runtime!, locale: locale) : ""
+        seasonNumberText = detail.seasonNumber.map { LocaleFormat.integer($0, locale: locale) } ?? ""
+        episodeNumberText = detail.episodeNumber.map { LocaleFormat.integer($0, locale: locale) } ?? ""
 
         releaseDate = detail.releaseDate ?? ""
         firstAirDate = detail.firstAirDate ?? ""
@@ -315,12 +277,12 @@ final class EditMetadataViewModel {
         airTime = detail.airTime ?? ""
         airTimezone = detail.airTimezone ?? ""
 
-        ratingImdb = Self.formatDecimal(detail.ratingImdb)
-        ratingTmdb = Self.formatDecimal(detail.ratingTmdb)
+        ratingImdb = formatDecimal(detail.ratingImdb)
+        ratingTmdb = formatDecimal(detail.ratingTmdb)
         initialRatingImdbText = ratingImdb
         initialRatingTmdbText = ratingTmdb
-        ratingRtCritic = detail.ratingRtCritic.map(String.init) ?? ""
-        ratingRtAudience = detail.ratingRtAudience.map(String.init) ?? ""
+        ratingRtCritic = detail.ratingRtCritic.map { LocaleFormat.integer($0, locale: locale) } ?? ""
+        ratingRtAudience = detail.ratingRtAudience.map { LocaleFormat.integer($0, locale: locale) } ?? ""
 
         genres = detail.genres ?? []
         studios = detail.studios ?? []
@@ -335,7 +297,7 @@ final class EditMetadataViewModel {
         var known: Set<MetadataFieldLock> = []
         var unknown: Set<Int> = []
         for raw in rawLockIds {
-            if let lock = MetadataFieldLock(rawValue: raw) {
+            if let lock = MetadataFieldLock(rawValue: raw), supportedLocks.contains(lock) {
                 known.insert(lock)
             } else {
                 unknown.insert(raw)
@@ -392,7 +354,7 @@ final class EditMetadataViewModel {
                 markLock("content_rating")
             }
 
-            let yearDiff = diffZeroableInt(yearText, original: orig.year, fieldName: MetadataStrings.fieldYear)
+            let yearDiff = diffZeroableInt(yearText, original: orig.year, fieldName: AppLanguage.string(.curationFieldYear))
             if let err = yearDiff.error { result.validationError = result.validationError ?? err }
             if let yearValue = yearDiff.value {
                 result.patch.year = yearValue
@@ -420,7 +382,7 @@ final class EditMetadataViewModel {
                 ratingImdb,
                 initialText: initialRatingImdbText,
                 original: orig.ratingImdb,
-                fieldName: MetadataStrings.fieldRatingImdb
+                fieldName: AppLanguage.string(.curationFieldRatingImdb)
             )
             if let err = imdbDiff.error { result.validationError = result.validationError ?? err }
             result.patch.ratingImdb = imdbDiff.patch
@@ -430,25 +392,25 @@ final class EditMetadataViewModel {
                 ratingTmdb,
                 initialText: initialRatingTmdbText,
                 original: orig.ratingTmdb,
-                fieldName: MetadataStrings.fieldRatingTmdb
+                fieldName: AppLanguage.string(.curationFieldRatingTmdb)
             )
             if let err = tmdbDiff.error { result.validationError = result.validationError ?? err }
             result.patch.ratingTmdb = tmdbDiff.patch
             if tmdbDiff.patch.isChanged { markLock("rating_tmdb") }
 
-            let criticDiff = diffInt(ratingRtCritic, original: orig.ratingRtCritic, fieldName: MetadataStrings.fieldRatingRtCritic)
+            let criticDiff = diffInt(ratingRtCritic, original: orig.ratingRtCritic, fieldName: AppLanguage.string(.curationFieldRatingRtCritic))
             if let err = criticDiff.error { result.validationError = result.validationError ?? err }
             result.patch.ratingRtCritic = criticDiff.patch
             if criticDiff.patch.isChanged { markLock("rating_rt_critic") }
 
-            let audienceDiff = diffInt(ratingRtAudience, original: orig.ratingRtAudience, fieldName: MetadataStrings.fieldRatingRtAudience)
+            let audienceDiff = diffInt(ratingRtAudience, original: orig.ratingRtAudience, fieldName: AppLanguage.string(.curationFieldRatingRtAudience))
             if let err = audienceDiff.error { result.validationError = result.validationError ?? err }
             result.patch.ratingRtAudience = audienceDiff.patch
             if audienceDiff.patch.isChanged { markLock("rating_rt_audience") }
         }
 
         if isMovie || isEpisode {
-            let runtimeDiff = diffZeroableInt(runtimeText, original: orig.runtime, fieldName: MetadataStrings.fieldRuntime)
+            let runtimeDiff = diffZeroableInt(runtimeText, original: orig.runtime, fieldName: AppLanguage.string(.curationFieldRuntime))
             if let err = runtimeDiff.error { result.validationError = result.validationError ?? err }
             if let runtimeValue = runtimeDiff.value {
                 result.patch.runtime = runtimeValue
@@ -474,12 +436,12 @@ final class EditMetadataViewModel {
         }
 
         if isSeason || isEpisode {
-            let seasonDiff = diffRequiredInt(seasonNumberText, original: orig.seasonNumber, fieldName: MetadataStrings.fieldSeasonNumber)
+            let seasonDiff = diffRequiredInt(seasonNumberText, original: orig.seasonNumber, fieldName: AppLanguage.string(.curationFieldSeasonNumber))
             if let err = seasonDiff.error { result.validationError = result.validationError ?? err }
             result.patch.seasonNumber = seasonDiff.value
         }
         if isEpisode {
-            let epDiff = diffRequiredInt(episodeNumberText, original: orig.episodeNumber, fieldName: MetadataStrings.fieldEpisodeNumber)
+            let epDiff = diffRequiredInt(episodeNumberText, original: orig.episodeNumber, fieldName: AppLanguage.string(.curationFieldEpisodeNumber))
             if let err = epDiff.error { result.validationError = result.validationError ?? err }
             result.patch.episodeNumber = epDiff.value
         }
@@ -495,7 +457,7 @@ final class EditMetadataViewModel {
         return result
     }
 
-    private func diffNullableString(_ draft: String, original: String?) -> NullablePatch<String> {
+    private func diffNullableString(_ draft: String, original: String?) -> APIv2Patch<String> {
         let clean = draft.trimmed
         let orig = (original ?? "").trimmed
         guard clean != orig else { return .unchanged }
@@ -507,14 +469,14 @@ final class EditMetadataViewModel {
         initialText: String,
         original: Double?,
         fieldName: String
-    ) -> (patch: NullablePatch<Double>, error: String?) {
+    ) -> (patch: APIv2Patch<Double>, error: String?) {
         let clean = draft.trimmed
         if clean == initialText { return (.unchanged, nil) }
         if clean.isEmpty {
             return (original == nil ? .unchanged : .clear, nil)
         }
-        guard let parsed = Double(clean), parsed.isFinite else {
-            return (.unchanged, MetadataStrings.invalidNumberError(fieldName))
+        guard let parsed = try? Double(clean, format: .number.grouping(.never).locale(locale), lenient: false), parsed.isFinite else {
+            return (.unchanged, AppLanguage.string(.curationInvalidNumber(fieldName)))
         }
         if parsed == original { return (.unchanged, nil) }
         return (.set(parsed), nil)
@@ -525,13 +487,13 @@ final class EditMetadataViewModel {
         _ draft: String,
         original: Int?,
         fieldName: String
-    ) -> (patch: NullablePatch<Int>, error: String?) {
+    ) -> (patch: APIv2Patch<Int>, error: String?) {
         let clean = draft.trimmed
         if clean.isEmpty {
             return (original == nil ? .unchanged : .clear, nil)
         }
-        guard let parsed = Int(clean) else {
-            return (.unchanged, MetadataStrings.invalidNumberError(fieldName))
+        guard let parsed = try? Int(clean, format: .number.grouping(.never).locale(locale), lenient: false) else {
+            return (.unchanged, AppLanguage.string(.curationInvalidNumber(fieldName)))
         }
         if parsed == original { return (.unchanged, nil) }
         return (.set(parsed), nil)
@@ -549,8 +511,8 @@ final class EditMetadataViewModel {
         if clean.isEmpty {
             return orig == 0 ? (nil, nil) : (0, nil)
         }
-        guard let parsed = Int(clean), parsed >= 0 else {
-            return (nil, MetadataStrings.invalidNumberError(fieldName))
+        guard let parsed = try? Int(clean, format: .number.grouping(.never).locale(locale), lenient: false), parsed >= 0 else {
+            return (nil, AppLanguage.string(.curationInvalidNumber(fieldName)))
         }
         return parsed == orig ? (nil, nil) : (parsed, nil)
     }
@@ -564,54 +526,17 @@ final class EditMetadataViewModel {
     ) -> (value: Int?, error: String?) {
         let clean = draft.trimmed
         if clean.isEmpty {
-            return original == nil ? (nil, nil) : (nil, MetadataStrings.invalidNumberError(fieldName))
+            return original == nil ? (nil, nil) : (nil, AppLanguage.string(.curationInvalidNumber(fieldName)))
         }
-        guard let parsed = Int(clean), parsed >= 0 else {
-            return (nil, MetadataStrings.invalidNumberError(fieldName))
+        guard let parsed = try? Int(clean, format: .number.grouping(.never).locale(locale), lenient: false), parsed >= 0 else {
+            return (nil, AppLanguage.string(.curationInvalidNumber(fieldName)))
         }
         return parsed == original ? (nil, nil) : (parsed, nil)
     }
 
-    /// Formats stored rating scores losslessly (e.g., `8.24` stays `"8.24"`,
-    /// `8.0` renders as `"8"` or `"8.0"` without rounding away decimals).
-    static func formatDecimal(_ value: Double?) -> String {
+    private func formatDecimal(_ value: Double?) -> String {
         guard let value, value.isFinite else { return "" }
-        return String(value)
-    }
-
-    private func pollTranslationJobs() {
-        translationPollTask?.cancel()
-        translationPollTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            for _ in 0..<120 {
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled else { return }
-                guard let jobs = try? await SiloAPI.shared.apiV2Client.adminMetadataTranslationJobs(id: self.target.contentId) else {
-                    continue
-                }
-                if let running = jobs.first(where: \.isActive) {
-                    self.activeTranslationJob = running
-                } else if let latest = jobs.first {
-                    self.activeTranslationJob = nil
-                    if latest.status == "completed" {
-                        let done = latest.fieldsDone ?? 0
-                        self.translationFeedback = done == 0
-                            ? "Nothing needed translation."
-                            : "Translated \(done) field\(done == 1 ? "" : "s")."
-                        MetadataCurationCache.invalidateAfterMutation(
-                            contentId: self.target.contentId,
-                            seriesId: self.target.seriesId
-                        )
-                    } else if latest.status == "failed" {
-                        self.translationFeedback = latest.errorMessage ?? "Translation failed."
-                    }
-                    return
-                } else {
-                    self.activeTranslationJob = nil
-                    return
-                }
-            }
-        }
+        return LocaleFormat.localized(String(value), locale: locale)
     }
 }
 
@@ -619,942 +544,260 @@ private extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
-// MARK: - View
+private extension MetadataFieldLock {
+    var title: LocalizedStringResource {
+        switch self {
+        case .name: .curationTitles
+        case .overview: .curationOverview
+        case .genres: .curationFieldGenres
+        case .studios: .curationStudios
+        case .rating: .curationRatings
+        case .runtime: .curationFieldRuntime
+        case .tags: .curationCountries
+        case .contentRating: .curationFieldContentRating
+        case .images: .curationAllImages
+        case .airSchedule: .curationSchedule
+        case .releaseDates: .curationDates
+        case .poster: .curationPoster
+        case .backdrop: .curationBackdrop
+        case .logo: .curationLogo
+        case .still: .curationStill
+        }
+    }
+}
 
 struct EditMetadataSheet: View {
-    let target: MetadataCurationTarget
-    var preloadedDetail: ItemDetail? = nil
-    let onSaved: () -> Void
-    let onResetAndRefresh: () -> Void
-
-    @State private var viewModel: EditMetadataViewModel
-    @State private var selectedSection: EditMetadataViewModel.SidebarSection = .general
-    @State private var showDiscardDialog = false
-    @State private var showResetAlert = false
-
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var model: EditMetadataViewModel
+    @State private var discard = false
+    @State private var reset = false
+    private let access: MetadataAccess
+    private var jobs: MetadataRefreshCenter { SessionConfiguration.shared.metadataJobs }
+    private var busy: Bool { model.isSaving || model.isStartingTranslation }
 
-    init(
-        target: MetadataCurationTarget,
-        preloadedDetail: ItemDetail? = nil,
-        onSaved: @escaping () -> Void,
-        onResetAndRefresh: @escaping () -> Void
-    ) {
-        self.target = target
-        self.preloadedDetail = preloadedDetail
-        self.onSaved = onSaved
-        self.onResetAndRefresh = onResetAndRefresh
-        _viewModel = State(initialValue: EditMetadataViewModel(target: target, preloadedDetail: preloadedDetail))
-    }
-
-    private var usesSidebarLayout: Bool {
-        horizontalSizeClass == .regular
+    init(target: MetadataCurationTarget, access: MetadataAccess) {
+        self.access = access
+        _model = State(initialValue: EditMetadataViewModel(target: target, access: access))
     }
 
     var body: some View {
-        Group {
-            if usesSidebarLayout {
-                sidebarLayout
-            } else {
-                compactFormLayout
-            }
-        }
-        .preferredColorScheme(.dark)
-        .tint(Color.siloPrimary)
-        .interactiveDismissDisabled(viewModel.hasUnsavedChanges || viewModel.isSaving || viewModel.isResetting)
-        .task {
-            await viewModel.loadIfNeeded()
-        }
-        .onDisappear {
-            viewModel.cancelBackgroundTasks()
-        }
-        .confirmationDialog(
-            MetadataStrings.discardChangesTitle,
-            isPresented: $showDiscardDialog,
-            titleVisibility: .visible
-        ) {
-            Button(MetadataStrings.discardChangesButton, role: .destructive) { dismiss() }
-            Button(MetadataStrings.keepEditingButton, role: .cancel) {}
-        } message: {
-            Text(MetadataStrings.discardChangesMessage)
-        }
-        .alert(
-            MetadataStrings.resetAlertTitle,
-            isPresented: $showResetAlert
-        ) {
-            Button(MetadataStrings.resetAlertConfirm, role: .destructive) {
-                Task {
-                    if await viewModel.resetToProvider() {
-                        dismiss()
-                        onResetAndRefresh()
-                    }
-                }
-            }
-            Button(MetadataStrings.cancelButton, role: .cancel) {}
-        } message: {
-            Text(MetadataStrings.resetAlertMessage)
-        }
-    }
-
-    // MARK: - Compact (iPhone) Inset-Grouped Form
-
-    private var compactFormLayout: some View {
         NavigationStack {
-            Group {
-                if viewModel.isLoading {
-                    loadingPlaceholder
-                } else {
-                    Form {
-                        if let error = viewModel.errorMessage {
-                            Section {
-                                Text(error)
-                                    .font(.caption)
-                                    .foregroundStyle(MetadataPalette.destructiveRed)
-                            }
-                            .listRowBackground(MetadataPalette.destructiveRed.opacity(0.14))
-                        }
-
-                        if !viewModel.supportedLocks.isEmpty {
-                            Section {
-                                NavigationLink {
-                                    MetadataLockManagerView(viewModel: viewModel)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "lock.fill")
-                                            .foregroundStyle(
-                                                viewModel.effectiveLocks.isEmpty
-                                                    ? MetadataPalette.secondaryText
-                                                    : MetadataPalette.lockedAmber
-                                            )
-                                        Text(MetadataStrings.lockedFieldsSummary(count: viewModel.effectiveLocks.count))
-                                            .foregroundStyle(MetadataPalette.primaryText)
-                                    }
-                                }
-                            } footer: {
-                                Text(MetadataStrings.autoLockFooter)
-                            }
-                            .listRowBackground(MetadataPalette.cellSurface)
-                        }
-
-                        MetadataGeneralSections(viewModel: viewModel)
-                        MetadataDatesRatingsSections(viewModel: viewModel)
-                        if viewModel.isMovieOrSeries {
-                            MetadataTagsSections(viewModel: viewModel)
-                        }
-                        if viewModel.isMovieOrSeries || viewModel.isEpisode {
-                            MetadataExternalIDsSections(viewModel: viewModel)
-                        }
-                        if AICapabilities.shared.metadataEnabled {
-                            MetadataTranslateSection(viewModel: viewModel)
-                        }
-
-                        Section {
-                            Button(role: .destructive) {
-                                showResetAlert = true
-                            } label: {
-                                HStack {
-                                    Spacer()
-                                    Text(MetadataStrings.resetToProviderButton)
-                                        .foregroundStyle(MetadataPalette.destructiveRed)
-                                    Spacer()
-                                }
-                            }
-                            .disabled(viewModel.isSaving || viewModel.isResetting)
-                        }
-                        .listRowBackground(MetadataPalette.cellSurface)
+            Form {
+                if let error = model.errorMessage {
+                    Text(error).foregroundStyle(Color.siloErrorInk)
+                    if model.original == nil {
+                        Button(.commonRetry) { Task { await model.loadIfNeeded() } }
                     }
-                    .scrollContentBackground(.hidden)
-                    .background(MetadataPalette.sheetCanvas)
+                }
+                if model.isLoading {
+                    ProgressView()
+                } else if model.original != nil {
+                    Section {
+                        NavigationLink {
+                            Form { lockSection }.navigationTitle(Text(.curationSectionFieldLocks))
+                        } label: {
+                            Label {
+                                Text(.curationLockedCount(model.effectiveLocks.count))
+                            } icon: { Image(systemName: "lock") }
+                        }
+                    } header: { Text(model.target.displayTitle) } footer: { Text(.curationLockFooter) }
+                    general
+                    datesAndRatings
+                    if model.isMovieOrSeries { tags }
+                    if model.isMovieOrSeries || model.isEpisode { externalIds }
+                    if AICapabilities.shared.metadataEnabled { translation }
+                    Section {
+                        Button(.curationResetToProviderButton, role: .destructive) { reset = true }
+                            .disabled(access.capabilities?.itemMetadataReset == false)
+                        if access.capabilities?.itemMetadataReset == false { Text(.curationResetUnsupported) }
+                    }
                 }
             }
-            .navigationTitle(MetadataStrings.editMetadataTitle)
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(Text(.curationEditMetadataTitle))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(MetadataStrings.cancelButton) {
-                        requestClose()
+                    Button(.commonCancel) {
+                        if model.hasUnsavedChanges { discard = true } else { dismiss() }
                     }
-                    .disabled(viewModel.isSaving || viewModel.isResetting)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(viewModel.isSaving ? MetadataStrings.savingButton : MetadataStrings.saveButton) {
-                        commitSave()
-                    }
-                    .fontWeight(.semibold)
-                    .disabled(!viewModel.hasUnsavedChanges || viewModel.isSaving || viewModel.isResetting)
-                }
-            }
-        }
-        .presentationDetents([.large])
-        .presentationBackground(MetadataPalette.sheetCanvas)
-    }
-
-    // MARK: - Split Sidebar (iPadOS Regular)
-
-    private var sidebarLayout: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                // Sidebar navigation
-                VStack(alignment: .leading, spacing: 6) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(MetadataStrings.editMetadataTitle)
-                            .font(.headline)
-                            .foregroundStyle(MetadataPalette.primaryText)
-                        Text(target.displayTitle)
-                            .font(.caption)
-                            .foregroundStyle(MetadataPalette.secondaryText)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-
-                    ForEach(viewModel.availableSections) { section in
-                        sidebarRow(section)
-                    }
-
-                    Spacer()
-                }
-                .padding(.vertical, 16)
-                .padding(.horizontal, 10)
-                .frame(width: 210)
-                .background(MetadataPalette.sidebarCanvas)
-
-                Divider().overlay(MetadataPalette.hairline)
-
-                // Detail form pane
-                Group {
-                    if viewModel.isLoading {
-                        loadingPlaceholder
-                    } else {
-                        Form {
-                            if let error = viewModel.errorMessage {
-                                Section {
-                                    Text(error)
-                                        .font(.caption)
-                                        .foregroundStyle(MetadataPalette.destructiveRed)
-                                }
-                                .listRowBackground(MetadataPalette.destructiveRed.opacity(0.14))
-                            }
-
-                            switch selectedSection {
-                            case .general:
-                                MetadataGeneralSections(viewModel: viewModel)
-                            case .datesRatings:
-                                MetadataDatesRatingsSections(viewModel: viewModel)
-                            case .tags:
-                                MetadataTagsSections(viewModel: viewModel)
-                            case .externalIds:
-                                MetadataExternalIDsSections(viewModel: viewModel)
-                            case .locks:
-                                MetadataLocksInlineSections(viewModel: viewModel)
-                            case .translate:
-                                MetadataTranslateSection(viewModel: viewModel)
+                    Button(.commonSave) {
+                        Task {
+                            if await model.save() {
+                                jobs.show(AppLanguage.string(.curationMetadataSavedToast))
+                                dismiss()
                             }
                         }
-                        .formStyle(.grouped)
-                        .scrollContentBackground(.hidden)
-                        .background(MetadataPalette.sheetCanvas)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            Divider().overlay(MetadataPalette.hairline)
-
-            HStack(spacing: 12) {
-                Button(role: .destructive) {
-                    showResetAlert = true
-                } label: {
-                    Text(MetadataStrings.resetToProviderButton)
-                        .foregroundStyle(MetadataPalette.destructiveRed)
-                }
-                .buttonStyle(.plain)
-                .disabled(viewModel.isSaving || viewModel.isResetting)
-
-                Spacer()
-
-                Button(MetadataStrings.cancelButton) {
-                    requestClose()
-                }
-                .keyboardShortcut(.cancelAction)
-                .disabled(viewModel.isSaving || viewModel.isResetting)
-
-                Button {
-                    commitSave()
-                } label: {
-                    Text(viewModel.isSaving ? MetadataStrings.savingButton : MetadataStrings.saveButton)
-                        .fontWeight(.semibold)
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 7)
-                        .background(
-                            viewModel.hasUnsavedChanges ? Color.siloPrimary : Color.white.opacity(0.16),
-                            in: Capsule()
-                        )
-                        .foregroundStyle(viewModel.hasUnsavedChanges ? Color.black : MetadataPalette.secondaryText)
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("s", modifiers: .command)
-                .disabled(!viewModel.hasUnsavedChanges || viewModel.isSaving || viewModel.isResetting)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(MetadataPalette.sidebarCanvas)
-        }
-    }
-
-    private func sidebarRow(_ section: EditMetadataViewModel.SidebarSection) -> some View {
-        let isSelected = selectedSection == section
-        return Button {
-            selectedSection = section
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: sidebarIcon(for: section))
-                    .font(.subheadline)
-                    .frame(width: 18)
-                Text(sidebarTitle(for: section))
-                    .font(.subheadline.weight(isSelected ? .semibold : .regular))
-                Spacer()
-                if section == .locks && !viewModel.effectiveLocks.isEmpty {
-                    Text(verbatim: "\(viewModel.effectiveLocks.count)")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(MetadataPalette.lockedAmber, in: Capsule())
+                    }.disabled(!model.hasUnsavedChanges)
                 }
             }
-            .foregroundStyle(isSelected ? MetadataPalette.primaryText : MetadataPalette.secondaryText)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                isSelected ? Color.white.opacity(0.12) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(Rectangle())
+            .disabled(busy)
+            .overlay { if busy { ProgressView() } }
         }
-        .buttonStyle(.plain)
-    }
-
-    private func sidebarTitle(for section: EditMetadataViewModel.SidebarSection) -> String {
-        switch section {
-        case .general: return MetadataStrings.sectionGeneral
-        case .datesRatings: return MetadataStrings.sectionDatesRatings
-        case .tags: return MetadataStrings.sectionTags
-        case .externalIds: return MetadataStrings.sectionExternalIds
-        case .locks: return MetadataStrings.sectionFieldLocks
-        case .translate: return MetadataStrings.sectionTranslate
-        }
-    }
-
-    private func sidebarIcon(for section: EditMetadataViewModel.SidebarSection) -> String {
-        switch section {
-        case .general: return "text.alignleft"
-        case .datesRatings: return "calendar"
-        case .tags: return "tag"
-        case .externalIds: return "link"
-        case .locks: return "lock.fill"
-        case .translate: return "translate"
-        }
-    }
-
-    private var loadingPlaceholder: some View {
-        VStack(spacing: 12) {
-            ProgressView().tint(Color.siloPrimary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(MetadataPalette.sheetCanvas)
-    }
-
-    private func requestClose() {
-        if viewModel.hasUnsavedChanges {
-            showDiscardDialog = true
-        } else {
-            dismiss()
-        }
-    }
-
-    private func commitSave() {
-        Task {
-            if await viewModel.save() {
-                onSaved()
+        .interactiveDismissDisabled(model.hasUnsavedChanges || busy)
+        .task { await model.loadIfNeeded() }
+        .confirmationDialog(Text(.curationDiscardChangesTitle), isPresented: $discard, titleVisibility: .visible) {
+            Button(.curationDiscardChangesButton, role: .destructive) { dismiss() }
+            Button(.curationKeepEditingButton, role: .cancel) {}
+        } message: { Text(.curationDiscardChangesMessage) }
+        .alert(Text(.curationResetAlertTitle), isPresented: $reset) {
+            Button(.curationResetAlertConfirm, role: .destructive) {
+                jobs.refresh(model.target, mode: .reset, access: access)
                 dismiss()
             }
-        }
+            Button(.commonCancel, role: .cancel) {}
+        } message: { Text(.curationResetAlertMessage) }
     }
-}
 
-// MARK: - Concrete Section Views (Flat Generic Depth)
-
-private struct MetadataLockBadgeButton: View {
-    let lock: MetadataFieldLock
-    let isLocked: Bool
-    let onToggle: () -> Void
-
-    var body: some View {
-        if isLocked {
-            Button(action: onToggle) {
-                Image(systemName: "lock.fill")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(MetadataPalette.lockedAmber)
-                    .padding(6)
-                    .background(MetadataPalette.lockedAmber.opacity(0.14), in: Circle())
+    private var general: some View {
+        Section {
+            field(.curationFieldTitle, $model.title, .name)
+            if model.isMovieOrSeries {
+                field(.curationFieldSortTitle, $model.sortTitle, .name)
+                field(.curationFieldOriginalTitle, $model.originalTitle, .name)
+                field(.curationFieldTagline, $model.tagline, .overview)
+                field(.curationFieldContentRating, $model.contentRating, .contentRating)
+            } else {
+                field(.curationFieldSeasonNumber, $model.seasonNumberText).keyboardType(.numberPad)
+                if model.isEpisode { field(.curationFieldEpisodeNumber, $model.episodeNumberText).keyboardType(.numberPad) }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(MetadataStrings.unlockAction): \(MetadataStrings.lockTitle(lock))")
-        }
+            field(.curationFieldOverview, $model.overview, .overview)
+        } header: { Text(.curationSectionGeneral) }
     }
-}
 
-private struct MetadataLockableTextFieldRow: View {
-    let label: String
-    var placeholder: String = ""
-    @Binding var text: String
-    let lock: MetadataFieldLock?
-    let isLocked: Bool
-    let onToggleLock: () -> Void
+    private var datesAndRatings: some View {
+        Section {
+            if model.isMovieOrSeries { field(.curationFieldYear, $model.yearText, .releaseDates).keyboardType(.numberPad) }
+            if model.isMovie || model.isEpisode { field(.curationFieldRuntime, $model.runtimeText, .runtime).keyboardType(.numberPad) }
+            if model.isMovie {
+                date(.curationFieldReleaseDate, $model.releaseDate)
+            } else if model.isSeries {
+                date(.curationFieldFirstAirDate, $model.firstAirDate)
+                date(.curationFieldLastAirDate, $model.lastAirDate)
+                field(.curationFieldAirTime, $model.airTime, .airSchedule)
+                field(.curationFieldAirTimezone, $model.airTimezone, .airSchedule).autocorrectionDisabled()
+            } else {
+                date(.curationFieldAirDate, $model.airDate)
+            }
+            if model.isMovieOrSeries {
+                field(.curationFieldRatingImdb, $model.ratingImdb, .rating).keyboardType(.decimalPad)
+                field(.curationFieldRatingTmdb, $model.ratingTmdb, .rating).keyboardType(.decimalPad)
+                field(.curationFieldRatingRtCritic, $model.ratingRtCritic, .rating).keyboardType(.numberPad)
+                field(.curationFieldRatingRtAudience, $model.ratingRtAudience, .rating).keyboardType(.numberPad)
+            }
+        } header: { Text(.curationSectionDatesRatings) }
+    }
 
-    var body: some View {
-        HStack(spacing: 10) {
-            LabeledContent(label) {
-                TextField(placeholder, text: $text)
-                    .multilineTextAlignment(.trailing)
-                    .autocorrectionDisabled()
+    private var externalIds: some View {
+        Section {
+            field(.curationFieldImdbId, $model.imdbId)
+            field(.curationFieldTmdbId, $model.tmdbId)
+            if !model.isMovie { field(.curationFieldTvdbId, $model.tvdbId) }
+        } header: { Text(.curationSectionExternalIds) }
+        .autocorrectionDisabled().textInputAutocapitalization(.never)
+    }
+
+    private func field(_ label: LocalizedStringResource, _ text: Binding<String>, _ lock: MetadataFieldLock? = nil) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(label).font(.caption).foregroundStyle(.secondary)
+                TextField(text: text, axis: .vertical) { Text(label) }
             }
             if let lock {
-                MetadataLockBadgeButton(lock: lock, isLocked: isLocked, onToggle: onToggleLock)
-            }
-        }
-        .contextMenu {
-            if lock != nil {
-                Button(action: onToggleLock) {
-                    Label(
-                        isLocked ? MetadataStrings.unlockAction : MetadataStrings.lockAction,
-                        systemImage: isLocked ? "lock.open" : "lock.fill"
-                    )
+                let locked = model.isLocked(lock)
+                let name = AppLanguage.string(label)
+                Button { model.toggleLock(lock) } label: {
+                    Image(systemName: locked ? "lock.fill" : "lock.open")
+                        .foregroundStyle(locked ? Color.siloStatusWarning : .secondary)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(locked ? LocalizedStringResource.curationUnlockField(name) : .curationLockField(name)))
             }
         }
     }
-}
 
-private struct MetadataGeneralSections: View {
-    @Bindable var viewModel: EditMetadataViewModel
+    private func date(_ label: LocalizedStringResource, _ value: Binding<String>) -> some View {
+        let selection = Binding<Date>(
+            get: { DetailDateFormatting.calendarDate(value.wrappedValue, in: .current) ?? Date() },
+            set: { day in
+                let date = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: day)
+                value.wrappedValue = String(format: "%04d-%02d-%02d", date.year!, date.month!, date.day!)
+            }
+        )
+        return Group {
+            Toggle(isOn: Binding(get: { !value.wrappedValue.isEmpty }, set: { enabled in
+                if enabled { selection.wrappedValue = Date() } else { value.wrappedValue = "" }
+            })) { Text(label) }
+            if !value.wrappedValue.isEmpty {
+                DatePicker(selection: selection, displayedComponents: .date) { Text(label) }
+            }
+        }.tint(.siloSwitchOn)
+    }
 
-    var body: some View {
-        Section(MetadataStrings.sectionGeneral) {
-            MetadataLockableTextFieldRow(
-                label: MetadataStrings.fieldTitle,
-                text: $viewModel.title,
-                lock: .name,
-                isLocked: viewModel.isLocked(.name),
-                onToggleLock: { viewModel.toggleLock(.name) }
-            )
-            if viewModel.isMovieOrSeries {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldSortTitle,
-                    text: $viewModel.sortTitle,
-                    lock: .name,
-                    isLocked: viewModel.isLocked(.name),
-                    onToggleLock: { viewModel.toggleLock(.name) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldOriginalTitle,
-                    text: $viewModel.originalTitle,
-                    lock: .name,
-                    isLocked: viewModel.isLocked(.name),
-                    onToggleLock: { viewModel.toggleLock(.name) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldTagline,
-                    text: $viewModel.tagline,
-                    lock: .overview,
-                    isLocked: viewModel.isLocked(.overview),
-                    onToggleLock: { viewModel.toggleLock(.overview) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldContentRating,
-                    text: $viewModel.contentRating,
-                    lock: .contentRating,
-                    isLocked: viewModel.isLocked(.contentRating),
-                    onToggleLock: { viewModel.toggleLock(.contentRating) }
-                )
-            }
-            if viewModel.isSeason || viewModel.isEpisode {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldSeasonNumber,
-                    text: $viewModel.seasonNumberText,
-                    lock: nil,
-                    isLocked: false,
-                    onToggleLock: {}
-                )
-            }
-            if viewModel.isEpisode {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldEpisodeNumber,
-                    text: $viewModel.episodeNumberText,
-                    lock: nil,
-                    isLocked: false,
-                    onToggleLock: {}
-                )
-            }
-        }
-        .listRowBackground(MetadataPalette.cellSurface)
-
+    private var tags: some View {
         Section {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(MetadataStrings.fieldOverview)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(MetadataPalette.secondaryText)
-                    Spacer()
-                    MetadataLockBadgeButton(
-                        lock: .overview,
-                        isLocked: viewModel.isLocked(.overview),
-                        onToggle: { viewModel.toggleLock(.overview) }
-                    )
-                }
-                TextEditor(text: $viewModel.overview)
-                    .font(.body)
-                    .frame(minHeight: 110)
-                    .scrollContentBackground(.hidden)
-            }
-            .contextMenu {
-                let locked = viewModel.isLocked(.overview)
-                Button {
-                    viewModel.toggleLock(.overview)
-                } label: {
-                    Label(
-                        locked ? MetadataStrings.unlockAction : MetadataStrings.lockAction,
-                        systemImage: locked ? "lock.open" : "lock.fill"
-                    )
-                }
-            }
-        }
-        .listRowBackground(MetadataPalette.cellSurface)
+            tokens(.curationFieldGenres, "genres", \.genres)
+            tokens(.curationFieldStudios, "studios", \.studios)
+            if model.isSeries { tokens(.curationFieldNetworks, "networks", \.networks) }
+            tokens(.curationFieldCountries, "countries", \.countries)
+        } header: { Text(.curationSectionTags) }
     }
-}
 
-private struct MetadataDatesRatingsSections: View {
-    @Bindable var viewModel: EditMetadataViewModel
-
-    var body: some View {
-        Section(MetadataStrings.sectionDatesRatings) {
-            if viewModel.isMovieOrSeries {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldYear,
-                    text: $viewModel.yearText,
-                    lock: .releaseDates,
-                    isLocked: viewModel.isLocked(.releaseDates),
-                    onToggleLock: { viewModel.toggleLock(.releaseDates) }
-                )
-            }
-            if viewModel.isMovie || viewModel.isEpisode {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldRuntime,
-                    text: $viewModel.runtimeText,
-                    lock: .runtime,
-                    isLocked: viewModel.isLocked(.runtime),
-                    onToggleLock: { viewModel.toggleLock(.runtime) }
-                )
-            }
-            if viewModel.isMovie {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldReleaseDate,
-                    placeholder: MetadataStrings.datePlaceholder,
-                    text: $viewModel.releaseDate,
-                    lock: .releaseDates,
-                    isLocked: viewModel.isLocked(.releaseDates),
-                    onToggleLock: { viewModel.toggleLock(.releaseDates) }
-                )
-            } else if viewModel.isSeries {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldFirstAirDate,
-                    placeholder: MetadataStrings.datePlaceholder,
-                    text: $viewModel.firstAirDate,
-                    lock: .releaseDates,
-                    isLocked: viewModel.isLocked(.releaseDates),
-                    onToggleLock: { viewModel.toggleLock(.releaseDates) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldLastAirDate,
-                    placeholder: MetadataStrings.datePlaceholder,
-                    text: $viewModel.lastAirDate,
-                    lock: .releaseDates,
-                    isLocked: viewModel.isLocked(.releaseDates),
-                    onToggleLock: { viewModel.toggleLock(.releaseDates) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldAirTime,
-                    placeholder: MetadataStrings.timePlaceholder,
-                    text: $viewModel.airTime,
-                    lock: .airSchedule,
-                    isLocked: viewModel.isLocked(.airSchedule),
-                    onToggleLock: { viewModel.toggleLock(.airSchedule) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldAirTimezone,
-                    placeholder: MetadataStrings.timezonePlaceholder,
-                    text: $viewModel.airTimezone,
-                    lock: .airSchedule,
-                    isLocked: viewModel.isLocked(.airSchedule),
-                    onToggleLock: { viewModel.toggleLock(.airSchedule) }
-                )
-            } else if viewModel.isSeason || viewModel.isEpisode {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldAirDate,
-                    placeholder: MetadataStrings.datePlaceholder,
-                    text: $viewModel.airDate,
-                    lock: .releaseDates,
-                    isLocked: viewModel.isLocked(.releaseDates),
-                    onToggleLock: { viewModel.toggleLock(.releaseDates) }
-                )
-            }
-        }
-        .listRowBackground(MetadataPalette.cellSurface)
-
-        if viewModel.isMovieOrSeries {
-            Section("Ratings") {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldRatingImdb,
-                    placeholder: "8.4",
-                    text: $viewModel.ratingImdb,
-                    lock: .rating,
-                    isLocked: viewModel.isLocked(.rating),
-                    onToggleLock: { viewModel.toggleLock(.rating) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldRatingTmdb,
-                    placeholder: "8.2",
-                    text: $viewModel.ratingTmdb,
-                    lock: .rating,
-                    isLocked: viewModel.isLocked(.rating),
-                    onToggleLock: { viewModel.toggleLock(.rating) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldRatingRtCritic,
-                    placeholder: "92",
-                    text: $viewModel.ratingRtCritic,
-                    lock: .rating,
-                    isLocked: viewModel.isLocked(.rating),
-                    onToggleLock: { viewModel.toggleLock(.rating) }
-                )
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldRatingRtAudience,
-                    placeholder: "95",
-                    text: $viewModel.ratingRtAudience,
-                    lock: .rating,
-                    isLocked: viewModel.isLocked(.rating),
-                    onToggleLock: { viewModel.toggleLock(.rating) }
-                )
-            }
-            .listRowBackground(MetadataPalette.cellSurface)
-        }
-    }
-}
-
-private struct MetadataTagsSections: View {
-    @Bindable var viewModel: EditMetadataViewModel
-
-    var body: some View {
-        Section(MetadataStrings.sectionTags) {
-            MetadataTokenFieldRow(
-                label: MetadataStrings.fieldGenres,
-                tokens: $viewModel.genres,
-                isLocked: viewModel.isLocked(.genres),
-                onToggleLock: { viewModel.toggleLock(.genres) }
-            )
-            MetadataTokenFieldRow(
-                label: MetadataStrings.fieldStudios,
-                tokens: $viewModel.studios,
-                isLocked: viewModel.isLocked(.studios),
-                onToggleLock: { viewModel.toggleLock(.studios) }
-            )
-            if viewModel.isSeries {
-                MetadataTokenFieldRow(
-                    label: MetadataStrings.fieldNetworks,
-                    tokens: $viewModel.networks,
-                    isLocked: viewModel.isLocked(.studios),
-                    onToggleLock: { viewModel.toggleLock(.studios) }
-                )
-            }
-            MetadataTokenFieldRow(
-                label: MetadataStrings.fieldCountries,
-                tokens: $viewModel.countries,
-                isLocked: viewModel.isLocked(.tags),
-                onToggleLock: { viewModel.toggleLock(.tags) }
-            )
-        }
-        .listRowBackground(MetadataPalette.cellSurface)
-    }
-}
-
-private struct MetadataExternalIDsSections: View {
-    @Bindable var viewModel: EditMetadataViewModel
-
-    var body: some View {
-        Section(MetadataStrings.sectionExternalIds) {
-            MetadataLockableTextFieldRow(
-                label: MetadataStrings.fieldImdbId,
-                placeholder: "tt15239678",
-                text: $viewModel.imdbId,
-                lock: nil,
-                isLocked: false,
-                onToggleLock: {}
-            )
-            MetadataLockableTextFieldRow(
-                label: MetadataStrings.fieldTmdbId,
-                placeholder: "693134",
-                text: $viewModel.tmdbId,
-                lock: nil,
-                isLocked: false,
-                onToggleLock: {}
-            )
-            if viewModel.isSeries || viewModel.isEpisode {
-                MetadataLockableTextFieldRow(
-                    label: MetadataStrings.fieldTvdbId,
-                    placeholder: "371980",
-                    text: $viewModel.tvdbId,
-                    lock: nil,
-                    isLocked: false,
-                    onToggleLock: {}
-                )
-            }
-        }
-        .listRowBackground(MetadataPalette.cellSurface)
-    }
-}
-
-private struct MetadataLocksInlineSections: View {
-    @Bindable var viewModel: EditMetadataViewModel
-
-    var body: some View {
-        Section {
-            HStack {
-                Text(MetadataStrings.lockedFieldsSummary(count: viewModel.effectiveLocks.count))
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-                Button(MetadataStrings.lockAllAction) { viewModel.setAllLocks(true) }
-                    .font(.caption.weight(.medium))
-                Button(MetadataStrings.unlockAllAction) { viewModel.setAllLocks(false) }
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(MetadataPalette.secondaryText)
-            }
-            ForEach(viewModel.supportedLocks) { lock in
-                Toggle(
-                    isOn: Binding(
-                        get: { viewModel.isLocked(lock) },
-                        set: { _ in viewModel.toggleLock(lock) }
-                    )
-                ) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(MetadataStrings.lockTitle(lock))
-                            .foregroundStyle(MetadataPalette.primaryText)
-                        Text(MetadataStrings.lockSubtitle(lock, mediaType: viewModel.mediaType))
-                            .font(.caption)
-                            .foregroundStyle(MetadataPalette.secondaryText)
-                    }
-                }
-            }
-        } header: {
-            Text(MetadataStrings.sectionFieldLocks)
-        } footer: {
-            Text(MetadataStrings.locksManagerFooter)
-        }
-        .listRowBackground(MetadataPalette.cellSurface)
-    }
-}
-
-private struct MetadataTranslateSection: View {
-    @Bindable var viewModel: EditMetadataViewModel
-
-    var body: some View {
-        Section {
-            Text(
-                viewModel.isSeries
-                    ? MetadataStrings.translateBodySeries
-                    : (viewModel.isMovie ? MetadataStrings.translateBodyMovie : MetadataStrings.translateBodyOther)
-            )
-            .font(.caption)
-            .foregroundStyle(MetadataPalette.secondaryText)
-
-            Picker(MetadataStrings.translateLanguageLabel, selection: $viewModel.translateLanguage) {
-                ForEach(viewModel.translationLanguageOptions) { lang in
-                    Text("\(lang.label) (\(lang.code))").tag(lang.code)
-                }
-            }
-
-            Toggle(MetadataStrings.translateForceLabel, isOn: $viewModel.translateForce)
-
-            Button {
-                Task { await viewModel.startTranslation() }
-            } label: {
-                HStack(spacing: 8) {
-                    if viewModel.isStartingTranslation || viewModel.activeTranslationJob != nil {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "translate")
-                    }
-                    Text(
-                        (viewModel.isStartingTranslation || viewModel.activeTranslationJob != nil)
-                            ? MetadataStrings.translatingButton
-                            : MetadataStrings.translateStartButton
-                    )
-                }
-            }
-            .disabled(viewModel.isStartingTranslation || viewModel.activeTranslationJob != nil)
-
-            if let job = viewModel.activeTranslationJob {
-                let progress = (job.fieldsTotal ?? 0) > 0
-                    ? "\(job.progressMessage ?? "Translating…") (\(job.fieldsDone ?? 0)/\(job.fieldsTotal ?? 0))"
-                    : (job.progressMessage ?? "Translating…")
-                Text(progress)
-                    .font(.caption)
-                    .foregroundStyle(MetadataPalette.secondaryText)
-            } else if let feedback = viewModel.translationFeedback {
-                Text(feedback)
-                    .font(.caption)
-                    .foregroundStyle(MetadataPalette.secondaryText)
-            }
-        } header: {
-            Text(MetadataStrings.translateHeading)
-        }
-        .listRowBackground(MetadataPalette.cellSurface)
-    }
-}
-
-// MARK: - iPhone Lock Manager Push Destination
-
-private struct MetadataLockManagerView: View {
-    @Bindable var viewModel: EditMetadataViewModel
-
-    var body: some View {
-        List {
-            Section {
-                ForEach(viewModel.supportedLocks) { lock in
-                    Toggle(
-                        isOn: Binding(
-                            get: { viewModel.isLocked(lock) },
-                            set: { _ in viewModel.toggleLock(lock) }
-                        )
-                    ) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(MetadataStrings.lockTitle(lock))
-                                .foregroundStyle(MetadataPalette.primaryText)
-                            Text(MetadataStrings.lockSubtitle(lock, mediaType: viewModel.mediaType))
-                                .font(.caption)
-                                .foregroundStyle(MetadataPalette.secondaryText)
-                        }
-                    }
-                }
-            } footer: {
-                Text(MetadataStrings.locksManagerFooter)
-            }
-            .listRowBackground(MetadataPalette.cellSurface)
-        }
-        .scrollContentBackground(.hidden)
-        .background(MetadataPalette.sheetCanvas)
-        .navigationTitle(MetadataStrings.sectionFieldLocks)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                let allLocked = viewModel.supportedLocks.allSatisfy { viewModel.isLocked($0) }
-                Button(allLocked ? MetadataStrings.unlockAllAction : MetadataStrings.lockAllAction) {
-                    viewModel.setAllLocks(!allLocked)
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Monochrome Token / Tag Field Row
-
-private struct MetadataTokenFieldRow: View {
-    let label: String
-    @Binding var tokens: [String]
-    let isLocked: Bool
-    let onToggleLock: () -> Void
-
-    @State private var draftToken = ""
-
-    var body: some View {
+    private func tokens(_ label: LocalizedStringResource, _ name: String,
+                        _ key: ReferenceWritableKeyPath<EditMetadataViewModel, [String]>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.headline)
+            FlowLayout(spacing: 8) {
+                ForEach(model[keyPath: key], id: \.self) { token in
+                    Button { model[keyPath: key].removeAll { $0 == token } } label: {
+                        Label(token, systemImage: "xmark.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel(Text(.curationRemoveValue(token)))
+                }
+            }
             HStack {
-                Text(label)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(MetadataPalette.secondaryText)
-                Spacer()
-                if isLocked {
-                    Button(action: onToggleLock) {
-                        Image(systemName: "lock.fill")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(MetadataPalette.lockedAmber)
-                            .padding(5)
-                            .background(MetadataPalette.lockedAmber.opacity(0.14), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if !tokens.isEmpty {
-                FlowLayout(spacing: 6) {
-                    ForEach(tokens, id: \.self) { token in
-                        HStack(spacing: 4) {
-                            Text(token)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(MetadataPalette.primaryText)
-                            Button {
-                                tokens.removeAll { $0 == token }
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(MetadataPalette.secondaryText)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Color.white.opacity(0.10), in: Capsule())
-                    }
-                }
-            }
-
-            HStack(spacing: 8) {
-                TextField(MetadataStrings.addTagPlaceholder, text: $draftToken)
-                    .textFieldStyle(.plain)
-                    .font(.subheadline)
-                    .onSubmit(commitDraft)
-                if !draftToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Button("Add", action: commitDraft)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.black)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(Color.siloPrimary, in: Capsule())
-                        .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(.vertical, 2)
-        .contextMenu {
-            Button(action: onToggleLock) {
-                Label(
-                    isLocked ? MetadataStrings.unlockAction : MetadataStrings.lockAction,
-                    systemImage: isLocked ? "lock.open" : "lock.fill"
-                )
+                TextField(text: Binding(get: { model.pendingTags[name] ?? "" }, set: { model.pendingTags[name] = $0 })) { Text(.curationAddTagPlaceholder) }
+                    .onSubmit { model.commitTag(name, to: key) }
+                Button(.curationAddedValue) { model.commitTag(name, to: key) }
+                    .buttonStyle(.borderless).disabled(model.pendingTags[name, default: ""].trimmed.isEmpty)
             }
         }
     }
 
-    private func commitDraft() {
-        let parts = draftToken
-            .split(separator: ",")
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        for part in parts where !tokens.contains(where: { $0.caseInsensitiveCompare(part) == .orderedSame }) {
-            tokens.append(part)
-        }
-        draftToken = ""
+    private var lockSection: some View {
+        Section {
+            let all = model.supportedLocks.allSatisfy(model.isLocked)
+            Button { model.setAllLocks(!all) } label: {
+                Text(all ? LocalizedStringResource.curationUnlockAllAction : .curationLockAllAction)
+            }
+            ForEach(model.supportedLocks) { lock in
+                Toggle(isOn: Binding(get: { model.isLocked(lock) }, set: { value in
+                    if value != model.isLocked(lock) { model.toggleLock(lock) }
+                })) { Text(lock.title) }.tint(.siloSwitchOn)
+            }
+        } footer: { Text(.curationLocksManagerFooter) }
+    }
+
+    private var translation: some View {
+        Section {
+            Text(model.isSeries ? LocalizedStringResource.curationTranslateBodySeries
+                 : (model.isMovie ? .curationTranslateBodyMovie : .curationTranslateBodyOther))
+            Picker(selection: $model.translateLanguage) {
+                ForEach(model.translationLanguageOptions) { language in Text(language.label).tag(language.code) }
+            } label: { Text(.curationTranslateLanguageLabel) }
+            Toggle(isOn: $model.translateForce) { Text(.curationTranslateForceLabel) }.tint(.siloSwitchOn)
+            if let job = jobs.translations[model.target.contentId] {
+                ProgressView { Text(job.progressMessage ?? AppLanguage.string(.curationTranslating(model.target.displayTitle))) }
+            } else {
+                Button(.curationTranslateStartButton) {
+                    Task { if await model.startTranslation() { dismiss() } }
+                }.disabled(model.hasUnsavedChanges)
+            }
+        } header: { Text(.curationSectionTranslate) }
     }
 }
 #endif

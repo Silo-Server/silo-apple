@@ -44,11 +44,57 @@ struct CreateProfileRequestBody {
     var requestsAllowed: Bool? = nil
 }
 
+/// Labels arrive in the requested app language. IDs are stable across languages.
+struct ProfileAvatarCatalog: Decodable {
+    struct Category: Decodable, Identifiable {
+        let id: String
+        let label: String
+        let presets: [Preset]
+    }
+
+    struct Preset: Decodable, Identifiable {
+        let id: String
+        let label: String
+        let url: String
+        var ref: String { "preset:\(id)" }
+    }
+
+    let categories: [Category]
+
+    /// The same rule applies when a saved profile only has a preset ref.
+    static func imagePath(for id: String) -> String? {
+        guard id.range(of: #"\Afarm-[a-z0-9]+(?:-[a-z0-9]+)*\z"#, options: .regularExpression) != nil else {
+            return nil
+        }
+        return "/profile-avatars/\(id).png"
+    }
+
+    /// Duplicate IDs make selection ambiguous. Never hand an arbitrary catalog
+    /// URL to the image loader, even if the server also supplies a valid ID.
+    var isValid: Bool {
+        var categoryIDs = Set<String>()
+        var presetIDs = Set<String>()
+        for category in categories {
+            guard !category.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  categoryIDs.insert(category.id).inserted,
+                  !category.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !category.presets.isEmpty else { return false }
+            for preset in category.presets {
+                guard Self.imagePath(for: preset.id) == preset.url,
+                      presetIDs.insert(preset.id).inserted,
+                      !preset.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            }
+        }
+        return !categories.isEmpty
+    }
+}
+
 /// `GET /api/v2/profiles` rows plus the optional members the server accepts.
 struct HouseholdProfileList {
     let profiles: [UserProfile]
     /// The server accepts `requests_allowed` on profile create and update.
     let requestsAllowedSupported: Bool
+    let farmAvatarsSupported: Bool
     /// How many profiles the account may have; nil when the server didn't
     /// say (`APIv2ProfileCollection.maxProfiles`).
     let maxProfiles: Int?

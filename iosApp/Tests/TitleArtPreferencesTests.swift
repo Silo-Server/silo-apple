@@ -629,7 +629,7 @@ private func titleArtResponse(
 }
 
 @MainActor
-private final class FakeTitleArtTransport: TitleArtTransport, @unchecked Sendable {
+private final class FakeTitleArtTransport: ScopedSettingTransport, @unchecked Sendable {
     enum Call: Equatable {
         case put(SettingScope, Bool)
         case delete(SettingScope)

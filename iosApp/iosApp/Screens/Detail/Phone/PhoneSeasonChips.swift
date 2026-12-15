@@ -11,14 +11,16 @@ struct PhoneSeasonChips: View {
     let onSelect: (Season) -> Void
     var onSetWatched: ((Season, Bool) -> Void)? = nil
     var isUpdatingWatched = false
-    #if os(iOS)
-    var seriesDetail: ItemDetail? = nil
-    var libraryId: Int? = nil
-    var curationController: MetadataCurationController? = nil
-    #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Environment(\.metadataSeries) private var metadataSeries
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
+    /// Under a centred column the chips centre too, while they fit.
+    @Environment(\.detailUsesCenteredColumn) private var centersChips
+    @State private var visibleWidth: CGFloat = 0
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -36,7 +38,15 @@ struct PhoneSeasonChips: View {
                 }
                 .padding(.horizontal, SiloTheme.safePadding)
                 .padding(.vertical, 4)
+                .frame(minWidth: centersChips ? visibleWidth : 0)
                 .mouseDragScrolling()
+            }
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                // Down, so the centred chips never outgrow the scroll view.
+                proxy.size.width.rounded(.down)
+            } action: { width in
+                guard centersChips, width != visibleWidth else { return }
+                visibleWidth = width
             }
             .onAppear {
                 scrollToSelection(selected?.id, using: proxy, animated: false)
@@ -94,21 +104,26 @@ struct PhoneSeasonChips: View {
             .disabled(isUpdatingWatched || season.episodeCount == 0)
         }
         #if os(iOS)
-        if let seriesDetail, let curationController {
-            MetadataSeasonContextMenuSection(
-                season: season,
-                seriesDetail: seriesDetail,
-                libraryId: libraryId,
-                controller: curationController
-            )
+        if let metadataSeries {
+            MetadataManageMenu(target: .from(season: season,
+                                              seriesDetail: metadataSeries, libraryId: metadataLibrary, locale: locale))
         }
         #endif
     }
 
     #if os(macOS)
+    private enum MacSeasonMetrics {
+        /// Width of a season's poster card on a series detail page.
+        static let cardWidth: CGFloat = 130
+        /// Outline around the selected season card.
+        static let selectionRingWidth: CGFloat = 2
+        /// Dimming of the seasons that are not selected.
+        static let unselectedOpacity: Double = 0.75
+    }
+
     private func posterCard(for season: Season) -> some View {
         let isSelected = selected?.id == season.id
-        let width = SiloTheme.macSeasonCardWidth
+        let width = MacSeasonMetrics.cardWidth
         let size = CGSize(width: width, height: width * 1.5)
         let shape = RoundedRectangle(cornerRadius: SiloTheme.cornerRadius, style: .continuous)
         return Button {
@@ -137,7 +152,7 @@ struct PhoneSeasonChips: View {
                 .overlay {
                     shape.strokeBorder(
                         isSelected ? Color.siloPrimary : Color.clear,
-                        lineWidth: SiloTheme.macHeroSelectionRingWidth
+                        lineWidth: MacSeasonMetrics.selectionRingWidth
                     )
                 }
                 .overlay(alignment: .topTrailing) {
@@ -161,7 +176,7 @@ struct PhoneSeasonChips: View {
                     .lineLimit(1)
             }
             .frame(width: size.width, alignment: .leading)
-            .opacity(isSelected ? 1 : SiloTheme.macSeasonUnselectedOpacity)
+            .opacity(isSelected ? 1 : MacSeasonMetrics.unselectedOpacity)
             .contentShape(Rectangle())
         }
         .buttonStyle(.siloFlat)

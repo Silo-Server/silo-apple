@@ -292,6 +292,45 @@ final class DiagnosticsReviewFixesTests: XCTestCase {
         XCTAssertFalse(DiagnosticsCoordinator.isProfileUploadMismatch(captured: "profile-a", active: "   "))
     }
 
+    @MainActor
+    func testForegroundConsumersShareOnlyThisReturnAndRejectRetiredResults() async throws {
+        var calls = 0
+        let child = UserProfile(id: "p", name: "Child", avatarEmoji: nil, hasPin: false, isChild: true)
+        func makeRead() -> StartupContentPrefetcher.ForegroundProfiles {
+            .init {
+                calls += 1
+                return [child]
+            }
+        }
+        let read = makeRead()
+        async let menu = read.values()
+        async let diagnostics = read.values()
+        let answers = try await (menu, diagnostics)
+        XCTAssertEqual(answers.0, [child])
+        XCTAssertEqual(answers.1, [child])
+        XCTAssertEqual(calls, 1)
+        StartupContentPrefetcher.invalidateProfiles()
+        do {
+            _ = try await read.values()
+            XCTFail("A completed read survived invalidation")
+        } catch is CancellationError {}
+        _ = try await makeRead().values()
+        XCTAssertEqual(calls, 2)
+    }
+
+    @MainActor
+    func testBreadcrumbReuseRequiresFreshMatchingProfile() {
+        typealias Read = StartupContentPrefetcher.ForegroundProfiles
+        let profiles = [
+            UserProfile(id: "a", name: "Adult", avatarEmoji: nil, hasPin: false, isChild: false),
+            UserProfile(id: "b", name: "Child", avatarEmoji: nil, hasPin: false, isChild: true)
+        ]
+        XCTAssertEqual(Read.childFlag(in: profiles, profileID: "a", elapsed: .seconds(1)), false)
+        XCTAssertEqual(Read.childFlag(in: profiles, profileID: "b", elapsed: .seconds(1)), true)
+        XCTAssertNil(Read.childFlag(in: profiles, profileID: "deleted", elapsed: .zero))
+        XCTAssertNil(Read.childFlag(in: profiles, profileID: "a", elapsed: .seconds(2)))
+    }
+
     func testProfileLookupDistinguishesMissingProfileFromUnavailableRequest() {
         let adult = UserProfile(
             id: "adult",

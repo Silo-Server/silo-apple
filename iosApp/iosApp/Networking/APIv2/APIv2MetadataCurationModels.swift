@@ -1,5 +1,7 @@
 #if os(iOS)
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 // MARK: - Field Locks
 
@@ -16,27 +18,32 @@ enum MetadataFieldLock: Int, CaseIterable, Codable, Hashable, Sendable, Identifi
     case images = 10
     case airSchedule = 11
     case releaseDates = 13
+    case poster = 14
+    case backdrop = 15
+    case logo = 16
+    case still = 17
 
     var id: Int { rawValue }
 
     /// Lockable field groups for a given item type, matching `EditMetadataDialog`.
-    static func supportedLocks(for mediaType: String) -> [MetadataFieldLock] {
-        switch mediaType {
+    static func supportedLocks(for mediaType: String, individualImages: Bool = true) -> [MetadataFieldLock] {
+        let images: [Self] = individualImages ? [.poster, .backdrop] : []
+        switch MetadataCurationTarget.normalizedType(mediaType) {
         case "movie":
-            return [.name, .overview, .contentRating, .runtime, .releaseDates, .rating, .genres, .studios, .tags, .images]
+            return [.name, .overview, .contentRating, .runtime, .releaseDates, .rating, .genres, .studios, .tags, .images] + images + (individualImages ? [.logo] : [])
         case "series":
-            return [.name, .overview, .contentRating, .releaseDates, .airSchedule, .rating, .genres, .studios, .tags, .images]
+            return [.name, .overview, .contentRating, .releaseDates, .airSchedule, .rating, .genres, .studios, .tags, .images] + images + (individualImages ? [.logo] : [])
         case "season":
-            return [.name, .overview, .releaseDates]
+            return [.name, .overview, .releaseDates] + images
         case "episode":
-            return [.name, .overview, .runtime, .releaseDates]
+            return [.name, .overview, .runtime, .releaseDates] + (individualImages ? [.still] : [])
         default:
             return []
         }
     }
 
     static func lock(forFieldKey field: String, mediaType: String) -> MetadataFieldLock? {
-        switch mediaType {
+        switch MetadataCurationTarget.normalizedType(mediaType) {
         case "season":
             switch field {
             case "title": return .name
@@ -72,21 +79,6 @@ enum MetadataFieldLock: Int, CaseIterable, Codable, Hashable, Sendable, Identifi
     }
 }
 
-// MARK: - Nullable JSON Patch Wrapper
-
-/// Tri-state field value for PATCH bodies: omit unchanged fields, send explicit
-/// JSON `null` to clear a nullable field, or encode a new value.
-enum NullablePatch<Value: Encodable & Equatable & Sendable>: Equatable, Sendable {
-    case unchanged
-    case clear
-    case set(Value)
-
-    var isChanged: Bool {
-        if case .unchanged = self { return false }
-        return true
-    }
-}
-
 // MARK: - Edit Metadata PATCH
 
 struct AdminItemMetadataPatch: Encodable, Equatable, Sendable {
@@ -102,16 +94,16 @@ struct AdminItemMetadataPatch: Encodable, Equatable, Sendable {
     var studios: [String]?
     var networks: [String]?
     var countries: [String]?
-    var releaseDate: NullablePatch<String> = .unchanged
-    var firstAirDate: NullablePatch<String> = .unchanged
-    var lastAirDate: NullablePatch<String> = .unchanged
-    var airTime: NullablePatch<String> = .unchanged
-    var airTimezone: NullablePatch<String> = .unchanged
-    var airDate: NullablePatch<String> = .unchanged
-    var ratingImdb: NullablePatch<Double> = .unchanged
-    var ratingTmdb: NullablePatch<Double> = .unchanged
-    var ratingRtCritic: NullablePatch<Int> = .unchanged
-    var ratingRtAudience: NullablePatch<Int> = .unchanged
+    var releaseDate: APIv2Patch<String> = .unchanged
+    var firstAirDate: APIv2Patch<String> = .unchanged
+    var lastAirDate: APIv2Patch<String> = .unchanged
+    var airTime: APIv2Patch<String> = .unchanged
+    var airTimezone: APIv2Patch<String> = .unchanged
+    var airDate: APIv2Patch<String> = .unchanged
+    var ratingImdb: APIv2Patch<Double> = .unchanged
+    var ratingTmdb: APIv2Patch<Double> = .unchanged
+    var ratingRtCritic: APIv2Patch<Int> = .unchanged
+    var ratingRtAudience: APIv2Patch<Int> = .unchanged
     var imdbId: String?
     var tmdbId: String?
     var tvdbId: String?
@@ -177,37 +169,22 @@ struct AdminItemMetadataPatch: Encodable, Equatable, Sendable {
         try c.encodeIfPresent(studios, forKey: .studios)
         try c.encodeIfPresent(networks, forKey: .networks)
         try c.encodeIfPresent(countries, forKey: .countries)
-        try encodeNullable(releaseDate, forKey: .releaseDate, in: &c)
-        try encodeNullable(firstAirDate, forKey: .firstAirDate, in: &c)
-        try encodeNullable(lastAirDate, forKey: .lastAirDate, in: &c)
-        try encodeNullable(airTime, forKey: .airTime, in: &c)
-        try encodeNullable(airTimezone, forKey: .airTimezone, in: &c)
-        try encodeNullable(airDate, forKey: .airDate, in: &c)
-        try encodeNullable(ratingImdb, forKey: .ratingImdb, in: &c)
-        try encodeNullable(ratingTmdb, forKey: .ratingTmdb, in: &c)
-        try encodeNullable(ratingRtCritic, forKey: .ratingRtCritic, in: &c)
-        try encodeNullable(ratingRtAudience, forKey: .ratingRtAudience, in: &c)
+        try c.encodePatch(releaseDate, forKey: .releaseDate)
+        try c.encodePatch(firstAirDate, forKey: .firstAirDate)
+        try c.encodePatch(lastAirDate, forKey: .lastAirDate)
+        try c.encodePatch(airTime, forKey: .airTime)
+        try c.encodePatch(airTimezone, forKey: .airTimezone)
+        try c.encodePatch(airDate, forKey: .airDate)
+        try c.encodePatch(ratingImdb, forKey: .ratingImdb)
+        try c.encodePatch(ratingTmdb, forKey: .ratingTmdb)
+        try c.encodePatch(ratingRtCritic, forKey: .ratingRtCritic)
+        try c.encodePatch(ratingRtAudience, forKey: .ratingRtAudience)
         try c.encodeIfPresent(imdbId, forKey: .imdbId)
         try c.encodeIfPresent(tmdbId, forKey: .tmdbId)
         try c.encodeIfPresent(tvdbId, forKey: .tvdbId)
         try c.encodeIfPresent(seasonNumber, forKey: .seasonNumber)
         try c.encodeIfPresent(episodeNumber, forKey: .episodeNumber)
         try c.encodeIfPresent(lockedFields, forKey: .lockedFields)
-    }
-
-    private func encodeNullable<T: Encodable>(
-        _ field: NullablePatch<T>,
-        forKey key: CodingKeys,
-        in container: inout KeyedEncodingContainer<CodingKeys>
-    ) throws {
-        switch field {
-        case .unchanged:
-            break
-        case .clear:
-            try container.encodeNil(forKey: key)
-        case .set(let value):
-            try container.encode(value, forKey: key)
-        }
     }
 }
 
@@ -274,7 +251,7 @@ struct AdminMatchCandidate: Decodable, Equatable, Hashable, Sendable, Identifiab
     /// Formats `matchScore` (already on a 0...100 server scale) as a rounded percentage badge.
     var formattedMatchScore: String? {
         guard let score = matchScore, score.isFinite else { return nil }
-        return "\(Int(score.rounded()))%"
+        return LocaleFormat.percent(Int(min(100, max(0, score)).rounded()))
     }
 
     /// Converts snake_case server reason tokens (`exact_title`, `provider_sources`)
@@ -329,33 +306,26 @@ struct DetectedMatchQuery: Equatable, Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return DetectedMatchQuery() }
 
-        // Direct IMDb ID: tt1234567
-        if let match = trimmed.range(of: #"^tt\d{5,10}$"#, options: [.regularExpression, .caseInsensitive]) {
-            return DetectedMatchQuery(imdbId: String(trimmed[match]).lowercased())
+        let lower = trimmed.lowercased()
+        if lower.wholeMatch(of: /tt[0-9]{5,10}/) != nil {
+            return DetectedMatchQuery(imdbId: lower)
         }
-
-        // IMDb URL: https://www.imdb.com/title/tt15239678/...
-        if trimmed.lowercased().contains("imdb.com"),
-           let match = trimmed.range(of: #"tt\d{5,10}"#, options: [.regularExpression, .caseInsensitive]) {
-            return DetectedMatchQuery(imdbId: String(trimmed[match]).lowercased())
+        guard let url = URLComponents(string: lower.contains("://") ? lower : "https://" + lower),
+              let host = url.host else { return DetectedMatchQuery(title: trimmed) }
+        func matches(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
+        if matches("imdb.com"), let id = url.path.firstMatch(of: #/\btt[0-9]{5,10}\b/#) {
+            return DetectedMatchQuery(imdbId: String(id.output))
         }
-
-        // TMDB URL: https://www.themoviedb.org/movie/693134-dune-part-two or /tv/95396-severance
-        if trimmed.lowercased().contains("themoviedb.org"),
-           let regex = try? NSRegularExpression(pattern: #"/(?:movie|tv)/(\d+)"#, options: .caseInsensitive),
-           let result = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
-           let range = Range(result.range(at: 1), in: trimmed) {
-            return DetectedMatchQuery(tmdbId: String(trimmed[range]))
+        if matches("themoviedb.org"), let id = url.path.firstMatch(of: #//(?:movie|tv)/([0-9]+)\b/#) {
+            return DetectedMatchQuery(tmdbId: String(id.1))
         }
-
-        // TVDB URL: https://thetvdb.com/dereferrer/series/371980 or ?id=371980
-        if trimmed.lowercased().contains("thetvdb.com"),
-           let regex = try? NSRegularExpression(pattern: #"(?:series|movies|id=)/?(\d+)"#, options: .caseInsensitive),
-           let result = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
-           let range = Range(result.range(at: 1), in: trimmed) {
-            return DetectedMatchQuery(tvdbId: String(trimmed[range]))
+        if matches("thetvdb.com") {
+            if let id = url.path.firstMatch(of: #//(?:series|movies)/([0-9]+)\b/#) {
+                return DetectedMatchQuery(tvdbId: String(id.1))
+            }
+            if let id = url.queryItems?.first(where: { $0.name == "id" })?.value,
+               id.wholeMatch(of: /[0-9]+/) != nil { return DetectedMatchQuery(tvdbId: id) }
         }
-
         return DetectedMatchQuery(title: trimmed)
     }
 }
@@ -366,12 +336,14 @@ enum MetadataImageSlot: String, CaseIterable, Codable, Hashable, Sendable, Ident
     case poster
     case backdrop
     case logo
+    case still
 
     var id: String { rawValue }
 
     /// Seasons support posters and backdrops; the server rejects logos for them.
     static func slots(forMediaType type: String) -> [MetadataImageSlot] {
-        switch type {
+        switch MetadataCurationTarget.normalizedType(type) {
+        case "episode": return [.still]
         case "season":
             return [.poster, .backdrop]
         case "movie", "series":
@@ -384,7 +356,7 @@ enum MetadataImageSlot: String, CaseIterable, Codable, Hashable, Sendable, Ident
     var aspectRatio: Double {
         switch self {
         case .poster: return 2.0 / 3.0
-        case .backdrop, .logo: return 16.0 / 9.0
+        case .backdrop, .logo, .still: return 16.0 / 9.0
         }
     }
 }
@@ -421,11 +393,14 @@ struct AdminCurrentImages: Decodable, Equatable, Sendable {
     let backdropUrl: String?
     let logoUrl: String?
 
+    var stillUrl: String? = nil
+
     func storedPath(for slot: MetadataImageSlot) -> String? {
         switch slot {
         case .poster: return posterUrl
         case .backdrop: return backdropUrl
         case .logo: return logoUrl
+        case .still: return stillUrl
         }
     }
 }
@@ -473,11 +448,11 @@ enum ImageUploadValidationError: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch self {
         case .empty:
-            return "The selected image file is empty."
+            return AppLanguage.string(.curationEmptyImage)
         case .tooLarge:
-            return "Image exceeds the 10 MB upload limit."
+            return AppLanguage.string(.curationTooLarge)
         case .unsupportedFormat:
-            return "Only JPEG, PNG, and WebP images are supported."
+            return AppLanguage.string(.curationInvalidImage)
         }
     }
 }
@@ -485,28 +460,51 @@ enum ImageUploadValidationError: LocalizedError, Equatable, Sendable {
 enum ImageUploadValidator {
     static let maxBytes = 10 * 1024 * 1024
 
-    /// Validates bytes against JPEG, PNG, and WebP magic headers and the
-    /// server's 10 MiB cap before starting a network upload.
+    static func read(_ url: URL) throws -> ValidatedUploadImage {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var data = Data()
+        while data.count <= maxBytes, let chunk = try file.read(upToCount: min(65536, maxBytes + 1 - data.count)),
+              !chunk.isEmpty {
+            try Task.checkCancellation()
+            data.append(chunk)
+        }
+        return try validate(data)
+    }
+
     static func validate(_ data: Data) throws -> ValidatedUploadImage {
         guard !data.isEmpty else { throw ImageUploadValidationError.empty }
         guard data.count <= maxBytes else { throw ImageUploadValidationError.tooLarge(maxBytes: maxBytes) }
-
-        let bytes = [UInt8](data.prefix(12))
-        if bytes.count >= 3, bytes[0] == 0xFF, bytes[1] == 0xD8, bytes[2] == 0xFF {
-            return ValidatedUploadImage(data: data, mimeType: "image/jpeg", fileExtension: "jpg")
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let identifier = CGImageSourceGetType(source), let type = UTType(identifier as String),
+              CGImageSourceGetStatus(source) == .statusComplete,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0 else {
+            throw ImageUploadValidationError.unsupportedFormat
         }
-        if bytes.count >= 8,
-           bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47,
-           bytes[4] == 0x0D, bytes[5] == 0x0A, bytes[6] == 0x1A, bytes[7] == 0x0A {
-            return ValidatedUploadImage(data: data, mimeType: "image/png", fileExtension: "png")
+        if [.jpeg, .png, .webP].contains(type), let mime = type.preferredMIMEType, let ext = type.preferredFilenameExtension {
+            return ValidatedUploadImage(data: data, mimeType: mime, fileExtension: type == .jpeg ? "jpg" : ext)
         }
-        if bytes.count >= 12,
-           bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46,
-           bytes[8] == 0x57, bytes[9] == 0x45, bytes[10] == 0x42, bytes[11] == 0x50 {
-            return ValidatedUploadImage(data: data, mimeType: "image/webp", fileExtension: "webp")
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 4096]
+        let bytes = NSMutableData()
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let destination = CGImageDestinationCreateWithData(bytes, UTType.jpeg.identifier as CFString, 1, nil) else {
+            throw ImageUploadValidationError.unsupportedFormat
         }
-        throw ImageUploadValidationError.unsupportedFormat
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.92] as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { throw ImageUploadValidationError.unsupportedFormat }
+        return try validate(bytes as Data)
     }
+}
+
+struct MetadataCatalogCapabilities: Decodable, Sendable {
+    let itemMetadataReset: Bool?
+    let imageSlotLocks: Bool?
+    let episodeStills: Bool?
 }
 
 // MARK: - Refresh Metadata & Jobs
@@ -514,10 +512,12 @@ enum ImageUploadValidator {
 enum MetadataRefreshMode: String, Codable, Hashable, Sendable {
     case quick
     case complete
+    case reset
 }
 
 struct AdminRefreshItemMetadataRequest: Encodable, Sendable {
     let mode: MetadataRefreshMode
+    let libraryId: String?
 }
 
 struct AdminTaskJobItemResult: Decodable, Equatable, Sendable {
@@ -547,6 +547,7 @@ struct AdminTaskJob: Decodable, Equatable, Sendable {
     let kind: String
     let state: String
     let terminal: Bool
+    var retryAfter: TimeInterval? = nil
     let itemResult: AdminTaskJobItemResult?
     let failure: AdminTaskJobFailure?
 
@@ -589,23 +590,7 @@ struct AdminTranslateMetadataRequest: Encodable, Sendable {
     let force: Bool
 }
 
-struct AdminMetadataTranslationJob: Decodable, Equatable, Sendable, Identifiable {
-    let id: String
-    let targetKind: String
-    let contentId: String
-    let targetLanguage: String
-    let status: String
-    let fieldsDone: Int?
-    let fieldsTotal: Int?
-    let progressMessage: String?
-    let errorMessage: String?
-
-    var isActive: Bool {
-        status == "pending" || status == "running"
-    }
-}
-
-struct AdminMetadataTranslationJobsResponse: Decodable, Equatable, Sendable {
-    let jobs: [AdminMetadataTranslationJob]
+struct AdminMetadataTranslationJobsResponse: Decodable, Sendable {
+    let jobs: [APIv2MetadataTranslationJob]
 }
 #endif

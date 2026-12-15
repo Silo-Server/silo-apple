@@ -72,21 +72,13 @@ struct RequestStatusLabel: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var dotSize: CGFloat {
-        #if os(tvOS)
-        10
-        #else
-        6
-        #endif
-    }
-
-    private var dotSpacing: CGFloat {
-        #if os(tvOS)
-        10
-        #else
-        5
-        #endif
-    }
+    #if os(tvOS)
+    private var dotSize: CGFloat { 10 }
+    private var dotSpacing: CGFloat { 10 }
+    #else
+    private var dotSize: CGFloat { 6 }
+    private var dotSpacing: CGFloat { 5 }
+    #endif
 }
 
 /// Corner badge for discovery posters whose title is already requested or

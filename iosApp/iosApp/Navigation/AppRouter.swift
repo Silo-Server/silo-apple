@@ -47,53 +47,6 @@ final class AppRouter {
 
     // MARK: - Auth State Machine
 
-    enum AuthState: Equatable {
-        /// App is launching; checking for stored credentials.
-        case loading
-        /// No server URL has been configured yet.
-        case needsServerSetup
-        /// Server known but user is not signed in.
-        case needsLogin
-        /// A remembered server responded authoritatively but cannot safely use
-        /// the restored session. Credentials remain until an explicit removal
-        /// or the existing terminal refresh-rejection path clears them.
-        case serverRecovery(ServerRecoveryReason)
-        /// Signed in with a temporary password an administrator set. The
-        /// server refuses everything but the account read, the password
-        /// change and sign-out until the account chooses a new one. iPhone,
-        /// iPad and Mac only: the Apple TV picker shows the refusal instead.
-        case needsPasswordChange
-        /// Signed in but no profile has been selected.
-        case needsProfile
-        /// Fully authenticated with an active profile.
-        case authenticated
-
-        /// Stable diagnostics token. Spelled out rather than derived from
-        /// `String(describing:)` so a future case rename can't silently break
-        /// comparisons against previously collected reports. Carries no
-        /// account, profile, or server identity — only which screen tree the
-        /// app is showing.
-        var diagnosticsState: String {
-            switch self {
-            case .loading: return "loading"
-            case .needsServerSetup: return "needsServerSetup"
-            case .needsLogin: return "needsLogin"
-            case .serverRecovery(let reason): return "serverRecovery.\(reason.rawValue)"
-            case .needsPasswordChange: return "needsPasswordChange"
-            case .needsProfile: return "needsProfile"
-            case .authenticated: return "authenticated"
-            }
-        }
-
-        /// The first-run screens draw over the shared brand-light backdrop.
-        var showsMarqueeBackdrop: Bool {
-            switch self {
-            case .needsServerSetup, .needsLogin, .serverRecovery, .needsPasswordChange, .needsProfile: true
-            case .loading, .authenticated: false
-            }
-        }
-    }
-
     /// Every auth-state transition funnels through this one property, whether
     /// it originates here or in a screen that assigns it directly (cold-launch
     /// resolution in `ContentView`, the server list, the tvOS tab bar). The
@@ -139,6 +92,7 @@ final class AppRouter {
             // session) is ended here rather than waiting on a view callback
             // that treats engaged PiP as a presentation handoff.
             if authState != .authenticated {
+                pendingSoloPlayback = nil
                 watchPartySheetPresented = false
                 pendingWatchPartyPresentation = nil
                 PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
@@ -201,7 +155,15 @@ final class AppRouter {
     /// One sign-out, removal, or switch runs at a time; repeated taps
     /// can't queue another behind it.
     @ObservationIgnored var isSigningOut = false
-    var accountActionError: String?
+    private var accountError: (message: String, origin: AccountAlertScene)?
+    var accountActionError: String? {
+        get { accountError?.message }
+        set { accountError = newValue.map { ($0, .main) } }
+    }
+
+    func setAccountActionError(_ message: String, originScene: AccountAlertScene) {
+        accountError = (message, originScene)
+    }
 
     // MARK: - Accounts
 
@@ -211,6 +173,22 @@ final class AppRouter {
     /// A sign-out, server removal, or replacement waiting for the person to
     /// confirm it (`AccountRemovalConfirmationModifier`).
     var pendingRemoval: AccountRemovalRequest?
+
+    // Resolve the destination at presentation time. Settings can close or
+    // reopen in another window while we wait for download totals or sign-out.
+    var settingsScene: AccountAlertScene?
+    var pendingRemovalScene: AccountAlertScene {
+        destination(for: pendingRemoval?.originScene)
+    }
+    var accountActionErrorScene: AccountAlertScene {
+        destination(for: accountError?.origin)
+    }
+
+    private func destination(for origin: AccountAlertScene?) -> AccountAlertScene {
+        guard let origin, origin == settingsScene else { return .main }
+        return origin
+    }
+
     /// Add Profile was chosen in the profile menu and its new-profile form
     /// is up (`AddProfileFromMenuModifier`).
     var addProfileRequest: AddProfileRequest?
@@ -231,8 +209,43 @@ final class AppRouter {
     /// account that is open now.
     private(set) var profileFlowRevision = 0
 
-    /// Navigation path for push/pop within the current flow.
-    var path = NavigationPath()
+    /// Navigation path for pre-authentication flows, and the single stack on
+    /// macOS and tvOS.
+    private var rootPath = NavigationPath()
+
+    #if os(iOS)
+    /// The top-level destination currently selected in `MainTabView`. Kept in
+    /// sync with `TabView(selection:)` so `path` and `navigate(to:)` target the
+    /// active tab's `NavigationStack`.
+    var activeDestinationID: MainTabDestinationID = .app(.home)
+    /// Per-destination navigation stacks owned by each tab's `NavigationStack`.
+    private var tabPaths: [MainTabDestinationID: NavigationPath] = [:]
+    /// Per-destination route mirrors corresponding to `tabPaths`.
+    @ObservationIgnored private var tabPushedRoutes: [MainTabDestinationID: [PushedRoute]] = [:]
+    #endif
+
+    /// Navigation path for push/pop within the active flow (the selected tab's
+    /// stack while authenticated on iOS, or `rootPath` during sign-in and on
+    /// macOS/tvOS).
+    var path: NavigationPath {
+        get {
+            #if os(iOS)
+            if authState == .authenticated {
+                return tabPaths[activeDestinationID, default: NavigationPath()]
+            }
+            #endif
+            return rootPath
+        }
+        set {
+            #if os(iOS)
+            if authState == .authenticated {
+                tabPaths[activeDestinationID] = newValue
+                return
+            }
+            #endif
+            rootPath = newValue
+        }
+    }
 
     /// A route pushed through the router. `fromRelatedRail` marks a title
     /// opened from another title's "More like this" rail (see
@@ -242,104 +255,149 @@ final class AppRouter {
         let fromRelatedRail: Bool
     }
 
-    /// Routes pushed through the router, mirrored because `NavigationPath` is
-    /// opaque. Entries past `path.count` are stale (the system Back button
-    /// pops the path directly), so read `visiblePushedRoutes` instead.
+    /// Routes pushed through the router on `rootPath`, mirrored because
+    /// `NavigationPath` is opaque. Entries past `path.count` are stale (the
+    /// system Back button pops the path directly), so read `visiblePushedRoutes`
+    /// instead.
     @ObservationIgnored private var pushedRoutes: [PushedRoute] = []
 
-    /// The routes currently on the stack, oldest first. The Mac sidebar reads
-    /// this to highlight the row that matches the page in view, and closing
-    /// the Requests screens reads it to find them.
-    var visiblePushedRoutes: [Route] {
-        pushedRoutes.prefix(path.count).map(\.route)
+    private var activePushedRoutes: [PushedRoute] {
+        get {
+            #if os(iOS)
+            if authState == .authenticated {
+                return tabPushedRoutes[activeDestinationID] ?? []
+            }
+            #endif
+            return pushedRoutes
+        }
+        set {
+            #if os(iOS)
+            if authState == .authenticated {
+                tabPushedRoutes[activeDestinationID] = newValue
+                return
+            }
+            #endif
+            pushedRoutes = newValue
+        }
     }
+
+    /// The routes currently on the active stack, oldest first. The Mac sidebar
+    /// reads this to highlight the row that matches the page in view, and
+    /// closing the Requests screens reads it to find them.
+    var visiblePushedRoutes: [Route] {
+        activePushedRoutes.prefix(path.count).map(\.route)
+    }
+
+    #if os(iOS)
+    /// Binding to a specific tab destination's `NavigationStack` path.
+    func pathBinding(for destinationID: MainTabDestinationID) -> Binding<NavigationPath> {
+        Binding(
+            get: { self.tabPaths[destinationID, default: NavigationPath()] },
+            set: { self.tabPaths[destinationID] = $0 }
+        )
+    }
+
+    /// The visible pushed routes for a specific tab destination, oldest first.
+    func visiblePushedRoutes(for destinationID: MainTabDestinationID) -> [Route] {
+        let currentPath = tabPaths[destinationID] ?? NavigationPath()
+        let routes = tabPushedRoutes[destinationID] ?? []
+        return routes.prefix(currentPath.count).map(\.route)
+    }
+
+    /// Pops a specific tab's navigation stack back to its root.
+    func popToRoot(for destinationID: MainTabDestinationID) {
+        tabPaths[destinationID] = NavigationPath()
+        tabPushedRoutes[destinationID] = []
+    }
+
+    /// With the sidebar hidden, the shortcut hosts the selected library's
+    /// stack. Return the old stack before borrowing the next one.
+    func changeFoldedLibrary(from previous: Int?, to next: Int?) {
+        guard previous != next else { return }
+        let shortcut = MainTabDestinationID.app(.libraries)
+        for id in [previous, next].compactMap({ $0 }) {
+            let direct = MainTabDestinationID.library(id)
+            (tabPaths[shortcut], tabPaths[direct]) = (tabPaths[direct], tabPaths[shortcut])
+            (tabPushedRoutes[shortcut], tabPushedRoutes[direct]) = (tabPushedRoutes[direct], tabPushedRoutes[shortcut])
+        }
+    }
+
+    /// Moves all visible routes from `source`'s stack onto `destination`'s
+    /// stack, optionally inserting `bottomRoute` underneath them. When
+    /// `preservingDestination` is true, keeps `destination`'s existing visible
+    /// stack underneath the transferred chain so Back returns through the
+    /// user's prior screen on that tab. Used when an iPad sidebar-only
+    /// destination (Search, Requests, or a direct library) adapts into compact
+    /// tabs so pushed sub-screens stay intact with working Back navigation.
+    func transferStack(
+        from source: MainTabDestinationID,
+        to destination: MainTabDestinationID,
+        prepending bottomRoute: Route? = nil,
+        preservingDestination: Bool = false
+    ) {
+        guard source != destination else { return }
+        let sourcePath = tabPaths[source] ?? NavigationPath()
+        let sourceRoutes = Array((tabPushedRoutes[source] ?? []).prefix(sourcePath.count))
+        tabPaths[source] = NavigationPath()
+        tabPushedRoutes[source] = []
+
+        var combined: [PushedRoute]
+        if preservingDestination {
+            let destinationPath = tabPaths[destination] ?? NavigationPath()
+            combined = Array((tabPushedRoutes[destination] ?? []).prefix(destinationPath.count))
+        } else {
+            combined = []
+        }
+        if let bottomRoute, combined.last?.route != bottomRoute {
+            combined.append(PushedRoute(route: bottomRoute, fromRelatedRail: false))
+        }
+        combined.append(contentsOf: sourceRoutes)
+        tabPushedRoutes[destination] = combined
+        tabPaths[destination] = NavigationPath(combined.map(\.route))
+    }
+
+    /// Reverses a compact-mode `transferStack(..., prepending: separatorRoute,
+    /// preservingDestination: true)` when an iPad window widens back to regular
+    /// width. If `separatorRoute` is still sitting at `prefixCount` on `source`
+    /// (typically `.app(.home)`), restores `source`'s original prefix and moves
+    /// any routes pushed above `separatorRoute` back onto `destination`.
+    /// Returns `true` when the stack was restored.
+    @discardableResult
+    func restoreTransferredStack(
+        from source: MainTabDestinationID,
+        to destination: MainTabDestinationID,
+        separatorRoute: Route,
+        prefixCount: Int,
+        keepSeparator: Bool = false
+    ) -> Bool {
+        // A toolbar push must not erase a sidebar destination's own history.
+        // Leave the push on its original tab if both stacks are in use.
+        guard source != destination, prefixCount >= 0,
+              tabPaths[destination]?.isEmpty != false else { return false }
+        let sourcePath = tabPaths[source] ?? NavigationPath()
+        let visible = Array((tabPushedRoutes[source] ?? []).prefix(sourcePath.count))
+        guard visible.indices.contains(prefixCount),
+              visible[prefixCount].route == separatorRoute else {
+            return false
+        }
+
+        let restoredPrefix = Array(visible.prefix(keepSeparator ? prefixCount + 1 : prefixCount))
+        let restoredTail = Array(visible.dropFirst(prefixCount + 1))
+
+        tabPushedRoutes[source] = restoredPrefix
+        tabPaths[source] = NavigationPath(restoredPrefix.map(\.route))
+        tabPushedRoutes[destination] = restoredTail
+        tabPaths[destination] = NavigationPath(restoredTail.map(\.route))
+        return true
+    }
+    #endif
 
     private func recordPush(_ route: Route, replacingTop: Bool = false, fromRelatedRail: Bool = false) {
         let kept = max(0, path.count - (replacingTop ? 1 : 0))
-        pushedRoutes = Array(pushedRoutes.prefix(kept)) + [PushedRoute(route: route, fromRelatedRail: fromRelatedRail)]
+        activePushedRoutes = Array(activePushedRoutes.prefix(kept)) + [PushedRoute(route: route, fromRelatedRail: fromRelatedRail)]
     }
 
     // MARK: - Item Detail Presentation
-
-    /// iPhone and iPad present catalog details as a native bottom sheet instead
-    /// of pushing them into the tab or split-view navigation stack. A fresh UUID
-    /// makes reopening the same title after dismissal a new presentation while
-    /// keeping the content id itself available to the sheet root.
-    struct ItemDetailPresentation: Identifiable, Equatable {
-        let id = UUID()
-        var contentId: String
-        let libraryId: Int?
-        var resumeContext: SeriesDetailContext?
-        /// The card artwork this detail grows out of and shrinks back into
-        /// (see `detailZoomSource`). Nil zooms from the centre of the screen.
-        var zoomSourceID: UUID?
-        /// Set when the card opens on a request detail (a TMDB title) rather
-        /// than a catalog item; `contentId` is then only a page identity.
-        let request: RequestRoot?
-        /// Set when the card opens on a row's full page (Explore all) rather
-        /// than a catalog item; `contentId` is then only a page identity.
-        let section: SectionCatalogTarget?
-        /// Set when the card opens on a movie box set; `contentId` is then
-        /// only a page identity.
-        let boxSet: BoxSetRoot?
-        /// On iPad, presented as a sheet as large as the window instead of
-        /// as a page sheet. An iPhone covers the window either way.
-        /// Set when the detail opens and refit when the window changes shape
-        /// (see `refitItemDetail`), once nothing covers the detail.
-        var fillsWindow = false
-
-        struct RequestRoot: Equatable {
-            let mediaType: RequestMediaType
-            let tmdbId: Int
-        }
-
-        struct BoxSetRoot: Equatable {
-            let id: String
-            let libraryId: Int
-        }
-
-        init(
-            contentId: String,
-            libraryId: Int? = nil,
-            resumeContext: SeriesDetailContext? = nil,
-            zoomSourceID: UUID? = nil
-        ) {
-            self.contentId = contentId
-            self.libraryId = libraryId
-            self.resumeContext = resumeContext
-            self.zoomSourceID = zoomSourceID
-            self.request = nil
-            self.section = nil
-            self.boxSet = nil
-        }
-
-        init(request: RequestRoot) {
-            self.contentId = "request:\(request.mediaType.rawValue):\(request.tmdbId)"
-            self.libraryId = nil
-            self.resumeContext = nil
-            self.request = request
-            self.section = nil
-            self.boxSet = nil
-        }
-
-        init(section: SectionCatalogTarget) {
-            self.contentId = "section:\(section.scope):\(section.sectionId)"
-            self.libraryId = nil
-            self.resumeContext = nil
-            self.request = nil
-            self.section = section
-            self.boxSet = nil
-        }
-
-        init(boxSet: BoxSetRoot) {
-            self.contentId = "box_set:\(boxSet.libraryId):\(boxSet.id)"
-            self.libraryId = boxSet.libraryId
-            self.resumeContext = nil
-            self.request = nil
-            self.section = nil
-            self.boxSet = boxSet
-        }
-    }
 
     #if os(iOS)
     var presentedItemDetail: ItemDetailPresentation?
@@ -371,6 +429,33 @@ final class AppRouter {
         return [root] + itemDetailPushedRoutes.prefix(itemDetailPath.count).map(\.route)
     }
 
+    /// A match can split just one library from a shared title. Keep the path
+    /// and its mirror in step so Back and More Like This use the new identity.
+    func applyMetadataChange(_ event: MetadataItemChangeEvent) {
+        guard var root = presentedItemDetail else { return }
+        if root.request == nil, root.section == nil, root.boxSet == nil,
+           let id = event.replacement(for: root.contentId, library: root.libraryId) {
+            root.contentId = id
+            root.resumeContext = nil
+            itemDetailSeriesSelection = nil
+            presentedItemDetail = root
+        }
+        var routes = Array(itemDetailPushedRoutes.prefix(itemDetailPath.count))
+        var changed = false
+        for index in routes.indices {
+            let entry = routes[index]
+            guard case let .itemDetail(id, _, library, _) = entry.route,
+                  let newID = event.replacement(for: id, library: library) else { continue }
+            routes[index] = PushedRoute(route: .itemDetail(contentId: newID, libraryId: library),
+                                        fromRelatedRail: entry.fromRelatedRail)
+            changed = true
+        }
+        if changed {
+            itemDetailPushedRoutes = routes
+            itemDetailPath = NavigationPath(routes.map(\.route))
+        }
+    }
+
     /// Kept current by the tab view: true while its window would split a
     /// detail page (see `PhoneDetailHeroLayout.usesSplitLayout`), as on an
     /// iPad or the iPhone Duo's open display held in landscape. A page sheet
@@ -383,12 +468,6 @@ final class AppRouter {
     /// Active detail-owned sheets (such as Add to Collection) that must finish
     /// dismissing before `refitItemDetail()` reconstructs the presentation.
     var itemDetailDeferredRefitCount = 0
-    /// Currently visible library Recommended tab that supports in-place
-    /// customization from the iPhone Duo status column.
-    var activeCustomizableLibrary: (id: Int, name: String)?
-    /// Owning `LibrariesTabView` token so hidden or disappearing instances
-    /// never overwrite or clear another visible instance's registration.
-    @ObservationIgnored var activeCustomizableLibraryOwner: UUID?
     /// The season and episode chosen on the open detail's series page, so a
     /// refit reopens it there rather than where it first opened.
     @ObservationIgnored private var itemDetailSeriesSelection: SeriesDetailContext?
@@ -437,41 +516,6 @@ final class AppRouter {
 
     // MARK: - Player Presentation
 
-    /// Payload for the full-screen player cover (iOS, iPadOS, tvOS).
-    struct PlayerPresentation: Identifiable, Equatable {
-        var libraryId: Int? = nil
-        let id = UUID()
-        let contentId: String
-        let fileId: Int?
-        /// The viewer picked `fileId` in a version picker.
-        var pinsVersion = false
-        let audioTrackIndex: Int?
-        let subtitleTrackIndex: Int?
-        let startFromBeginning: Bool
-        let resumePosition: Double?
-        /// Continue Watching asks playback to prefer the exact last-used
-        /// source version over the profile's general automatic quality rule.
-        let prefersLastUsedVersion: Bool
-        /// Optional detail destination to install behind the full-screen
-        /// player once playback has actually started.
-        let returnToContentId: String?
-        /// Set for offline playback of a completed download.
-        var offlineDownloadId: String? = nil
-        /// The iOS detail sheet that owns this cover. Nil means the app root.
-        /// Keep ownership stable while the player is presented, rather than
-        /// attaching competing covers to the root and the sheet.
-        var detailPresentationID: UUID? = nil
-        var watchPartyContext: WatchPartyPlaybackContext? = nil
-        /// The shuffle this playback starts; its `current` is `contentId`.
-        var shuffle: APIv2Shuffle? = nil
-        /// Hints supplied by the originating screen (e.g. the detail page,
-        /// which has just loaded the catalog item) so the player's now-
-        /// playing widget can publish artwork without re-fetching the
-        /// catalog item solely for poster URLs. Either may be nil.
-        let posterURL: String?
-        let backdropURL: String?
-    }
-
     var presentedPlayer: PlayerPresentation?
 
     /// The iOS detail sheet that owns a newly presented player; nil elsewhere.
@@ -483,7 +527,34 @@ final class AppRouter {
         #endif
     }
 
-    @ObservationIgnored private var watchPartySheetPresented = false
+    struct SoloPlaybackChoice {
+        let roomId: String
+        let selectionRevision: Int64
+        let play: @MainActor (AppRouter) -> Void
+    }
+    var pendingSoloPlayback: SoloPlaybackChoice?
+
+    // The party picker never calls a solo presentation. A title page can,
+    // and the owner must decide before a local player replaces the room.
+    private func needsPartyDeparture(_ play: @escaping @MainActor (AppRouter) -> Void) -> Bool {
+        let party = WatchPartySession.shared
+        guard party.isEngaged, let room = party.room else { return false }
+        pendingSoloPlayback = SoloPlaybackChoice(roomId: room.roomId, selectionRevision: room.selectionRevision, play: play)
+        return true
+    }
+
+    func leavePartyAndPlay(_ choice: SoloPlaybackChoice) {
+        pendingSoloPlayback = nil
+        let party = WatchPartySession.shared
+        guard party.isEngaged, let room = party.room, room.roomId == choice.roomId,
+              room.selectionRevision == choice.selectionRevision else { return }
+        party.leaveRoom()
+        choice.play(self)
+    }
+
+    // The sheet binding clears before the full-screen dismissal finishes.
+    // The lobby restores focus after the native presenter hands it back.
+    private(set) var watchPartySheetPresented = false
     @ObservationIgnored private var pendingWatchPartyPresentation: WatchPartyPlaybackContext?
 
     func watchPartySheetWillPresent() { watchPartySheetPresented = true }
@@ -507,15 +578,19 @@ final class AppRouter {
         if watchPartySheetPresented, presentedPlayer?.watchPartyContext == nil { return }
         pendingWatchPartyPresentation = nil
         guard presentedPlayer?.watchPartyContext != context else { return }
-        // Reuse the active presenter's cover, including a detail-owned player.
-        // Replacing its content avoids racing a dismissal with a new cover.
-        presentedPlayer = PlayerPresentation(libraryId: context.libraryId,
+        // Reuse the active presenter's cover, including a detail-owned player,
+        // and replace only the player inside it. Presenting a new cover would
+        // race its dismissal, and SwiftUI briefly mounts the next player in
+        // the outgoing cover: that player binds the room, then leaves it.
+        var presentation = PlayerPresentation(libraryId: context.libraryId,
             contentId: context.contentId, fileId: context.fileId,
             audioTrackIndex: nil, subtitleTrackIndex: nil,
             startFromBeginning: false, resumePosition: context.startPosition,
             prefersLastUsedVersion: false, returnToContentId: nil,
             detailPresentationID: presentedPlayer?.detailPresentationID ?? currentDetailPresentationID,
             watchPartyContext: context, posterURL: nil, backdropURL: nil)
+        if let presentedPlayer { presentation.coverID = presentedPlayer.coverID }
+        presentedPlayer = presentation
     }
 
     #if os(iOS)
@@ -604,7 +679,13 @@ final class AppRouter {
     /// Each sign-in it pushes makes its server active, and the setup screen
     /// routes on itself once the session ends, so nothing may navigate away
     /// from it before then.
-    var isReceivingCompanionSetup = false
+    private(set) var companionRoot: String?
+    var isReceivingCompanionSetup = false {
+        didSet {
+            guard isReceivingCompanionSetup != oldValue else { return }
+            companionRoot = isReceivingCompanionSetup ? ServerRegistry.shared.activeServerId : nil
+        }
+    }
 
     func switchTab(to tab: AppTab) {
         requestedTab = tab
@@ -647,6 +728,13 @@ final class AppRouter {
         posterURL: String? = nil,
         backdropURL: String? = nil
     ) {
+        if needsPartyDeparture({ router in
+            router.presentPlayer(contentId: contentId, libraryId: libraryId, fileId: fileId, pinsVersion: pinsVersion,
+                                 audioTrackIndex: audioTrackIndex, subtitleTrackIndex: subtitleTrackIndex,
+                                 startFromBeginning: startFromBeginning, resumePosition: resumePosition,
+                                 prefersLastUsedVersion: prefersLastUsedVersion, returnToContentId: returnToContentId,
+                                 posterURL: posterURL, backdropURL: backdropURL)
+        }) { return }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .focus,
@@ -736,6 +824,9 @@ final class AppRouter {
     /// then offers the shuffle's picks until the viewer stops. A shuffle
     /// always plays here: an engaged TV would play the first pick alone.
     func presentShuffle(_ shuffle: APIv2Shuffle) {
+        if needsPartyDeparture({ router in
+            router.presentShuffle(shuffle)
+        }) { return }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .focus,
@@ -769,6 +860,10 @@ final class AppRouter {
         startFromBeginning: Bool = false,
         resumePosition: Double? = nil
     ) {
+        if needsPartyDeparture({ router in
+            router.presentOfflinePlayer(downloadId: downloadId, contentId: contentId,
+                                        startFromBeginning: startFromBeginning, resumePosition: resumePosition)
+        }) { return }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .focus,
@@ -1083,6 +1178,7 @@ final class AppRouter {
     func popToRoot() {
         recordScreenBreadcrumb(target: "root", action: "popToRoot")
         path = NavigationPath()
+        activePushedRoutes = []
     }
 
     /// The server answered that requests are unavailable: close the Requests
@@ -1106,11 +1202,25 @@ final class AppRouter {
             }
             return
         }
-        #endif
+        var closedAny = false
+        for destinationID in Array(tabPaths.keys) {
+            let routes = visiblePushedRoutes(for: destinationID)
+            let count = RequestsRouteVisibility.requestsRoutesOnTop(routes)
+            guard count > 0 else { continue }
+            closedAny = true
+            var updated = tabPaths[destinationID] ?? NavigationPath()
+            updated.removeLast(count)
+            tabPaths[destinationID] = updated
+        }
+        if closedAny {
+            recordScreenBreadcrumb(target: "requestsUnavailable", action: "close")
+        }
+        #else
         let count = RequestsRouteVisibility.requestsRoutesOnTop(visiblePushedRoutes)
         guard count > 0 else { return }
         recordScreenBreadcrumb(target: "requestsUnavailable", action: "close")
         path.removeLast(count)
+        #endif
     }
 
     /// Why the sign-in screen is showing, when it isn't the user's own
@@ -1287,6 +1397,7 @@ final class AppRouter {
     /// Transition to the authenticated home screen. After a session expiry,
     /// the same profile of the same account returns to the screens it was on.
     func resetToHome() {
+        SessionConfiguration.shared.seed()
         recordScreenBreadcrumb(target: "home", action: "reset")
         accountSignIn = nil
         AccountDirectory.shared.reload()
@@ -1296,12 +1407,16 @@ final class AppRouter {
         setAuthState(.authenticated, reason: "resetToHome")
         guard let returnPoint, returnPoint.restores(for: authenticatedOwner) else { return }
         recordScreenBreadcrumb(target: "previous", action: "restoreAfterSessionExpired")
-        path = returnPoint.path
-        pushedRoutes = returnPoint.pushedRoutes
         #if os(iOS)
+        tabPaths = returnPoint.tabPaths
+        tabPushedRoutes = returnPoint.tabPushedRoutes
+        activeDestinationID = returnPoint.activeDestinationID
         itemDetailPath = returnPoint.itemDetailPath
         itemDetailPushedRoutes = returnPoint.itemDetailPushedRoutes
         openItemDetail(returnPoint.itemDetail)
+        #else
+        path = returnPoint.path
+        activePushedRoutes = returnPoint.pushedRoutes
         #endif
     }
 
@@ -1327,12 +1442,6 @@ final class AppRouter {
         dismissItemDetail()
         clearStack(before: state)
         setAuthState(state, reason: "serverResolution")
-    }
-
-    /// Sign Out in the profile menu, the picker and Settings: signs out of
-    /// the current account after confirming it (spec §4.4).
-    func signOutAndReset() {
-        confirmSignOutOfCurrentAccount()
     }
 
     /// "Sign In Again" after the session expired. Not an explicit sign-out:
@@ -1426,22 +1535,21 @@ final class AppRouter {
         // in again. Change Account offers it and the other saved accounts
         // (spec §4.4). The stacks swap in one update, as for a sign-out.
         withoutStackCrossfade {
-            path = NavigationPath()
+            clearAllPaths()
             guard ServerRegistry.shared.hasActiveServer else {
                 recordScreenBreadcrumb(target: "serverSetup", action: "sessionExpired")
                 setAuthState(.needsServerSetup, reason: "sessionExpiredNoServer")
                 return
             }
-            switch signedOutDestination() {
+            let destination = signedOutDestination()
+            accountSignIn = destination.renewalRequest
+            switch destination {
             case .changeAccount:
                 recordScreenBreadcrumb(target: "profileSelection", action: "sessionExpired")
                 setAuthState(.needsProfile, reason: "sessionExpired")
-            case .signIn(let renewing):
+            case .signIn:
                 recordScreenBreadcrumb(target: "login", action: "sessionExpired")
                 loginNotice = .sessionExpired
-                accountSignIn = renewing.map {
-                    AccountSignInRequest(serverId: $0.serverId, username: $0.username, renewingAccountId: $0.localAccountId)
-                }
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }
@@ -1452,13 +1560,30 @@ final class AppRouter {
     private func currentReturnPoint() -> SessionReturnPoint? {
         guard authState == .authenticated, let authenticatedOwner else { return nil }
         #if os(iOS)
-        guard !path.isEmpty || presentedItemDetail != nil else { return nil }
-        return SessionReturnPoint(owner: authenticatedOwner, path: path, pushedRoutes: Array(pushedRoutes.prefix(path.count)),
-                                  itemDetail: presentedItemDetail, itemDetailPath: itemDetailPath,
-                                  itemDetailPushedRoutes: Array(itemDetailPushedRoutes.prefix(itemDetailPath.count)))
+        let savedTabPaths = tabPaths.filter { !$0.value.isEmpty }
+        guard !savedTabPaths.isEmpty || presentedItemDetail != nil || activeDestinationID != .app(.home) else {
+            return nil
+        }
+        var savedTabPushedRoutes: [MainTabDestinationID: [PushedRoute]] = [:]
+        for (destination, tabPath) in savedTabPaths {
+            if let routes = tabPushedRoutes[destination] {
+                savedTabPushedRoutes[destination] = Array(routes.prefix(tabPath.count))
+            }
+        }
+        return SessionReturnPoint(
+            owner: authenticatedOwner,
+            path: path,
+            pushedRoutes: Array(activePushedRoutes.prefix(path.count)),
+            activeDestinationID: activeDestinationID,
+            tabPaths: savedTabPaths,
+            tabPushedRoutes: savedTabPushedRoutes,
+            itemDetail: presentedItemDetail,
+            itemDetailPath: itemDetailPath,
+            itemDetailPushedRoutes: Array(itemDetailPushedRoutes.prefix(itemDetailPath.count))
+        )
         #else
         guard !path.isEmpty else { return nil }
-        return SessionReturnPoint(owner: authenticatedOwner, path: path, pushedRoutes: Array(pushedRoutes.prefix(path.count)))
+        return SessionReturnPoint(owner: authenticatedOwner, path: path, pushedRoutes: Array(activePushedRoutes.prefix(path.count)))
         #endif
     }
 
@@ -1525,12 +1650,27 @@ final class AppRouter {
     /// that is being removed leaves the next screen refusing programmatic
     /// focus: Add server from Change Account opened server setup with nothing
     /// focused. Within the same state the pop animates as usual.
+    private func clearAllPaths() {
+        rootPath = NavigationPath()
+        pushedRoutes = []
+        #if os(iOS)
+        tabPaths.removeAll()
+        tabPushedRoutes.removeAll()
+        activeDestinationID = .app(.home)
+        #endif
+    }
+
     private func clearStack(before state: AuthState) {
-        guard !path.isEmpty else { return }
+        #if os(iOS)
+        let hasAnyStack = !rootPath.isEmpty || tabPaths.values.contains { !$0.isEmpty }
+        guard hasAnyStack || activeDestinationID != .app(.home) else { return }
+        #else
+        guard !rootPath.isEmpty else { return }
+        #endif
         if state == authState {
-            path = NavigationPath()
+            clearAllPaths()
         } else {
-            withoutStackCrossfade { path = NavigationPath() }
+            withoutStackCrossfade { clearAllPaths() }
         }
     }
 
@@ -1557,170 +1697,3 @@ final class AppRouter {
         #endif
     }
 }
-
-/// The active server and the account signed in to it, before any profile is
-/// chosen. Either is nil when unknown, as for a legacy session that never
-/// recorded its account.
-struct SignedInAccount: Equatable {
-    let serverID: String?
-    let accountID: String?
-
-    static func current() -> SignedInAccount {
-        SignedInAccount(serverID: ServerRegistry.shared.activeServerId, accountID: AuthService.shared.accountID)
-    }
-}
-
-/// The server, verified account and profile the app is signed in as.
-/// Profile ids are unique only within an account, so all three must match.
-struct SessionOwner: Equatable {
-    let serverID: String
-    let accountID: String
-    let profileID: String
-
-    /// Nil for a legacy session that never recorded its account, so it never
-    /// restores another session's screens.
-    static func current() -> SessionOwner? {
-        guard let serverID = ServerRegistry.shared.activeServerId,
-              let accountID = AuthService.shared.accountID,
-              let profileID = AuthService.shared.profileId,
-              !serverID.isEmpty, !profileID.isEmpty else { return nil }
-        return SessionOwner(serverID: serverID, accountID: accountID, profileID: profileID)
-    }
-}
-
-#if os(tvOS)
-/// What Back on the picker Switch Profile opened goes back to.
-struct ProfileSwitchReturn {
-    let closed: ClosedProfile
-    let returnPoint: SessionReturnPoint?
-    let place: TVShellPlace?
-}
-#endif
-
-/// The screens open when a session expired, kept in memory until the next
-/// sign-in reaches Home.
-struct SessionReturnPoint {
-    let owner: SessionOwner
-    let path: NavigationPath
-    let pushedRoutes: [AppRouter.PushedRoute]
-    #if os(iOS)
-    let itemDetail: AppRouter.ItemDetailPresentation?
-    let itemDetailPath: NavigationPath
-    let itemDetailPushedRoutes: [AppRouter.PushedRoute]
-    #endif
-
-    /// Only the same profile of the same account on the same server goes
-    /// back. Anyone else starts at Home, so one profile's pages never open
-    /// for another.
-    func restores(for owner: SessionOwner?) -> Bool {
-        owner == self.owner
-    }
-}
-
-private extension Route {
-    var itemDetailContentId: String? {
-        if case .itemDetail(let contentId, _, _, _) = self { contentId } else { nil }
-    }
-
-    var diagnosticsTarget: String {
-        switch self {
-        case .serverSetup:
-            return "serverSetup"
-        case .serverNeedsSetup:
-            return "serverNeedsSetup"
-        case .search:
-            return "search"
-        case .libraryCollection:
-            return "libraryCollection"
-        case .itemDetail:
-            return "itemDetail"
-        case .personDetail:
-            return "personDetail"
-        case .sectionCatalog:
-            return "sectionCatalog"
-        case .boxSet:
-            return "boxSet"
-        case .player:
-            return "player"
-        case .playerWithFile:
-            return "playerWithFile"
-        case .favorites:
-            return "favorites"
-        case .watchlist:
-            return "watchlist"
-        case .history:
-            return "history"
-        case .collections:
-            return "collections"
-        case .collectionDetail:
-            return "collectionDetail"
-        case .settings:
-            return "settings"
-        case .serverList:
-            return "serverList"
-        case .accounts:
-            return "accounts"
-        case .changeAccount:
-            return "changeAccount"
-        case .watchParty:
-            return "watchParty"
-        case .requestsHub:
-            return "requestsHub"
-        case .requestDetail:
-            return "requestDetail"
-        case .myRequests:
-            return "myRequests"
-        case .requestDiscoverRow:
-            return "requestDiscoverRow"
-        case .offlinePlayer:
-            return "offlinePlayer"
-        case .offlineSeriesBrowse:
-            return "offlineSeriesBrowse"
-        case .offlineDownloadDetail:
-            return "offlineDownloadDetail"
-        case .autoDownloads:
-            return "autoDownloads"
-        }
-    }
-}
-
-extension View {
-    /// Marks card artwork as the place its detail card grows out of and
-    /// shrinks back into. Pass the same `id` to `presentItemDetail`. Does
-    /// nothing where details are pushed instead (Apple TV, Mac).
-    @ViewBuilder
-    func detailZoomSource(_ id: UUID) -> some View {
-        #if os(iOS)
-        modifier(DetailZoomSource(id: id))
-        #else
-        self
-        #endif
-    }
-}
-
-#if os(iOS)
-private struct DetailZoomSource: ViewModifier {
-    let id: UUID
-    @Environment(\.detailZoomNamespace) private var namespace
-
-    func body(content: Content) -> some View {
-        if let namespace {
-            content.matchedTransitionSource(id: id, in: namespace)
-        } else {
-            content
-        }
-    }
-}
-#endif
-
-#if os(iOS)
-private extension Route {
-    /// Pages pushed inside an open detail card rather than behind it.
-    var opensInsideItemDetail: Bool {
-        switch self {
-        case .personDetail, .libraryCollection, .collectionDetail: true
-        default: false
-        }
-    }
-}
-#endif

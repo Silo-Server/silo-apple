@@ -71,19 +71,14 @@ final class ProfileLaunchPreferences {
     /// automatically from now on (Automatic); otherwise the TV keeps asking.
     @discardableResult
     func answerRememberOffer(remember: Bool) -> Bool {
-        update { state in
-            guard state.rememberOfferPending == true else { return true }
-            let previousState = state
+        save { state in
+            guard state.rememberOfferPending == true else { return .unchanged }
             state.rememberOfferPending = nil
             if remember {
                 state.behavior = .automatic
                 state.backgroundedAt = nil
             }
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
@@ -112,6 +107,12 @@ final class ProfileLaunchPreferences {
         state.requiresSelectionAfterBackground(at: now)
     }
 
+    /// A profile is active, nothing is playing, and the configured away
+    /// interval has already expired.
+    func awayTimeoutExpired(hasProfile: Bool, isPlaying: Bool, at now: Date = .now) -> Bool {
+        hasProfile && !isPlaying && requiresSelectionAfterBackground(at: now)
+    }
+
     @discardableResult
     func remember(
         profileID: String,
@@ -119,8 +120,7 @@ final class ProfileLaunchPreferences {
         accountEpoch: String,
         forAccount localAccountID: String
     ) -> Bool {
-        update { state in
-            let previousState = state
+        save { state in
             state.rememberedByAccountID[localAccountID] = RememberedProfile(
                 profileID: profileID,
                 requiredPINAtSelection: requiresPIN,
@@ -128,29 +128,25 @@ final class ProfileLaunchPreferences {
             )
             state.selectionRequiredAccountIDs.remove(localAccountID)
             state.backgroundedAt = nil
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
     /// Persist the start of a real background interval. Inactive transitions
-    /// such as alerts and Control Center never call this path.
+    /// such as alerts and Control Center never call this path. An already-
+    /// expired interval is kept intact so a later disconnect cannot reset the
+    /// lock clock forward.
     @discardableResult
     func markBackgrounded(at date: Date = .now) -> Bool {
         guard behavior != .automatic else {
             return clearBackgroundedAt()
         }
-        return update { state in
-            let previousState = state
-            state.backgroundedAt = date
-            guard persist(state) else {
-                state = previousState
-                return false
+        return save { state in
+            if state.requiresSelectionAfterBackground(at: date) {
+                return .unchanged
             }
-            return true
+            state.backgroundedAt = date
+            return .save
         }
     }
 
@@ -158,29 +154,19 @@ final class ProfileLaunchPreferences {
     /// when background playback means the profile is still actively in use.
     @discardableResult
     func clearBackgroundedAt() -> Bool {
-        update { state in
-            guard state.backgroundedAt != nil else { return true }
-            let previousState = state
+        save { state in
+            guard state.backgroundedAt != nil else { return .unchanged }
             state.backgroundedAt = nil
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
     @discardableResult
     func markSelectionRequired(forAccount localAccountID: String) -> Bool {
-        update { state in
-            guard !state.selectionRequiredAccountIDs.contains(localAccountID) else { return true }
-            let previousState = state
+        save { state in
+            guard !state.selectionRequiredAccountIDs.contains(localAccountID) else { return .unchanged }
             state.selectionRequiredAccountIDs.insert(localAccountID)
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
@@ -195,18 +181,14 @@ final class ProfileLaunchPreferences {
     /// or replaced by a new sign-in.
     @discardableResult
     func clearRememberedProfile(forAccounts localAccountIDs: [String]) -> Bool {
-        update { state in
+        save { state in
             let previousState = state
             for localAccountID in localAccountIDs {
                 state.rememberedByAccountID.removeValue(forKey: localAccountID)
                 state.selectionRequiredAccountIDs.remove(localAccountID)
             }
-            guard state != previousState else { return true }
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            guard state != previousState else { return .unchanged }
+            return .save
         }
     }
 
@@ -235,8 +217,7 @@ final class ProfileLaunchPreferences {
               !accountEpoch.isEmpty else {
             return false
         }
-        return update { state in
-            let previousState = state
+        return save { state in
             state.rememberedByServerID[serverID] = RememberedProfile(
                 profileID: profileID,
                 requiredPINAtSelection: requiresPIN,
@@ -251,11 +232,7 @@ final class ProfileLaunchPreferences {
                 state.behavior = .automatic
                 state.rememberOfferPending = nil
             }
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
-            return true
+            return .save
         }
     }
 
@@ -266,9 +243,8 @@ final class ProfileLaunchPreferences {
     /// not be saved.
     @discardableResult
     func adoptLegacyServerMemory(owners: [String: String]) -> Bool {
-        update { state in
-            guard !state.rememberedByServerID.isEmpty || !state.selectionRequiredServerIDs.isEmpty else { return true }
-            let previousState = state
+        save { state in
+            guard !state.rememberedByServerID.isEmpty || !state.selectionRequiredServerIDs.isEmpty else { return .unchanged }
             for (serverID, remembered) in state.rememberedByServerID {
                 guard let owner = owners[serverID], state.rememberedByAccountID[owner] == nil else { continue }
                 state.rememberedByAccountID[owner] = remembered
@@ -278,10 +254,20 @@ final class ProfileLaunchPreferences {
             }
             state.rememberedByServerID = [:]
             state.selectionRequiredServerIDs = []
-            guard persist(state) else {
-                state = previousState
-                return false
-            }
+            return .save
+        }
+    }
+
+    private enum WriteDecision { case save, unchanged }
+
+    /// Apply a proposed change only after the write succeeds. A no-op
+    /// succeeds without touching storage.
+    private func save(_ change: (inout ProfileLaunchState) -> WriteDecision) -> Bool {
+        update { state in
+            var proposed = state
+            guard change(&proposed) == .save else { return true }
+            guard persist(proposed) else { return false }
+            state = proposed
             return true
         }
     }

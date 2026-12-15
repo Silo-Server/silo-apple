@@ -38,43 +38,22 @@ extension RequestState {
     }
 }
 
-extension RequestMediaResult {
-    /// Copy of this result with the request state implied by `record`,
-    /// when the record refers to the same title. Availability is
-    /// deliberately untouched — a mutation never changes what's in the
-    /// library.
-    func applying(_ record: MediaRequest) -> RequestMediaResult {
-        guard record.mediaType == mediaType, record.tmdbId == tmdbId else { return self }
-        return RequestMediaResult(
-            mediaType: mediaType,
-            tmdbId: tmdbId,
-            title: title,
-            year: year,
-            overview: overview,
-            posterPath: posterPath,
-            backdropPath: backdropPath,
-            releaseDate: releaseDate,
-            voteAverage: voteAverage,
-            availability: availability,
-            libraryContentId: libraryContentId,
-            request: RequestState(from: record)
-        )
-    }
-}
-
 extension Array where Element == RequestMediaResult {
-    /// Patch every element that matches the mutated request.
+    /// A mutation changes only the matching titles' request state, never
+    /// their library availability or artwork.
     mutating func applyRequestUpdate(_ record: MediaRequest) {
-        for index in indices {
-            self[index] = self[index].applying(record)
-        }
+        patchRequest(RequestState(from: record), mediaType: record.mediaType, tmdbId: record.tmdbId)
     }
 
     /// Patch every element for the title whose request state changed
     /// without a record of the user's own (a follow toggle).
     mutating func applyTitleState(_ update: RequestTitleStateUpdate) {
-        for index in indices where self[index].mediaType == update.mediaType && self[index].tmdbId == update.tmdbId {
-            self[index].request = update.request
+        patchRequest(update.request, mediaType: update.mediaType, tmdbId: update.tmdbId)
+    }
+
+    private mutating func patchRequest(_ state: RequestState, mediaType: RequestMediaType, tmdbId: Int) {
+        for index in indices where self[index].mediaType == mediaType && self[index].tmdbId == tmdbId {
+            self[index].request = state
         }
     }
 }

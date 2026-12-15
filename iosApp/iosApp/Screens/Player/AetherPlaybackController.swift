@@ -61,6 +61,8 @@ final class AetherPlaybackController {
         /// engine can stay in `.loading` across a Play or Pause, so no state
         /// event follows.
         case transportIntentChanged
+        /// The mounted playback route's active dynamic range changed.
+        case dynamicRangeState(VideoDynamicRangeState)
     }
 
     /// The native route's AVPlayer transport, as AVFoundation reports it.
@@ -454,22 +456,9 @@ final class AetherPlaybackController {
                 options: options,
                 audioSourceStreamIndex: spec.audioSourceStreamIndex
             )
-        } catch is CancellationError {
-            guard epoch == activeLoadEpoch else { throw CancellationError() }
-            activeLoadEpoch = nil
-            activeSpec = nil
-            replacementExternalPlaybackPolicy = nil
-            aetherSubtitleIDByAppID = [:]
-            resetHLSSubtitleRenditions()
-            appSubtitleIDByAetherID = [:]
-            externalSubtitleSources = [:]
-            configureExternalPlaybackPolicy()
-            refreshExternalPlaybackState()
-            publishSystemMediaChanged()
-            throw CancellationError()
         } catch {
             guard epoch == activeLoadEpoch else { throw CancellationError() }
-            let typedFailure = engine.errorInfo
+            let typedFailure = error is CancellationError ? nil : engine.errorInfo
             activeLoadEpoch = nil
             activeSpec = nil
             replacementExternalPlaybackPolicy = nil
@@ -1384,7 +1373,14 @@ final class AetherPlaybackController {
                 upstreamBytesFetched = hasReader ? telemetry?.demuxerBytesFetched : nil
                 if serverHLS, let load = activeLoadEpoch, let bytes = telemetry?.relayMediaReceivedBytes,
                    let receivingMs = telemetry?.relayMediaReceivingMs {
-                    relayMediaTransfer = .init(load: load.rawValue, bytes: bytes, receivingMs: receivingMs)
+                    relayMediaTransfer = .init(
+                        load: load.rawValue,
+                        bytes: bytes,
+                        receivingMs: receivingMs,
+                        segmentBytes: telemetry?.relayMediaSegmentBytes ?? 0,
+                        segmentReceivingMs: telemetry?.relayMediaSegmentReceivingMs ?? 0,
+                        segmentCount: telemetry?.relayMediaSegmentCount ?? 0
+                    )
                 } else {
                     relayMediaTransfer = nil
                 }
@@ -1427,6 +1423,15 @@ final class AetherPlaybackController {
                 configureExternalPlaybackPolicy()
                 refreshExternalPlaybackState()
                 publishSystemMediaChanged()
+            }
+            .store(in: &subscriptions)
+
+        // `@Published` emits before the property settles, so forward the emitted
+        // state directly rather than reading `engine.dynamicRangeState` here.
+        engine.$dynamicRangeState
+            .removeDuplicates()
+            .sink { [weak self] state in
+                self?.publish(.dynamicRangeState(state))
             }
             .store(in: &subscriptions)
 

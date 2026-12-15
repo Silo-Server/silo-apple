@@ -19,10 +19,7 @@ extension ApplePushDisplayTarget {
     }
 
     static func parseExpiry(_ raw: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: raw) { return date }
-        return ISO8601DateFormatter().date(from: raw)
+        DateFormatters.parseRFC3339(raw)
     }
 }
 
@@ -1142,10 +1139,6 @@ final class ApplePushRegistrationCoordinator {
     private var teardowns = 0
     private var authorizationRequest: Task<Void, Never>?
 
-    /// The permission request that is still waiting for the user's answer, if
-    /// any. Tests await its `value` to observe what the answer led to.
-    var pendingAuthorizationRequest: Task<Void, Never>? { authorizationRequest }
-
     init(authorization: ApplePushAuthorizationClient = .live,
          registrar: ApplePushRegistrar = ApplePushRegistrar()) {
         self.authorization = authorization
@@ -1337,8 +1330,12 @@ final class ApplePushRegistrationCoordinator {
     /// Moves an earlier build's single display token into a target. Runs at
     /// launch, before a registration pass could renew it.
     static func migrateLegacyDisplayToken() {
+        // Loading the registry first repairs the active-server mirror the
+        // migration compares against. With that mirror missing, the
+        // migration would delete the token instead of moving it.
+        let registry = ServerRegistry.shared
         ApplePushDisplayTargetStore(keychain: SharedKeychain(audience: TokenStore.profileCredentialAudience))
-            .migrateLegacyToken(defaults: .shared) { ServerRegistry.shared.entry(with: $0) }
+            .migrateLegacyToken(defaults: .shared) { registry.entry(with: $0) }
     }
 
     /// Waits for `operation` at most `limit`. Past that it runs on unawaited;

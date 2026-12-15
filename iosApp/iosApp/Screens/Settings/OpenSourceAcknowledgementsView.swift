@@ -42,6 +42,7 @@ enum OpenSourceAcknowledgements {
             name: "AetherEngine-LGPL-3.0-App-Store-Exception"
         ),
         Resource(title: "GNU General Public License version 3", name: "GPL-3.0"), // i18n-ignore: license title, legal text
+        Resource(title: "Anime4K — MIT", name: "Anime4K-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "FFmpegBuild and FFmpeg — LGPL 2.1", name: "FFmpegBuild-LGPL-2.1"), // i18n-ignore: license title, legal text
         Resource(title: "dav1d — BSD 2-Clause", name: "dav1d-BSD-2-Clause"), // i18n-ignore: license title, legal text
         Resource(title: "zimg — WTFPL version 2", name: "zimg-WTFPL"), // i18n-ignore: license title, legal text
@@ -49,11 +50,7 @@ enum OpenSourceAcknowledgements {
         Resource(title: "LibDovi packaging — MIT", name: "LibDovi-Packaging-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "libdovi — MIT", name: "libdovi-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "Nuke and NukeUI — MIT", name: "Nuke-MIT"), // i18n-ignore: license title, legal text
-        Resource(title: "SwiftAssRenderer — MIT", name: "SwiftAssRenderer-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "SwiftLibass — MIT", name: "SwiftLibass-MIT"), // i18n-ignore: license title, legal text
-        Resource(title: "Combine Schedulers — MIT", name: "combine-schedulers-MIT"), // i18n-ignore: license title, legal text
-        Resource(title: "Concurrency Extras — MIT", name: "swift-concurrency-extras-MIT"), // i18n-ignore: license title, legal text
-        Resource(title: "Issue Reporting — MIT", name: "swift-issue-reporting-MIT"), // i18n-ignore: license title, legal text
         Resource(title: "libass — ISC", name: "libass-ISC"), // i18n-ignore: license title, legal text
         Resource(title: "Fontconfig", name: "Fontconfig"), // i18n-ignore: license title, legal text
         Resource(title: "FreeType — FreeType License", name: "FreeType"), // i18n-ignore: license title, legal text

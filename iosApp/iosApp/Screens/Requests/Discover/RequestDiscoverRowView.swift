@@ -10,7 +10,7 @@ struct RequestDiscoverRowView: View {
         #if os(tvOS)
         EmptyView()
         #else
-        PhoneRequestDiscoverRowView(rowKey: rowKey, title: title)
+        RequestsAccessGate { PhoneRequestDiscoverRowView(rowKey: rowKey, title: title) }
         #endif
     }
 }

@@ -44,8 +44,9 @@ final class BufferingSignalMapperTests: XCTestCase {
         let cases: [(String, Snapshot, [BufferingSignalMapper.Call])] = [
             ("no load, viewer playing", Self.snapshot(load: false), [.waiting(.reload)]),
             ("no load, viewer paused", Self.snapshot(load: false, play: false), [.paused]),
-            ("end of media", Self.snapshot(native: Self.avPlaying, end: true), [.paused]),
-            ("ended phase", Self.snapshot(phase: .ended), [.paused]),
+            ("end of media", Self.snapshot(native: Self.avPlaying, end: true), [.ended]),
+            ("ended phase", Self.snapshot(phase: .ended), [.ended]),
+            ("end of media, viewer paused", Self.snapshot(play: false, end: true), [.ended]),
             ("viewer paused while starved",
              Self.snapshot(play: false, phase: .rebuffering, native: Self.avWaiting(.toMinimizeStalls)), [.paused]),
             ("seek in flight", Self.snapshot(native: Self.avWaiting(.toMinimizeStalls), seek: true), [.waiting(.seek)]),
@@ -68,9 +69,9 @@ final class BufferingSignalMapperTests: XCTestCase {
             ("new plan starting", Self.snapshot(phase: .loading), [.waiting(.network)]),
             ("new plan starting before AVPlayer rolls",
              Self.snapshot(phase: .loading, native: Self.avPaused), [.waiting(.network)]),
-            ("AVPlayer paused under play intent", Self.snapshot(phase: .paused, native: Self.avPaused), [.paused]),
-            ("idle", Self.snapshot(phase: .idle), [.paused]),
-            ("error", Self.snapshot(phase: .error("failed")), [.paused]),
+            ("AVPlayer paused under play intent", Self.snapshot(phase: .paused, native: Self.avPaused), [.stopped]),
+            ("idle", Self.snapshot(phase: .idle), [.stopped]),
+            ("error", Self.snapshot(phase: .error("failed")), [.stopped]),
             // Media requests failing: trouble first, then the wait it explains.
             ("source stalled",
              Self.snapshot(phase: .stalled(reconnecting: true)), [.transportTroubleChanged(true), .waiting(.network)]),
@@ -307,6 +308,165 @@ final class BufferingSignalMapperTests: XCTestCase {
         XCTAssertEqual(meter.throughputKbps, 16_000, "all of the rebuilt relay's 11 MB over 5 s: 12 MB over 6 s")
         meter.note(Totals(load: 2, bytes: 12_000_000, receivingMs: 6_000), networkKey: "cellular")
         XCTAssertNil(meter.throughputKbps, "the network changed under the plan")
+    }
+
+    func testRelayAndUpstreamHeadroomResetOnStallsAndApplyBurstDiscount() {
+        typealias Totals = RelayPlanThroughput.Totals
+        var relay = RelayPlanThroughput()
+        relay.planAdopted(networkKey: "wifi")
+        // Pre-stall fast segments: 8 x 375 kB in 240 ms.
+        relay.note(
+            Totals(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 3_000_000, segmentReceivingMs: 240, segmentCount: 8),
+            networkKey: "wifi"
+        )
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 119_999))
+        // 3_000_000 * 8 / 240 = 100_000 kbps raw -> 40_000 kbps at 0.4x discount.
+        XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: 120_000), 40_000)
+
+        // Counted stall clears recovery totals while leaving full-plan throughput intact.
+        relay.resetRecovery()
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 120_000))
+        // The first tick after the restart may hold what arrived before it.
+        relay.note(
+            Totals(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 4_000_000, segmentReceivingMs: 320, segmentCount: 12),
+            networkKey: "wifi"
+        )
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 120_000), "the tick that crosses the restart stays out")
+        // 8 new post-stall segments at 20 Mbps raw -> 8_000 kbps discounted.
+        relay.note(
+            Totals(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 7_000_000, segmentReceivingMs: 1_520, segmentCount: 20),
+            networkKey: "wifi"
+        )
+        XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: 120_000), 8_000)
+
+        var upstream = UpstreamReadMeter()
+        upstream.planAdopted(networkKey: "wifi")
+        upstream.note(totalBytes: 0, atMs: 0, networkKey: "wifi")
+        upstream.note(totalBytes: 10_000_000, atMs: 1_000, networkKey: "wifi") // 80 Mbps pre-stall
+        upstream.resetRecovery()
+        upstream.note(totalBytes: 11_000_000, atMs: 2_000, networkKey: "wifi") // crosses the restart
+        upstream.note(totalBytes: 12_000_000, atMs: 3_000, networkKey: "wifi") // 8 Mbps post-stall
+        XCTAssertEqual(upstream.throughputKbps, 32_000)
+        XCTAssertEqual(upstream.headroomKbps(cleanPlayedMs: 120_000), 8_000)
+    }
+
+    /// The tick after a restart of the clean window may carry bytes that
+    /// arrived before it, such as a burst just before a pause: they stay out
+    /// of headroom and in the plan's own rate.
+    func testTheTickThatCrossesACleanRestartStaysOutOfHeadroom() {
+        var upstream = UpstreamReadMeter()
+        upstream.planAdopted(networkKey: "wifi")
+        upstream.note(totalBytes: 0, atMs: 0, networkKey: "wifi")
+        upstream.resetRecovery() // a pause at 500 ms, after 10 MB arrived
+        upstream.note(totalBytes: 10_000_000, atMs: 1_000, networkKey: "wifi")
+        XCTAssertEqual(upstream.throughputKbps, 80_000)
+        XCTAssertNil(upstream.headroomKbps(cleanPlayedMs: 120_000))
+
+        var relay = RelayPlanThroughput()
+        relay.planAdopted(networkKey: "wifi")
+        relay.note(.init(load: 1, bytes: 0, receivingMs: 0), networkKey: "wifi")
+        relay.resetRecovery()
+        relay.note(
+            .init(load: 1, bytes: 0, receivingMs: 0, segmentBytes: 2_000_000, segmentReceivingMs: 400, segmentCount: 8),
+            networkKey: "wifi"
+        )
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 120_000))
+    }
+
+    /// Reaching the end of the media stops playback as a pause does, but the
+    /// clean window and the headroom meters keep what it played: the summary
+    /// the plan sends before the next item starts (autoplay, Up Next) still
+    /// carries its clean playing time and headroom, also when AVPlayer pauses
+    /// at the end of its item before the end is reported. A viewer's pause
+    /// restarts both. The calls go to the controller as the player sends them.
+    @MainActor
+    func testReachingTheEndKeepsTheCleanWindowAndItsHeadroom() {
+        let clock = ManualBufferingQualityClock()
+        let controller = BufferingQualityController(clock: clock)
+        var relay = RelayPlanThroughput()
+        controller.onCleanWindowRestart = { relay.resetRecovery() }
+        var mapper = BufferingSignalMapper()
+        func update(_ snapshot: Snapshot) {
+            for call in mapper.update(snapshot) {
+                switch call {
+                case .transportTroubleChanged(let trouble): controller.transportTroubleChanged(trouble)
+                case .playing: controller.playing()
+                case .waiting(let cause): controller.waiting(cause: cause)
+                case .paused: controller.paused(by: .viewer)
+                case .stopped: controller.paused(by: .player)
+                case .ended: controller.paused(by: .end)
+                }
+            }
+        }
+        var load: UInt64 = 0
+        func playTwoMinutesAndTen() {
+            load += 1
+            controller.planAdopted(.init(
+                id: "p\(load)", deliveredKbps: 8_000, quality: "auto", availableQualities: [],
+                qualityReductionUnavailable: false
+            ))
+            relay.planAdopted(networkKey: "wifi")
+            mapper.planAdopted()
+            update(Self.snapshot(native: Self.avPlaying))
+            // 8 completed segments, 2 MB over 400 ms of union time.
+            relay.note(
+                .init(load: load, bytes: 0, receivingMs: 0, segmentBytes: 2_000_000, segmentReceivingMs: 400,
+                      segmentCount: 8),
+                networkKey: "wifi"
+            )
+            clock.advance(to: clock.nowMs + 130_000)
+        }
+        func assertKeepsItsWindow(_ message: String, line: UInt = #line) {
+            let summary = controller.runningSummary
+            XCTAssertEqual(summary?.cleanPlayedMs, 130_000, message, line: line)
+            XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: summary?.cleanPlayedMs ?? 0), 16_000,
+                           "0.4 x 40 Mbps: \(message)", line: line)
+        }
+
+        playTwoMinutesAndTen()
+        update(Self.snapshot(native: Self.avPlaying, end: true))
+        assertKeepsItsWindow("the end reported at once")
+
+        playTwoMinutesAndTen()
+        update(Self.snapshot(native: Self.avPaused))
+        update(Self.snapshot(play: false, native: Self.avPaused, end: true))
+        assertKeepsItsWindow("AVPlayer paused at the end of its item first")
+
+        playTwoMinutesAndTen()
+        update(Self.snapshot(play: false, native: Self.avPaused))
+        XCTAssertEqual(controller.runningSummary?.cleanPlayedMs, 0, "the viewer paused")
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 130_000), "the meters restarted with the window")
+
+        // The viewer pausing after the player stopped on its own still
+        // restarts the window at once.
+        playTwoMinutesAndTen()
+        update(Self.snapshot(native: Self.avPaused))
+        XCTAssertEqual(controller.runningSummary?.cleanPlayedMs, 130_000, "a stop of the player's own")
+        XCTAssertEqual(relay.headroomKbps(cleanPlayedMs: 130_000), 16_000)
+        update(Self.snapshot(play: false, native: Self.avPaused))
+        XCTAssertEqual(controller.runningSummary?.cleanPlayedMs, 0, "then the viewer paused")
+        XCTAssertNil(relay.headroomKbps(cleanPlayedMs: 130_000))
+    }
+
+    /// Segment headroom needs 8 completed segments and at least 100 ms of
+    /// union receiving time across them, never a shorter time floored up,
+    /// and reads floor(0.4 x bytes x 8 / ms).
+    func testSegmentHeadroomNeedsEightSegmentsOverATenthOfASecond() {
+        func headroom(bytes: Int64, ms: Int64, count: Int64) -> Int? {
+            var relay = RelayPlanThroughput()
+            relay.planAdopted(networkKey: "wifi")
+            relay.note(
+                .init(load: 1, bytes: 0, receivingMs: 0, segmentBytes: bytes, segmentReceivingMs: ms, segmentCount: count),
+                networkKey: "wifi"
+            )
+            return relay.headroomKbps(cleanPlayedMs: 120_000)
+        }
+        XCTAssertNil(headroom(bytes: 2_000_000, ms: 99, count: 8), "under 100 ms of union time")
+        XCTAssertNil(headroom(bytes: 2_000_000, ms: 5, count: 8), "a short union is not floored up")
+        XCTAssertNil(headroom(bytes: 2_000_000, ms: 400, count: 7), "under 8 segments")
+        XCTAssertEqual(headroom(bytes: 2_000_000, ms: 100, count: 8), 64_000)
+        // 0.4 x 26_667.904 kbps is 10_667.16: rounded once, not twice.
+        XCTAssertEqual(headroom(bytes: 3_333_488, ms: 1_000, count: 8), 10_667)
     }
 
     /// Opening a plan's source: the same 45 s, held by an outage, cancelling
@@ -549,7 +709,7 @@ final class BufferingSignalMapperTests: XCTestCase {
         mapper.noteItemStalled()
         XCTAssertEqual(mapper.update(Self.snapshot(native: Self.avPaused)), [.waiting(.network)])
         let tornDown = Transport(status: .paused, waitingReason: nil, hasItem: false)
-        XCTAssertEqual(mapper.update(Self.snapshot(phase: .paused, native: tornDown)), [.paused])
+        XCTAssertEqual(mapper.update(Self.snapshot(phase: .paused, native: tornDown)), [.stopped])
         XCTAssertEqual(
             mapper.update(Self.snapshot(native: Self.avPaused)), [],
             "the old item's stall does not carry over to the rebuilt one"
@@ -559,11 +719,11 @@ final class BufferingSignalMapperTests: XCTestCase {
     func testAnItemStallCountsUntilPlaybackRuns() {
         var mapper = BufferingSignalMapper()
         let held = Self.snapshot(phase: .playing, native: Self.avPaused)
-        XCTAssertEqual(mapper.update(held), [.paused])
+        XCTAssertEqual(mapper.update(held), [.stopped])
         mapper.noteItemStalled()
         XCTAssertEqual(mapper.update(held), [.waiting(.network)])
         XCTAssertEqual(mapper.update(Self.snapshot(native: Self.avPlaying)), [.playing])
-        XCTAssertEqual(mapper.update(held), [.paused], "playing cleared the stall")
+        XCTAssertEqual(mapper.update(held), [.stopped], "playing cleared the stall")
     }
 
     /// The spec's renderer wait: a wait that begins with more than a second
@@ -818,6 +978,34 @@ final class BufferingQualityPlayerTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertFalse(model.owesBufferingLearnedLimitClear, "sent once that replan settled")
+    }
+
+    /// A start of the title already playing (a retry, a recovery, a version
+    /// switch) ends the plan playing: its summary goes before the start
+    /// request, not once the start's plan is adopted.
+    func testARestartOfTheSameTitleSendsThePlansSummaryBeforeItsStart() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        model.loadAndPlay(contentId: "movie-1", startFromBeginning: false)
+        try play(try preparedPlan(), on: model, quality: "auto")
+        XCTAssertNotNil(model.bufferingPlanId)
+
+        model.loadAndPlay(contentId: "movie-1", startFromBeginning: false)
+        XCTAssertNil(model.bufferingPlanId, "its summary went as the start began")
+    }
+
+    /// A solo title that plays to its end cannot run its plan again: the
+    /// summary goes then, while the postroll counts down, so the next start
+    /// finds it sent.
+    func testANaturalEndSendsThePlansSummary() throws {
+        let model = PlayerViewModel()
+        defer { model.cleanup() }
+        try play(try preparedPlan(), on: model, quality: "auto")
+        model.duration = 1_200
+        model.currentTime = 1_199
+        model.handleEndOfFile()
+        XCTAssertTrue(model.hasReachedEndOfFile)
+        XCTAssertNil(model.bufferingPlanId)
     }
 
     /// The server's `plan_id` hashes the route, so a lowering that comes back

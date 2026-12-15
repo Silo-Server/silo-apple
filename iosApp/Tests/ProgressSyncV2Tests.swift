@@ -26,7 +26,10 @@ final class ProgressSyncV2Tests: XCTestCase {
     ) async throws -> (APIv2Client, TokenStore, HTTPClient) {
         let name = "ProgressSyncV2Tests.\(UUID().uuidString)"
         let suite = try XCTUnwrap(UserDefaults(suiteName: name))
-        addTeardownBlock { UserDefaults().removePersistentDomain(forName: name) }
+        addTeardownBlock {
+            UserDefaults().removePersistentDomain(forName: name)
+            await MainActor.run { ConnectionMonitor.shared.noteServerResponded() }
+        }
         let tokens = TokenStore(keychain: SharedKeychain(service: name, accessGroup: nil),
             defaults: SharedDefaults(suite: suite, standard: suite))
         await tokens.switchActiveServer(serverId: "test-server")
@@ -184,6 +187,51 @@ final class ProgressSyncV2Tests: XCTestCase {
         let (api, _) = try await client()
         stub.fail(.cannotConnectToHost)
         guard case .notSent = await api.syncProgress([try item("movie-1")]) else { return XCTFail("expected notSent") }
+    }
+
+    func testExpiredBearerRefreshTimeoutLeavesBatchPending() async throws {
+        let (api, tokens) = try await client()
+        let header = Data(#"{"alg":"none"}"#.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let exp = Int(Date().addingTimeInterval(-60).timeIntervalSince1970)
+        let payload = Data(#"{"exp":\#(exp)}"#.utf8).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let saved = await tokens.saveTokens(accessToken: "\(header).\(payload).sig", refreshToken: "refresh-token")
+        XCTAssertTrue(saved)
+
+        for code in [URLError.Code.timedOut, .networkConnectionLost] {
+            stub.reset()
+            stub.fail(code)
+            var queue = queued(["movie-1", "episode-2"])
+            let batch = OfflineProgressQueue.nextBatch(queue)
+            OfflineProgressQueue.claim(&queue, ids: Set(batch.map(\.id)))
+
+            let outcome = await api.syncProgress(batch.compactMap(\.syncItem))
+            OfflineProgressQueue.resolve(&queue, batch: batch, outcome: outcome)
+
+            guard case .notSent(let error) = outcome else {
+                return XCTFail("\(code): expected notSent, got \(outcome)")
+            }
+            XCTAssertEqual(ErrorState(error).isAuthFailure, false, "\(code)")
+            XCTAssertEqual(ErrorState(error).isTransient, true, "\(code)")
+            XCTAssertEqual(stub.requests.map(\.path), ["/api/v2/auth/refresh"], "\(code) dispatched progress")
+            XCTAssertEqual(OfflineProgressQueue.nextBatch(queue).map(\.id), batch.map(\.id), "\(code) did not return batch to pending")
+            XCTAssertTrue(OfflineProgressQueue.held(queue, inFlight: []).isEmpty, "\(code) left batch held")
+        }
+
+        guard case .deferred = APIv2Client.progressSyncFailure(
+            HTTPError.network(underlying: URLError(.timedOut), duringRefresh: true),
+            dispatched: true
+        ) else {
+            return XCTFail("expected deferred for post-401 refresh timeout")
+        }
+
+        guard case .notSent = APIv2Client.progressSyncFailure(CancellationError(), dispatched: false) else {
+            return XCTFail("expected notSent for pre-dispatch cancellation")
+        }
+        guard case .uncertain = APIv2Client.progressSyncFailure(CancellationError(), dispatched: true) else {
+            return XCTFail("expected uncertain for post-dispatch cancellation")
+        }
     }
 
     func testAnswerThatDoesNotMatchTheBatchIsUncertain() async throws {

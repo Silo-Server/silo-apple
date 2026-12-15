@@ -102,7 +102,7 @@ final class MediaCardPersonalState {
         case .host: reportsFailure = false
         case .catalog: reportsFailure = true
         }
-        run(.watched, to: played, reportsFailure: reportsFailure) { [writes] in
+        run(\.playedOverride, to: played, reportsFailure: reportsFailure) { [writes] in
             switch write {
             case .host(let setWatched):
                 return await setWatched(played) ? .applied : .failed(nil)
@@ -121,7 +121,7 @@ final class MediaCardPersonalState {
     ) {
         let favorite = !isFavorite(base)
         let watchlist = inWatchlist(base)
-        run(.favorite, to: favorite) { [writes] in
+        run(\.favoriteOverride, to: favorite) { [writes] in
             await writes.favorite(contentId, favorite, watchlist)
         } applied: {
             onApplied?(self.state(from: base, isFavorite: favorite))
@@ -135,7 +135,7 @@ final class MediaCardPersonalState {
     ) {
         let watchlist = !inWatchlist(base)
         let favorite = isFavorite(base)
-        run(.watchlist, to: watchlist) { [writes] in
+        run(\.watchlistOverride, to: watchlist) { [writes] in
             await writes.watchlist(contentId, favorite, watchlist)
         } applied: {
             onApplied?(self.state(from: base, inWatchlist: watchlist))
@@ -148,7 +148,7 @@ final class MediaCardPersonalState {
         onApplied: ((MediaItemUserState) -> Void)? = nil
     ) {
         let marked = !isNotInterested(base)
-        run(.notInterested, to: marked) { [writes] in
+        run(\.notInterestedOverride, to: marked) { [writes] in
             await writes.notInterested(contentId, marked)
         } applied: {
             onApplied?(self.state(from: base, notInterested: marked))
@@ -176,42 +176,22 @@ final class MediaCardPersonalState {
     /// Shows `value` while `write` runs. On `.applied` it stays and `applied`
     /// runs; any other outcome restores the override from before the tap.
     private func run(
-        _ target: PersonalStateTarget,
+        _ target: ReferenceWritableKeyPath<MediaCardPersonalState, Bool?>,
         to value: Bool,
         reportsFailure: Bool = true,
         write: @escaping @MainActor () async -> PersonalStateOutcome,
         applied: @escaping @MainActor () -> Void
     ) {
-        let previous = override(target)
+        let previous = self[keyPath: target]
         feedback.perform(reportsFailure: reportsFailure) {
-            self.setOverride(target, value)
+            self[keyPath: target] = value
             let outcome = await write()
             if outcome == .applied {
                 applied()
             } else {
-                self.setOverride(target, previous)
+                self[keyPath: target] = previous
             }
             return outcome
-        }
-    }
-
-    private func override(_ target: PersonalStateTarget) -> Bool? {
-        switch target {
-        case .watched: playedOverride
-        case .favorite: favoriteOverride
-        case .watchlist: watchlistOverride
-        case .notInterested: notInterestedOverride
-        case .rating: nil
-        }
-    }
-
-    private func setOverride(_ target: PersonalStateTarget, _ value: Bool?) {
-        switch target {
-        case .watched: playedOverride = value
-        case .favorite: favoriteOverride = value
-        case .watchlist: watchlistOverride = value
-        case .notInterested: notInterestedOverride = value
-        case .rating: break
         }
     }
 }

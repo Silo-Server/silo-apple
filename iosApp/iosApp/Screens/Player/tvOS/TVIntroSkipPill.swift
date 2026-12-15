@@ -1,12 +1,14 @@
 #if os(tvOS)
 import SwiftUI
 
-/// The tvOS intro-skip pill: "Skip Intro" for `ask`, and a muted
-/// "Intro skipped" caption over "Watch Intro" for `always`'s undo.
+/// The tvOS skip pill: "Skip Intro", "Skip Recap" or "Skip Credits" for
+/// `ask`, and a muted "Intro skipped" caption over "Watch Intro" for
+/// `always`'s undo.
 ///
 /// Same treatment as the Android TV pill so the two remotes feel alike: a dark
 /// capsule whose fill creeps left to right as the timer runs out, dimmed while
 /// unfocused, lit with a white ring when focused, and solid while pressed.
+/// The untimed pill that returns with the controls draws no fill.
 /// Positioning, focus and Menu belong to ``TVPlayerControls`` and the player
 /// shell; this view only draws the pill and forwards Select.
 struct TVIntroSkipPill: View {
@@ -18,7 +20,7 @@ struct TVIntroSkipPill: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
-            if let caption = pill.kind.caption {
+            if let caption = pill.caption {
                 Text(caption)
                     .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(.white.opacity(0.72))
@@ -27,10 +29,10 @@ struct TVIntroSkipPill: View {
                     .accessibilityHidden(true)
             }
             Button(action: action) {
-                Text(pill.kind.actionTitle)
+                Text(pill.actionTitle)
             }
-            .buttonStyle(TVPlayerPillButtonStyle(pill: pill, isSelectTarget: isSelectTarget))
-            .accessibilityLabel(pill.kind.accessibilityLabel)
+            .buttonStyle(TVPlayerPillButtonStyle(pill: pill.countdown, isSelectTarget: isSelectTarget))
+            .accessibilityLabel(pill.accessibilityLabel)
         }
     }
 }
@@ -39,17 +41,30 @@ struct TVIntroSkipPill: View {
 /// pills. `pill` draws its countdown behind the label; a button without one,
 /// such as the buffering card's, gets the same capsule with no fill.
 struct TVPlayerPillButtonStyle: ButtonStyle {
+    enum Size {
+        /// The skip pills' capsule.
+        case regular
+        /// The buffering card's smaller capsule.
+        case compact
+
+        var fontSize: CGFloat { self == .compact ? 22 : 28 }
+        var horizontalPadding: CGFloat { self == .compact ? 26 : 40 }
+        var height: CGFloat { self == .compact ? 54 : 72 }
+    }
+
     let pill: (any PlayerTimedPill)?
     var isSelectTarget = false
     /// The label's white while unfocused.
     var unfocusedLabelOpacity = 0.62
+    var size = Size.regular
 
     func makeBody(configuration: Configuration) -> some View {
         TVPlayerPillBody(
             configuration: configuration,
             pill: pill,
             isSelectTarget: isSelectTarget,
-            unfocusedLabelOpacity: unfocusedLabelOpacity
+            unfocusedLabelOpacity: unfocusedLabelOpacity,
+            size: size
         )
     }
 }
@@ -59,6 +74,7 @@ private struct TVPlayerPillBody: View {
     let pill: (any PlayerTimedPill)?
     let isSelectTarget: Bool
     let unfocusedLabelOpacity: Double
+    let size: TVPlayerPillButtonStyle.Size
 
     @Environment(\.isFocused) private var hasFocus
 
@@ -68,10 +84,10 @@ private struct TVPlayerPillBody: View {
         configuration.label
             .lineLimit(1)
             .fixedSize()
-            .font(.system(size: 28, weight: .semibold))
+            .font(.system(size: size.fontSize, weight: .semibold))
             .foregroundStyle(isFocused ? Color.white : Color.white.opacity(unfocusedLabelOpacity))
-            .padding(.horizontal, 40)
-            .frame(height: 72)
+            .padding(.horizontal, size.horizontalPadding)
+            .frame(height: size.height)
             .background {
                 ZStack {
                     Capsule().fill(Color.black.opacity(0.65))

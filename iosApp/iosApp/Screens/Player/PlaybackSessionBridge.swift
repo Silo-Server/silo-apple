@@ -707,18 +707,7 @@ actor PlaybackSessionBridge {
     /// Commits the server decision only after Aether's load epoch commits.
     /// Returns false when a newer transition or teardown already won.
     func commitPendingProtocolV3Transition(_ prepared: PreparedPlayback) -> Bool {
-        guard let pending = pendingProtocolV3Transition,
-              pending.candidateSessionId == prepared.session.sessionId,
-              pending.candidatePlanId == prepared.protocolV3?.plan.planId,
-              sessionId == pending.candidateSessionId,
-              activeProtocolV3?.plan.planId == pending.candidatePlanId else {
-            return false
-        }
-        pendingProtocolV3Transition = nil
-        if let priorSessionId = pending.priorSessionId,
-           priorSessionId != pending.candidateSessionId {
-            stopStaleSession(priorSessionId)
-        }
+        guard let pending = adoptPendingTransition(for: prepared) else { return false }
         if let event = pending.commitEvent, let activeProtocolV3 {
             // Route telemetry is best-effort and must not make this actor
             // reentrant between committing the candidate and returning the
@@ -775,19 +764,25 @@ actor PlaybackSessionBridge {
     func promotePendingProtocolV3TransitionForRecovery(
         _ prepared: PreparedPlayback
     ) -> Bool {
+        adoptPendingTransition(for: prepared) != nil
+    }
+
+    /// Both commit and recovery retire the prior session. Only a successful
+    /// playback commit may publish the candidate's route telemetry.
+    private func adoptPendingTransition(for prepared: PreparedPlayback) -> PendingProtocolV3Transition? {
         guard let pending = pendingProtocolV3Transition,
               pending.candidateSessionId == prepared.session.sessionId,
               pending.candidatePlanId == prepared.protocolV3?.plan.planId,
               sessionId == pending.candidateSessionId,
               activeProtocolV3?.plan.planId == pending.candidatePlanId else {
-            return false
+            return nil
         }
         pendingProtocolV3Transition = nil
         if let priorSessionId = pending.priorSessionId,
            priorSessionId != pending.candidateSessionId {
             stopStaleSession(priorSessionId)
         }
-        return true
+        return pending
     }
 
     /// Restores the last committed bridge state after an invalid URL,
@@ -884,12 +879,20 @@ actor PlaybackSessionBridge {
         learnedLimit: String? = nil,
         // `false` for a Watch Party room: its exact source and position.
         allowAlternateVersions: Bool? = nil,
+        watchPartyPreparation: WatchPartyPreparation? = nil,
         // The viewer picked `preferredFileId` in a version picker.
         pinsVersion: Bool = false,
-        startsAtFirstPart: Bool = false
+        startsAtFirstPart: Bool = false,
+        prefetchedWatchDetail: WatchDetail? = nil
     ) async throws -> PreparedPlayback {
-        logger.info("Fetching watch detail for \(contentId, privacy: .public)")
-        let watchDetail = try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId)
+        let watchDetail: WatchDetail
+        if let prefetchedWatchDetail {
+            logger.info("Using prefetched watch detail for \(contentId, privacy: .public)")
+            watchDetail = prefetchedWatchDetail
+        } else {
+            logger.info("Fetching watch detail for \(contentId, privacy: .public)")
+            watchDetail = try await SiloAPI.shared.watchDetail(contentId: contentId, libraryId: libraryId)
+        }
         logger.info("Got \(watchDetail.versions.count) versions, type=\(watchDetail.type, privacy: .public)")
 
         guard !watchDetail.versions.isEmpty else {
@@ -1003,15 +1006,21 @@ actor PlaybackSessionBridge {
             qualityPreference: start.qualityPreference,
             bandwidthCapKbps: start.bandwidthCapKbps,
             startPosition: effectiveStartPosition,
-            // Without an explicit pick, send the server's own detail-resolved
-            // effective audio index so a movie's remembered track survives.
-            audioTrackIndex: resolvedAudioTrackIndex,
+            // Only send an explicit audio pick (or an unsettled local pick that
+            // has not reached the server yet). Omitting audioTrackIndex lets
+            // the server resolve saved movie/series/profile preferences and
+            // refine unsaved tracks to an unconverted same-language stream.
+            audioTrackIndex: Self.startAudioTrackIndex(
+                explicitAudioTrackIndex: preferredAudioTrackIndex,
+                unsettledAudioTrackIndex: watchDetail.unsettledAudioTrackIndexByFileId[selectedVersion.fileId]
+            ),
             subtitleTrackIndex: subtitleIntent.ffmpegStreamIndex,
             subtitleCombinedIndex: subtitleIntent.combinedIndex,
             bufferingQualityMode: bufferingQualityMode,
             probeEstimateKbps: probeEstimateKbps,
             learnedLimit: learnedLimit,
             allowAlternateVersions: start.keepsVersion ? false : allowAlternateVersions,
+            watchPartyPreparation: watchPartyPreparation,
             fixedSource: allowAlternateVersions == false
         )
     }
@@ -1027,6 +1036,18 @@ actor PlaybackSessionBridge {
     /// language. Without a usable ordinal, or when the track it names has no
     /// language, the server's effective audio language (for that same track),
     /// then the default (or only) track's, stand in.
+    /// The audio ordinal sent on `/playback/start`: an explicit viewer pick, or
+    /// an unsettled local pick carried by `TrackSelectionPersistence.Settlement`
+    /// when a prior write has not landed on the server yet. Echoing an ordinary
+    /// server-resolved `effectiveAudioTrackIndex` would bypass server-side
+    /// capability refinement (`PreferUnconvertedAudioTrackV3`).
+    static func startAudioTrackIndex(
+        explicitAudioTrackIndex: Int?,
+        unsettledAudioTrackIndex: Int? = nil
+    ) -> Int? {
+        explicitAudioTrackIndex ?? unsettledAudioTrackIndex
+    }
+
     static func startAudioLanguage(version: FileVersion?, audioOrdinal: Int?) -> String? {
         guard let version else { return nil }
         let tracks = version.audioTracks ?? []
@@ -1167,6 +1188,7 @@ actor PlaybackSessionBridge {
         probeEstimateKbps: Int? = nil,
         learnedLimit: String? = nil,
         allowAlternateVersions: Bool? = nil,
+        watchPartyPreparation: WatchPartyPreparation? = nil,
         fixedSource: Bool = false
     ) async throws -> PreparedPlayback {
         let resolvedSubtitleCombinedIndex = subtitleCombinedIndex ?? subtitleTrackIndex.flatMap {
@@ -1188,6 +1210,7 @@ actor PlaybackSessionBridge {
             probeEstimateKbps: probeEstimateKbps,
             learnedLimit: learnedLimit,
             allowAlternateVersions: allowAlternateVersions,
+            watchPartyPreparation: watchPartyPreparation,
             fixedSource: fixedSource
         )
         return adoptProtocolV3Start(staged, watchDetail: watchDetail)
@@ -1220,6 +1243,7 @@ actor PlaybackSessionBridge {
         probeEstimateKbps: Int?,
         learnedLimit: String?,
         allowAlternateVersions: Bool?,
+        watchPartyPreparation: WatchPartyPreparation?,
         fixedSource: Bool
     ) async throws -> StagedProtocolV3Start {
         let snapshot = ApplePlaybackV3Capabilities.snapshot()
@@ -1275,6 +1299,7 @@ actor PlaybackSessionBridge {
                 clientCapabilities: snapshot.capabilities,
                 clientPlaybackContext: snapshot.context,
                 allowAlternateVersions: allowAlternateVersions,
+                watchPartyPreparation: watchPartyPreparation,
                 bandwidthEstimateSource: buffering.bandwidthEstimateSource,
                 learnedLimit: buffering.learnedLimit
             )

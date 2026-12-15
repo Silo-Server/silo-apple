@@ -10,6 +10,10 @@ struct MacSidebar: View {
     let onSelect: (MainTabDestinationID) -> Void
 
     @Environment(AppRouter.self) private var router
+    @Environment(\.openSettings) private var openSettings
+    /// Width of the Silo logo pinned above the sidebar rows.
+    private static let wordmarkWidth: CGFloat = 84
+
     /// Shared session cache, so the avatar never flashes its fallback.
     private let profileStore = CurrentProfileStore.shared
 
@@ -48,21 +52,17 @@ struct MacSidebar: View {
         .listStyle(.sidebar)
         .focused($isListFocused)
         .scrollBounceBehavior(.basedOnSize)
-        .scrollContentBackground(.hidden)
-        .background(Color.siloSidebarCanvas)
         .safeAreaInset(edge: .top, spacing: 0) {
-            SiloWordmarkView(width: SiloTheme.macSidebarWordmarkWidth)
+            SiloWordmarkView(width: Self.wordmarkWidth)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, SiloTheme.padding)
                 .padding(.vertical, SiloTheme.spacing)
-                // Opaque, so rows scrolling underneath do not show through.
-                .background(Color.siloSidebarCanvas)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ProfileAvatarMenu(
                 profile: profileStore.profile,
                 showsName: true,
-                onOpenSettings: { router.navigate(to: .settings) },
+                onOpenSettings: { openSettings() },
                 onOpenRequests: { onSelect(.app(.requests)) },
                 onSwitchProfile: { router.switchProfile() },
                 onSignOut: { router.signOutAndReset() }
@@ -70,7 +70,6 @@ struct MacSidebar: View {
             .menuIndicator(.hidden)
             .padding(.horizontal, SiloTheme.padding)
             .padding(.vertical, SiloTheme.smallPadding)
-            .background(Color.siloSidebarCanvas)
             .overlay(alignment: .top) {
                 Divider().overlay(Color.siloDivider)
             }

@@ -141,7 +141,8 @@ enum HomeSectionsMutation {
                 items: items,
                 titleKey: section.titleKey,
                 titleArgs: section.titleArgs,
-                collections: section.collections
+                collections: section.collections,
+                libraryId: section.libraryId
             )
         }
     }

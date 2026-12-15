@@ -27,26 +27,11 @@ extension APIv2Client {
 
     private func personalListPage(kind: APIv2PersonalListKind, artwork: [String: String], cursor: String?,
                                   auth: CapturedOrdinaryRequestAuth) async throws -> APIv2PersonalListPage {
-        try await gate()
-        guard let profile = auth.profileId, !profile.isEmpty,
-              await tokenStore.currentOrdinaryRequestAuth(matchingIdentityOf: auth) != nil else {
-            throw HTTPError.requestIdentityChanged
-        }
-        try Task.checkCancellation()
-        let identity = Self.requestIdentity(auth, profile: profile)
         var query = artwork
         query["limit"] = "200"
         if let cursor { query["cursor"] = cursor }
         let path = "/api/v2/\(kind.rawValue)"
-        let requestQuery = query
-        let response = try await tokenStore.withOwnerFence(auth) {
-            try await mapErrors {
-                try await http.requestData(method: "GET", path: path, query: requestQuery, requestIdentity: identity,
-                    expectedAccount: auth.account, expectedAuth: auth)
-            }
-        }
-        try Task.checkCancellation()
-        guard response.statusCode == 200 else { throw APIv2Error.httpStatus(response.statusCode) }
+        let response = try await profileCatalogRead(path: path, query: query, auth: auth)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(APIv2PersonalListPage.self, from: response.data)
     }
 }

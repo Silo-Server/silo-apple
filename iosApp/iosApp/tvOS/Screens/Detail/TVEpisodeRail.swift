@@ -34,6 +34,11 @@ struct TVEpisodeRail: View {
     var cardHeightRatio: CGFloat = 9 / 16
     var cardSpacing: CGFloat = 54
     var anchorsFocusedCard = false
+    /// While set, the plain rail claims focus on its entry card whenever the
+    /// flag turns on or the entry card changes, retrying until a card holds
+    /// focus, so a page whose episodes arrive after it opens still opens on
+    /// its next episode.
+    var claimsFocusOnAppear = false
     /// Explicit season-chip jumps scroll the existing carousel without
     /// taking focus from the chip. Loaded edges extend the same episode row.
     var scrollRequest = 0
@@ -219,6 +224,32 @@ struct TVEpisodeRail: View {
                     proxy.scrollTo(id, anchor: .center)
                 }
             }
+            // Keyed to the parent's current intent and entry card, so a viewer
+            // moving to the season row, or a new entry card, cancels retries
+            // aimed at the old one.
+            .task(id: EntryFocusClaim(isRequested: claimsFocusOnAppear, contentId: legacyEntryContentId)) {
+                await claimEntryFocus()
+            }
+        }
+    }
+
+    private struct EntryFocusClaim: Equatable {
+        let isRequested: Bool
+        let contentId: String?
+    }
+
+    /// Claims the entry card, then re-asserts until the claim sticks. The
+    /// focus engine silently drops a write to a card lazy layout has not
+    /// mounted yet, and one made while a pushed page is still animating in.
+    /// Stops once any card holds focus, so a viewer already moving along the
+    /// row keeps their place.
+    private func claimEntryFocus() async {
+        guard claimsFocusOnAppear, let id = legacyEntryContentId else { return }
+        for _ in 0..<12 {
+            await Task.yield()
+            guard !Task.isCancelled, focusedCardId == nil else { return }
+            focusedCardId = id
+            try? await Task.sleep(for: .milliseconds(80))
         }
     }
 
@@ -568,6 +599,7 @@ struct TVEpisodeCard: View {
         .accessibilityLabel(accessibilityDescription)
 
         let hasContextMenu = onSetWatched != nil || onSetFavorite != nil || onSetWatchlist != nil
+            || EpisodeSpoilerPreferences.shared.awaitingAnswer
         Group {
             if hasContextMenu {
                 button.contextMenu { contextActions }
@@ -607,20 +639,21 @@ struct TVEpisodeCard: View {
 
     private var accessibilityDescription: String {
         episodeRailAccessibilityLabel(
-            seasonNumber: episode.seasonNumber,
-            episodeNumber: episode.episodeNumber,
-            title: episode.title,
-            metadata: EpisodeCardCaption.railMetadata(for: episode),
+            for: episode,
             isCurrent: isCurrent,
             isPlayed: isPlayed,
             episodeLabels: episodeLabels,
-            airDate: episode.airDate,
             locale: locale
         )
     }
 
     @ViewBuilder
     private var contextActions: some View {
+        if EpisodeSpoilerPreferences.shared.awaitingAnswer {
+            Button(.commonRetry, systemImage: "arrow.clockwise") {
+                Task { await EpisodeSpoilerPreferences.shared.refresh() }
+            }
+        }
         // Section 1: Watch state (consistent with the detail More menu).
         if let onSetWatched {
             Section {
@@ -729,10 +762,31 @@ private struct EpisodeCardLabel: View {
                         : TVEpisodeCardCaptionMetrics.titleHeight
                 )
                 .tvCardTitleFocus(isFocused: isHighlighted)
-                if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
+                let metadataFont = Font.system(size: usesAnchoredStyle ? 17 : 18, weight: .medium)
+                if let rangeCount = episode.rangeCountText(locale: locale) {
+                    // A multi-episode video: "2 episodes" leads the line.
+                    HStack(spacing: 10) {
+                        EpisodeRangeTag(text: rangeCount, font: metadataFont, color: nil)
+                        if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
+                            Text(metadata)
+                                .font(metadataFont)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .frame(width: cardWidth, height: TVEpisodeCardCaptionMetrics.metadataHeight, alignment: .topLeading)
+                    .clipped()
+                    // Still in the carousel, like `captionLine`.
+                    .transaction { transaction in
+                        guard usesAnchoredStyle else { return }
+                        transaction.animation = nil
+                        transaction.disablesAnimations = true
+                    }
+                    .tvCardSubtitleFocus(isFocused: isHighlighted)
+                } else if let metadata = EpisodeCardCaption.railMetadata(for: episode) {
                     captionLine(
                         metadata,
-                        font: .system(size: usesAnchoredStyle ? 17 : 18, weight: .medium),
+                        font: metadataFont,
                         height: TVEpisodeCardCaptionMetrics.metadataHeight
                     )
                     .tvCardSubtitleFocus(isFocused: isHighlighted)

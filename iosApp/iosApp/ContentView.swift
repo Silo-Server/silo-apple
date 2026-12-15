@@ -6,9 +6,22 @@ import AppKit
 #endif
 
 struct ContentView: View {
-    @State private var router = AppRouter()
+    @State var router: AppRouter
+
+    /// macOS passes the app's router so the `Settings` scene acts on the same
+    /// session; other platforms let the view own its router.
+    @MainActor
+    init(router: AppRouter? = nil) {
+        _router = State(initialValue: router ?? AppRouter())
+    }
     @State private var serverRegistry = ServerRegistry.shared
+    @State private var configuration = SessionConfiguration.shared
+    #if os(iOS)
+    /// The app's one audiobook player, shared with CarPlay.
+    @State private var audioStore = AudioPlaybackStore.shared
+    #else
     @State private var audioStore = AudioPlaybackStore()
+    #endif
     @State private var launchPreferences = ProfileLaunchPreferences.shared
     @State private var deepLinkCoordinator = SiloDeepLinkCoordinator.shared
     @State private var isApplyingProfileReturnPolicy = false
@@ -23,7 +36,7 @@ struct ContentView: View {
     #endif
     @State private var didStartInitialStateCheck = false
     @State private var didFinishStartupSplash = false
-    @State private var serverRecoveryCoordinator = RestoredServerRecoveryCoordinator()
+    @State var serverRecoveryCoordinator = RestoredServerRecoveryCoordinator()
     #if os(iOS) || os(tvOS)
     @State private var diagnosticsModel = DiagnosticsViewModel()
     #endif
@@ -40,14 +53,15 @@ struct ContentView: View {
     /// present anything.
     @State private var deepLinkRevision: UInt = 0
     @State private var playDeepLinkTask: Task<Void, Never>?
-    /// `downloadsEnabled == false` is ambiguous until the current scope's
-    /// capability refresh finishes. Keep Downloads links queued during that
-    /// window instead of treating the initial false value as authoritative.
-    @State private var isDownloadCapabilityHydrated = false
+    #if !os(tvOS)
+    @State private var downloadLinkOwner: AccountScope?
+    @State private var downloadLinkExpiry: Task<Void, Never>?
+    #endif
     /// Shared with every screen that renders cards. Injected, not observed:
     /// nothing here draws from it, and observing it re-ran this whole body on
     /// every publish.
     private let overlayPrefs = OverlayPrefsStore.shared
+
     /// Server-synced navigation and card presentation for this client family.
     /// The store paints its offline cache first, then reconciles whenever the
     /// authenticated server/profile boundary changes.
@@ -76,6 +90,7 @@ struct ContentView: View {
         // flow; the flow's root is rebuilt for the account that opens
         // (`profileFlowRoot`) rather than the whole stack mid-switch.
         if router.authState == .needsProfile { return "profileSelection" }
+        if router.isReceivingCompanionSetup { return router.companionRoot }
         return serverRegistry.activeServerId
     }
 
@@ -110,29 +125,18 @@ struct ContentView: View {
                 startupSplash
             }
         }
-        #if os(iOS) || os(tvOS)
         .modifier(WatchPartyPresentationModifier(router: router))
-        .task(id: router.authState) {
-            if WatchPartyEntry.isEnabled, router.authState == .authenticated {
-                await WatchPartySession.shared.refreshCapabilities()
-            }
-        }
-        #endif
         .environment(audioStore)
         #if os(iOS)
         .environment(siloControl)
         .modifier(RemotePlaybackRoutingModifier(router: router, siloControl: siloControl))
+        .modifier(MetadataCurationHost(router: router, inDetail: false))
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+            if let event = note.object as? MetadataItemChangeEvent { router.applyMetadataChange(event) }
+        }
         #endif
         .environmentObject(overlayPrefs)
         .preferredColorScheme(.dark)
-        .alert(.accountAlertTitle, isPresented: Binding(
-            get: { router.accountActionError != nil },
-            set: { if !$0 { router.accountActionError = nil } }
-        )) {
-            Button(.shellNoticeOk, role: .cancel) { router.accountActionError = nil }
-        } message: {
-            Text(router.accountActionError ?? "")
-        }
         .modifier(AccountRemovalConfirmationModifier(router: router))
         .modifier(AddProfileFromMenuModifier(router: router))
         #if !os(tvOS)
@@ -183,14 +187,6 @@ struct ContentView: View {
             model: diagnosticsModel,
             isEnabled: router.authState == .authenticated && !isShowingStartupSplash
         ))
-        #endif
-        #if os(iOS)
-        .environment(\.metadataCurationController, MetadataCurationController.sharedCardHost)
-        .metadataCurationHost(
-            MetadataCurationController.sharedCardHost,
-            showsRefreshDialog: true,
-            showsStatusToast: router.presentedItemDetail == nil
-        )
         #endif
     }
 
@@ -331,6 +327,20 @@ struct ContentView: View {
             .map { $0 ?? "-" }.joined(separator: "|")
     }
 
+    private struct ConfigurationKey: Equatable {
+        let signedIn: Bool
+        let server: String?
+        let profile: String?
+        let generation: UInt64
+        let switching: Bool
+    }
+
+    private var configurationKey: ConfigurationKey {
+        ConfigurationKey(signedIn: router.authState == .authenticated,
+                         server: serverRegistry.activeServerId, profile: serverRegistry.activeProfileId,
+                         generation: configuration.generation, switching: configuration.switchingAccounts)
+    }
+
     private var sessionTaskContent: some View {
         appEventContent
         #if DEBUG
@@ -349,10 +359,10 @@ struct ContentView: View {
         #endif
         .task(id: router.authState) {
             if router.authState != .authenticated {
+                if router.authState != .loading { configuration.leaveProfile() }
                 WatchPartySession.shared.leave(forgetRecent: router.authState != .loading && router.authState != .needsProfile)
                 playDeepLinkTask?.cancel()
                 playDeepLinkTask = nil
-                isDownloadCapabilityHydrated = false
             }
             #if os(iOS) || os(tvOS)
             if router.authState != .authenticated {
@@ -391,13 +401,11 @@ struct ContentView: View {
                 }
                 #endif
                 let hasPendingDeepLink = pendingDeepLink != nil
-                isDownloadCapabilityHydrated = false
                 drainPendingDeepLinkIfReady()
                 #if os(tvOS)
                 restoreTrailerReturnIfNeeded(hasPriorityLaunchIntent: hasPendingDeepLink)
                 await ExitSentinel.shared.captureLeftoverIfNeeded()
                 #endif
-                await refreshSessionStores()
             }
         }
         // A signed-in profile reads the server's speed reading at once, so a
@@ -411,26 +419,39 @@ struct ContentView: View {
         // screen for bandwidth, waits until the splash has lifted.
         .task(id: isAuthenticatedAppVisible) {
             guard isAuthenticatedAppVisible else { return }
+            #if !os(tvOS)
+            DownloadManager.shared.resumeSyncAfterReveal()
+            #endif
             #if os(iOS) || os(tvOS)
             await diagnosticsModel.handleForeground()
             #endif
             #if os(iOS)
-            // Doesn't wait for the permission alert, so it can't delay onAppActive.
             await ApplePushRegistrationCoordinator.shared.prepareForAuthenticatedProfile()
             #endif
-            #if !os(tvOS)
-            // Drain a queued Downloads link as soon as the capability is
-            // known. The reconciliation and sync that follow inside
-            // onAppActive() can take several network round-trips on a slow
-            // server and must not hold a notification tap hostage.
-            await DownloadManager.shared.onAppActive {
-                guard !Task.isCancelled,
-                      router.authState == .authenticated else { return }
-                isDownloadCapabilityHydrated = true
-                drainPendingDeepLinkIfReady()
-            }
-            #endif
         }
+        #if !os(tvOS)
+        .task(id: configurationKey) {
+            guard router.authState == .authenticated, !configuration.switchingAccounts,
+                  await HTTPClient.shared.waitForRequestDispatchOpen(), !Task.isCancelled,
+                  TokenStore.shared.temporaryOwnerSnapshot == nil,
+                  HTTPRequestIdentity.activeProfile() != nil else { return }
+            await DownloadManager.shared.onAppActive { isAuthenticatedAppVisible }
+        }
+        .onChange(of: DownloadManager.shared.selectedAccess) { _, access in
+            if access == .usable { drainPendingDeepLinkIfReady() }
+        }
+        .onChange(of: DownloadManager.shared.capabilityDecision) { _, decision in
+            guard let decision, decision == AccountScope.current else { return }
+            drainPendingDeepLinkIfReady()
+        }
+        .onChange(of: configuration.generation) { _, _ in
+            if downloadLinkOwner != nil { cancelDownloadLink() }
+        }
+        .onChange(of: router.path.count) { _, _ in cancelDownloadLink() }
+        #if os(iOS)
+        .onChange(of: router.activeDestinationID) { _, _ in cancelDownloadLink() }
+        #endif
+        #endif
         #if DEBUG
         #if os(iOS) || os(tvOS)
         .task(id: router.authState) {
@@ -438,6 +459,24 @@ struct ContentView: View {
         }
         #endif
         #endif
+        .task(id: configurationKey) {
+            guard router.authState == .authenticated, !configuration.switchingAccounts,
+                  await HTTPClient.shared.waitForRequestDispatchOpen(), !Task.isCancelled else { return }
+            configuration.seed()
+            await configuration.refresh(reason: "session_hydrate")
+        }
+        .onChange(of: ConnectionMonitor.shared.isServerReachable) { _, reachable in
+            guard isAuthenticatedAppVisible, scenePhase == .active,
+                  keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground() else { return }
+            #if !os(tvOS)
+            if !reachable { drainPendingDeepLinkIfReady() }
+            #endif
+            guard reachable else { return }
+            Task { await configuration.refresh(reason: "reconnect", force: true) }
+            #if !os(tvOS)
+            Task { await DownloadManager.shared.ensureCapability(force: true) }
+            #endif
+        }
         .task(id: serverRegistry.activeServerId) {
             // ServerRegistry publishes the destination ID while its identity
             // transition lease is still held. Wait before reading or
@@ -456,7 +495,6 @@ struct ContentView: View {
             await TokenStore.shared.switchActiveServer(
                 serverId: serverRegistry.activeServerId ?? ""
             )
-            overlayPrefs.clear()
             guard !Task.isCancelled else { return }
             // A restored session can reach `.authenticated` before this
             // commit, and a server switch can stay `.authenticated` across
@@ -464,20 +502,9 @@ struct ContentView: View {
             await handOffSignedInSession()
             Task { await AuthService.shared.refreshActiveServerName() }
             if router.authState == .authenticated {
-                // Nothing below reads title art, and surfaces show its cached
-                // answer meanwhile, so it need not hold up overlay hydration.
-                Task { await TitleArtPreferences.shared.refresh() }
-                Task { await ThemeMusicPreferences.shared.refresh() }
-                Task { await AppLanguagePreferences.shared.refresh() }
-                await uiCustomization.refresh()
-                await SeekIntervalPreferences.shared.refresh()
-                await EpisodeSpoilerPreferences.shared.refresh()
-                // The one hydration whose outcome is never optional: `clear()`
-                // above guarantees a real fetch, so the wrapper's
-                // short-circuit case cannot apply here and a failure leaves
-                // every card — including the server-wide overlay default — on registry
-                // defaults for a server the user just switched to.
-                await hydrateOverlayPrefs(phase: "server_switch_hydrate")
+                // Keep household profiles current across server switches so the
+                // native toolbar profile menu stays reconciled without per-tab fetches.
+                StartupContentPrefetcher.prefetchProfiles()
                 #if os(iOS) || os(tvOS)
                 await diagnosticsModel.handleForeground()
                 #endif
@@ -496,17 +523,9 @@ struct ContentView: View {
             #if os(iOS) || os(tvOS)
             diagnosticsModel.reset()
             #endif
-            if router.authState == .authenticated {
-                Task { await TitleArtPreferences.shared.refresh() }
-                Task { await ThemeMusicPreferences.shared.refresh() }
-                Task { await AppLanguagePreferences.shared.refresh() }
-                await uiCustomization.refresh()
-                await SeekIntervalPreferences.shared.refresh()
-                await EpisodeSpoilerPreferences.shared.refresh()
-                #if os(iOS) || os(tvOS)
-                await diagnosticsModel.handleForeground()
-                #endif
-            }
+            #if os(iOS) || os(tvOS)
+            if router.authState == .authenticated { await diagnosticsModel.handleForeground() }
+            #endif
         }
     }
 
@@ -530,7 +549,13 @@ struct ContentView: View {
                 LocalRouteController.shared.sceneDidBecomeActive()
                 BandwidthProbeScheduler.shared.setForeground(true)
             case .background:
+                #if os(iOS)
+                if !SessionBootstrap.shared.isCarPlayConnected {
+                    LocalRouteController.shared.sceneDidEnterBackground()
+                }
+                #else
                 LocalRouteController.shared.sceneDidEnterBackground()
+                #endif
                 BandwidthProbeScheduler.shared.setForeground(false)
             default: break
             }
@@ -597,79 +622,13 @@ struct ContentView: View {
             updateProfileAwayStartForBackgroundPlayback()
         }
         #endif
+        .modifier(ConfigurationVisibility(authenticated: router.authState == .authenticated
+            && (keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground())))
         .modifier(RequestsScreensCloser(router: router))
     }
 
-    /// Overlay hydration is the one post-authentication refresh whose failure
-    /// is silently sticky: `hydrateIfNeeded()` leaves `hasHydrated == false`
-    /// and every card renders from registry defaults — including the
-    /// server-wide overlay default — until a later foreground happens to succeed. Wrapping the
-    /// single funnel both call sites already share turns "my badges are wrong"
-    /// into a dated line with an outcome.
-    ///
-    /// The store swallows the error and exposes it as `lastError`, so the
-    /// reason is read back rather than caught. That text is server-authored, so
-    /// only its presence is logged, as a fixed token. A still-broken store
-    /// leaves `hasHydrated == false` and therefore re-fetches — and re-reports
-    /// a failure — on every foreground; that repetition is the intended signal
-    /// that overlays are persistently stale rather than transiently slow.
-    ///
-    /// Only the call that actually performed the fetch reports an outcome.
-    /// `hydrateIfNeeded()` short-circuits when the store is already hydrated or
-    /// a hydration is in flight — the cold-start case, where
-    /// `StartupContentPrefetcher.prefetchAuthenticatedContent()` starts an
-    /// unawaited hydration before this runs. In that window `lastError` has
-    /// already been cleared by the running `refresh()` and reads as success, so
-    /// reporting here would stamp a near-zero-duration success on a request
-    /// that may still fail. A missing line costs a reader nothing; a false
-    /// success actively misdirects the person debugging that cold start.
     private var isAuthenticatedAppVisible: Bool {
         router.authState == .authenticated && !isShowingStartupSplash
-    }
-
-    /// Session-scoped stores read after every sign-in or cold start. They are
-    /// independent, so they load together rather than one round trip at a time.
-    private func refreshSessionStores(overlayPhase: String = "session_hydrate") async {
-        async let overlay: Void = hydrateOverlayPrefs(phase: overlayPhase)
-        async let ai: Void = AICapabilities.shared.refresh()
-        async let imageSize: Void = ImageSizeCapability.shared.refresh()
-        async let requests: Void = RequestsFeatureStore.shared.refresh()
-        async let shuffle: Void = ShuffleFeatureStore.shared.refresh()
-        async let ratingSources: Void = RatingSourcesStore.shared.refresh()
-        async let subtitles: Void = SubtitleProvidersStore.shared.refresh()
-        async let sectionItemLimit: Void = SectionItemLimitSupport.shared.refresh()
-        async let profile: Void = CurrentProfileStore.shared.refresh()
-        #if os(iOS)
-        async let curation: Void = MetadataCurationAuthorityStore.shared.refresh()
-        #endif
-        async let customization: Void = uiCustomization.refresh()
-        async let seek: Void = SeekIntervalPreferences.shared.refresh()
-        async let titleArt: Void = TitleArtPreferences.shared.refresh()
-        async let spoilers: Void = EpisodeSpoilerPreferences.shared.refresh()
-        async let themeMusic: Void = ThemeMusicPreferences.shared.refresh()
-        async let appLanguage: Void = AppLanguagePreferences.shared.refresh()
-        #if os(iOS)
-        _ = await (overlay, ai, imageSize, requests, shuffle, ratingSources, subtitles, sectionItemLimit, profile,
-                   curation, customization, seek, titleArt, spoilers, themeMusic, appLanguage)
-        #else
-        _ = await (overlay, ai, imageSize, requests, shuffle, ratingSources, subtitles, sectionItemLimit, profile,
-                   customization, seek, titleArt, spoilers, themeMusic, appLanguage)
-        #endif
-    }
-
-    @MainActor
-    private func hydrateOverlayPrefs(phase: String) async {
-        #if os(iOS) || os(tvOS)
-        let mark = LaunchTimeline.mark()
-        guard await overlayPrefs.hydrateIfNeeded() else { return }
-        LaunchTimeline.recordRefreshOutcome(
-            phase: phase,
-            since: mark,
-            failureReason: overlayPrefs.lastError == nil ? nil : "overlay_prefs_unavailable"
-        )
-        #else
-        await overlayPrefs.hydrateIfNeeded()
-        #endif
     }
 
     /// Hands the signed-in session to the speed scheduler, and sends the plan
@@ -698,17 +657,27 @@ struct ContentView: View {
                 profileId: $0.profileId
             )
         })
+        // Authentication can finish before the server switch commits its
+        // credentials. Both paths reach this handoff with a usable profile.
+        if let auth, auth.profileId != nil, WatchPartyEntry.isEnabled {
+            Task { await WatchPartySession.shared.refreshSupportIfNeeded(for: auth) }
+        }
         // Plan summaries an earlier run kept for this server and profile,
         // because the app ended before their plans did.
         if let auth { await PlanSummaryJournal.shared.replay(as: auth) }
     }
 
-    /// Background audio and PiP are still active use of the selected profile,
-    /// so their running time does not count toward a profile-selection timeout.
+    /// Background audio, PiP, and an authenticated, non-expired CarPlay
+    /// session are still active use of the selected profile, so their running
+    /// time does not count toward a profile-selection timeout.
     private var keepsProfileActiveInBackground: Bool {
         if audioStore.player.isPlaying { return true }
         #if os(iOS)
         if pictureInPicture.isEngaged { return true }
+        if SessionBootstrap.shared.isCarPlayAuthenticated,
+           !launchPreferences.requiresSelectionAfterBackground() {
+            return true
+        }
         #endif
         return false
     }
@@ -717,7 +686,9 @@ struct ContentView: View {
         guard router.authState == .authenticated,
               AuthService.shared.profileId != nil else { return }
         if keepsProfileActiveInBackground {
-            launchPreferences.clearBackgroundedAt()
+            if !launchPreferences.requiresSelectionAfterBackground(at: date) {
+                launchPreferences.clearBackgroundedAt()
+            }
         } else {
             launchPreferences.markBackgrounded(at: date)
         }
@@ -811,92 +782,6 @@ struct ContentView: View {
     }
     #endif
 
-    @ViewBuilder
-    private var authContent: some View {
-        switch router.authState {
-        case .loading:
-            // Covered by the startup splash until the stored route resolves.
-            Color.siloBackground.ignoresSafeArea()
-
-        case .needsServerSetup:
-            #if os(tvOS)
-            TVServerSetupView(router: router)
-            #else
-            ServerSetupView(router: router)
-            #endif
-
-        case .needsLogin:
-            NavigationStack(path: $router.path) {
-                loginRoot
-                    .navigationDestination(for: Route.self) { route in
-                        destinationView(for: route)
-                    }
-            }
-
-        case .serverRecovery(let reason):
-            NavigationStack(path: $router.path) {
-                RestoredServerRecoveryView(
-                    router: router,
-                    reason: reason,
-                    coordinator: serverRecoveryCoordinator
-                )
-                    .navigationDestination(for: Route.self) { route in
-                        profileFlowDestination(for: route)
-                    }
-            }
-            .environment(router)
-
-        case .needsPasswordChange:
-            #if os(tvOS)
-            // Apple TV never hands off to the password change
-            // (`ProfileSelectionViewModel.handsOffToPasswordChange`); its picker
-            // shows the error instead.
-            profileSelection
-            #else
-            PasswordChangeView(router: router)
-            #endif
-
-        case .needsProfile:
-            profileSelection
-
-        case .authenticated:
-            #if os(tvOS)
-            TVMainTabView(router: router)
-                .onboardingTourGate(router: router)
-            #else
-            MainTabView(router: router)
-                .onboardingTourGate(router: router)
-            #endif
-        }
-    }
-
-    private var profileSelection: some View {
-        NavigationStack(path: $router.path) {
-            profileFlowRoot
-                .navigationDestination(for: Route.self) { route in
-                    profileFlowDestination(for: route)
-                }
-        }
-        .environment(router)
-    }
-
-    /// The open account's "Who's watching?", or Change Account while no
-    /// account is open and another can be chosen (spec §4.1), or while the
-    /// person chooses the account first (spec §4.2).
-    @ViewBuilder
-    private var profileFlowRoot: some View {
-        if router.authState == .needsProfile, router.showsChangeAccountRoot {
-            #if os(tvOS)
-            TVChangeAccountView()
-            #else
-            ChangeAccountView()
-            #endif
-        } else {
-            ProfileSelectionView(router: router)
-                .id(router.profileFlowRevision)
-        }
-    }
-
     /// The splash always plays to the end. It also stays up while the stored
     /// route is still unresolved, which only a very slow Keychain can cause.
     private var isShowingStartupSplash: Bool {
@@ -908,6 +793,7 @@ struct ContentView: View {
             #if os(iOS) || os(tvOS)
             LaunchTimeline.recordSplashFinished()
             #endif
+            configuration.mark("splash finished")
             didFinishStartupSplash = true
         }
         .task {
@@ -952,16 +838,70 @@ struct ContentView: View {
 
     private func drainPendingDeepLinkIfReady() {
         guard let url = pendingDeepLink else { return }
-        guard !shouldWaitForDownloadCapability(url) else { return }
+        #if !os(tvOS)
+        // Only a link already admitted by handleDeepLink can own a timer.
+        if let owner = downloadLinkOwner {
+            guard owner == AccountScope.current else {
+                cancelDownloadLink()
+                return
+            }
+            guard !shouldWaitForDownloadCapability(url) else { return }
+            downloadLinkExpiry?.cancel()
+            downloadLinkOwner = nil
+        }
+        #endif
         pendingDeepLink = nil
         handleDeepLink(url, revision: deepLinkRevision)
+    }
+
+    #if !os(tvOS)
+    private func cancelDownloadLink() {
+        downloadLinkExpiry?.cancel()
+        downloadLinkOwner = nil
+        if pendingDeepLink?.host?.lowercased() == "downloads" { pendingDeepLink = nil }
+    }
+
+    private func bindDownloadLink(_ url: URL) {
+        guard downloadLinkOwner == nil, router.authState == .authenticated,
+              let scope = AccountScope.current, scope.profileId != nil else { return }
+        downloadLinkOwner = scope
+        let revision = deepLinkRevision
+        downloadLinkExpiry = Task {
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            guard revision == deepLinkRevision, downloadLinkOwner == scope else { return }
+            // Last opportunity to serve a slow check from local media.
+            // Never transfer this intent to a different owner or queue it again.
+            let local = AccountScope.current == scope && DownloadManager.shared.selectedAccess == .usable
+            cancelDownloadLink()
+            guard local, isAuthenticatedAppVisible, !launchPreferences.requiresSelectionAfterBackground() else { return }
+            #if os(iOS)
+            guard pushAdmission(for: url) == .open else { return }
+            #endif
+            openDownloadsTab()
+        }
+    }
+    #endif
+
+    private func openDownloadsTab() {
+        // Select the tab rather than pushing the route — a push stacks
+        // a duplicate Downloads screen when that tab is already showing,
+        // and hides the tab context from anywhere else.
+        #if os(iOS)
+        router.popToRoot(for: .app(.downloads))
+        #else
+        router.popToRoot()
+        #endif
+        router.switchTab(to: .downloads)
     }
 
     private func shouldWaitForDownloadCapability(_ url: URL) -> Bool {
         #if os(tvOS)
         false
         #else
-        url.host?.lowercased() == "downloads" && !isDownloadCapabilityHydrated
+        let downloads = DownloadManager.shared
+        return url.host?.lowercased() == "downloads" &&
+            (!downloads.isLoaded(AccountScope.current) || (downloads.capabilityDecision != AccountScope.current &&
+                !(downloads.downloadsEnabled && !ConnectionMonitor.shared.isServerReachable)))
         #endif
     }
 
@@ -970,6 +910,9 @@ struct ContentView: View {
     /// cancelling its async play lookup prevents stale startup work from
     /// overriding the user's newest tap.
     private func acceptDeepLink(_ url: URL) {
+        #if !os(tvOS)
+        cancelDownloadLink()
+        #endif
         deepLinkRevision &+= 1
         pendingDeepLink = nil
         #if os(iOS)
@@ -983,6 +926,17 @@ struct ContentView: View {
         handleDeepLink(url, revision: deepLinkRevision)
     }
 
+    #if os(iOS)
+    private func pushAdmission(for url: URL) -> ApplePushDeepLinkCoordinator.Admission {
+        ApplePushDeepLinkCoordinator.admission(
+            for: url,
+            profileInUse: router.authState == .authenticated && !launchPreferences.requiresSelectionAfterBackground(),
+            activeServer: serverRegistry.activeServer,
+            activeProfileID: serverRegistry.activeProfileId
+        )
+    }
+    #endif
+
     private func handleDeepLink(_ url: URL, revision: UInt) {
         // Nothing opens over the startup splash; `startupContentRevealed`
         // replays the link once it lifts.
@@ -994,12 +948,7 @@ struct ContentView: View {
         // A notification from another server or profile does not navigate,
         // whichever branch below its link would take. A link held for
         // profile selection is decided again for the profile chosen.
-        switch ApplePushDeepLinkCoordinator.admission(
-            for: url,
-            profileInUse: router.authState == .authenticated && !launchPreferences.requiresSelectionAfterBackground(),
-            activeServer: serverRegistry.activeServer,
-            activeProfileID: serverRegistry.activeProfileId
-        ) {
+        switch pushAdmission(for: url) {
         case .open: break
         case .wait:
             pendingDeepLink = url
@@ -1029,7 +978,6 @@ struct ContentView: View {
             return
         }
         #endif
-        #if os(iOS) || os(tvOS)
         if WatchPartyEntry.isEnabled, WatchPartyInvitation(url: url) != nil {
             guard router.authState == .authenticated,
                   !launchPreferences.requiresSelectionAfterBackground() else {
@@ -1047,7 +995,6 @@ struct ContentView: View {
             }
             return
         }
-        #endif
         guard SiloURLScheme.isAppURL(url),
               let host = url.host?.lowercased() else { return }
 
@@ -1066,17 +1013,16 @@ struct ContentView: View {
             }
             guard !shouldWaitForDownloadCapability(url) else {
                 pendingDeepLink = url
+                #if !os(tvOS)
+                bindDownloadLink(url)
+                #endif
                 return
             }
             // The tab only exists while downloads are enabled — a stale
             // download notification tapped after a profile/capability
             // change must not select a tab that never renders.
             guard DownloadManager.shared.downloadsEnabled else { return }
-            // Select the tab rather than pushing the route — a push stacks
-            // a duplicate Downloads screen when that tab is already showing,
-            // and hides the tab context from anywhere else.
-            router.popToRoot()
-            router.switchTab(to: .downloads)
+            openDownloadsTab()
             return
         }
 
@@ -1189,23 +1135,19 @@ struct ContentView: View {
         )
     }
 
-    @ViewBuilder
-    private var loginRoot: some View {
-        #if os(tvOS)
-        TVLoginView(router: router)
-        #else
-        LoginView(router: router)
-        #endif
-    }
-
     /// Commit the stored session's route as soon as it is read, so the app
     /// builds and loads underneath the splash, then validate the session with
     /// the server. The splash owns this task: when it lifts, an unfinished
     /// validation is cancelled and the local route stands, which keeps an
     /// offline launch from waiting on the network.
     private func checkInitialState() async {
+        #if os(iOS)
+        // Shared with CarPlay, which may have restored the session already.
+        let local = await SessionBootstrap.shared.localResolution()
+        #else
         await AccountSessions.removeServersWithoutAccounts()
         let local = await RestoredSessionAuthResolver.resolveLocal()
+        #endif
         guard !Task.isCancelled, router.authState == .loading else { return }
         commitInitialState(local.state)
 
@@ -1232,8 +1174,10 @@ struct ContentView: View {
         #if os(iOS) || os(tvOS)
         LaunchTimeline.recordInitialStateResolved(state: state.diagnosticsState)
         #endif
+        if state == .authenticated { configuration.seed() }
         StartupContentPrefetcher.prefetchForInitialRoute(state)
         router.commitLaunchRoute(state)
+        configuration.mark("route committed")
     }
 
     /// Saved servers' push registrations still need renewing while no
@@ -1269,24 +1213,25 @@ struct ContentView: View {
             launchPreferences.clearBackgroundedAt()
         }
 
-        // Capabilities and settings may have changed while the app was
-        // away. Most of these refreshes go to the network every time.
-        #if os(tvOS)
+        #if os(iOS) || os(tvOS)
+        let stamp = configuration.generation
         Task {
+            guard await HTTPClient.shared.waitForRequestDispatchOpen(), stamp == configuration.generation,
+                  let owner = configuration.owner, owner == HTTPRequestIdentity.activeProfile(),
+                  TokenStore.shared.temporaryOwnerSnapshot == nil, scenePhase != .background,
+                  router.authState == .authenticated else { return }
+            let profiles = StartupContentPrefetcher.ForegroundProfiles()
+            async let profile: Void = configuration.refreshProfile(stamp: stamp, foreground: profiles)
+            #if os(tvOS)
             await ExitSentinel.shared.captureLeftoverIfNeeded()
-            await diagnosticsModel.handleForeground()
+            #endif
+            await diagnosticsModel.handleForeground(profiles: profiles)
+            await profile
         }
-        #elseif os(iOS)
-        Task { await diagnosticsModel.handleForeground() }
         #endif
         // Detail pages read this lazily, so the next one re-reads it
         // instead of every foreground paying for a request.
         AdvisoryAgePreferenceStore.shared.markStale()
-        Task { await refreshSessionStores(overlayPhase: "foreground_refresh") }
-        // The account's profiles and profile limit, which the profile menu
-        // draws its profile row from; a cold launch reads them in
-        // `StartupContentPrefetcher.prefetchForInitialRoute`.
-        StartupContentPrefetcher.prefetchProfiles()
         #if os(iOS)
         Task {
             await ApplePushRegistrationCoordinator.shared.prepareForAuthenticatedProfile()
@@ -1309,6 +1254,7 @@ struct ContentView: View {
     }
 
     private func startupContentRevealed() {
+        configuration.mark("content revealed")
         #if os(iOS) || os(tvOS)
         LaunchTimeline.recordFirstContent(state: router.authState.diagnosticsState)
         #endif
@@ -1505,72 +1451,6 @@ struct ContentView: View {
         return preferredItem.contentId
     }
     #endif
-
-    @ViewBuilder
-    private func destinationView(for route: Route) -> some View {
-        switch route {
-        case .serverNeedsSetup:
-            #if os(tvOS)
-            TVServerNeedsSetupView(router: router)
-            #else
-            ServerNeedsSetupView(router: router)
-            #endif
-        case .serverSetup:
-            #if os(tvOS)
-            TVServerSetupView(router: router)
-            #else
-            ServerSetupView(router: router)
-            #endif
-        default:
-            // Signed-out screens push only the routes above, and every
-            // auth-state change clears `router.path` first, so reaching this
-            // is a bug.
-            let _ = assertionFailure("No signed-out destination for \(route)")
-            EmptyStateView(icon: "questionmark.circle", title: AppLanguage.string(.shellRouteUnknown), subtitle: nil)
-                .siloPageBackground()
-        }
-    }
-
-    /// Destinations reachable from the profile-selection stack. The
-    /// "Change Server" chip pushes `.serverList`; from there the user
-    /// can swap active servers or dive into `.serverSetup` to add a
-    /// new one. Auth-flow routes are included so an "Add Server" tap
-    /// on tvOS — which stays inside this stack rather than flipping
-    /// `authState` — still lands on a real view.
-    @ViewBuilder
-    private func profileFlowDestination(for route: Route) -> some View {
-        switch route {
-        case .serverList:
-            ServerListView()
-        case .accounts:
-            #if os(tvOS)
-            TVAccountsSettingsView()
-            #else
-            AccountsSettingsView()
-            #endif
-        case .changeAccount:
-            #if os(tvOS)
-            TVChangeAccountView()
-            #else
-            ChangeAccountView()
-            #endif
-        case .serverSetup:
-            #if os(tvOS)
-            TVServerSetupView(router: router)
-            #else
-            ServerSetupView(router: router)
-            #endif
-        case .serverNeedsSetup:
-            #if os(tvOS)
-            TVServerNeedsSetupView(router: router)
-            #else
-            ServerNeedsSetupView(router: router)
-            #endif
-        default:
-            EmptyStateView(icon: "questionmark.circle", title: AppLanguage.string(.shellRouteUnknown), subtitle: nil)
-                .siloPageBackground()
-        }
-    }
 }
 
 func shouldPresentProfileSelectionAfterRecovery(
@@ -1579,2046 +1459,3 @@ func shouldPresentProfileSelectionAfterRecovery(
 ) -> Bool {
     isLoggedIn && activeProfileID == nil
 }
-
-#if os(iOS)
-/// Reports whether the hosting window scene fills its screen. Size classes
-/// can't tell: a two-thirds Split View or a large Stage Manager window is
-/// still regular width. The scene's effective geometry changes on every
-/// resize, rotation, and multitasking transition.
-private struct WindowSceneFullScreenReader: UIViewRepresentable {
-    let onChange: (Bool) -> Void
-
-    /// Best guess before the reader joins a window, so launch doesn't build
-    /// one layout and immediately swap it for the other.
-    static func currentWindowFillsScreen() -> Bool {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        guard let scene else { return true }
-        return fillsScreen(scene)
-    }
-
-    static func fillsScreen(_ scene: UIWindowScene) -> Bool {
-        let window: CGSize
-        if #available(iOS 26.0, *) {
-            window = scene.effectiveGeometry.coordinateSpace.bounds.size
-        } else {
-            window = scene.coordinateSpace.bounds.size
-        }
-        let screen = scene.screen.bounds.size
-        return window.width >= screen.width - 1 && window.height >= screen.height - 1
-    }
-
-    func makeUIView(context: Context) -> ReaderView {
-        ReaderView(onChange: onChange)
-    }
-
-    func updateUIView(_ view: ReaderView, context: Context) {
-        view.onChange = onChange
-    }
-
-    final class ReaderView: UIView {
-        var onChange: (Bool) -> Void
-        private var observation: NSKeyValueObservation?
-        private var lastReported: Bool?
-
-        init(onChange: @escaping (Bool) -> Void) {
-            self.onChange = onChange
-            super.init(frame: .zero)
-            isUserInteractionEnabled = false
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            observation = window?.windowScene?.observe(
-                \.effectiveGeometry,
-                options: [.initial, .new]
-            ) { [weak self] scene, _ in
-                let fillsScreen = WindowSceneFullScreenReader.fillsScreen(scene)
-                // KVO can fire inside a SwiftUI update; publish afterwards.
-                DispatchQueue.main.async { self?.report(fillsScreen) }
-            }
-        }
-
-        private func report(_ fillsScreen: Bool) {
-            guard fillsScreen != lastReported else { return }
-            lastReported = fillsScreen
-            onChange(fillsScreen)
-        }
-    }
-}
-
-/// SwiftUI treats `navigationSplitViewColumnWidth` as a preference on iPad.
-/// Pin the backing UIKit split controller to the same width so its divider
-/// cannot resize the overlay while retaining the system sidebar presentation.
-private struct FixedPrimarySplitViewWidth: UIViewControllerRepresentable {
-    let width: CGFloat
-    let onSwipeLeft: () -> Void
-    /// Opens the sidebar from a leading-edge swipe. Returns without effect
-    /// when the detail stack has pushed screens, where that edge means Back.
-    let onEdgeSwipe: () -> Void
-
-    func makeUIViewController(context: Context) -> Controller {
-        let controller = Controller(
-            width: width,
-            onSwipeLeft: onSwipeLeft,
-            onEdgeSwipe: onEdgeSwipe
-        )
-        return controller
-    }
-
-    func updateUIViewController(_ controller: Controller, context: Context) {
-        controller.width = width
-        controller.onSwipeLeft = onSwipeLeft
-        controller.onEdgeSwipe = onEdgeSwipe
-        controller.applyWidthLock()
-    }
-
-    static func dismantleUIViewController(_ controller: Controller, coordinator: Void) {
-        controller.tearDown()
-    }
-
-    final class Controller: UIViewController, UIGestureRecognizerDelegate {
-        var width: CGFloat
-        var onSwipeLeft: () -> Void
-        var onEdgeSwipe: () -> Void
-        private var dragStartOffset: CGFloat = 0
-        private var isDismissAnimationRunning = false
-        private weak var managedSplitViewController: UISplitViewController?
-        private weak var dragPresentationView: UIView?
-        private weak var dragDimmingView: UIView?
-        private var dimmingBaseAlpha: CGFloat = 1
-        private weak var swipeHostView: UIView?
-        private weak var edgeSwipeHostView: UIView?
-        /// Width of the leading strip where a rightward drag opens the sidebar.
-        private let edgeSwipeZoneWidth: CGFloat = 20
-        /// UIKit's own reveal gesture (`presentsWithGesture`) never opens the
-        /// overlay sidebar on current iPadOS, and screen-edge recognizers
-        /// don't fire either. A plain pan that only accepts touches starting
-        /// in the leading strip does.
-        private lazy var edgeSwipeRecognizer: UIPanGestureRecognizer = {
-            let recognizer = UIPanGestureRecognizer(
-                target: self,
-                action: #selector(handleEdgeSwipe(_:))
-            )
-            recognizer.maximumNumberOfTouches = 1
-            recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-            recognizer.cancelsTouchesInView = false
-            recognizer.delegate = self
-            return recognizer
-        }()
-
-        private var edgeSwipeDirection: CGFloat {
-            edgeSwipeHostView?.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1
-        }
-        private lazy var swipeLeftRecognizer: UIPanGestureRecognizer = {
-            let recognizer = UIPanGestureRecognizer(
-                target: self,
-                action: #selector(handleSwipeLeft(_:))
-            )
-            recognizer.maximumNumberOfTouches = 1
-            recognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
-            recognizer.cancelsTouchesInView = false
-            recognizer.delegate = self
-            return recognizer
-        }()
-
-        init(
-            width: CGFloat,
-            onSwipeLeft: @escaping () -> Void,
-            onEdgeSwipe: @escaping () -> Void
-        ) {
-            self.width = width
-            self.onSwipeLeft = onSwipeLeft
-            self.onEdgeSwipe = onEdgeSwipe
-            super.init(nibName: nil, bundle: nil)
-        }
-
-        @available(*, unavailable)
-        required init?(coder: NSCoder) {
-            fatalError("init(coder:) has not been implemented")
-        }
-
-        override func didMove(toParent parent: UIViewController?) {
-            super.didMove(toParent: parent)
-            applyWidthLock()
-        }
-
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            applyWidthLock()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            applyWidthLock()
-            resetStrandedSidebarTransformIfNeeded()
-        }
-
-        /// `sidebarPresentationView` walks one level of private hierarchy; if
-        /// an iPadOS release reshuffles it, or an interrupted animation leaks
-        /// a translation, a stale transform would leave the sidebar visually
-        /// offset with no gesture in flight. Layout passes are the safety net:
-        /// when nothing owns the view, force it back to identity.
-        private func resetStrandedSidebarTransformIfNeeded() {
-            guard !isDragActive, !isDismissAnimationRunning,
-                  let strandedView = dragPresentationView,
-                  strandedView.transform != .identity,
-                  strandedView.layer.animationKeys()?.isEmpty != false
-            else { return }
-            strandedView.transform = .identity
-            dragPresentationView = nil
-            releaseDimmingView(restoring: true)
-        }
-
-        func applyWidthLock() {
-            guard let splitViewController = splitViewControllerAncestor else { return }
-            managedSplitViewController = splitViewController
-            // The recognizers below own every sidebar gesture: the
-            // direct-touch pan closes it and the leading-edge pan opens it
-            // on root screens only. UIKit's built-in pan would move the same
-            // column alongside the first, and could open the sidebar on a
-            // pushed screen where the leading edge means Back.
-            splitViewController.presentsWithGesture = false
-            if splitViewController.preferredPrimaryColumnWidth != width {
-                splitViewController.preferredPrimaryColumnWidth = width
-            }
-            if splitViewController.minimumPrimaryColumnWidth != width {
-                splitViewController.minimumPrimaryColumnWidth = width
-            }
-            if splitViewController.maximumPrimaryColumnWidth != width {
-                splitViewController.maximumPrimaryColumnWidth = width
-            }
-            installSwipeRecognizer(in: splitViewController)
-            installEdgeSwipeRecognizer(in: splitViewController)
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
-        ) -> Bool {
-            true
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            if gestureRecognizer === edgeSwipeRecognizer {
-                let velocity = edgeSwipeRecognizer.velocity(in: edgeSwipeHostView).x * edgeSwipeDirection
-                return managedSplitViewController?.displayMode == .secondaryOnly
-                    && velocity > 0
-                    && velocity > abs(edgeSwipeRecognizer.velocity(in: edgeSwipeHostView).y) * 1.1
-            }
-            guard let panGesture = gestureRecognizer as? UIPanGestureRecognizer else {
-                return true
-            }
-            let velocity = panGesture.velocity(in: swipeHostView)
-            return velocity.x < 0 && abs(velocity.x) > abs(velocity.y) * 1.1
-        }
-
-        func gestureRecognizer(
-            _ gestureRecognizer: UIGestureRecognizer,
-            shouldReceive touch: UITouch
-        ) -> Bool {
-            guard gestureRecognizer === edgeSwipeRecognizer else { return true }
-            guard let hostView = edgeSwipeHostView else { return false }
-            let x = touch.location(in: hostView).x
-            return edgeSwipeDirection > 0
-                ? x <= edgeSwipeZoneWidth
-                : x >= hostView.bounds.width - edgeSwipeZoneWidth
-        }
-
-        @objc private func handleEdgeSwipe(_ gestureRecognizer: UIPanGestureRecognizer) {
-            guard gestureRecognizer.state == .ended,
-                  let hostView = edgeSwipeHostView
-            else { return }
-            let translation = gestureRecognizer.translation(in: hostView).x * edgeSwipeDirection
-            let velocity = gestureRecognizer.velocity(in: hostView).x * edgeSwipeDirection
-            guard translation > 40 || velocity > 300 else { return }
-            onEdgeSwipe()
-        }
-
-        @objc private func handleSwipeLeft(_ gestureRecognizer: UIPanGestureRecognizer) {
-            guard let splitViewController = splitViewControllerAncestor else { return }
-
-            let presentationView: UIView
-            if gestureRecognizer.state == .began {
-                guard let resolvedView = sidebarPresentationView(in: splitViewController) else {
-                    return
-                }
-                presentationView = resolvedView
-                dragPresentationView = resolvedView
-            } else {
-                guard let activeView = dragPresentationView else { return }
-                presentationView = activeView
-            }
-
-            switch gestureRecognizer.state {
-            case .began:
-                let visibleTransform = presentationView.layer
-                    .presentation()?
-                    .affineTransform() ?? presentationView.transform
-                presentationView.layer.removeAllAnimations()
-                UIView.performWithoutAnimation {
-                    presentationView.transform = visibleTransform
-                }
-                dragStartOffset = visibleTransform.tx
-                // The dismiss/restore animations also own the scrim's alpha.
-                // Strip that animation alongside the transform one, or the
-                // shared animation transaction outlives the re-grab and its
-                // delayed completion can hide the column mid-drag.
-                if let dimmingView = dragDimmingView {
-                    let visibleAlpha = dimmingView.layer.presentation()?.opacity
-                        ?? Float(dimmingView.alpha)
-                    dimmingView.layer.removeAllAnimations()
-                    UIView.performWithoutAnimation {
-                        dimmingView.alpha = CGFloat(visibleAlpha)
-                    }
-                }
-                resolveDimmingView(
-                    in: splitViewController,
-                    excluding: presentationView
-                )
-
-            case .changed:
-                let translation = gestureRecognizer.translation(in: splitViewController.view)
-                let horizontalOffset = max(
-                    -width,
-                    min(0, dragStartOffset + translation.x)
-                )
-                presentationView.transform = CGAffineTransform(
-                    translationX: horizontalOffset,
-                    y: 0
-                )
-                updateDimming(forSidebarOffset: horizontalOffset)
-
-            case .ended:
-                let translation = gestureRecognizer.translation(in: splitViewController.view)
-                let velocity = gestureRecognizer.velocity(in: splitViewController.view)
-                let horizontalOffset = max(
-                    -width,
-                    min(0, dragStartOffset + translation.x)
-                )
-                let shouldDismiss = horizontalOffset <= -(width * 0.25) || velocity.x <= -700
-                dragStartOffset = 0
-
-                if shouldDismiss {
-                    isDismissAnimationRunning = true
-                    UIView.animate(
-                        withDuration: 0.18,
-                        delay: 0,
-                        options: [.curveEaseOut, .beginFromCurrentState]
-                    ) {
-                        presentationView.transform = CGAffineTransform(
-                            translationX: -self.width,
-                            y: 0
-                        )
-                        self.dragDimmingView?.alpha = 0
-                    } completion: { finished in
-                        self.isDismissAnimationRunning = false
-                        // A new drag re-owns the view mid-animation; leave its
-                        // state alone. Any other interruption (rotation, split
-                        // relayout) must still complete the hide, or the
-                        // sidebar stays "visible" while translated off-screen
-                        // with no toggle button rendered to recover it.
-                        guard finished || !self.isDragActive else { return }
-                        UIView.performWithoutAnimation {
-                            splitViewController.hide(.primary)
-                            self.onSwipeLeft()
-                            presentationView.transform = .identity
-                            // The hide dismantles the overlay presentation,
-                            // but UIKit may reuse the scrim next time the
-                            // sidebar opens — leave it at its resting alpha,
-                            // not the zero we faded it to.
-                            self.releaseDimmingView(restoring: true)
-                            splitViewController.view.layoutIfNeeded()
-                            self.dragPresentationView = nil
-                        }
-                    }
-                } else {
-                    restoreSidebarPosition(presentationView)
-                }
-
-            case .cancelled, .failed:
-                dragStartOffset = 0
-                restoreSidebarPosition(presentationView)
-
-            default:
-                break
-            }
-        }
-
-        /// UIKit's overlay presentation dims the detail pane behind the
-        /// sidebar but knows nothing about our interactive drag, so the dim
-        /// would stay opaque until dismissal completes and then pop off. Track
-        /// the dimming view (identified structurally: a full-size, non-opaque
-        /// scrim under the sidebar surface) and fade it with the drag. If the
-        /// hierarchy doesn't match, everything degrades to the old pop.
-        private func resolveDimmingView(
-            in splitViewController: UISplitViewController,
-            excluding presentationView: UIView
-        ) {
-            guard dragDimmingView == nil else { return }
-            guard let dimmingView = findDimmingView(
-                from: splitViewController.view,
-                excluding: presentationView,
-                depth: 0
-            ) else {
-                #if DEBUG
-                logSidebarHierarchy(splitViewController.view, presentationView: presentationView)
-                #endif
-                return
-            }
-            dragDimmingView = dimmingView
-            dimmingBaseAlpha = dimmingView.alpha
-        }
-
-        #if DEBUG
-        /// One-shot dump of the split view's subtree when no scrim was found,
-        /// so a mismatched iPadOS hierarchy is diagnosable from device logs.
-        private static var didLogSidebarHierarchy = false
-        private func logSidebarHierarchy(_ root: UIView, presentationView: UIView) {
-            guard !Self.didLogSidebarHierarchy else { return }
-            Self.didLogSidebarHierarchy = true
-            func describe(_ view: UIView, indent: String) -> String {
-                let marker = view === presentationView ? " <sidebar-surface>" : ""
-                let color = view.backgroundColor.map { " bg=\($0)" } ?? ""
-                var lines = "\(indent)\(type(of: view)) frame=\(view.frame) alpha=\(view.alpha)\(color)\(marker)\n"
-                guard indent.count < 12 else { return lines }
-                for subview in view.subviews {
-                    lines += describe(subview, indent: indent + "  ")
-                }
-                return lines
-            }
-            DiagLog.d(
-                .other,
-                "SidebarDrag",
-                "No dimming view found; hierarchy:\n\(describe(root, indent: ""))"
-            )
-        }
-        #endif
-
-        /// The scrim is identified by class name ("Dimming"), the same way
-        /// UIKit names it across releases (`UIDimmingView`, knockout backdrop
-        /// variants). The sidebar surface's own subtree is excluded so we
-        /// never fade something that slides with the drag.
-        private func findDimmingView(
-            from root: UIView,
-            excluding presentationView: UIView,
-            depth: Int
-        ) -> UIView? {
-            guard depth <= 6 else { return nil }
-            for candidate in root.subviews {
-                guard candidate !== presentationView else { continue }
-                if !candidate.isHidden,
-                   String(describing: type(of: candidate))
-                       .localizedCaseInsensitiveContains("dimming") {
-                    return candidate
-                }
-                if let nested = findDimmingView(
-                    from: candidate,
-                    excluding: presentationView,
-                    depth: depth + 1
-                ) {
-                    return nested
-                }
-            }
-            return nil
-        }
-
-        private func updateDimming(forSidebarOffset horizontalOffset: CGFloat) {
-            guard let dimmingView = dragDimmingView, width > 0 else { return }
-            let visibleFraction = max(0, min(1, 1 + horizontalOffset / width))
-            dimmingView.alpha = dimmingBaseAlpha * visibleFraction
-        }
-
-        private func releaseDimmingView(restoring: Bool = false) {
-            if restoring {
-                dragDimmingView?.alpha = dimmingBaseAlpha
-            }
-            dragDimmingView = nil
-        }
-
-        /// Whether a pan is actively re-owning the sidebar mid-animation.
-        private var isDragActive: Bool {
-            switch swipeLeftRecognizer.state {
-            case .began, .changed: return true
-            default: return false
-            }
-        }
-
-        private func restoreSidebarPosition(_ presentationView: UIView) {
-            UIView.animate(
-                withDuration: 0.25,
-                delay: 0,
-                usingSpringWithDamping: 0.9,
-                initialSpringVelocity: 0,
-                options: [.beginFromCurrentState, .allowUserInteraction]
-            ) {
-                presentationView.transform = .identity
-                self.dragDimmingView?.alpha = self.dimmingBaseAlpha
-            } completion: { finished in
-                if finished {
-                    self.dragPresentationView = nil
-                    self.releaseDimmingView(restoring: true)
-                }
-            }
-        }
-
-        private func sidebarPresentationView(
-            in splitViewController: UISplitViewController
-        ) -> UIView? {
-            guard let primaryView = splitViewController
-                .viewController(for: .primary)?
-                .view
-            else { return nil }
-
-            // On iPadOS the navigation controller is wrapped by a clipping
-            // view and then by the adaptive column surface that owns the
-            // sidebar's glass background and shadow. Move that complete
-            // fixed-width surface when it matches the primary geometry;
-            // otherwise fall back to the public primary view.
-            guard let columnView = primaryView.superview?.superview,
-                  columnView !== splitViewController.view,
-                  abs(columnView.bounds.width - width) <= 1,
-                  abs(columnView.bounds.height - primaryView.bounds.height) <= 1
-            else { return primaryView }
-            return columnView
-        }
-
-        private func installSwipeRecognizer(in splitViewController: UISplitViewController) {
-            guard let primaryView = splitViewController
-                .viewController(for: .primary)?
-                .view,
-                  swipeHostView !== primaryView
-            else { return }
-
-            swipeHostView?.removeGestureRecognizer(swipeLeftRecognizer)
-            primaryView.addGestureRecognizer(swipeLeftRecognizer)
-            swipeHostView = primaryView
-        }
-
-        private func installEdgeSwipeRecognizer(in splitViewController: UISplitViewController) {
-            let hostView: UIView = splitViewController.view
-            guard edgeSwipeHostView !== hostView else { return }
-            edgeSwipeHostView?.removeGestureRecognizer(edgeSwipeRecognizer)
-            hostView.addGestureRecognizer(edgeSwipeRecognizer)
-            edgeSwipeHostView = hostView
-        }
-
-        func tearDown() {
-            dragPresentationView?.layer.removeAllAnimations()
-            dragPresentationView?.transform = .identity
-            dragPresentationView = nil
-            releaseDimmingView(restoring: true)
-            swipeHostView?.layer.removeAllAnimations()
-            swipeHostView?.transform = .identity
-            swipeHostView?.removeGestureRecognizer(swipeLeftRecognizer)
-            swipeHostView = nil
-            edgeSwipeHostView?.removeGestureRecognizer(edgeSwipeRecognizer)
-            edgeSwipeHostView = nil
-            managedSplitViewController?.presentsWithGesture = true
-            managedSplitViewController = nil
-        }
-
-        private var splitViewControllerAncestor: UISplitViewController? {
-            var ancestor = parent
-            while let controller = ancestor {
-                if let splitViewController = controller as? UISplitViewController {
-                    return splitViewController
-                }
-                ancestor = controller.parent
-            }
-            return nil
-        }
-    }
-}
-#endif
-
-#if os(iOS)
-/// Routes every iOS streaming play through an engaged TV, and asks the
-/// prompts a play can raise while no detail is open over the root view. An
-/// open detail asks them itself (`ItemDetailRemotePlaybackPresentation`).
-private struct RemotePlaybackRoutingModifier: ViewModifier {
-    let router: AppRouter
-    let siloControl: SiloControlClient
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                // One routing decision for every streaming play on iOS: an
-                // engaged TV (including one mid-reconnect) takes the request;
-                // otherwise the local player opens as before.
-                router.remotePlaybackInterceptor = { [siloControl] request, replaceConsent in
-                    await siloControl.launchOnEngagedTV(request, replaceConsent: replaceConsent)
-                }
-                router.isRemotePlaybackEngaged = { [siloControl] in siloControl.remotePlaybackEngaged }
-                router.remotePlaybackCurrentTitle = { [siloControl] in
-                    guard siloControl.remotePlaybackEngaged,
-                          let state = siloControl.state,
-                          let contentId = state.contentId, !contentId.isEmpty else { return nil }
-                    return (
-                        title: state.title,
-                        contentId: contentId,
-                        targetName: siloControl.activeTarget?.name ?? siloControl.lastTarget?.name
-                            ?? AppLanguage.string(.shellRemotePlaybackFallbackTarget)
-                    )
-                }
-            }
-            .modifier(RemotePlaybackPrompts(
-                router: router,
-                siloControl: siloControl,
-                isActive: router.presentedItemDetail == nil
-            ))
-    }
-}
-
-/// Asks before a play would replace the engaged TV's title or bypass the TV
-/// for a download.
-///
-/// A view can only present over what is on screen, so the root view and an
-/// open detail each carry these, and `isActive` picks the one on top. Asked
-/// from underneath, a dialog never appears and its request is dropped.
-private struct RemotePlaybackPrompts: ViewModifier {
-    let router: AppRouter
-    let siloControl: SiloControlClient
-    let isActive: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .confirmationDialog(
-                Text(.remoteReplaceTitle),
-                isPresented: Binding(
-                    get: { isActive && router.pendingReplaceRemotePlayback != nil },
-                    // A prompt that closes because a detail opened over it
-                    // stays pending for the detail to ask.
-                    set: { if !$0, isActive { router.pendingReplaceRemotePlayback = nil } }
-                ),
-                titleVisibility: .visible,
-                presenting: router.pendingReplaceRemotePlayback
-            ) { choice in
-                Button(.shellRemotePlaybackPlayOn(choice.targetName)) { router.confirmReplaceRemotePlayback() }
-                Button(.commonCancel, role: .cancel) { router.pendingReplaceRemotePlayback = nil }
-            } message: { choice in
-                Text(.shellRemotePlaybackReplaceMessage(choice.targetName, choice.currentTitle))
-            }
-            .confirmationDialog(
-                Text(.shellRemotePlaybackTvConnected),
-                isPresented: Binding(
-                    get: { isActive && router.pendingOfflinePlayChoice != nil },
-                    set: { if !$0, isActive { router.pendingOfflinePlayChoice = nil } }
-                ),
-                titleVisibility: .visible
-            ) {
-                Button((siloControl.activeTarget?.name ?? siloControl.lastTarget?.name)
-                    .map { LocalizedStringResource.shellRemotePlaybackPlayOn($0) } ?? .shellRemotePlaybackPlayOnTv) {
-                    router.sendPendingOfflinePlayToTV()
-                }
-                Button(.shellRemotePlaybackPlayOnThisDevice(UIDevice.current.model)) {
-                    router.confirmOfflinePlayHere()
-                }
-                Button(.commonCancel, role: .cancel) { router.pendingOfflinePlayChoice = nil }
-            } message: {
-                Text(.shellRemotePlaybackDownloadsPlayHere)
-            }
-    }
-}
-
-/// The TV remote and the remote-playback prompts over an open detail. Play
-/// on a detail page sends the title to the engaged TV, and the remote that
-/// reports it has to open over that page; presented from the root view it
-/// would wait, unseen, until the detail closed.
-private struct ItemDetailRemotePlaybackPresentation: ViewModifier {
-    let router: AppRouter
-
-    @Environment(SiloControlClient.self) private var siloControl
-    @State private var statusColumn: StatusColumnLayout?
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
-                StatusColumnLayout(safeArea: proxy.safeAreaInsets)
-            } action: { statusColumn = $0 }
-            .modifier(RemotePlaybackPrompts(router: router, siloControl: siloControl, isActive: true))
-            .siloRemoteControl(
-                isPresented: Binding(
-                    get: { siloControl.isShowingRemoteControl },
-                    set: { if !$0 { siloControl.hideRemoteControl() } }
-                ),
-                coversWindow: router.presentsItemDetailFullWindow || statusColumn != nil,
-                controller: siloControl,
-                onDismiss: { router.refitItemDetail() }
-            )
-    }
-}
-#endif
-
-#if DEBUG
-private struct DebugPlayerPresentationModifier: ViewModifier {
-    let contentId: String?
-    @Binding var isPresented: Bool
-    let router: AppRouter
-    let overlayPrefs: OverlayPrefsStore
-
-    func body(content: Content) -> some View {
-        #if os(macOS)
-        content.sheet(isPresented: $isPresented) {
-            player
-        }
-        #else
-        content.fullScreenCover(isPresented: $isPresented) {
-            player
-        }
-        #endif
-    }
-
-    @ViewBuilder
-    private var player: some View {
-        if let contentId {
-            PlayerView(contentId: contentId)
-                .environment(router)
-                .environmentObject(overlayPrefs)
-        }
-    }
-}
-
-private enum DebugAutoPlayError: LocalizedError {
-    case noPlayableEpisode(seriesTitle: String)
-    case noSearchResults(query: String)
-
-    var errorDescription: String? {
-        switch self {
-        case .noPlayableEpisode(let seriesTitle):
-            return "No playable episode found for \(seriesTitle)"
-        case .noSearchResults(let query):
-            return "No search results found for \(query)"
-        }
-    }
-}
-#endif
-
-// MARK: - Main Tab View
-
-#if os(macOS)
-/// Root pages have no window title, so the transparent toolbar strip above
-/// them is dead space. Let the page rise into it, keeping a page margin.
-private struct MacRootPageTopInset: ViewModifier {
-    let reclaimsToolbarStrip: Bool
-
-    func body(content: Content) -> some View {
-        if reclaimsToolbarStrip {
-            content
-                .padding(.top, SiloTheme.padding)
-                .ignoresSafeArea(.container, edges: .top)
-        } else {
-            content
-        }
-    }
-}
-#endif
-
-enum MainTabDestinationID: Hashable {
-    case app(AppTab)
-    /// A Mac sidebar library row.
-    case library(Int)
-}
-
-struct MainTabDestination: Identifiable, Equatable {
-    let id: MainTabDestinationID
-    let title: String
-    let icon: String
-    let selectedIcon: String
-
-    static func app(_ tab: AppTab) -> MainTabDestination {
-        .init(id: .app(tab), title: tab.title, icon: tab.icon, selectedIcon: tab.selectedIcon)
-    }
-
-    static func library(
-        id: Int,
-        label: String,
-        icon: String = "rectangle.stack",
-        selectedIcon: String = "rectangle.stack.fill"
-    ) -> MainTabDestination {
-        .init(
-            id: .library(id),
-            title: label,
-            icon: icon,
-            selectedIcon: selectedIcon
-        )
-    }
-}
-
-/// The iPhone, iPad and Mac roots, in a fixed order that matches the Android
-/// phone bar. Search, Requests and Profile live in each page's header.
-func mainTabDestinations(downloadsEnabled: Bool) -> [MainTabDestination] {
-    AppTab.visibleCases.map(MainTabDestination.app) + (downloadsEnabled ? [.app(.downloads)] : [])
-}
-
-func resolvedVisibleMainTabDestination(
-    _ requestedDestination: MainTabDestinationID,
-    visibleDestinations: [MainTabDestination]
-) -> MainTabDestinationID {
-    visibleDestinations.contains { $0.id == requestedDestination }
-        ? requestedDestination
-        : .app(.home)
-}
-
-func resolvedRequestedMainTabDestination(
-    _ requestedTab: AppTab,
-    visibleDestinations: [MainTabDestination]
-) -> MainTabDestinationID {
-    if requestedTab == .libraries,
-       !visibleDestinations.contains(where: { $0.id == .app(.libraries) }),
-       let libraryRoot = visibleDestinations.first(where: {
-           if case .library = $0.id { return true }
-           return false
-       }) {
-        return libraryRoot.id
-    }
-    return resolvedVisibleMainTabDestination(
-        .app(requestedTab),
-        visibleDestinations: visibleDestinations
-    )
-}
-
-struct MainTabLibraryAuthority: Hashable {
-    let serverId: String
-    let profileId: String
-
-    init?(serverId: String?, profileId: String?) {
-        guard let serverId, !serverId.isEmpty,
-              let profileId, !profileId.isEmpty else { return nil }
-        self.serverId = serverId
-        self.profileId = profileId
-    }
-}
-
-struct MainTabLibrarySnapshot: Equatable {
-    let authority: MainTabLibraryAuthority?
-    let libraries: [Library]
-
-    func availableLibraries(
-        for currentAuthority: MainTabLibraryAuthority?
-    ) -> [Library] {
-        guard let currentAuthority, authority == currentAuthority else { return [] }
-        return libraries
-    }
-
-    @MainActor
-    static func cachedForCurrentAuthority() -> Self {
-        let registry = ServerRegistry.shared
-        let authority = MainTabLibraryAuthority(
-            serverId: registry.activeServerId,
-            profileId: registry.activeProfileId
-        )
-        let libraries = ResponseCache.shared.get(
-            CacheKey.userLibraries,
-            as: LibrariesResponse.self
-        )?.libraries ?? []
-        return .init(authority: authority, libraries: libraries)
-    }
-}
-
-/// Closes open Requests screens once the server says Requests are off.
-/// Its own modifier, so opening or closing a detail or a page updates only
-/// this check and not the whole app under `ContentView`.
-private struct RequestsScreensCloser: ViewModifier {
-    let router: AppRouter
-
-    /// What decides whether open Requests screens must close: the server's
-    /// answer, and the pages in view, so a Requests page that comes back into
-    /// view (Back from a title opened from Requests) closes too.
-    private struct Check: Equatable {
-        let requestsUnavailable: Bool
-        let pathCount: Int
-        let detailCardID: UUID?
-        let detailCardPathCount: Int
-    }
-
-    private var check: Check {
-        // Only an answered probe closes anything: before the first answer,
-        // after a reset, and after a failed probe the store is not "off".
-        let unavailable = router.authState == .authenticated
-            && RequestsFeatureStore.shared.isKnownUnavailable
-        #if os(iOS)
-        return Check(requestsUnavailable: unavailable, pathCount: router.path.count,
-            detailCardID: router.presentedItemDetail?.id, detailCardPathCount: router.itemDetailPath.count)
-        #else
-        return Check(requestsUnavailable: unavailable, pathCount: router.path.count,
-            detailCardID: nil, detailCardPathCount: 0)
-        #endif
-    }
-
-    func body(content: Content) -> some View {
-        content.onChange(of: check, initial: true) { _, check in
-            guard check.requestsUnavailable else { return }
-            router.closeRequestsScreens()
-        }
-    }
-}
-
-// iOS and macOS only: tvOS builds its shell in `TVMainTabView`.
-#if !os(tvOS)
-struct MainTabView: View {
-    @Bindable var router: AppRouter
-    @State private var selectedDestinationID: MainTabDestinationID = .app(.home)
-    #if os(iOS)
-    /// Passes the dock of the iPhone tab on screen (Libraries, For You) to
-    /// the tab bar's accessory slot.
-    @State private var pageDockHost = PageDockHost()
-    /// Links each card's artwork to the detail it opens.
-    @Namespace private var detailZoomNamespace
-    #endif
-    /// The local audiobook opt-in; it hides audiobook libraries.
-    @State private var navPrefs = AppNavPreferences.shared
-    @State private var serverRegistry = ServerRegistry.shared
-    /// Tagged with the server/profile that authorized the library list. A
-    /// profile transition fails direct roots closed immediately, even before
-    /// its cache invalidation and network refresh finish.
-    @State private var librarySnapshot = MainTabLibrarySnapshot.cachedForCurrentAuthority()
-    @State private var librariesStaleSinceBackground = false
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
-    #if os(macOS)
-    /// The sidebar's state before the player hid it, restored afterwards.
-    @State private var columnVisibilityBeforePlayback: NavigationSplitViewVisibility?
-    #endif
-    @State private var iPadColumnVisibility: NavigationSplitViewVisibility = .detailOnly
-    @Environment(AudioPlaybackStore.self) private var audioStore
-    @Environment(\.scenePhase) private var scenePhase
-    /// Tab and sidebar labels resolve through `AppLanguage.string`; reading
-    /// the locale redraws them when the app language changes.
-    @Environment(\.locale) private var locale
-    #if os(iOS)
-    @Environment(SiloControlClient.self) private var siloControl
-    /// For You is normally constructed lazily by TabView. Own its model at the
-    /// shell level so the existing startup single-flight can fill it before
-    /// the user taps the tab, making the destination paint immediately.
-    /// Built on first use: a `@State` initial value runs on every init of
-    /// this view, and this model reads and sorts the cached rows.
-    @State private var recommendationsSlot = LazyModel<RecommendationsViewModel>()
-    private var recommendationsViewModel: RecommendationsViewModel {
-        recommendationsSlot.value { RecommendationsViewModel() }
-    }
-    /// The Siri request Search fills its field from; Search clears it.
-    @State private var siriSearchRequest: AppRouter.SearchRequest?
-    #endif
-    #if os(iOS)
-    /// Whether the app's window fills its screen. Split View, Slide Over,
-    /// Stage Manager, and resized windows all report `false`.
-    @State private var windowFillsScreen = WindowSceneFullScreenReader.currentWindowFillsScreen()
-    /// Set on the iPhone Duo's folded screen, where navigation moves into
-    /// the status column beside the page.
-    @State private var statusColumn: StatusColumnLayout?
-    #endif
-
-    var body: some View {
-        Group {
-            if prefersSidebarLayout {
-                sidebarLayout
-            } else {
-                tabLayout
-                    #if os(iOS)
-                    // A regular-width iPad window would otherwise move the
-                    // tab bar to the top. Anything short of full screen gets
-                    // the iPhone layout instead.
-                    .environment(\.horizontalSizeClass, isPad ? .compact : hSize)
-                    #endif
-            }
-        }
-        #if os(iOS)
-        .background {
-            WindowSceneFullScreenReader { windowFillsScreen = $0 }
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
-        }
-        .onGeometryChange(for: StatusColumnLayout?.self) { proxy in
-            StatusColumnLayout(safeArea: proxy.safeAreaInsets)
-        } action: { statusColumn = $0 }
-        #endif
-        .tint(.siloOnSurface)
-        #if os(iOS)
-        .environment(\.detailZoomNamespace, detailZoomNamespace)
-        #endif
-        .task(id: currentLibraryAuthority) {
-            await loadVisibleLibraries(for: currentLibraryAuthority)
-        }
-        .onChange(of: scenePhase) { _, phase in
-            // Only a real return from background, not an `.inactive` blip.
-            if phase == .background { librariesStaleSinceBackground = true }
-            guard phase == .active, librariesStaleSinceBackground else { return }
-            librariesStaleSinceBackground = false
-            let authority = currentLibraryAuthority
-            Task { await loadVisibleLibraries(for: authority) }
-        }
-        #if !os(tvOS)
-        // Load the saved downloads scope while the splash is up: its cached
-        // capability decides whether Downloads is a tab, so the tab bar is
-        // final at reveal. This is disk-only and idempotent; onAppActive()
-        // runs after reveal behind network work and skips the reload.
-        //
-        // Then mirror Android's offline start-destination: launching with no
-        // network but playable local downloads lands on Downloads instead of
-        // a Home screen that can't load anything.
-        .task {
-            _ = await DownloadManager.shared.activateScopeIfNeeded()
-            await ConnectionMonitor.shared.waitForInitialPath()
-            guard !ConnectionMonitor.shared.isDeviceOnline,
-                  DownloadManager.shared.downloadsEnabled,
-                  DownloadManager.shared.records.contains(where: { $0.isPlayableOffline }),
-                  // Don't clobber a tab the user (or a deep link) already
-                  // selected while this task was waiting.
-                  selectedDestinationID == .app(.home), router.requestedTab == nil
-            else { return }
-            selectedDestinationID = .app(.downloads)
-        }
-        #endif
-        #if os(iOS)
-        // Cold-launch path for silent remote-control resume: scenePhase may
-        // already be .active when the authenticated UI first appears, so the
-        // scenePhase onChange alone would miss it. Idempotent — the controller
-        // guards against duplicate probes.
-        .task { siloControl.attemptAutoResumeIfIdle() }
-        // Join the authenticated startup prefetch immediately and retain its
-        // decoded rows in the model TabView will later display.
-        .task { await recommendationsViewModel.loadRecommendations() }
-        #endif
-        .onChange(of: router.requestedTab) { _, tab in
-            guard let tab else { return }
-            selectedDestinationID = resolvedRequestedMainTabDestination(
-                tab,
-                visibleDestinations: visibleDestinations
-            )
-            router.requestedTab = nil
-        }
-        #if os(iOS)
-        .onChange(of: router.requestedSearch) { _, _ in
-            openRequestedSearch()
-        }
-        .task { openRequestedSearch() }
-        #endif
-        .onChange(of: navPrefs.showAudiobooks) { _, _ in
-            selectedDestinationID = resolvedVisibleMainTabDestination(
-                selectedDestinationID,
-                visibleDestinations: visibleDestinations
-            )
-        }
-        #if os(macOS)
-        .onChange(of: RequestsFeatureStore.shared.isEnabled) { _, _ in
-            selectedDestinationID = resolvedVisibleMainTabDestination(
-                selectedDestinationID,
-                visibleDestinations: visibleDestinations
-            )
-        }
-        #endif
-        .onChange(of: librarySnapshot) { _, _ in
-            #if os(macOS)
-            // The fallback Libraries row gives way to the real library rows
-            // once the list loads; stay in libraries instead of going Home.
-            if selectedDestinationID == .app(.libraries) {
-                selectedDestinationID = resolvedRequestedMainTabDestination(
-                    .libraries,
-                    visibleDestinations: visibleDestinations
-                )
-                return
-            }
-            #endif
-            selectedDestinationID = resolvedVisibleMainTabDestination(
-                selectedDestinationID,
-                visibleDestinations: visibleDestinations
-            )
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) {
-            notification in
-            guard let authority = currentLibraryAuthority,
-                  let response = notification.object as? LibrariesResponse
-            else { return }
-            librarySnapshot = .init(authority: authority, libraries: response.libraries)
-        }
-        #if os(iOS)
-        .modifier(AudioPlayerPresentationModifier(router: router))
-        .modifier(PlayerPresentationModifier(router: router))
-        .modifier(ItemDetailPresentationModifier(router: router, zoomNamespace: detailZoomNamespace))
-        .onGeometryChange(for: Bool.self) { proxy in
-            PhoneDetailHeroLayout.usesSplitLayout(pageSize: proxy.size, verticalSizeClass: vSize)
-        } action: { splitsDetail in
-            router.presentsItemDetailFullWindow = splitsDetail
-            // A detail opened on the iPhone Duo's folded screen would stay a
-            // capped card with black bars beside it once unfolded.
-            if !audioStore.isShowingFullPlayer {
-                router.refitItemDetail()
-            }
-        }
-        // An open detail presents the remote itself, over its own page
-        // (`ItemDetailRemotePlaybackPresentation`).
-        .siloRemoteControl(
-            isPresented: Binding(
-                get: { siloControl.isShowingRemoteControl && router.presentedItemDetail == nil },
-                // Closing because a detail took the remote over is not the
-                // user closing it.
-                set: { if !$0, router.presentedItemDetail == nil { siloControl.hideRemoteControl() } }
-            ),
-            coversWindow: router.presentsItemDetailFullWindow || statusColumn != nil,
-            controller: siloControl
-        )
-        #endif
-        // Outside the presentation modifiers so presented covers (audio
-        // player, video player) inherit the router — ErrorView requires
-        // it and traps when it's absent.
-        .environment(router)
-    }
-
-    #if os(iOS)
-    /// Opens Search for a Siri request: the Search tab when the menu shows
-    /// one, else Search pushed over the current tab. Either way Search comes
-    /// up with the spoken words filled in and its results showing.
-    ///
-    /// Anything presented over the tabs would cover Search, so video
-    /// playback closes, an audiobook's full player steps aside for the mini
-    /// player (as on tvOS), and the TV remote and item detail sheets close.
-    /// A pending remote-playback confirmation is cancelled so accepting it
-    /// later can't start the stale request.
-    private func openRequestedSearch() {
-        guard let request = router.requestedSearch else { return }
-        router.requestedSearch = nil
-        siriSearchRequest = request
-        router.pendingReplaceRemotePlayback = nil
-        router.pendingOfflinePlayChoice = nil
-        router.presentedPlayer = nil
-        audioStore.dismissFullPlayer()
-        siloControl.hideRemoteControl()
-        router.dismissItemDetail()
-        router.popToRoot()
-        if visibleDestinations.contains(where: { $0.id == .app(.search) }) {
-            selectedDestinationID = .app(.search)
-        } else {
-            router.navigate(to: .search)
-        }
-    }
-    #endif
-
-    private var prefersSidebarLayout: Bool {
-        #if os(macOS)
-        true
-        #elseif os(iOS)
-        Self.prefersSidebarLayout(
-            isPad: isPad,
-            isiOSAppOnMac: ProcessInfo.processInfo.isiOSAppOnMac,
-            windowFillsScreen: windowFillsScreen
-        )
-        #else
-        false
-        #endif
-    }
-
-    #if os(iOS)
-    private var isPad: Bool {
-        UIDevice.current.userInterfaceIdiom == .pad
-    }
-
-    @Environment(\.horizontalSizeClass) private var hSize
-    @Environment(\.verticalSizeClass) private var vSize
-    #endif
-
-    /// Macs always use the sidebar. iPad uses it only while the app fills the
-    /// screen; Split View, Slide Over, and smaller windows get the iPhone tab
-    /// bar. iPhone always uses tabs: Plus/Max models report a regular
-    /// horizontal size class while the player is rotated to landscape, and
-    /// swapping the tab tree underneath the player re-raised the Search
-    /// keyboard over the video.
-    static func prefersSidebarLayout(
-        isPad: Bool,
-        isiOSAppOnMac: Bool,
-        windowFillsScreen: Bool
-    ) -> Bool {
-        if isiOSAppOnMac { return true }
-        return isPad && windowFillsScreen
-    }
-
-    /// Visible tabs, plus a Downloads tab when the server advertises the
-    /// downloads capability for this profile. Reading
-    /// `DownloadManager.shared.downloadsEnabled` here registers the tab bar
-    /// as an observer, so the tab appears as soon as capability loads.
-    private var visibleDestinations: [MainTabDestination] {
-        #if os(macOS)
-        macSidebarSectionList.flatMap(\.items)
-        #else
-        projectedDestinations
-        #endif
-    }
-
-    #if os(macOS)
-    /// The Mac sidebar's groups. Every library the profile can open gets its
-    /// own row.
-    private var macSidebarSectionList: [MacSidebarSection] {
-        macSidebarSections(
-            destinations: projectedDestinations,
-            libraries: librarySnapshot.availableLibraries(for: currentLibraryAuthority),
-            showAudiobooks: navPrefs.showAudiobooks,
-            requestsEnabled: RequestsFeatureStore.shared.isEnabled
-        )
-    }
-    #endif
-
-    private var projectedDestinations: [MainTabDestination] {
-        mainTabDestinations(downloadsEnabled: DownloadManager.shared.downloadsEnabled)
-    }
-
-    private var currentLibraryAuthority: MainTabLibraryAuthority? {
-        MainTabLibraryAuthority(
-            serverId: serverRegistry.activeServerId,
-            profileId: serverRegistry.activeProfileId
-        )
-    }
-
-    private func loadVisibleLibraries(for authority: MainTabLibraryAuthority?) async {
-        let retainedLibraries = librarySnapshot.authority == authority
-            ? librarySnapshot.libraries
-            : []
-        librarySnapshot = .init(authority: authority, libraries: retainedLibraries)
-        guard let authority else { return }
-        do {
-            let response = try await StartupContentPrefetcher.fetchUserLibraries()
-            guard !Task.isCancelled, currentLibraryAuthority == authority else { return }
-            librarySnapshot = .init(authority: authority, libraries: response.libraries)
-        } catch {
-            // Keep the active-profile cache, or fail closed with no direct
-            // library roots when there is no safe offline routing metadata.
-        }
-    }
-
-    private var selectedDestination: MainTabDestination {
-        visibleDestinations.first(where: { $0.id == selectedDestinationID })
-            ?? .app(.home)
-    }
-
-    private var sidebarTitle: String {
-        serverRegistry.activeServer?.displayName ?? "Silo"
-    }
-
-    /// iPhone + iPad compact width: bottom tab bar, single navigation stack.
-    private var tabLayout: some View {
-        NavigationStack(path: $router.path) {
-            TabView(selection: $selectedDestinationID) {
-                ForEach(visibleDestinations) { destination in
-                    Tab(
-                        destination.title,
-                        systemImage: selectedDestinationID == destination.id
-                            ? destination.selectedIcon
-                            : destination.icon,
-                        value: destination.id
-                    ) {
-                        destinationContent(for: destination)
-                            #if os(iOS)
-                            .toolbar(statusColumn == nil ? .automatic : .hidden, for: .tabBar)
-                            #endif
-                    }
-                }
-            }
-            .navigationDestination(for: Route.self) { route in
-                routeContent(for: route)
-            }
-            #if os(iOS)
-            .environment(\.statusColumn, statusColumn)
-            .siloTabBarMinimizeOnScroll(isEnabled: pageDockHost.tabBarMinimizesOnScroll)
-            .modifier(NowPlayingShelfAttachment(showsCard: statusColumn != nil))
-            // Outside the attachment, so the slot and every tab read it.
-            .environment(pageDockHost)
-            // Outside the shelf's bottom inset, which would otherwise shorten
-            // the column and push its actions up into the system status.
-            .overlay {
-                if let statusColumn {
-                    statusColumnBar(statusColumn)
-                }
-            }
-            #endif
-        }
-    }
-
-    #if os(iOS)
-    private func statusColumnBar(_ layout: StatusColumnLayout) -> some View {
-        let activeLibrary = selectedDestinationID == .app(.libraries) ? router.activeCustomizableLibrary : nil
-        let customizePageTitle: String? = switch selectedDestinationID {
-        case .app(.home): AppLanguage.string(.homeCustomizeTitleHome, locale: locale)
-        case .app(.libraries): activeLibrary.map { AppLanguage.string(.homeCustomizeTitleNamed($0.name), locale: locale) }
-        default: nil
-        }
-        let onCustomizePage: (() -> Void)? = switch selectedDestinationID {
-        case .app(.home):
-            { NotificationCenter.default.post(name: .homeCustomizeRequested, object: nil) }
-        case .app(.libraries):
-            activeLibrary.map { lib in
-                { NotificationCenter.default.post(name: .libraryCustomizeRequested, object: lib.id) }
-            }
-        default:
-            nil
-        }
-
-        // Fill the page first, then grow into the safe area, so the bar
-        // lands inside the column rather than at the edge of the page.
-        return HStack(spacing: 0) {
-            if layout.edge == .trailing { Spacer(minLength: 0) }
-            StatusColumnBar(
-                layout: layout,
-                destinations: visibleDestinations,
-                selection: $selectedDestinationID,
-                topBarActions: TabTopBarActions(
-                    onSearch: { router.navigate(to: .search) },
-                    onOpenSettings: { router.navigate(to: .settings) },
-                    onOpenRequests: { router.navigate(to: .requestsHub) },
-                    onSwitchProfile: { router.switchProfile() },
-                    onSignOut: { router.signOutAndReset() },
-                    customizePageTitle: customizePageTitle,
-                    onCustomizePage: onCustomizePage,
-                    axis: .vertical
-                )
-            )
-            if layout.edge == .leading { Spacer(minLength: 0) }
-        }
-        .ignoresSafeArea()
-    }
-    #endif
-
-    /// iPad regular width: the native sidebar overlays the detail pane without
-    /// changing its original system material or row-selection appearance.
-    /// macOS keeps the standard side-by-side split-view layout.
-    ///
-    /// Home / Libraries / Recommendations hide the nav bar (so SwiftUI's
-    /// default sidebar toggle isn't visible on those screens). We inject a
-    /// toggle closure through `\.sidebarToggle` instead — each custom header
-    /// renders a `SidebarToggleButton` on its leading edge while the overlay is
-    /// closed. Video playback doesn't overlap the sidebar because the player is
-    /// presented via `fullScreenCover` on `router.presentedPlayer` rather than
-    /// pushed into the detail pane.
-    private var sidebarLayout: some View {
-        Group {
-            #if os(iOS)
-            iPadSidebarLayout
-                .environment(
-                    \.sidebarToggle,
-                    iPadColumnVisibility == .detailOnly ? SidebarToggleAction(perform: toggleSidebar) : nil
-                )
-                .environment(\.reservesSidebarToggleSpace, true)
-            #elseif os(macOS)
-            // The title bar's system toggle is the Mac's only sidebar
-            // toggle, so pages are handed none of their own.
-            macSidebarLayout
-            #else
-            // tvOS has its own shell and never takes the sidebar layout.
-            EmptyView()
-            #endif
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            NowPlayingShelf(style: .card)
-        }
-    }
-
-    #if os(iOS)
-    private let iPadSidebarWidth: CGFloat = 320
-
-    private var iPadSidebarLayout: some View {
-        NavigationSplitView(columnVisibility: $iPadColumnVisibility) {
-            sidebarList(dismissAfterSelection: true)
-                .navigationSplitViewColumnWidth(
-                    min: iPadSidebarWidth,
-                    ideal: iPadSidebarWidth,
-                    max: iPadSidebarWidth
-                )
-                .toolbar(removing: .sidebarToggle)
-                .toolbar(.hidden, for: .navigationBar)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    iPadSidebarHeader
-                }
-        } detail: {
-            sidebarDetailContent
-                .toolbar(removing: .sidebarToggle)
-                // The detail column is on screen from launch; the hidden
-                // sidebar column isn't, so a shim there wouldn't attach its
-                // gestures until the sidebar had been opened once.
-                .background {
-                    FixedPrimarySplitViewWidth(
-                        width: iPadSidebarWidth,
-                        onSwipeLeft: finishInteractiveSidebarDismissal,
-                        onEdgeSwipe: revealSidebarFromEdge
-                    )
-                        .frame(width: 0, height: 0)
-                }
-        }
-        .navigationSplitViewStyle(.prominentDetail)
-    }
-
-    /// Custom sidebar header replacing the navigation bar so the server name
-    /// and close button can sit lower than the system bar allows.
-    private var iPadSidebarHeader: some View {
-        HStack(spacing: 0) {
-            Color.clear
-                .frame(
-                    width: SiloTheme.topBarIconHitSize,
-                    height: SiloTheme.topBarIconHitSize
-                )
-                .accessibilityHidden(true)
-
-            Text(sidebarTitle)
-                .font(.headline)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .center)
-
-            Button(action: dismissSidebar) {
-                Image(systemName: "arrow.backward")
-                    .font(.body.weight(.semibold))
-                    .frame(
-                        width: SiloTheme.topBarIconHitSize,
-                        height: SiloTheme.topBarIconHitSize
-                    )
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(.shellSidebarClose)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 24)
-        .padding(.bottom, 12)
-    }
-
-    #elseif os(macOS)
-    private var macSidebarLayout: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            MacSidebar(
-                sections: macSidebarSectionList,
-                highlight: macSidebarHighlight(
-                    selected: selectedDestinationID,
-                    pushedRoutes: router.visiblePushedRoutes
-                ),
-                onSelect: selectSidebarDestination
-            )
-                .navigationTitle(sidebarTitle)
-                .navigationSplitViewColumnWidth(
-                    min: SiloTheme.macSidebarMinWidth,
-                    ideal: SiloTheme.macSidebarIdealWidth,
-                    max: SiloTheme.macSidebarMaxWidth
-                )
-        } detail: {
-            sidebarDetailContent
-        }
-        // One canvas for the window, title bar and page, so no separate
-        // strip sits beside the sidebar.
-        .containerBackground(Color.siloPageCanvas, for: .window)
-        .toolbarBackground(.hidden, for: .windowToolbar)
-        .focusedSceneValue(\.macShellActions, macShellActions)
-        .background(MacBackNavigationMonitor(
-            isPlayerOnScreen: isPlayerOnScreen,
-            canGoBack: !router.path.isEmpty,
-            goBack: { router.goBack() }
-        ))
-        .onChange(of: isPlayerOnScreen) { _, isPlaying in
-            // The player gets the whole window; the sidebar comes back as it
-            // was when playback ends.
-            withAnimation(.easeInOut(duration: SiloTheme.normalDuration)) {
-                if isPlaying {
-                    columnVisibilityBeforePlayback = columnVisibility
-                    columnVisibility = .detailOnly
-                } else if let previous = columnVisibilityBeforePlayback {
-                    columnVisibility = previous
-                    columnVisibilityBeforePlayback = nil
-                }
-            }
-        }
-    }
-
-    private var isPlayerOnScreen: Bool {
-        switch router.visiblePushedRoutes.last {
-        case .player, .playerWithFile, .offlinePlayer: return true
-        default: return false
-        }
-    }
-
-    /// The menu bar's commands for this window.
-    private var macShellActions: MacShellActions {
-        MacShellActions(
-            canGoBack: !router.path.isEmpty,
-            isPlayerOnScreen: isPlayerOnScreen,
-            destinationGroups: macSidebarSectionList.map { section in
-                section.items.map { MacShellActions.Destination(id: $0.id, title: $0.title) }
-            },
-            goBack: { router.goBack() },
-            select: { selectSidebarDestination($0) },
-            openSettings: {
-                // Settings already on the stack stays where it is.
-                guard !router.visiblePushedRoutes.contains(.settings) else { return }
-                router.navigate(to: .settings)
-            }
-        )
-    }
-    #endif
-
-    private var sidebarDetailContent: some View {
-        NavigationStack(path: $router.path) {
-            destinationContent(for: selectedDestination)
-                .id(selectedDestination.id)
-                #if os(macOS)
-                // The sidebar shows the logo and the selected row; a window
-                // title on root pages would repeat them.
-                .toolbar(removing: .title)
-                .modifier(MacRootPageTopInset(
-                    // Search and Requests keep the toolbar strip: their
-                    // fields live there.
-                    reclaimsToolbarStrip: selectedDestination.id != .app(.search)
-                        && selectedDestination.id != .app(.requests)
-                ))
-                #endif
-                #if os(iOS)
-                .toolbar {
-                    if destinationNeedsSidebarToggle(selectedDestination.id) {
-                        ToolbarItem(placement: .topBarLeading) {
-                            SidebarToggleButton()
-                        }
-                    }
-                }
-                #endif
-                .navigationDestination(for: Route.self) { route in
-                    routeContent(for: route)
-                        #if os(iOS)
-                        .toolbar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                SidebarToggleButton()
-                            }
-                        }
-                        #endif
-                }
-        }
-    }
-
-    private func sidebarList(
-        dismissAfterSelection: Bool
-    ) -> some View {
-        List(selection: Binding<MainTabDestinationID?>(
-            get: { selectedDestinationID },
-            set: { value in
-                guard let value else { return }
-                selectSidebarDestination(value)
-                if dismissAfterSelection {
-                    dismissSidebar()
-                }
-            }
-        )) {
-            ForEach(visibleDestinations) { destination in
-                let isSelected = selectedDestinationID == destination.id
-                Label {
-                    Text(destination.title)
-                } icon: {
-                    Image(systemName: isSelected ? destination.selectedIcon : destination.icon)
-                        #if os(iOS)
-                        // Row icons otherwise take the list's graphite tint,
-                        // which is also the selected row's fill.
-                        .foregroundStyle(isSelected ? .primary : .secondary)
-                        #endif
-                }
-                .tag(destination.id)
-            }
-        }
-        // The sidebar's few rows rarely overflow; without this the list
-        // still rubber-bands on drag, visually dragging the whole bar.
-        .scrollBounceBehavior(.basedOnSize)
-        #if os(iOS)
-        // The shell's near-white tint would fill the selected row under the
-        // system's white text, so the selected row gets a graphite fill.
-        .tint(Color.siloIconTile)
-        #endif
-    }
-
-    /// Collapses or re-expands the sidebar without moving the detail content.
-    private func toggleSidebar() {
-        withAnimation(.easeInOut(duration: 0.25)) {
-            #if os(iOS)
-            iPadColumnVisibility = iPadColumnVisibility == .detailOnly ? .all : .detailOnly
-            #else
-            columnVisibility = columnVisibility == .detailOnly ? .all : .detailOnly
-            #endif
-        }
-    }
-
-    /// Sidebar rows are root destinations, even when the same row is already
-    /// selected beneath a pushed screen. Clear the detail stack first so, for
-    /// example, tapping Home while Search is open actually returns to Home.
-    private func selectSidebarDestination(_ destinationID: MainTabDestinationID) {
-        router.popToRoot()
-        selectedDestinationID = destinationID
-    }
-
-    private func dismissSidebar() {
-        #if os(iOS)
-        guard iPadColumnVisibility != .detailOnly else { return }
-        withAnimation(.easeInOut(duration: 0.25)) {
-            iPadColumnVisibility = .detailOnly
-        }
-        #endif
-    }
-
-    #if os(iOS)
-    /// Leading-edge swipe on a root screen. Pushed screens keep that edge
-    /// for the navigation stack's Back gesture.
-    private func revealSidebarFromEdge() {
-        guard router.path.isEmpty, iPadColumnVisibility == .detailOnly else { return }
-        toggleSidebar()
-    }
-
-    private func finishInteractiveSidebarDismissal() {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            iPadColumnVisibility = .detailOnly
-        }
-    }
-    #endif
-
-    @ViewBuilder
-    private func destinationContent(for destination: MainTabDestination) -> some View {
-        switch destination.id {
-        case .app(let tab):
-            tabContent(for: tab)
-        case .library(let libraryId):
-            LibrariesTabView(
-                fixedLibraryId: libraryId,
-                libraryAuthority: currentLibraryAuthority,
-                onLibrariesLoaded: acceptLoadedLibraries
-            )
-        }
-    }
-
-    private func acceptLoadedLibraries(
-        authority: MainTabLibraryAuthority?,
-        libraries: [Library]
-    ) {
-        guard let authority, authority == currentLibraryAuthority else { return }
-        librarySnapshot = .init(authority: authority, libraries: libraries)
-    }
-
-    @ViewBuilder
-    private func tabContent(for tab: AppTab) -> some View {
-        switch tab {
-        case .home:
-            HomeView()
-
-        case .libraries:
-            LibrariesTabView(
-                libraryAuthority: currentLibraryAuthority,
-                onLibrariesLoaded: acceptLoadedLibraries
-            )
-
-        case .search:
-            #if os(iOS)
-            SearchView(seededQuery: $siriSearchRequest)
-            #else
-            SearchView()
-            #endif
-
-        case .recommendations:
-            #if os(iOS)
-            RecommendationsView(viewModel: recommendationsViewModel)
-            #else
-            RecommendationsView()
-            #endif
-
-        case .calendar:
-            CalendarView()
-
-        case .downloads:
-            DownloadsView()
-
-        case .requests:
-            RequestsHubView()
-
-        case .settings:
-            SettingsView()
-
-        case .switchProfile, .switchServer:
-            // tvOS-only sidebar shortcuts; filtered out of iOS visibleCases.
-            EmptyView()
-        }
-    }
-
-    @ViewBuilder
-    private func routeContent(for route: Route) -> some View {
-        switch route {
-        case .libraryCollection(let libraryId, let collectionId, let title, let kind, let mediaScope):
-            LibraryCollectionDetailView(
-                libraryId: libraryId,
-                collectionId: collectionId,
-                title: title,
-                kind: kind,
-                mediaScope: mediaScope
-            )
-        case .itemDetail(let contentId, _, let libraryId, let context):
-            ItemDetailView(contentId: contentId, libraryId: libraryId, resumeContext: context)
-        case .personDetail(let personId):
-            PersonDetailView(personId: personId)
-        case .sectionCatalog(let target):
-            SectionCatalogView(target: target)
-        case .boxSet(let id, let libraryId):
-            BoxSetDetailView(id: id, libraryId: libraryId)
-        case .player(let contentId, let startFromBeginning, let resumePosition, let prefersLastUsedVersion, let libraryId):
-            #if os(macOS)
-            PlayerView(
-                contentId: contentId,
-                libraryId: libraryId,
-                startFromBeginning: startFromBeginning,
-                resumePositionOverride: resumePosition,
-                prefersLastUsedVersion: prefersLastUsedVersion
-            )
-            #else
-            // Player is presented as a full-screen cover (see MainTabView)
-            // so it isn't boxed into the iPad detail pane. This route arm
-            // exists only so switch exhaustiveness holds.
-            EmptyView()
-            #endif
-        case .playerWithFile(
-            let contentId,
-            let fileId,
-            let pinsVersion,
-            let audioTrackIndex,
-            let subtitleTrackIndex,
-            let startFromBeginning,
-            let resumePosition,
-            let libraryId
-        ):
-            #if os(macOS)
-            PlayerView(
-                contentId: contentId,
-                libraryId: libraryId,
-                preferredFileId: fileId,
-                pinsVersion: pinsVersion,
-                preferredAudioTrackIndex: audioTrackIndex,
-                preferredSubtitleTrackIndex: subtitleTrackIndex,
-                startFromBeginning: startFromBeginning,
-                resumePositionOverride: resumePosition
-            )
-            #else
-            EmptyView()
-            #endif
-        case .favorites:
-            FavoritesView()
-        case .watchlist:
-            WatchlistView()
-        case .history:
-            HistoryView()
-        case .collections:
-            CollectionsView()
-        case .collectionDetail(let id, let title):
-            CollectionDetailView(collectionId: id, title: title)
-        case .watchParty:
-            #if os(iOS)
-            WatchPartyHubView(session: .shared)
-            #else
-            EmptyView()
-            #endif
-        case .requestsHub:
-            RequestsHubView()
-        case .requestDetail(let mediaType, let tmdbId):
-            RequestDetailView(mediaType: mediaType, tmdbId: tmdbId)
-        case .myRequests:
-            MyRequestsView()
-        case .requestDiscoverRow(let key, let title):
-            RequestDiscoverRowView(rowKey: key, title: title)
-        case .search:
-            #if os(iOS)
-            SearchView(seededQuery: $siriSearchRequest)
-            #else
-            SearchView()
-            #endif
-        case .settings:
-            SettingsView()
-        case .serverList:
-            ServerListView()
-        case .accounts:
-            #if os(tvOS)
-            TVAccountsSettingsView()
-            #else
-            AccountsSettingsView()
-            #endif
-        case .changeAccount:
-            #if os(tvOS)
-            TVChangeAccountView()
-            #else
-            ChangeAccountView()
-            #endif
-        case .offlinePlayer(let downloadId, let contentId, let startFromBeginning, let resumePosition):
-            #if os(macOS)
-            PlayerView(
-                contentId: contentId,
-                startFromBeginning: startFromBeginning,
-                resumePositionOverride: resumePosition,
-                offlineDownloadId: downloadId
-            )
-            #else
-            // Presented as a full-screen cover (see MainTabView). This arm
-            // exists only for switch exhaustiveness.
-            EmptyView()
-            #endif
-        case .offlineSeriesBrowse(let seriesId):
-            OfflineSeriesBrowseView(seriesId: seriesId)
-        case .offlineDownloadDetail(let downloadId):
-            OfflineDownloadDetailView(downloadId: downloadId)
-        case .autoDownloads:
-            AutoDownloadsView()
-        default:
-            EmptyStateView(icon: "questionmark.circle", title: AppLanguage.string(.shellRouteUnknown), subtitle: nil)
-                .siloPageBackground()
-        }
-    }
-
-    #if os(iOS)
-    /// Search and Settings use the system navigation bar at the root. The
-    /// other root screens draw their own header with a `SidebarToggleButton`.
-    private func destinationNeedsSidebarToggle(_ destinationID: MainTabDestinationID) -> Bool {
-        switch destinationID {
-        case .app(.search), .app(.settings):
-            true
-        default:
-            false
-        }
-    }
-    #endif
-}
-#endif
-
-#if os(iOS)
-/// Presents the open detail over the tabs. Its own modifier, so opening or
-/// closing a detail updates these presentations and not the tab view, which
-/// would refresh every tab's title and icon in the frame the detail opens in.
-private struct ItemDetailPresentationModifier: ViewModifier {
-    let router: AppRouter
-    /// Links each card's artwork to the detail it opens.
-    let zoomNamespace: Namespace.ID
-
-    @Environment(AudioPlaybackStore.self) private var audioStore
-
-    func body(content: Content) -> some View {
-        content
-            .sheet(
-                item: itemDetailBinding(coversWindow: false),
-                onDismiss: { router.itemDetailPresentationDidDismiss() }
-            ) { presentation in
-                itemDetail(presentation, zooms: false)
-            }
-            .fullScreenCover(
-                item: itemDetailBinding(coversWindow: true),
-                onDismiss: { router.itemDetailPresentationDidDismiss() }
-            ) { presentation in
-                itemDetail(presentation, zooms: true)
-            }
-    }
-
-    /// The open detail, routed to its presentation. An iPhone covers the
-    /// window, so the system's zoom transition owns the drag that closes
-    /// the detail; a sheet has its own pull-down, which competes with it.
-    /// Request details keep the sheet there: their one-column page would
-    /// stretch across the iPhone Duo's open display. iPad keeps the sheet,
-    /// which can fill its window.
-    private func itemDetailBinding(coversWindow: Bool) -> Binding<AppRouter.ItemDetailPresentation?> {
-        func belongsHere(_ presentation: AppRouter.ItemDetailPresentation) -> Bool {
-            (UIDevice.current.userInterfaceIdiom == .phone && presentation.request == nil) == coversWindow
-        }
-        return Binding(
-            get: { router.presentedItemDetail.flatMap { belongsHere($0) ? $0 : nil } },
-            set: { newValue in
-                // The host the detail just left must not close it as it
-                // moves to the other one (see `refitItemDetail`).
-                if newValue == nil, let current = router.presentedItemDetail, !belongsHere(current) {
-                    return
-                }
-                router.presentedItemDetail = newValue
-            }
-        )
-    }
-
-    /// Passes the audio store in explicitly. When the iPad app runs on a Mac,
-    /// presented content doesn't inherit it, and the detail's audio player
-    /// modifier traps reading it as the sheet appears.
-    private func itemDetail(_ presentation: AppRouter.ItemDetailPresentation, zooms: Bool) -> some View {
-        ItemDetailSheet(presentation: presentation, router: router, zoomNamespace: zooms ? zoomNamespace : nil)
-            .environment(audioStore)
-    }
-}
-#endif
-
-#if os(iOS)
-/// The catalog detail: a full-screen cover on iPhone, a sheet on iPad. It
-/// owns a small nested navigation stack for episode and Cast & Crew hops,
-/// while the tab/sidebar navigation underneath remains exactly where the
-/// user left it.
-private struct ItemDetailSheet: View {
-    let presentation: AppRouter.ItemDetailPresentation
-    @Bindable var router: AppRouter
-    /// Set for the iPhone's full-screen cover, nil for a sheet.
-    let zoomNamespace: Namespace.ID?
-    @State private var curationController = MetadataCurationController()
-
-    var body: some View {
-        sheetContent
-            .modifier(DetailZoomTransition(
-                // With no card to grow from, as for a deep link, the zoom
-                // starts from the centre and the drag still closes it.
-                sourceID: presentation.zoomSourceID ?? presentation.id,
-                namespace: zoomNamespace
-            ))
-    }
-
-    private var sheetContent: some View {
-        NavigationStack(path: $router.itemDetailPath) {
-            GeometryReader { geometry in
-                let size = pageSize(geometry)
-                // Equatable, so the frame settling over the presentation's
-                // first passes re-places the page without rebuilding it.
-                ItemDetailSheetRoot(presentation: presentation, router: router)
-                    .equatable()
-                    .frame(width: size.width, height: size.height)
-                    .environment(\.detailPageWidthHint, size.width)
-                    .detailSwipeBack(onDismiss: router.dismissItemDetail)
-            }
-                .navigationDestination(for: Route.self) { route in
-                    destination(for: route)
-                        .environment(\.detailPullBackAction, {
-                            withAnimation { router.goBackInItemDetail() }
-                        })
-                }
-                .toolbarBackground(.hidden, for: .navigationBar)
-        }
-        // The sheet host reserves a bottom safe-area strip for the home
-        // indicator. Let the detail surface paint through that strip; the
-        // scroll content already owns its own bottom breathing room.
-        .ignoresSafeArea(.container, edges: .bottom)
-        // A page-sized sheet avoids the narrow form-card treatment on iPad,
-        // while the large detent raises the rounded card to the top safe area.
-        // A wide, short iPad window gets a sheet as large as the window
-        // instead, so the split page has room. These apply to a sheet; an
-        // iPhone presents catalog details in a full-screen cover (see
-        // `itemDetailBinding`). Nothing is drawn over the source page, so it
-        // stays in view behind the card as it is pulled away.
-        .presentationSizing(ItemDetailSheetSizing(fillsWindow: presentation.fillsWindow))
-        .presentationDetents([.large])
-        // Nested pages handle a top pull as Back. The sheet's native dismiss
-        // remains available only at the root, preserving the source page.
-        .interactiveDismissDisabled(!router.itemDetailPath.isEmpty)
-        .modifier(PlayerPresentationModifier(router: router, detailPresentationID: presentation.id))
-        .modifier(AudioPlayerPresentationModifier(router: router, detailPresentationID: presentation.id))
-        .modifier(ItemDetailRemotePlaybackPresentation(router: router))
-        .environment(\.metadataCurationController, curationController)
-        .metadataCurationHost(
-            curationController,
-            coordinatesDetailSheetRefit: true,
-            showsRefreshDialog: true,
-            showsStatusToast: true
-        )
-    }
-
-    /// The page's frame: the sheet's container, down through the home
-    /// indicator strip. The full-screen cover first lays the page out with
-    /// no size at all, as its zoom transition sets up; the page would build
-    /// every section at a sliver's width and again a moment later. That
-    /// pass gets the size the cover settles at, the window below its top
-    /// safe area, so the page lays out once at the size it is drawn.
-    private func pageSize(_ geometry: GeometryProxy) -> CGSize {
-        let measured = CGSize(
-            width: geometry.size.width,
-            height: geometry.size.height + geometry.safeAreaInsets.bottom
-        )
-        guard zoomNamespace != nil, measured.width <= 0 || geometry.size.height <= 0,
-              let window = UIApplication.shared.connectedScenes
-                  .compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first
-        else { return measured }
-        return CGSize(
-            width: window.bounds.width,
-            height: window.bounds.height - window.safeAreaInsets.top
-        )
-    }
-
-    @ViewBuilder
-    private func destination(for route: Route) -> some View {
-        switch route {
-        case .itemDetail(let contentId, _, let libraryId, let context):
-            ItemDetailView(contentId: contentId, libraryId: libraryId, resumeContext: context)
-        case .personDetail(let personId):
-            PersonDetailView(personId: personId)
-        case .boxSet(let id, let libraryId):
-            BoxSetDetailView(id: id, libraryId: libraryId)
-        case .requestDetail(let mediaType, let tmdbId):
-            RequestDetailView(mediaType: mediaType, tmdbId: tmdbId)
-        case .sectionCatalog(let target):
-            SectionCatalogView(target: target)
-        case .libraryCollection(let libraryId, let collectionId, let title, let kind, let mediaScope):
-            LibraryCollectionDetailView(
-                libraryId: libraryId,
-                collectionId: collectionId,
-                title: title,
-                kind: kind,
-                mediaScope: mediaScope
-            )
-        case .collectionDetail(let id, let title):
-            CollectionDetailView(collectionId: id, title: title)
-        default:
-            EmptyView()
-        }
-    }
-}
-
-/// The page `ItemDetailSheet` opens on. Its closures all lead to `router`,
-/// so two values with the same presentation and router draw the same page.
-private struct ItemDetailSheetRoot: View, Equatable {
-    let presentation: AppRouter.ItemDetailPresentation
-    let router: AppRouter
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.presentation == rhs.presentation && lhs.router === rhs.router
-    }
-
-    var body: some View {
-        if let request = presentation.request {
-            RequestDetailView(
-                mediaType: request.mediaType,
-                tmdbId: request.tmdbId,
-                onClose: router.dismissItemDetail
-            )
-        } else if let section = presentation.section {
-            SectionCatalogView(target: section, onClose: router.dismissItemDetail)
-        } else if let boxSet = presentation.boxSet {
-            BoxSetDetailView(id: boxSet.id, libraryId: boxSet.libraryId, onClose: router.dismissItemDetail)
-        } else {
-            ItemDetailView(
-                contentId: presentation.contentId,
-                libraryId: presentation.libraryId,
-                onClose: router.dismissItemDetail,
-                resumeContext: presentation.resumeContext,
-                // Unfolding the iPhone Duo rebuilds the detail (see
-                // `refitItemDetail`); it reopens on this selection.
-                onSeriesSelection: router.itemDetailSeriesSelectionDidChange
-            )
-        }
-    }
-}
-
-/// Grows the detail out of the card that opened it. The same transition
-/// lets a drag carry it away and back into that card.
-private struct DetailZoomTransition: ViewModifier {
-    let sourceID: UUID
-    let namespace: Namespace.ID?
-
-    func body(content: Content) -> some View {
-        if let namespace {
-            content.navigationTransition(.zoom(sourceID: sourceID, in: namespace))
-        } else {
-            content
-        }
-    }
-}
-
-/// `.page` normally; the whole window when `fillsWindow`. iPadOS keeps the
-/// sheet inside the window, so an unbounded proposal fills it.
-private struct ItemDetailSheetSizing: PresentationSizing {
-    let fillsWindow: Bool
-
-    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize {
-        fillsWindow ? .infinity : PagePresentationSizing.page.proposedSize(for: root, context: context)
-    }
-}
-#endif

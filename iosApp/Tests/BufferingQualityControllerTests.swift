@@ -86,20 +86,20 @@ final class BufferingQualityControllerTests: XCTestCase {
         h.at(125_000) { $0.waiting() }
         h.clock.advance(to: 131_000)
         XCTAssertEqual(h.controller.pill?.kind, .prompt)
-        XCTAssertEqual(h.controller.pill?.deadline, h.date(146_000))
+        XCTAssertEqual(h.controller.pill?.deadline, h.date(141_000))
 
         h.at(136_000) { $0.paused() }
         XCTAssertNil(h.controller.pill?.deadline, "a pause freezes the timer")
-        XCTAssertEqual(h.controller.pill?.remaining, 10)
+        XCTAssertEqual(h.controller.pill?.remaining, 5)
 
         h.clock.advance(to: 600_000)
         XCTAssertEqual(h.controller.pill?.kind, .prompt, "frozen time never runs out")
 
         h.at(600_000) { $0.playing() }
-        XCTAssertEqual(h.controller.pill?.deadline, h.date(610_000), "play resumes from what was left")
-        h.clock.advance(to: 609_999)
+        XCTAssertEqual(h.controller.pill?.deadline, h.date(605_000), "play resumes from what was left")
+        h.clock.advance(to: 604_999)
         XCTAssertNotNil(h.controller.pill)
-        h.clock.advance(to: 610_000)
+        h.clock.advance(to: 605_000)
         XCTAssertNil(h.controller.pill)
         XCTAssertEqual(h.shown, [.init(131_000, .pillShown(.prompt))])
     }
@@ -118,7 +118,7 @@ final class BufferingQualityControllerTests: XCTestCase {
 
         h.at(140_000) { $0.setCompetingPillVisible(false) }
         XCTAssertEqual(h.controller.pill?.kind, .prompt)
-        XCTAssertEqual(h.controller.pill?.deadline, h.date(155_000), "it shows with a full timer")
+        XCTAssertEqual(h.controller.pill?.deadline, h.date(150_000), "it shows with a full timer")
         XCTAssertEqual(h.shown, [.init(140_000, .pillShown(.prompt))])
     }
 
@@ -143,11 +143,11 @@ final class BufferingQualityControllerTests: XCTestCase {
         XCTAssertNil(h.controller.pill)
         h.at(200_000) { $0.setCompetingPillVisible(false) }
         XCTAssertEqual(h.controller.pill?.kind, .undo)
-        XCTAssertEqual(h.controller.pill?.remaining, 10, "its timer was frozen while hidden")
-        XCTAssertEqual(h.controller.pill?.deadline, h.date(210_000))
-        h.clock.advance(to: 209_999)
+        XCTAssertEqual(h.controller.pill?.remaining, 5, "its timer was frozen while hidden")
+        XCTAssertEqual(h.controller.pill?.deadline, h.date(205_000))
+        h.clock.advance(to: 204_999)
         XCTAssertNotNil(h.controller.pill)
-        h.clock.advance(to: 210_000)
+        h.clock.advance(to: 205_000)
         XCTAssertNil(h.controller.pill)
         XCTAssertEqual(h.shown, [
             .init(131_000, .replan(Self.unsourcedLowering(44_100))),
@@ -269,7 +269,8 @@ final class BufferingQualityControllerTests: XCTestCase {
             deliveredKbps: 63_000,
             mode: .always,
             action: .none,
-            bandwidthEstimateKbps: nil
+            bandwidthEstimateKbps: nil,
+            cleanPlayedMs: 10_000
         )])
     }
 
@@ -293,8 +294,83 @@ final class BufferingQualityControllerTests: XCTestCase {
         h.lowerAutomatically()
         XCTAssertEqual(h.summaries.first, Controller.PlanSummary(
             planId: "p1", playedMs: 125_000, stallCount: 1, stallTotalMs: 9_000, stallLongestMs: 9_000,
-            deliveredKbps: 63_000, mode: .always, action: .lowered, bandwidthEstimateKbps: nil
+            deliveredKbps: 63_000, mode: .always, action: .lowered, bandwidthEstimateKbps: nil,
+            cleanPlayedMs: 0
         ))
+    }
+
+    /// `clean_played_ms` is playing time since the clean window last
+    /// restarted, and the host restarts the headroom meters with it: at a
+    /// counted stall and at a pause, whose resume plays in the new window.
+    func testTheCleanWindowRestartsAtCountedStallsAndPauses() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(60_000) { $0.waiting() }
+        h.at(60_500) { $0.playing() }
+        XCTAssertEqual(restarts, [], "a wait under 1 s is no counted stall")
+        h.at(70_500) { $0.waiting() }
+        h.at(72_000) { $0.playing() }
+        XCTAssertEqual(restarts, [72_000], "a counted stall")
+        h.at(150_000) { $0.paused() }
+        h.at(170_000) { $0.playing() }
+        XCTAssertEqual(restarts, [72_000, 150_000], "a pause")
+        h.at(200_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.stallCount, 1)
+        XCTAssertEqual(h.summaries.first?.playedMs, 60_000 + 10_000 + 78_000 + 30_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 30_000, "only what played since the resume")
+    }
+
+    /// A stop the player made itself, such as the engine tearing the video
+    /// down in the background, restarts the window once playback resumes.
+    func testAStopThePlayerMadeRestartsTheCleanWindowOnResume() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(130_000) { $0.paused(by: .player) }
+        XCTAssertEqual(restarts, [])
+        XCTAssertEqual(h.controller.runningSummary?.cleanPlayedMs, 130_000)
+        h.at(140_000) { $0.playing() }
+        XCTAssertEqual(restarts, [140_000])
+        h.at(150_000) { $0.planEnded() }
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 10_000)
+    }
+
+    /// The window restarts as transport trouble begins: what plays on from
+    /// the buffer through the outage counts, nothing from before it.
+    func testTheCleanWindowRestartsWhenTransportTroubleBegins() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(100_000) { $0.transportTroubleChanged(true) }
+        h.at(105_000) { $0.transportTroubleChanged(false) }
+        XCTAssertEqual(restarts, [100_000], "as the trouble begins, not as it ends")
+        h.at(150_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.playedMs, 150_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 50_000)
+    }
+
+    /// A stall a source reload ended stays uncounted once its plan runs
+    /// again, but the link stalled: the window restarts there.
+    func testAStallASourceReloadEndedRestartsTheCleanWindow() {
+        let h = Harness(mode: .never)
+        var restarts: [Int] = []
+        h.controller.onCleanWindowRestart = { restarts.append(h.clock.nowMs) }
+        h.startPlaying(Self.plan("p1"))
+        h.at(100_000) { $0.waiting() }
+        h.at(103_000) { $0.waiting(cause: .reload) }
+        XCTAssertEqual(restarts, [103_000])
+        h.at(110_000) { $0.playing() }
+        h.at(130_000) { $0.planEnded() }
+
+        XCTAssertEqual(h.summaries.first?.stallCount, 0, "the plan ran again")
+        XCTAssertEqual(h.summaries.first?.playedMs, 120_000)
+        XCTAssertEqual(h.summaries.first?.cleanPlayedMs, 20_000)
     }
 
     /// The stall that triggers a lowering ends when the player swaps in the
@@ -441,7 +517,7 @@ final class BufferingQualityControllerTests: XCTestCase {
         let cascade: [(measured: Int?, expected: [Harness.Recorded])] = [
             (nil, []),
             (10_000, []),
-            (3_000, [.init(38_000, .replan(Self.autoLowering(7_000, observed: 3_000)))]),
+            (3_000, [.init(33_000, .replan(Self.autoLowering(7_000, observed: 3_000)))]),
         ]
         for (measured, expected) in cascade {
             let h = Harness(mode: .always)
@@ -784,7 +860,7 @@ final class BufferingQualityControllerTests: XCTestCase {
 
     // MARK: - Fixtures
 
-    fileprivate static let ladder: [Controller.QualityRung] = [
+    private nonisolated static let ladder: [Controller.QualityRung] = [
         .init(label: "original", bitrateKbps: 63_000),
         .init(label: "1080p-high", bitrateKbps: 10_000),
         .init(label: "1080p-medium", bitrateKbps: 6_000),
