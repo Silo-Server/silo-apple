@@ -728,17 +728,11 @@ struct SyncSettings: View {
                 Button(.siloSyncUnlock) { unlockAttempt = UUID() }
             }
         }
-        .formStyle(.grouped)
         .navigationTitle(Text(.accountsTitle))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .navigationBarBackButtonHidden(store.busy)
         #endif
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button(.commonDone) { dismiss() }.disabled(store.busy)
-            }
-        }
+        .modifier(chrome(.match))
         .task(id: unlocked) {
             guard unlocked else { return }
             await store.runWhenIdle {
