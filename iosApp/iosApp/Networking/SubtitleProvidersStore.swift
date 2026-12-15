@@ -39,7 +39,10 @@ final class SubtitleProvidersStore {
     /// The optimistic default also means there is no visible flicker during
     /// the startup probe: the row is shown, and at worst it disappears a
     /// moment later on a server that really has no providers.
-    private(set) var isAvailable = true
+    private var confirmed: Bool?
+    var isAvailable: Bool {
+        confirmed ?? (self === Self.shared ? SessionConfiguration.shared.layout.subtitleSearch : nil) ?? true
+    }
 
     /// Bumped on every `reset()` and `refresh()`, so a probe that finishes
     /// after a sign-out, a profile switch, or a newer probe discards its
@@ -62,7 +65,8 @@ final class SubtitleProvidersStore {
             // Not an answer: keep the previous value until the next refresh.
             return
         }
-        isAvailable = status.isAvailable
+        confirmed = status.isAvailable
+        if self === Self.shared { SessionConfiguration.shared.record { $0.subtitleSearch = status.isAvailable } }
     }
 
     /// Drop the cached probe on sign-out and profile/server switch.
@@ -72,6 +76,6 @@ final class SubtitleProvidersStore {
     /// for the same reason the initial value is `true`.
     func reset() {
         generation &+= 1
-        isAvailable = true
+        confirmed = nil
     }
 }

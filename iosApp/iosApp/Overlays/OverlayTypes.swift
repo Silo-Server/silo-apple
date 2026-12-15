@@ -269,7 +269,9 @@ enum OverlayIconId: String, Hashable {
 /// An image an administrator uploaded for badges, as the overlay-config
 /// endpoint lists it.
 struct OverlayImageAsset: Hashable {
-    let url: URL
+    /// The cache reserves space from dimensions alone. Only the live
+    /// server listing can supply the address of the image.
+    let url: URL?
     /// Width over height of the stored image.
     let aspectRatio: CGFloat
 }

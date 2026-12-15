@@ -190,7 +190,14 @@ struct TVMainTabView: View {
     @State private var personalRoot: TVPersonalRootDestination?
     /// Seeded from the startup prefetch so the bar's first frame already
     /// shows the active profile's avatar instead of filling it in late.
-    @State private var currentProfile: UserProfile? = {
+    @State private var avatarAuthority = MainTabLibraryAuthority(
+        serverId: ServerRegistry.shared.activeServerId, profileId: ServerRegistry.shared.activeProfileId
+    )
+    private var currentProfile: UserProfile? {
+        guard let avatarAuthority, avatarAuthority == currentLibraryAuthority else { return nil }
+        return loadedProfile
+    }
+    @State private var loadedProfile: UserProfile? = {
         guard let profileId = AuthService.shared.profileId,
               let cached: [UserProfile] = ResponseCache.shared.get(CacheKey.profiles) else {
             return nil
@@ -214,7 +221,11 @@ struct TVMainTabView: View {
     /// startup prefetch so all type tabs are in the bar's first frame —
     /// waiting for `.task` made the library tabs pop in a beat after the
     /// splash lifted.
-    @State private var libraries: [Library] =
+    private var libraries: [Library] {
+        guard let loadedLibraryAuthority, loadedLibraryAuthority == currentLibraryAuthority else { return [] }
+        return loadedLibraries
+    }
+    @State private var loadedLibraries: [Library] =
         ResponseCache.shared.get(CacheKey.userLibraries, as: LibrariesResponse.self)?.libraries ?? []
     @State private var loadedLibraryAuthority: MainTabLibraryAuthority? = {
         let registry = ServerRegistry.shared
@@ -337,7 +348,7 @@ struct TVMainTabView: View {
         TVShellPlace(root: selectedRoot, personalRoot: personalRoot, pillSelections: pillSelections)
     }
 
-    var body: some View {
+    private var presentedShell: some View {
         ZStack(alignment: .top) {
             NavigationStack(path: $router.path) {
                 rootContent
@@ -457,6 +468,10 @@ struct TVMainTabView: View {
         // player) inherit the router — ErrorView requires it and traps
         // when it's absent.
         .environment(router)
+    }
+
+    var body: some View {
+        presentedShell
         .task {
             // Re-read tab-visibility prefs for the now-known profile (the
             // singleton may hold the previous profile's value after a switch).
@@ -467,7 +482,14 @@ struct TVMainTabView: View {
             // menu change leaves the pushed Search in place.
             openRequestedSearch()
             controlReceiver.start(router: router)
-            await loadCurrentProfile()
+        }
+        .task(id: currentLibraryAuthority) { await loadCurrentProfile() }
+        .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) { notification in
+            guard let response = (notification.object as? StartupContentPrefetcher.LibraryUpdate)?.current,
+                  let authority = currentLibraryAuthority else { return }
+            loadedLibraryAuthority = authority
+            loadedLibraries = response.libraries
+            ensureSelectedRootIsVisible()
         }
         .task(id: currentLibraryAuthority) {
             await loadLibraries(for: currentLibraryAuthority)
@@ -941,8 +963,8 @@ struct TVMainTabView: View {
             focusEntryGeneration: panelFocusEntryGeneration,
             focusEntryRetry: panelFocusEntryRetry,
             onPanelFocusChanged: { handlePanelFocusChanged($0) },
-            showsRequests: RequestsFeatureStore.shared.isEnabled,
-            showsWatchParty: WatchPartyEntry.isAvailable,
+            showsRequests: RequestsFeatureStore.shared.showsEntry,
+            showsWatchParty: WatchPartyEntry.showsMenuEntry,
             profileRow: profileMenuRow,
             onSwitchProfile: { closePanel(then: switchProfile) },
             onAddProfile: {
@@ -1380,7 +1402,7 @@ struct TVMainTabView: View {
     private func loadLibraries(for authority: MainTabLibraryAuthority?) async {
         if loadedLibraryAuthority != authority {
             loadedLibraryAuthority = authority
-            libraries = []
+            loadedLibraries = []
             scopeSelections = [:]
             pillSelections = [:]
             ensureSelectedRootIsVisible()
@@ -1389,7 +1411,7 @@ struct TVMainTabView: View {
 
         if libraries.isEmpty,
            let cached: LibrariesResponse = ResponseCache.shared.get(CacheKey.userLibraries) {
-            libraries = cached.libraries
+            loadedLibraries = cached.libraries
             ensureSelectedRootIsVisible()
             prefetchActiveSeriesLanding()
         }
@@ -1398,7 +1420,7 @@ struct TVMainTabView: View {
             let response = try await StartupContentPrefetcher.fetchUserLibraries()
             guard !Task.isCancelled, currentLibraryAuthority == authority else { return }
             loadedLibraryAuthority = authority
-            libraries = response.libraries
+            loadedLibraries = response.libraries
             ensureSelectedRootIsVisible()
             prefetchActiveSeriesLanding()
         } catch {
@@ -1686,8 +1708,13 @@ struct TVMainTabView: View {
     }
 
     private func loadCurrentProfile() async {
-        guard let profileId = AuthService.shared.profileId else {
-            currentProfile = nil
+        let authority = currentLibraryAuthority
+        if avatarAuthority != authority {
+            loadedProfile = nil
+            avatarAuthority = authority
+        }
+        guard let profileId = authority?.profileId, profileId == AuthService.shared.profileId else {
+            loadedProfile = nil
             return
         }
 
@@ -1696,12 +1723,13 @@ struct TVMainTabView: View {
         // still in flight rather than issuing a second one).
         if currentProfile == nil,
            let cached: [UserProfile] = ResponseCache.shared.get(CacheKey.profiles) {
-            currentProfile = cached.first(where: { $0.id == profileId })
+            loadedProfile = cached.first(where: { $0.id == profileId })
         }
 
         do {
             let profiles = try await StartupContentPrefetcher.fetchProfiles()
-            currentProfile = profiles.first(where: { $0.id == profileId })
+            guard !Task.isCancelled, currentLibraryAuthority == authority else { return }
+            loadedProfile = profiles.first(where: { $0.id == profileId })
         } catch {
             // Keep the cached avatar on a transient failure; it already
             // matches the active profile id.

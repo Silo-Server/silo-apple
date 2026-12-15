@@ -363,11 +363,11 @@ struct ProfileAvatarMenu: View {
     /// Capability-gated: the Requests row exists only when the server has
     /// the feature enabled (older servers 404 the probe and read as off).
     private var requestsEnabled: Bool {
-        RequestsFeatureStore.shared.isEnabled
+        RequestsFeatureStore.shared.showsEntry
     }
 
     private var showsWatchParty: Bool {
-        WatchPartyEntry.isAvailable
+        WatchPartyEntry.showsMenuEntry
     }
 
     @ViewBuilder

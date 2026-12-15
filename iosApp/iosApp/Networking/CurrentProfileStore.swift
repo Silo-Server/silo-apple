@@ -16,6 +16,11 @@ final class CurrentProfileStore {
     /// Nil until the first successful load; the avatar renders a fallback.
     private(set) var profile: UserProfile?
 
+    // Keep the avatar visible during a failed refresh, but never certify the
+    // old profile as a fresh answer for preferences.
+    @ObservationIgnored private var stale = false
+    var freshProfile: UserProfile? { stale ? nil : profile }
+
     /// Bumped on every `reset()` so a load that finishes after a sign-out
     /// or profile switch discards its result instead of repopulating the
     /// next account's avatar.
@@ -24,21 +29,29 @@ final class CurrentProfileStore {
 
     /// Load the active profile if it isn't cached yet. Concurrent callers
     /// share one request. Pass `force` to refetch after a known change.
-    func refresh(force: Bool = false) async {
-        if !force, profile != nil { return }
+    func refresh(force: Bool = false, foreground: StartupContentPrefetcher.ForegroundProfiles? = nil) async {
+        if !force, freshProfile != nil { return }
         if let inFlight {
             await inFlight.value
             return
         }
+        stale = true
         let gen = generation
         let task = Task {
             // A load that `reset()` superseded must not clear its successor.
             defer { if gen == generation { inFlight = nil } }
             guard let profileId = AuthService.shared.profileId else { return }
-            guard let profiles = try? await AuthService.shared.getProfiles(),
-                  gen == generation else { return }
+            let result: [UserProfile]?
+            if let foreground {
+                result = try? await foreground.values()
+            } else {
+                result = try? await StartupContentPrefetcher.fetchProfiles()
+            }
+            guard let profiles = result, gen == generation else { return }
+            stale = false
+            let previous = profile
             profile = profiles.first(where: { $0.id == profileId })
-                .map { Self.keepingCachedAvatar($0, from: profile) }
+                .map { Self.keepingCachedAvatar($0, from: previous) }
         }
         inFlight = task
         await task.value
@@ -48,6 +61,7 @@ final class CurrentProfileStore {
     /// Settings reads on every visit.
     func adopt(_ fresh: UserProfile) {
         guard fresh.id == AuthService.shared.profileId else { return }
+        stale = false
         profile = Self.keepingCachedAvatar(fresh, from: profile)
     }
 
@@ -87,10 +101,15 @@ final class CurrentProfileStore {
         ProfileAvatarResolver.serverResolvedImageURL(profile.avatarImageUrl).flatMap(URL.init(string:))
     }
 
-    func reset() {
+    func invalidateRead() {
+        stale = true
         generation &+= 1
         inFlight?.cancel()
         inFlight = nil
+    }
+
+    func reset() {
+        invalidateRead()
         profile = nil
     }
 }

@@ -35,9 +35,19 @@ final class ShuffleLauncher {
     func start(_ scope: ShuffleScopeRequest, router: AppRouter) {
         guard !isStarting else { return }
         isStarting = true
+        let token = api.ownerSnapshot
         Task { @MainActor in
             defer { isStarting = false }
             do {
+                if api === SiloAPI.shared {
+                    let feature = ShuffleFeatureStore.shared
+                    if feature.capability == nil { await feature.refresh() }
+                    guard token == api.ownerSnapshot else { return }
+                    guard feature.capability?.supports(scope.kind) == true else {
+                        failureMessage = .shuffleFailed
+                        return
+                    }
+                }
                 let shuffle = try await api.createShuffle(scope: scope)
                 router.presentShuffle(shuffle)
             } catch {

@@ -87,11 +87,14 @@ struct MainTabLibraryAuthority: Hashable {
     let serverId: String
     let profileId: String
 
-    init?(serverId: String?, profileId: String?) {
+    let localAccountId: String?
+
+    init?(serverId: String?, profileId: String?, localAccountId: String? = nil) {
         guard let serverId, !serverId.isEmpty,
               let profileId, !profileId.isEmpty else { return nil }
         self.serverId = serverId
         self.profileId = profileId
+        self.localAccountId = localAccountId ?? AccountScope.localAccountId(onServer: serverId)
     }
 }
 
@@ -267,6 +270,22 @@ struct MainTabView: View {
         }
     }
 
+    /// Foreground sync joins this local activation. Only the selected
+    /// store's playable records can change the offline launch destination.
+    private func prepareOfflineLaunch() async {
+        guard await DownloadManager.shared.activateScopeIfNeeded() else { return }
+        await ConnectionMonitor.shared.waitForInitialPath()
+        guard !Task.isCancelled, !ConnectionMonitor.shared.isDeviceOnline,
+              DownloadManager.shared.selectedAccess == .usable,
+              DownloadManager.shared.records.contains(where: { $0.isPlayableOffline }) else { return }
+        #if os(iOS)
+        Self.routeOfflineLaunch(on: router)
+        #else
+        guard currentDestinationID == .app(.home), router.requestedTab == nil else { return }
+        currentDestinationID = .app(.downloads)
+        #endif
+    }
+
     var body: some View {
         Group {
             #if os(iOS)
@@ -321,30 +340,7 @@ struct MainTabView: View {
             let authority = currentLibraryAuthority
             Task { await loadVisibleLibraries(for: authority) }
         }
-        #if !os(tvOS)
-        // Load the saved downloads scope while the splash is up: its cached
-        // capability decides whether Downloads is a tab, so the tab bar is
-        // final at reveal. This is disk-only and idempotent; onAppActive()
-        // runs after reveal behind network work and skips the reload.
-        //
-        // Then mirror Android's offline start-destination: launching with no
-        // network but playable local downloads lands on Downloads instead of
-        // a Home screen that can't load anything.
-        .task {
-            _ = await DownloadManager.shared.activateScopeIfNeeded()
-            await ConnectionMonitor.shared.waitForInitialPath()
-            guard !ConnectionMonitor.shared.isDeviceOnline,
-                  DownloadManager.shared.downloadsEnabled,
-                  DownloadManager.shared.records.contains(where: { $0.isPlayableOffline })
-            else { return }
-            #if os(iOS)
-            Self.routeOfflineLaunch(on: router)
-            #else
-            guard currentDestinationID == .app(.home), router.requestedTab == nil else { return }
-            currentDestinationID = .app(.downloads)
-            #endif
-        }
-        #endif
+        .task { await prepareOfflineLaunch() }
         #if os(iOS)
         // Cold-launch path for silent remote-control resume: scenePhase may
         // already be .active when the authenticated UI first appears, so the
@@ -368,11 +364,6 @@ struct MainTabView: View {
             openRequestedSearch()
         }
         .task { openRequestedSearch() }
-        .onChange(of: DownloadManager.shared.downloadsEnabled) { _, enabled in
-            if !enabled && router.activeDestinationID == .app(.downloads) {
-                router.activeDestinationID = .app(.home)
-            }
-        }
         .onChange(of: router.activeDestinationID) { _, destination in
             guard usesSidebarCapableIdiom, hSize == .regular else { return }
             if case .library(let id) = destination {
@@ -393,13 +384,18 @@ struct MainTabView: View {
             }
         }
         #endif
+        .onChange(of: DownloadManager.shared.showsDownloads) { _, enabled in
+            if !enabled && currentDestinationID == .app(.downloads) {
+                currentDestinationID = .app(.home)
+            }
+        }
         .onChange(of: navPrefs.showAudiobooks) { _, _ in
             currentDestinationID = resolvedVisibleMainTabDestination(
                 currentDestinationID,
                 visibleDestinations: visibleDestinations
             )
         }
-        .onChange(of: RequestsFeatureStore.shared.isEnabled) { _, _ in
+        .onChange(of: RequestsFeatureStore.shared.showsEntry) { _, _ in
             currentDestinationID = resolvedVisibleMainTabDestination(
                 currentDestinationID,
                 visibleDestinations: visibleDestinations
@@ -425,7 +421,7 @@ struct MainTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) {
             notification in
             guard let authority = currentLibraryAuthority,
-                  let response = notification.object as? LibrariesResponse
+                  let response = (notification.object as? StartupContentPrefetcher.LibraryUpdate)?.current
             else { return }
             librarySnapshot = .init(authority: authority, libraries: response.libraries)
         }
@@ -686,7 +682,7 @@ struct MainTabView: View {
     #endif
 
     private var projectedDestinations: [MainTabDestination] {
-        mainTabDestinations(downloadsEnabled: DownloadManager.shared.downloadsEnabled)
+        mainTabDestinations(downloadsEnabled: DownloadManager.shared.showsDownloads)
     }
 
     /// Every destination reachable in the current shell.
@@ -696,7 +692,7 @@ struct MainTabView: View {
         #elseif os(iOS)
         if usesSidebarCapableIdiom {
             var all = projectedDestinations + iPadSidebarLibraryDestinations + [.app(.search)]
-            if RequestsFeatureStore.shared.isEnabled {
+            if RequestsFeatureStore.shared.showsEntry {
                 all.append(.app(.requests))
             }
             return all
@@ -715,7 +711,7 @@ struct MainTabView: View {
             destinations: projectedDestinations,
             libraries: librarySnapshot.availableLibraries(for: currentLibraryAuthority),
             showAudiobooks: navPrefs.showAudiobooks,
-            requestsEnabled: RequestsFeatureStore.shared.isEnabled
+            requestsEnabled: RequestsFeatureStore.shared.showsEntry
         )
     }
     #endif
@@ -778,7 +774,7 @@ struct MainTabView: View {
             tabItem(for: .app(.recommendations))
             tabItem(for: .app(.calendar))
 
-            if showsDownloadsTab && DownloadManager.shared.downloadsEnabled {
+            if showsDownloadsTab && DownloadManager.shared.showsDownloads {
                 tabItem(for: .app(.downloads))
             }
 
@@ -794,13 +790,13 @@ struct MainTabView: View {
                 }
 
                 TabSection(AppLanguage.string(.shellSidebarSectionDiscover, locale: locale)) {
-                    if DownloadManager.shared.downloadsEnabled {
+                    if DownloadManager.shared.showsDownloads {
                         tabItem(for: .app(.downloads))
                             .tabPlacement(.sidebarOnly)
                     }
                     tabItem(for: .app(.search))
                         .tabPlacement(.sidebarOnly)
-                    if RequestsFeatureStore.shared.isEnabled {
+                    if RequestsFeatureStore.shared.showsEntry {
                         tabItem(for: .app(.requests))
                             .tabPlacement(.sidebarOnly)
                     }
@@ -1024,10 +1020,10 @@ struct MainTabView: View {
             CalendarView()
 
         case .downloads:
-            DownloadsView()
+            DownloadStoreGate(onBack: { currentDestinationID = .app(.home) }) { DownloadsView() }
 
         case .requests:
-            RequestsHubView()
+            RequestsHubView(onBack: { currentDestinationID = .app(.home) })
 
         case .settings:
             SettingsView()

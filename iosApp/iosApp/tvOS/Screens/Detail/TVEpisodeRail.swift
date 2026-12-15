@@ -599,6 +599,7 @@ struct TVEpisodeCard: View {
         .accessibilityLabel(accessibilityDescription)
 
         let hasContextMenu = onSetWatched != nil || onSetFavorite != nil || onSetWatchlist != nil
+            || EpisodeSpoilerPreferences.shared.awaitingAnswer
         Group {
             if hasContextMenu {
                 button.contextMenu { contextActions }
@@ -648,6 +649,11 @@ struct TVEpisodeCard: View {
 
     @ViewBuilder
     private var contextActions: some View {
+        if EpisodeSpoilerPreferences.shared.awaitingAnswer {
+            Button(.commonRetry, systemImage: "arrow.clockwise") {
+                Task { await EpisodeSpoilerPreferences.shared.refresh() }
+            }
+        }
         // Section 1: Watch state (consistent with the detail More menu).
         if let onSetWatched {
             Section {

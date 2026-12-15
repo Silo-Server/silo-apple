@@ -18,6 +18,11 @@ enum WatchPartyEntry {
         }
     }
 
+    static var showsMenuEntry: Bool {
+        isEnabled && (isAvailable || (WatchPartySession.shared.capabilities == nil
+            && SessionConfiguration.shared.layout.watchParty == true))
+    }
+
     static var isAvailable: Bool {
         isEnabled && WatchPartySession.shared.supportsSynchronizedParty
     }

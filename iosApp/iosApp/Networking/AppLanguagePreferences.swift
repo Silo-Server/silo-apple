@@ -199,6 +199,8 @@ final class AppLanguagePreferences {
     /// A system choice still to write back. Held for this process only: until
     /// it is sent the ledger is untouched, so the next launch finds it again.
     @ObservationIgnored private var pendingSystemChoice: AppLanguageSystemChoice?
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
 
     init(

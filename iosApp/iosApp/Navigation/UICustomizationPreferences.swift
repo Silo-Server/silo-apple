@@ -125,6 +125,8 @@ final class UICustomizationPreferences {
     @ObservationIgnored private let transport: ScopedSettingTransport
     @ObservationIgnored private let cacheKey: @MainActor () -> String?
     @ObservationIgnored private let requestIdentity: @MainActor () -> HTTPRequestIdentity?
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
     @ObservationIgnored private var localMutationRevision = 0
     @ObservationIgnored private var saveTail: Task<Void, Never>?
