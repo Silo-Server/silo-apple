@@ -988,10 +988,10 @@ struct PlayerView: View {
     #endif
 
     #if os(tvOS)
-    private var showsInfoPanel: Bool { viewModel.isHUDPresented && viewModel.tvMenu == .info }
+    private var showsInfoPanel: Bool { viewModel.showsTVInfo }
 
     private var trailingMenuClearance: CGFloat {
-        viewModel.isHUDPresented ? viewModel.tvMenu.trailingClearance : 0
+        viewModel.isHUDPresented && viewModel.tvPlaybackDetail == nil ? viewModel.tvMenu.trailingClearance : 0
     }
 
     /// Only Info occupies the top of the screen.

@@ -14,6 +14,7 @@ struct HUDVideoPane: View {
 
     /// Restore the presenting row after a picker or Stats closes.
     enum Field: Hashable {
+        case detail(TVPlaybackDetail)
         case quality
         case speed
         case aspect
@@ -21,8 +22,25 @@ struct HUDVideoPane: View {
         case stats
     }
 
+    private var firstField: Field {
+        viewModel.chapters.isEmpty ? .detail(.info) : .detail(.chapters)
+    }
+
     var body: some View {
         HUDMenuList {
+            VStack(spacing: 2) {
+                if !viewModel.chapters.isEmpty {
+                    HUDSettingRow(label: .optionsTabChapters, value: "", systemImage: "rectangle.stack") {
+                        viewModel.tvPlaybackDetail = .chapters
+                    }
+                    .focused($focusedField, equals: .detail(.chapters))
+                }
+                HUDSettingRow(label: .optionsTabInfo, value: "", systemImage: "info.circle") {
+                    viewModel.tvPlaybackDetail = .info
+                }
+                .focused($focusedField, equals: .detail(.info))
+            }
+
             HUDPaneColumn(.playerHudPicture) {
                 VStack(spacing: 2) {
                     if viewModel.hasQualityChoice {
@@ -113,11 +131,15 @@ struct HUDVideoPane: View {
                 }
             }
         }
-        .defaultFocus($focusedField, viewModel.hasQualityChoice ? .quality : .aspect)
+        .defaultFocus($focusedField, firstField)
         .modifier(HUDPaneEntry {
             guard activePicker == nil, !showStats else { return }
-            focusedField = viewModel.hasQualityChoice ? .quality : .aspect
+            focusedField = firstField
         })
+        .onChange(of: viewModel.tvPlaybackDetail) { old, new in
+            guard let old, new == nil, viewModel.isHUDPresented else { return }
+            restoreFocus(old == .chapters && viewModel.chapters.isEmpty ? firstField : .detail(old))
+        }
         .disabled(activePicker != nil || showStats)
         .opacity(activePicker != nil || showStats ? 0 : 1)
         .overlay(alignment: .bottomTrailing) {

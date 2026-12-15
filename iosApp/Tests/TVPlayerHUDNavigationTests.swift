@@ -12,9 +12,9 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         XCTAssertFalse(TVPlayerMenu.controls(for: player).contains(.audio))
         player.audioTracks.append(track(.audio, id: 2))
         player.subtitleTracks = [track(.sub)]
-        XCTAssertEqual(TVPlayerMenu.controls(for: player), [.chapters, .audio, .subtitles, .playback])
+        XCTAssertEqual(TVPlayerMenu.controls(for: player), [.audio, .subtitles, .playback])
         player.subtitleTracks = []
-        XCTAssertEqual(TVPlayerMenu.controls(for: player), [.chapters, .audio, .playback])
+        XCTAssertEqual(TVPlayerMenu.controls(for: player), [.audio, .playback])
     }
 
     func testInfoAlwaysOpensDirectlyAfterUsingAnotherMenu() {
@@ -22,7 +22,9 @@ final class TVPlayerHUDNavigationTests: XCTestCase {
         player.openHUD(.playback)
         XCTAssertTrue(player.isHUDPresented)
         XCTAssertTrue(player.showControls)
+        player.tvPlaybackDetail = .chapters
         player.closeHUD()
+        XCTAssertNil(player.tvPlaybackDetail)
         XCTAssertFalse(player.isHUDPresented)
         player.openHUD(.info)
         XCTAssertEqual(player.tvMenu, .info)

@@ -20,7 +20,7 @@ struct TVPlayerTransportCluster: View {
         func isAvailable(in player: PlayerViewModel) -> Bool {
             switch self {
             case .nextUp: player.canShowNextUpScreen
-            case .menu(let menu): menu == .info || TVPlayerMenu.controls(for: player).contains(menu)
+            case .menu(let menu): TVPlayerMenu.controls(for: player).contains(menu)
             default: true
             }
         }
@@ -80,10 +80,10 @@ struct TVPlayerTransportCluster: View {
     private var secondaryRow: some View {
         HStack(spacing: 10) {
             if viewModel.canShowNextUpScreen {
-                labeledButton(
-                    systemName: "rectangle.stack.fill",
-                    title: .playerControlsNextUp,
+                iconButton(
+                    systemName: "forward.end.fill",
                     focus: .nextUp,
+                    accessibilityLabel: Text(.playerControlsNextUp),
                     action: viewModel.showNextUpNow
                 )
             }
@@ -95,11 +95,6 @@ struct TVPlayerTransportCluster: View {
                     action: { onOpenHUD(menu) }
                 )
             }
-            iconButton(
-                systemName: TVPlayerMenu.info.symbol,
-                focus: .menu(.info),
-                accessibilityLabel: Text(TVPlayerMenu.info.title)
-            ) { onOpenHUD(.info) }
             iconButton(
                 systemName: "xmark",
                 focus: .dismiss,

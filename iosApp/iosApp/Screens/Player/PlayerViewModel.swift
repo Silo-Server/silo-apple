@@ -981,6 +981,11 @@ class PlayerViewModel {
 
     #if os(tvOS)
     var tvMenu: TVPlayerMenu = .info
+    var tvPlaybackDetail: TVPlaybackDetail?
+
+    var showsTVInfo: Bool {
+        isHUDPresented && (tvMenu == .info || tvPlaybackDetail == .info)
+    }
     private var infoOpenedOverVideo = false
 
     /// Also observed by the chapter strip if the manifest arrives while it is open.
@@ -10170,6 +10175,7 @@ class PlayerViewModel {
     func openHUD(_ menu: TVPlayerMenu) {
         if isHoldSeeking { cancelHoldSeek() }
         infoOpenedOverVideo = menu == .info && !showControls
+        tvPlaybackDetail = nil
         tvMenu = menu
         pinControlsVisible()
         isHUDPresented = true
@@ -10183,6 +10189,7 @@ class PlayerViewModel {
         guard isHUDPresented else { return }
         isHUDPresented = false
         #if os(tvOS)
+        tvPlaybackDetail = nil
         if infoOpenedOverVideo && isPlaying && !keepsControlsPinned {
             dismissControls()
             return

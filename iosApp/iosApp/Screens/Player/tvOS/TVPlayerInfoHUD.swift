@@ -1,13 +1,16 @@
 #if os(tvOS)
 import SwiftUI
 
+enum TVPlaybackDetail: Hashable {
+    case chapters, info
+}
+
 enum TVPlayerMenu: Hashable {
-    case info, chapters, audio, subtitles, playback
+    case info, audio, subtitles, playback
 
     var title: LocalizedStringResource {
         switch self {
         case .info: .optionsTabInfo
-        case .chapters: .optionsTabChapters
         case .audio: .optionsTabAudio
         case .subtitles: .optionsTabSubtitles
         case .playback: .playerHudPlayback
@@ -17,7 +20,6 @@ enum TVPlayerMenu: Hashable {
     var symbol: String {
         switch self {
         case .info: "info.circle"
-        case .chapters: "rectangle.stack"
         case .audio: "speaker.wave.2"
         case .subtitles: "captions.bubble"
         case .playback: "slider.horizontal.3"
@@ -28,7 +30,7 @@ enum TVPlayerMenu: Hashable {
     /// the timeline and Chapters uses the full width below the notices.
     var trailingClearance: CGFloat {
         switch self {
-        case .info, .chapters: 0
+        case .info: 0
         case .audio: 570 + 80
         case .subtitles: 720 + 80
         case .playback: 1040 + 80
@@ -38,7 +40,6 @@ enum TVPlayerMenu: Hashable {
     @MainActor
     static func controls(for player: PlayerViewModel) -> [Self] {
         var controls: [Self] = []
-        if !player.chapters.isEmpty { controls.append(.chapters) }
         if player.audioTracks.count > 1 { controls.append(.audio) }
         // A trackless stream may still offer search, translation or transcription.
         if !player.subtitleTracks.isEmpty || player.subtitleSearchEnabled
@@ -64,7 +65,13 @@ struct TVPlayerInfoHUD: View {
     var body: some View {
         panel
             .focusSection()
-            .onExitCommand { viewModel.closeHUD() }
+            .onExitCommand {
+                if viewModel.tvPlaybackDetail != nil {
+                    viewModel.tvPlaybackDetail = nil
+                } else {
+                    viewModel.closeHUD()
+                }
+            }
             .disabled(subtitleMenuPresented)
             .opacity(subtitleMenuPresented ? 0 : 1)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -94,18 +101,19 @@ struct TVPlayerInfoHUD: View {
             && !TVPlayerMenu.controls(for: viewModel).contains(viewModel.tvMenu)
     }
 
+    private var infoPanel: some View {
+        HUDInfoPane(viewModel: viewModel)
+            .padding(30)
+            .frame(width: 1100)
+            .tvPlayerGlassPanel(isDialog: false)
+            .padding(.top, 60)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
     @ViewBuilder private var panel: some View {
         switch viewModel.tvMenu {
         case .info:
-            HUDInfoPane(viewModel: viewModel)
-                .padding(30)
-                .frame(width: 1100)
-                .tvPlayerGlassPanel(isDialog: false)
-                .padding(.top, 60)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        case .chapters:
-            HUDChaptersPane(viewModel: viewModel, previews: viewModel.chapterPreviews)
-                .playerMenuPosition()
+            infoPanel
         case .audio:
             HUDAudioPane(viewModel: viewModel)
                 .playerMenuPosition()
@@ -119,6 +127,24 @@ struct TVPlayerInfoHUD: View {
         case .playback:
             HUDVideoPane(viewModel: viewModel)
                 .playerMenuPosition()
+                .disabled(viewModel.tvPlaybackDetail != nil)
+                .opacity(viewModel.tvPlaybackDetail == nil ? 1 : 0)
+                .overlay {
+                    switch viewModel.tvPlaybackDetail {
+                    case .chapters:
+                        HUDChaptersPane(viewModel: viewModel, previews: viewModel.chapterPreviews)
+                            .playerMenuPosition()
+                    case .info:
+                        infoPanel
+                    case nil:
+                        EmptyView()
+                    }
+                }
+                .onChange(of: viewModel.chapters.isEmpty) { _, empty in
+                    if empty && viewModel.tvPlaybackDetail == .chapters {
+                        viewModel.tvPlaybackDetail = nil
+                    }
+                }
         }
     }
 }

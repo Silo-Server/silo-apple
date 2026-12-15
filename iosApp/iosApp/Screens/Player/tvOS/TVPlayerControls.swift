@@ -81,7 +81,7 @@ struct TVPlayerControls: View {
             }
             if viewModel.showControls {
                 idleOverlay
-                    .opacity(isHUDPresented && viewModel.tvMenu == .info ? 0 : 1)
+                    .opacity(viewModel.showsTVInfo ? 0 : 1)
                     .disabled(isHUDPresented)
                     .accessibilityHidden(isHUDPresented)
                     .transition(.opacity)
@@ -437,7 +437,7 @@ struct TVPlayerControls: View {
         VStack(alignment: .leading, spacing: 12) {
             titleFooter
                 .padding(.trailing, isHUDPresented ? viewModel.tvMenu.trailingClearance : 0)
-                .opacity(isHUDPresented && viewModel.tvMenu == .chapters ? 0 : 1)
+                .opacity(isHUDPresented && viewModel.tvPlaybackDetail == .chapters ? 0 : 1)
             TVPlayerScrubber(
                 viewModel: viewModel,
                 isFocused: $isScrubberFocused,
