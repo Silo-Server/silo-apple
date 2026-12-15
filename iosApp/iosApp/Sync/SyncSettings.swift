@@ -259,6 +259,15 @@ struct SyncSettings: View {
         .onChange(of: store.failure) { _, failure in
             if failure == nil { enrollmentFailure = nil }
         }
+        // An account's pages leave with it, whichever page the sheet opened on.
+        .onChange(of: Set(store.accounts.map(\.id))) { _, present in
+            path.removeAll { route in
+                switch route {
+                case .account(let id), .approvals(let id): !present.contains(id)
+                case .page, .match: false
+                }
+            }
+        }
         .onChange(of: path) { _, _ in
             mainPIN = ""
             verifying = nil
@@ -324,7 +333,7 @@ struct SyncSettings: View {
         .modifier(chrome(.page(shown)))
     }
 
-    /// One account, pushed from the list. It leaves when the account does.
+    /// One account, pushed from the list.
     private func accountPage(_ id: String) -> some View {
         let account = store.accounts.first { $0.id == id }
         return Form {
@@ -340,9 +349,6 @@ struct SyncSettings: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .modifier(chrome(.account(id)))
-        .onChange(of: account == nil) { _, gone in
-            if gone { path.removeAll { $0 == .account(id) || $0 == .approvals(id) } }
-        }
     }
 
     /// Sign-in requests can be approved here, so a locked sheet shows none of them.
@@ -737,6 +743,7 @@ struct SyncSettings: View {
             guard unlocked else { return }
             await store.runWhenIdle {
                 try await AccountSessions.resumeMatchCleanup()
+                try reloadLogins()
                 matchReview = try await store.readDeviceMatch()
             }
             if unlocked && !Task.isCancelled { matchLoaded = true }
@@ -776,6 +783,7 @@ struct SyncSettings: View {
                 matchReview = nil
                 perform {
                     try await AccountSessions.resumeMatchCleanup()
+                    try reloadLogins()
                     matchReview = try await store.readDeviceMatch()
                 }
             }
