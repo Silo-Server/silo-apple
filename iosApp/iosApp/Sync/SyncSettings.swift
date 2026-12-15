@@ -25,6 +25,15 @@ enum SyncDestination: String, Identifiable {
     }
 }
 
+/// One page on the sheet's stack. Every pushed page is a value here, so the
+/// path alone says what is showing and code can change it safely.
+enum SyncRoute: Hashable {
+    case page(SyncDestination)
+    case account(String)
+    case approvals(String)
+    case match
+}
+
 struct SyncAccountEntries: View {
     @State private var target: SyncDestination?
     @AppStorage(SyncFirstWatch.watched) private var watched = false
@@ -130,7 +139,7 @@ struct SyncSettings: View {
     @State private var kit = ""
     @State private var deletionVersion: Int?
     @State private var replacedLogin: Account?
-    @State private var path = [SyncDestination]()
+    @State private var path = [SyncRoute]()
     @State private var receiving = false
     @State private var received = false
     @State private var automaticAction = true
@@ -157,11 +166,11 @@ struct SyncSettings: View {
     @State private var unlocked = false
     @State private var saved = [Account]()
     @State private var logins = [Account]()
+    @State private var matchCleanupOwed = false
     @State private var verifying: Account?
     @State private var mainPIN = ""
     @State private var profileChoice: SyncAccount?
     @State private var removing: SyncAccount?
-    @State private var shownAccount: String?
     @State private var removingServer: SyncServerGroup?
     @State private var scanning = false
     @State private var access: SyncGrantRequest?
@@ -183,12 +192,23 @@ struct SyncSettings: View {
     /// The page on top of the stack. Setting it shows that page directly over
     /// the root, so Back always returns to where the sheet opened.
     private var destination: SyncDestination {
-        get { path.last ?? root }
-        nonmutating set { path = newValue == root ? [] : [newValue] }
+        get {
+            for route in path.reversed() { if case .page(let page) = route { return page } }
+            return root
+        }
+        nonmutating set { path = newValue == root ? [] : [.page(newValue)] }
     }
 
-    private var hidesBack: Bool {
-        offeredKit || store.busy || !unlocked || root == .join || root == .enroll
+    /// Back is hidden while a page can't be left. A join or setup form is done
+    /// once passed, so the first page over one hides it too; deeper pages don't.
+    private func hidesBack(_ route: SyncRoute) -> Bool {
+        offeredKit || store.busy || !unlocked || (path.first == route && (root == .join || root == .enroll))
+    }
+
+    private func chrome(_ route: SyncRoute) -> SyncPageChrome {
+        SyncPageChrome(hidesBack: hidesBack(route), busy: store.busy) {
+            if offeredKit { confirmSkip = true } else { dismiss() }
+        }
     }
 
     private func title(_ shown: SyncDestination) -> LocalizedStringResource {
@@ -200,8 +220,14 @@ struct SyncSettings: View {
     private var navigation: some View {
         destinations(NavigationStack(path: $path) {
             form(root)
-                .navigationDestination(for: SyncDestination.self) { form($0) }
-                .navigationDestination(item: $shownAccount) { accountPage($0) }
+                .navigationDestination(for: SyncRoute.self) { route in
+                    switch route {
+                    case .page(let page): form(page)
+                    case .account(let id): accountPage(id)
+                    case .approvals(let id): approvalsPage(id)
+                    case .match: matchPage
+                    }
+                }
         })
         .confirmationDialog(.siloSyncSkipKit, isPresented: $confirmSkip, titleVisibility: .visible) {
             Button(.siloSyncSetupLater) { offeredKit = false; dismiss() }
@@ -234,7 +260,6 @@ struct SyncSettings: View {
             if failure == nil { enrollmentFailure = nil }
         }
         .onChange(of: path) { _, _ in
-            shownAccount = nil
             mainPIN = ""
             verifying = nil
             store.acceptImport = false
@@ -296,13 +321,7 @@ struct SyncSettings: View {
             }
         }
         .navigationTitle(title(shown))
-        .modifier(pageChrome)
-    }
-
-    private var pageChrome: some ViewModifier {
-        SyncPageChrome(hidesBack: hidesBack, busy: store.busy) {
-            if offeredKit { confirmSkip = true } else { dismiss() }
-        }
+        .modifier(chrome(.page(shown)))
     }
 
     /// One account, pushed from the list. It leaves when the account does.
@@ -315,19 +334,26 @@ struct SyncSettings: View {
                 accountSections(account).disabled(store.busy)
             }
         }
-        .navigationTitle(Text(verbatim: account?.username ?? ""))
+        // A locked sheet names no account, in its title either.
+        .navigationTitle(unlocked ? Text(verbatim: account?.username ?? "") : Text(.siloSyncAccounts))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .modifier(pageChrome)
+        .modifier(chrome(.account(id)))
         .onChange(of: account == nil) { _, gone in
-            if gone { shownAccount = nil }
+            if gone { path.removeAll { $0 == .account(id) || $0 == .approvals(id) } }
+        }
+    }
+
+    @ViewBuilder private func approvalsPage(_ id: String) -> some View {
+        if let account = store.accounts.first(where: { $0.id == id }) {
+            SyncApprovalView(store: store, account: account)
         }
     }
 
     private func hubRow(_ title: LocalizedStringResource, systemImage: String, count: Int = 0,
                         to target: SyncDestination) -> some View {
-        NavigationLink(value: target) {
+        NavigationLink(value: SyncRoute.page(target)) {
             LabeledContent {
                 if count > 0 { Text(count, format: .number) }
             } label: {
@@ -346,7 +372,7 @@ struct SyncSettings: View {
                 if store.enabled { hubRow(.siloSyncSecurity, systemImage: "key", to: .recovery) }
             }
             if store.enabled {
-                Section { NavigationLink(value: SyncDestination.advanced) { Text(.siloSyncTurnOffTitle) } }
+                Section { NavigationLink(value: SyncRoute.page(.advanced)) { Text(.siloSyncTurnOffTitle) } }
             }
         case .advanced:
             Group {
@@ -367,9 +393,10 @@ struct SyncSettings: View {
                 localAccount(localID)
             } else {
                 joinedSection
-                if store.enabled, (try? store.deviceMatch(saved: logins))?.needsReview == true {
+                // Opening the match page retries a cleanup an earlier match still owes.
+                if store.enabled, matchCleanupOwed || (try? store.deviceMatch(saved: logins))?.needsReview == true {
                     Section {
-                        SyncMatchLink { matchPage }
+                        SyncMatchLink(value: SyncRoute.match)
                             .disabled(!router.canOpenSyncAccount)
                     }
                 }
@@ -585,7 +612,9 @@ struct SyncSettings: View {
                 if base == SyncPlatform.hosted { Text(.siloSyncSetupMac) }
                 #endif
                 if canCreate { Button(.siloSyncEnable) { destination = .enroll } }
-                NavigationLink(value: SyncDestination.options) { Text(.siloSyncExisting) }
+                NavigationLink(value: SyncRoute.page(.options)) { Text(.siloSyncExisting) }
+                // A Mac on the hosted service can't start a list. Its own service can.
+                if !canCreate { Button(.siloSyncServices) { services = true } }
             }
         } else if store.attention.isEmpty || transferNeedsRetry {
             Section {
@@ -901,20 +930,16 @@ struct SyncSettings: View {
     }
 
     private func accountRow(_ account: SyncAccount) -> some View {
-        Button { shownAccount = account.id } label: {
-            HStack {
-                VStack(alignment: .leading) {
-                    Text(verbatim: account.displayLabel)
-                    if needsSignIn(account) {
-                        Label(.accountSignInAgain, systemImage: "exclamationmark.triangle")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else if account.consent == nil {
-                        Label(.siloSyncProfileChoice, systemImage: "person.2")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+        NavigationLink(value: SyncRoute.account(account.id)) {
+            VStack(alignment: .leading) {
+                Text(verbatim: account.displayLabel)
+                if needsSignIn(account) {
+                    Label(.accountSignInAgain, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if account.consent == nil {
+                    Label(.siloSyncProfileChoice, systemImage: "person.2")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
         }
     }
@@ -947,7 +972,7 @@ struct SyncSettings: View {
                 .disabled(!router.canOpenSyncAccount)
             if !needsSignIn && !password,
                saved.contains(where: { $0.serverUserId == account.account && account.contains($0.origin) }) {
-                NavigationLink { SyncApprovalView(store: store, account: account) } label: {
+                NavigationLink(value: SyncRoute.approvals(account.id)) {
                     Label(.siloSyncPendingSignIns, systemImage: "person.badge.clock")
                 }
             }
@@ -1045,6 +1070,7 @@ struct SyncSettings: View {
     private func reloadLogins() throws {
         logins = try AccountStore.shared.accounts()
         saved = try Self.personalLogins()
+        matchCleanupOwed = try AccountStore.shared.loadIndex()?.pendingMatchCleanup?.isEmpty == false
     }
 
     private func routeRelay() {
@@ -1192,12 +1218,20 @@ private struct SyncPageChrome: ViewModifier {
             .formStyle(.grouped)
             .navigationBarBackButtonHidden(hidesBack)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItem(placement: Self.donePlacement) {
                     Button(.commonDone, action: done).disabled(busy)
                 }
                 if busy { ToolbarItem(placement: .primaryAction) { ProgressView() } }
             }
     }
+
+    // On a Mac sheet the confirmation action answers Return, which would close
+    // a form someone is typing in. On iOS the leading side belongs to Back.
+    #if os(macOS)
+    private static let donePlacement = ToolbarItemPlacement.cancellationAction
+    #else
+    private static let donePlacement = ToolbarItemPlacement.confirmationAction
+    #endif
 }
 
 #if os(iOS)

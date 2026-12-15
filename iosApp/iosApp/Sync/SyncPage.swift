@@ -228,17 +228,17 @@ struct SyncPageSession: View {
     }
 
     private func run() async {
+        relay = channel
         guard !store.busy else { error = true; return }
         store.busy = true
         defer { store.busy = false }
         do {
-            relay = channel
             try await store.refresh()
-            connected = true
             var seen = Set<String>()
             while !Task.isCancelled {
                 guard let state = store.vault else { throw SyncFailure.storage }
                 try await SyncPage.send(state, relay: channel)
+                connected = true
                 let frame = try await channel.next()
                 let type = try frame.syncString("type")
                 if type == "cancel" { dismiss(); return }

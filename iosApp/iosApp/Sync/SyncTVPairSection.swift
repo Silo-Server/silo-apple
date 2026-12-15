@@ -47,7 +47,8 @@ struct SyncPairingView: View {
             }
         }
         .interactiveDismissDisabled(sending != nil)
-        .alert(question.title, isPresented: Binding(get: { stage == 1 && !answered }, set: { _ in })) {
+        // An alert closed without a button still counts as seen: the page then offers Allow itself.
+        .alert(question.title, isPresented: Binding(get: { stage == 1 && !answered }, set: { if !$0 { answered = true } })) {
             Button(.tvPairingAllow) {
                 answered = true
                 allow()
@@ -168,6 +169,8 @@ struct SyncPairingView: View {
     private func allow() {
         switch step {
         case .pageReview(let channel):
+            // The session needs the store to itself. While it is busy the page offers Allow again.
+            guard !store.busy else { return }
             pending = nil
             step = .page(channel)
         case .device(let offer):
@@ -198,6 +201,8 @@ struct SyncPairingView: View {
                 Label(.siloSyncReviewPageTitle, systemImage: "safari")
             } description: {
                 Text(verbatim: SyncServices.selected.page)
+            } actions: {
+                if answered { Button(.tvPairingAllow) { allow() }.disabled(store.busy) }
             }
         case .device(let offer):
             ContentUnavailableView {

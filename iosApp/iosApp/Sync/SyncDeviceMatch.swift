@@ -140,11 +140,11 @@ extension SyncStore {
     }
 }
 
-struct SyncMatchLink<Destination: View>: View {
-    @ViewBuilder let destination: () -> Destination
+struct SyncMatchLink<Value: Hashable>: View {
+    let value: Value
 
     var body: some View {
-        NavigationLink(destination: destination) {
+        NavigationLink(value: value) {
             Label(.siloSyncMatchDevice, systemImage: "arrow.down.circle")
                 .fixedSize(horizontal: false, vertical: true)
         }
