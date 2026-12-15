@@ -266,8 +266,9 @@ enum CacheKey {
         "browse:v2:\(libraryId.map(String.init) ?? "all"):\(filterKey)" + (mediaScope.map { ".type-\($0)" } ?? "")
     }
     /// Per-library facet vocabulary from `/catalog/filters`.
+    static let catalogFiltersPrefix = "catalogFilters:"
     static func catalogFilters(libraryId: Int?, includeTechnical: Bool = true) -> String {
-        "catalogFilters:\(libraryId.map(String.init) ?? "all"):\(includeTechnical ? "technical" : "basic")"
+        catalogFiltersPrefix + "\(libraryId.map(String.init) ?? "all"):\(includeTechnical ? "technical" : "basic")"
     }
     static func librarySections(_ libraryId: Int) -> String {
         "library:\(libraryId):sections"
@@ -303,7 +304,7 @@ enum CacheKey {
         // Browse pages and facet lists are access-filtered per profile, and
         // watch-status filters make a page profile-specific.
         "tvlibrary:",
-        "catalogFilters:",
+        catalogFiltersPrefix,
         // Letter indexes count what the profile may see.
         "browseletters:",
     ]

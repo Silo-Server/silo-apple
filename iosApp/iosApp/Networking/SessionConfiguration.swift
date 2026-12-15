@@ -83,7 +83,40 @@ final class SessionConfiguration {
         seed()
     }
 
+    #if os(iOS)
+    private(set) var metadataAccess: MetadataAccess?
+    let metadataJobs = MetadataRefreshCenter()
+    @ObservationIgnored private var metadataRevision = 0
+
+    private func refreshMetadataAccess() async {
+        guard let owner else { return }
+        metadataRevision &+= 1
+        let revision = metadataRevision
+        let client = SiloAPI.shared.apiV2Client
+        guard let auth = try? await TokenStore.shared.captureRequestAuth(expected: owner).ordinaryIdentity,
+              auth.credentialOwner != .temporary, let account = try? await client.currentUser() else {
+            if revision == metadataRevision { metadataAccess = nil }
+            return
+        }
+        // Foreground profile hydration may already be in flight. Join it
+        // before deciding whether this owner can read admin capabilities.
+        if account.role == .admin, auth.profileId != nil {
+            await CurrentProfileStore.shared.refresh()
+        }
+        guard revision == metadataRevision, self.owner == owner, !Task.isCancelled else { return }
+        let capabilities = account.role == .admin && CurrentProfileStore.shared.freshProfile?.isPrimary == true
+            ? try? await client.metadataCatalogCapabilities(auth: auth) : nil
+        guard await client.isCurrentOwner(auth), revision == metadataRevision, self.owner == owner else { return }
+        metadataAccess = MetadataAccess(auth: auth, account: account, capabilities: capabilities)
+    }
+    #endif
+
     func invalidate() {
+        #if os(iOS)
+        metadataRevision &+= 1
+        metadataAccess = nil
+        metadataJobs.reset()
+        #endif
         generation &+= 1
         mark("owner invalidated")
         socket?.cancel()
@@ -301,7 +334,15 @@ final class SessionConfiguration {
             schedule(changes.contains(.catalogMetadataLanguageOverrides)) {
                 await self.refreshOverrides(stamp: stamp)
             }
-            schedule(changes.profile || checkAccess) { await self.refreshProfile(stamp: stamp) }
+            schedule(changes.profile || checkAccess) {
+                await self.refreshProfile(stamp: stamp)
+                #if os(iOS)
+                // A forced profile read clears freshProfile until it finishes.
+                if checkAccess, !Task.isCancelled, self.generation == stamp, self.owner == owner {
+                    await self.refreshMetadataAccess()
+                }
+                #endif
+            }
             schedule(changes.player) { await PlayerSettings.shared.refreshFromServer() }
             schedule(changes.overlays) { await OverlayPrefsStore.shared.refresh() }
             schedule(changes.spoilers) { await EpisodeSpoilerPreferences.shared.refresh() }
@@ -400,6 +441,9 @@ final class SessionConfiguration {
         async let appLanguage: Void = AppLanguagePreferences.shared.refresh()
         _ = await (overlay, ai, imageSize, requests, shuffle, ratingSources, subtitles, sectionItemLimit, profile,
                    customization, seek, titleArt, spoilers, themeMusic, appLanguage)
+        #if os(iOS)
+        if !Task.isCancelled { await refreshMetadataAccess() }
+        #endif
     }
 
     @MainActor

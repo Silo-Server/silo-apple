@@ -66,6 +66,9 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// site (which owns the view model) and rendered under the overview.
     @ViewBuilder let belowOverview: () -> BelowOverview
 
+    #if os(iOS)
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     #if os(iOS)
     @Environment(AppRouter.self) private var router
@@ -401,7 +404,11 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Movies always get the More menu: it holds "Find Trailers" and, with
     /// downloads on, the download options sheet.
     private var hasOverflowMenu: Bool {
+        #if os(iOS)
+        SiloMediaType.isMovieLibrary(detail.type)
+        #else
         detail.type == "movie"
+        #endif
     }
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
@@ -433,6 +440,9 @@ struct MovieDetailContent<BelowOverview: View>: View {
             .disabled(isFindingTrailers)
         }
         NotInterestedMenuButton(isNotInterested: isNotInterested, action: onToggleNotInterested)
+        #if os(iOS)
+        MetadataManageMenu(target: .from(detail: detail, libraryId: metadataLibrary))
+        #endif
     }
 
     // MARK: - Below the fold

@@ -414,6 +414,13 @@ struct LibrariesTabView: View {
             .onReceive(NotificationCenter.default.publisher(for: .homeSectionsShouldRefresh)) { _ in
                 if mountedTabs.contains(.library) { browseIsStale = true }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+                // Only phones remember hidden tabs. A visible iPad grid needs the same reload.
+                guard selectedTab == .library, let event = note.object as? MetadataItemChangeEvent,
+                      event.libraryId == nil || event.libraryId == activeLibrary.id else { return }
+                browseIsStale = false
+                browseReloadRequests += 1
+            }
             .onChange(of: id) {
                 browseIsStale = false
                 mountedTabs = isPhone ? [selectedTab] : []

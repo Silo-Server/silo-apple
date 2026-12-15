@@ -13,6 +13,10 @@ struct PhoneSeasonChips: View {
     var isUpdatingWatched = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if os(iOS)
+    @Environment(\.metadataSeries) private var metadataSeries
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     /// Under a centred column the chips centre too, while they fit.
     @Environment(\.detailUsesCenteredColumn) private var centersChips
@@ -99,6 +103,12 @@ struct PhoneSeasonChips: View {
             }
             .disabled(isUpdatingWatched || season.episodeCount == 0)
         }
+        #if os(iOS)
+        if let metadataSeries {
+            MetadataManageMenu(target: .from(season: season,
+                                              seriesDetail: metadataSeries, libraryId: metadataLibrary, locale: locale))
+        }
+        #endif
     }
 
     #if os(macOS)

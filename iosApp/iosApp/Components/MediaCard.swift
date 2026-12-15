@@ -219,6 +219,24 @@ struct MediaCard: View {
         cardBody.mediaActionFeedback(personalState.feedback)
     }
 
+    private var hasManagementActions: Bool {
+        #if os(iOS)
+        managementTarget != nil
+        #else
+        false
+        #endif
+    }
+
+    #if os(iOS)
+    private var managementTarget: MetadataCurationTarget? {
+        guard boxSet == nil, seriesContext == nil, let contentId, let access = SessionConfiguration.shared.metadataAccess,
+              let target = MetadataCurationTarget.fromCard(contentId: contentId, mediaType: mediaType,
+                  title: title, year: year, libraryId: browseLibraryId, posterUrl: posterUrl),
+              MetadataManageMenu.available(target, card: true, access: access) else { return nil }
+        return target
+    }
+    #endif
+
     private var cardBody: some View {
         #if os(tvOS)
         // tvOS: button label is just the poster (so the card style lifts the image),
@@ -250,6 +268,12 @@ struct MediaCard: View {
         #else
         iosCardButton.mediaCardMenu(
             hasStateActions: hasStateActions,
+            hasExtraActions: hasManagementActions,
+            extra: {
+                #if os(iOS)
+                if let managementTarget { MetadataManageMenu(target: managementTarget, card: true) }
+                #endif
+            },
             removalTitle: partyRemoval == nil ? removalTitle : .watchPartyNextHide,
             remove: partyRemoval ?? onRemoveFromContinueWatching
         ) { stateMenu }

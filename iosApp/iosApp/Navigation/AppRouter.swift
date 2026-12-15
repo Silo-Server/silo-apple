@@ -429,6 +429,33 @@ final class AppRouter {
         return [root] + itemDetailPushedRoutes.prefix(itemDetailPath.count).map(\.route)
     }
 
+    /// A match can split just one library from a shared title. Keep the path
+    /// and its mirror in step so Back and More Like This use the new identity.
+    func applyMetadataChange(_ event: MetadataItemChangeEvent) {
+        guard var root = presentedItemDetail else { return }
+        if root.request == nil, root.section == nil, root.boxSet == nil,
+           let id = event.replacement(for: root.contentId, library: root.libraryId) {
+            root.contentId = id
+            root.resumeContext = nil
+            itemDetailSeriesSelection = nil
+            presentedItemDetail = root
+        }
+        var routes = Array(itemDetailPushedRoutes.prefix(itemDetailPath.count))
+        var changed = false
+        for index in routes.indices {
+            let entry = routes[index]
+            guard case let .itemDetail(id, _, library, _) = entry.route,
+                  let newID = event.replacement(for: id, library: library) else { continue }
+            routes[index] = PushedRoute(route: .itemDetail(contentId: newID, libraryId: library),
+                                        fromRelatedRail: entry.fromRelatedRail)
+            changed = true
+        }
+        if changed {
+            itemDetailPushedRoutes = routes
+            itemDetailPath = NavigationPath(routes.map(\.route))
+        }
+    }
+
     /// Kept current by the tab view: true while its window would split a
     /// detail page (see `PhoneDetailHeroLayout.usesSplitLayout`), as on an
     /// iPad or the iPhone Duo's open display held in landscape. A page sheet
