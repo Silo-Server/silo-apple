@@ -187,8 +187,10 @@ struct ChooseArtworkSheet: View {
                            subtitle: AppLanguage.string(model.slotImages.isEmpty ? .curationNoArtworkMessage : .curationEmptyFilter))
         } else {
             let minimum: CGFloat = model.activeSlot == .poster ? 105 : 158
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 10)], spacing: 12) {
+            let selection = model.previewImage
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 10, alignment: .top)], spacing: 12) {
                 ForEach(model.filteredImages) { image in
+                    let isSelected = image == selection
                     Button { model.selectedImage = image } label: {
                         VStack(spacing: 4) {
                             Color.siloSurfaceElevated.aspectRatio(model.activeSlot.aspectRatio, contentMode: .fit)
@@ -199,15 +201,14 @@ struct ChooseArtworkSheet: View {
                                 }
                                 .clipShape(.rect(cornerRadius: 8))
                                 .overlay {
-                                    if image == model.selectedImage {
+                                    if isSelected {
                                         RoundedRectangle(cornerRadius: 8).strokeBorder(.primary, lineWidth: 3)
                                     }
                                 }
-                            if model.isCurrent(image) { Text(.curationCurrentBadge) }
                             Text(image.displayProvider)
                             if let resolution = image.resolutionText { Text(resolution) }
                         }.font(.caption)
-                    }.buttonStyle(.plain).accessibilityAddTraits(image == model.selectedImage ? .isSelected : [])
+                    }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
         }
