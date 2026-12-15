@@ -13,6 +13,9 @@ struct ItemDetailView: View {
 
     @State private var resolvedSeries: SeriesDetailContext?
     @State private var resolvedSourceID: String?
+    #if os(iOS)
+    @Environment(AppRouter.self) private var router: AppRouter?
+    #endif
 
     private var seriesContext: SeriesDetailContext? {
         resolvedSourceID == contentId ? resolvedSeries : nil
@@ -42,6 +45,15 @@ struct ItemDetailView: View {
         )
         .id(CacheKey.itemDetail(destinationID, libraryId: libraryId))
         .environment(\.browseLibraryId, libraryId)
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+            // A deep link can still be recorded as a leaf while displaying its series.
+            guard let context = seriesContext, let change = note.object as? MetadataItemChangeEvent,
+                  let newID = change.replacement(for: context.seriesContentId, library: libraryId) else { return }
+            router?.applyMetadataChange(.init(contentId: contentId, replacedByContentId: newID,
+                                               seriesId: context.seriesContentId, libraryId: change.libraryId))
+        }
+        #endif
         #endif
     }
 }

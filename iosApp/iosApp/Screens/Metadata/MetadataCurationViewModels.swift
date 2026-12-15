@@ -131,7 +131,7 @@ final class FixMatchViewModel {
 
         guard !Task.isCancelled, access.isCurrent else { return }
         if access.canEditArtwork {
-            await loadMultiLibraryContext(generation: initialGeneration)
+            await loadMultiLibraryContext()
         }
 
         guard initialGeneration == searchGeneration, !Task.isCancelled else { return }
@@ -350,14 +350,14 @@ final class FixMatchViewModel {
         )
     }
 
-    private func loadMultiLibraryContext(generation: Int) async {
+    private func loadMultiLibraryContext() async {
         guard let access, let profile = access.auth.profileId else { return }
         let identity = APIv2Client.requestIdentity(access.auth, profile: profile)
         async let filesFetch: [AdminItemFile]? = try? SiloAPI.shared.apiV2Client.adminItemFiles(id: target.contentId, auth: access.auth)
         async let librariesFetch: LibrariesResponse? = try? SiloAPI.shared.libraries(requestIdentity: identity)
         let (files, librariesResponse) = await (filesFetch, librariesFetch)
 
-        guard let files, generation == searchGeneration, !Task.isCancelled else { return }
+        guard let files, access.isCurrent, !Task.isCancelled else { return }
         itemFiles = files
         let distinctLibraryIds = Set(files.compactMap { Int($0.libraryId) })
         guard distinctLibraryIds.count > 1 else { return }
@@ -372,7 +372,10 @@ final class FixMatchViewModel {
         if let currentLib = selectedLibraryId, distinctLibraryIds.contains(currentLib) {
             return
         }
+        // A typed search may have started without scope before discovery finished.
+        let needsSearch = isSearching || hasCompletedSearch || searchTask != nil
         selectedLibraryId = libraryOptions.first?.id
+        if needsSearch { triggerSearch() }
     }
 }
 

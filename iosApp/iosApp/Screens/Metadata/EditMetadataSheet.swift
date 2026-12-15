@@ -14,6 +14,7 @@ final class EditMetadataViewModel {
 
     private(set) var original: ItemDetail?
     private(set) var isLoading = true
+    private var loadRevision = 0
     private(set) var isSaving = false
     var errorMessage: String?
 
@@ -120,25 +121,33 @@ final class EditMetadataViewModel {
         computeFieldDiff().validationError
     }
 
-    func loadIfNeeded() async {
-        guard let access, access.isCurrent else { return }
-        if original != nil {
-            isLoading = false
-            return
-        }
-        isLoading = true
+    func loadIfNeeded(afterTranslation: Bool = false) async {
+        guard let access, access.isCurrent, !isSaving, original == nil || afterTranslation else { return }
+        loadRevision += 1
+        let revision = loadRevision
+        isLoading = original == nil
+        defer { if loadRevision == revision { isLoading = false } }
         errorMessage = nil
         do {
             let fetched = try await SiloAPI.shared.itemDetail(
                 contentId: target.contentId,
                 libraryId: target.libraryId, owner: access.auth
             )
-            original = fetched
-            populateDraft(from: fetched)
+            guard revision == loadRevision, access.isCurrent, !Task.isCancelled, !isSaving else { return }
+            acceptSnapshot(fetched)
         } catch {
+            guard revision == loadRevision, access.isCurrent, !Task.isCancelled else { return }
             errorMessage = ErrorState(error).message
         }
-        isLoading = false
+    }
+
+    func acceptSnapshot(_ fetched: ItemDetail) {
+        guard !hasUnsavedChanges else {
+            errorMessage = AppLanguage.string(.curationTranslated(target.displayTitle))
+            return
+        }
+        original = fetched
+        populateDraft(from: fetched)
     }
 
     func isLocked(_ lock: MetadataFieldLock) -> Bool {
@@ -181,7 +190,8 @@ final class EditMetadataViewModel {
     private func buildPatch(from diff: FieldDiffResult) -> AdminItemMetadataPatch {
         var patch = diff.patch
         let finalLocks = effectiveLocks(for: diff)
-        if finalLocks != originalLocks {
+        // Editing an already locked group still asserts its lock at Save.
+        if finalLocks != originalLocks || !diff.changedLocks.isEmpty {
             // Preserve lock IDs the server stores for non-edited groups (cast, crew, videos, …).
             let mergedIds = Set(finalLocks.map(\.rawValue)).union(preservedUnknownLockIds)
             patch.lockedFields = mergedIds.sorted()
@@ -206,9 +216,10 @@ final class EditMetadataViewModel {
     /// The metadata endpoint replaces the entire lock list and has no revision
     /// precondition. Apply just this draft's changes to the latest server list.
     func reconciledLocks(_ proposed: [Int], latest: [Int]) -> [Int] {
-        let base = Set(original?.lockedFields ?? [])
         let intended = Set(proposed)
-        return Set(latest).subtracting(base.subtracting(intended)).union(intended.subtracting(base)).sorted()
+        let changed = intended.symmetricDifference(original?.lockedFields ?? [])
+        let touched = changed.union(computeFieldDiff().changedLocks.map(\.rawValue))
+        return Set(latest).subtracting(touched).union(intended.intersection(touched)).sorted()
     }
 
     func save() async -> Bool {
@@ -663,6 +674,11 @@ struct EditMetadataSheet: View {
         }
         .interactiveDismissDisabled(model.hasUnsavedChanges || busy)
         .task { await model.loadIfNeeded() }
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { note in
+            guard let event = note.object as? MetadataItemChangeEvent, event.translationCompleted,
+                  event.contentId == model.target.contentId else { return }
+            Task { await model.loadIfNeeded(afterTranslation: true) }
+        }
         .alert(Text(.curationNotice), isPresented: Binding(
             get: { model.errorMessage != nil && model.original != nil },
             set: { if !$0 { model.errorMessage = nil } }
@@ -751,21 +767,28 @@ struct EditMetadataSheet: View {
     }
 
     private func date(_ label: LocalizedStringResource, _ value: Binding<String>) -> some View {
+        // Date-only values can fall on days skipped by a local time zone.
         let selection = Binding<Date>(
-            get: { DetailDateFormatting.calendarDate(value.wrappedValue, in: .current) ?? Date() },
+            get: { DetailDateFormatting.calendarDate(value.wrappedValue, in: .gmt) ?? Date() },
             set: { day in
-                let date = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: day)
-                value.wrappedValue = String(format: "%04d-%02d-%02d", date.year!, date.month!, date.day!)
+                value.wrappedValue = day.formatted(.iso8601.year().month().day())
             }
         )
         return LabeledContent {
             if value.wrappedValue.isEmpty {
-                Button(.curationAddedValue) { selection.wrappedValue = Date() }
+                Button(.curationAddedValue) {
+                    value.wrappedValue = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+                }
                     .buttonStyle(.borderless)
             } else {
                 HStack {
-                    DatePicker(selection: selection, displayedComponents: .date) { Text(label) }
-                        .labelsHidden()
+                    if DetailDateFormatting.calendarDate(value.wrappedValue, in: .gmt) != nil {
+                        DatePicker(selection: selection, displayedComponents: .date) { Text(label) }
+                            .environment(\.timeZone, .gmt)
+                            .labelsHidden()
+                    } else {
+                        Text(verbatim: value.wrappedValue)
+                    }
                     Button {
                         value.wrappedValue = ""
                     } label: {

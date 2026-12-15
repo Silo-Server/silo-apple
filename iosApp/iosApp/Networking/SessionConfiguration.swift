@@ -98,7 +98,12 @@ final class SessionConfiguration {
             if revision == metadataRevision { metadataAccess = nil }
             return
         }
-        // The capability endpoint is restricted to acting administrators.
+        // Foreground profile hydration may already be in flight. Join it
+        // before deciding whether this owner can read admin capabilities.
+        if account.role == .admin, auth.profileId != nil {
+            await CurrentProfileStore.shared.refresh()
+        }
+        guard revision == metadataRevision, self.owner == owner, !Task.isCancelled else { return }
         let capabilities = account.role == .admin && CurrentProfileStore.shared.freshProfile?.isPrimary == true
             ? try? await client.metadataCatalogCapabilities(auth: auth) : nil
         guard await client.isCurrentOwner(auth), revision == metadataRevision, self.owner == owner else { return }
@@ -329,10 +334,15 @@ final class SessionConfiguration {
             schedule(changes.contains(.catalogMetadataLanguageOverrides)) {
                 await self.refreshOverrides(stamp: stamp)
             }
-            schedule(changes.profile || checkAccess) { await self.refreshProfile(stamp: stamp) }
-            #if os(iOS)
-            schedule(checkAccess) { await self.refreshMetadataAccess() }
-            #endif
+            schedule(changes.profile || checkAccess) {
+                await self.refreshProfile(stamp: stamp)
+                #if os(iOS)
+                // A forced profile read clears freshProfile until it finishes.
+                if checkAccess, !Task.isCancelled, self.generation == stamp, self.owner == owner {
+                    await self.refreshMetadataAccess()
+                }
+                #endif
+            }
             schedule(changes.player) { await PlayerSettings.shared.refreshFromServer() }
             schedule(changes.overlays) { await OverlayPrefsStore.shared.refresh() }
             schedule(changes.spoilers) { await EpisodeSpoilerPreferences.shared.refresh() }

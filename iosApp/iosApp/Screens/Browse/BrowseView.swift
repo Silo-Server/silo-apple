@@ -107,6 +107,11 @@ struct BrowseView: View {
         .onChange(of: reloadRequest) {
             Task { await viewModel.refresh() }
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: .metadataItemDidChange)) { _ in
+            Task { await viewModel.loadFacetsIfNeeded(refresh: true) }
+        }
+        #endif
         .onChange(of: viewModel.filteredTotal, initial: true) {
             filteredCount?.wrappedValue = viewModel.filteredTotal
         }

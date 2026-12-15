@@ -390,6 +390,25 @@ final class MetadataCurationTests: XCTestCase {
     // MARK: - Fix Match Scope Isolation & Target Allow-Lists
 
     @MainActor
+    func testTranslationAndConcurrentUnlockPreserveLocalIntent() throws {
+        let decoder = HTTPClient.makeJSONDecoder()
+        let initial = try decoder.decode(ItemDetail.self, from: Data(#"{"content_id":"item","type":"movie","title":"A","locked_fields":[0,92]}"#.utf8))
+        let fresh = try decoder.decode(ItemDetail.self, from: Data(#"{"content_id":"item","type":"movie","title":"B","overview":"Translated","locked_fields":[0,92]}"#.utf8))
+        let model = EditMetadataViewModel(target: .from(detail: initial), preloadedDetail: initial)
+        model.acceptSnapshot(fresh)
+        XCTAssertEqual(model.overview, "Translated")
+        XCTAssertFalse(model.hasUnsavedChanges)
+        model.title = "My edit"
+        model.acceptSnapshot(initial)
+        XCTAssertEqual(model.title, "My edit")
+        XCTAssertNotNil(model.errorMessage)
+        let locks = try XCTUnwrap(model.buildPatch().lockedFields)
+        XCTAssertEqual(model.reconciledLocks(locks, latest: [15]), [0, 15])
+        model.toggleLock(.name)
+        XCTAssertEqual(model.reconciledLocks(try XCTUnwrap(model.buildPatch().lockedFields), latest: [0, 15]), [15])
+    }
+
+    @MainActor
     func testFixMatchSwitchLibraryClearsStaleSelectionAndDisablesApply() throws {
         let target = MetadataCurationTarget(
             contentId: "movie:10",
@@ -515,12 +534,31 @@ final class MetadataCurationTests: XCTestCase {
     }
 
     @MainActor
+    func testCurationInvalidatesSharedAndScopedFilterVocabulary() throws {
+        let detail = try JSONDecoder().decode(ItemDetail.self, from: Data(#"{"contentId":"edited","type":"movie","title":"Edited"}"#.utf8))
+        let filters = APIv2CatalogFilters(genres: ["Old"], studios: [], networks: [], countries: [],
+                                          contentRatings: [], originalLanguages: [], authors: [], narrators: [],
+                                          series: [], technical: nil)
+        let keys = [CacheKey.catalogFilters(libraryId: nil), CacheKey.catalogFilters(libraryId: 1),
+                    CacheKey.catalogFilters(libraryId: 2, includeTechnical: false)]
+        for key in keys { ResponseCache.shared.set(filters, for: key) }
+        let token = ResponseCache.shared.writeToken
+        MetadataCurationCache.invalidate(.from(detail: detail, libraryId: 1))
+        for key in keys {
+            XCTAssertNil(ResponseCache.shared.get(key, as: APIv2CatalogFilters.self))
+            XCTAssertTrue(ResponseCache.shared.wasInvalidated(key, after: token))
+        }
+    }
+
+    @MainActor
     func testRematchReplacesOnlyTheAffectedLibraryAndSurvivesRefit() throws {
         let router = AppRouter()
+        let split = MetadataItemChangeEvent(contentId: "old", replacedByContentId: "split", seriesId: "old", libraryId: 2)
+        XCTAssertNil(split.replacement(for: "old", library: nil))
         router.presentItemDetail(contentId: "old", libraryId: 1)
         router.itemDetailSeriesSelectionDidChange(SeriesDetailContext(seriesContentId: "old", episodeContentId: "part", seasonNumber: 1))
         router.presentItemDetail(contentId: "old", libraryId: 2)
-        router.applyMetadataChange(.init(contentId: "old", replacedByContentId: "split", seriesId: "old", libraryId: 2))
+        router.applyMetadataChange(split)
         XCTAssertEqual(router.visibleItemDetailRoutes, [.itemDetail(contentId: "old", libraryId: 1),
                                                       .itemDetail(contentId: "split", libraryId: 2)])
         router.goBackInItemDetail()

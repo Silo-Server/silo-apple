@@ -355,6 +355,18 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertEqual(model.episodes.map(\.episodeNumber), [1, 2])
         XCTAssertNil(model.episodesBySeason[1])
         XCTAssertEqual(model.episodesBySeason[3], model.episodes)
+
+        let remaining = try JSONDecoder().decode(Season.self, from: Data(#"{"contentId":"remaining","seasonNumber":1,"episodeCount":1}"#.utf8))
+        ResponseCache.shared.removeItemMetadata(contentId: id)
+        await model.reloadAfterCuration(contentId: id, fetchDetail: { _ in detail },
+            fetchSeasons: { _ in SeasonsResponse(seasons: [remaining]) },
+            fetchEpisodes: { _, number in
+                XCTAssertEqual(number, 1)
+                return EpisodesResponse(episodes: [])
+            })
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
+        XCTAssertNil(model.episodesBySeason[3])
+        XCTAssertTrue(model.episodes.isEmpty)
     }
 
     func testContinueWatchingCachedSeasonAndEpisodesPaintWithoutAwaitingNetwork() throws {

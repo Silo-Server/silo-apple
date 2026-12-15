@@ -684,8 +684,12 @@ class ItemDetailViewModel {
                 // Re-point at the freshly-loaded instance of the same
                 // season so its progress counters are current, without
                 // re-fetching the episode rail the user is looking at.
-                selectedSeason = seasons.first(where: { $0.seasonNumber == keepSeason })
-                    ?? selectedSeason
+                if let retained = seasons.first(where: { $0.seasonNumber == keepSeason }) {
+                    selectedSeason = retained
+                } else if seasonsLoadState == .loaded, let fallback = preferredInitialSeason(seasons: seasons) {
+                    await selectSeason(fallback, forceRefresh: true, coalescesMetadataRequest: coalescesMetadataRequests,
+                                       fetchEpisodes: fetchEpisodes)
+                }
             }
         }
     }

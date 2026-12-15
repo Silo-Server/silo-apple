@@ -119,7 +119,7 @@ struct FixMatchSheet: View {
         .autocorrectionDisabled()
         .textInputAutocapitalization(.never)
         .onSubmit { model.triggerSearch() }
-        .disabled(model.isLoadingInitial)
+        .disabled(model.isLoadingInitial || model.isSearching)
     }
 
     @ViewBuilder private var results: some View {

@@ -88,9 +88,11 @@ struct MetadataItemChangeEvent: Equatable, Sendable {
     let seriesId: String?
     let libraryId: Int?
 
+    var translationCompleted = false
+
     func replacement(for id: String, library: Int?) -> String? {
         guard id == contentId, let newID = replacedByContentId, !newID.isEmpty, newID != id,
-              library == nil || libraryId == nil || library == libraryId else { return nil }
+              libraryId == nil || library == libraryId else { return nil }
         return newID
     }
 }
@@ -103,12 +105,16 @@ extension Notification.Name {
 
 @MainActor
 enum MetadataCurationCache {
-    static func invalidate(_ target: MetadataCurationTarget, replacedBy newID: String? = nil, libraryId: Int? = nil) {
+    static func invalidate(_ target: MetadataCurationTarget, replacedBy newID: String? = nil,
+                           libraryId: Int? = nil, translationCompleted: Bool = false) {
         let ids = Set([target.contentId, newID, target.seriesId].compactMap { $0 })
         for id in ids { ResponseCache.shared.removeItemMetadata(contentId: id) }
         PersonalStateSync.invalidateDerivedLists()
+        // Shared items contribute to both scoped and all-library filter lists.
+        ResponseCache.shared.removeAll(withPrefix: CacheKey.catalogFiltersPrefix)
         let event = MetadataItemChangeEvent(contentId: target.contentId, replacedByContentId: newID,
-                                            seriesId: target.seriesId, libraryId: libraryId ?? target.libraryId)
+                                            seriesId: target.seriesId, libraryId: libraryId ?? target.libraryId,
+                                            translationCompleted: translationCompleted)
         NotificationCenter.default.post(name: .metadataItemDidChange, object: event)
     }
 }

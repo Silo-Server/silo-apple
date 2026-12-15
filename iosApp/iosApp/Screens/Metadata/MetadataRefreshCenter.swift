@@ -84,7 +84,7 @@ final class MetadataRefreshCenter {
                 if self.translations[target.contentId]?.id == job.id { self.translations[target.contentId] = match }
             }
             guard access.isCurrent, !Task.isCancelled else { return }
-            MetadataCurationCache.invalidate(target)
+            MetadataCurationCache.invalidate(target, translationCompleted: current.status == "completed")
             if current.status == "completed" {
                 self.show(AppLanguage.string(.curationTranslated(target.displayTitle)))
             } else {
@@ -137,9 +137,20 @@ final class MetadataRefreshCenter {
             guard await client.isCurrentOwner(access.auth), !Task.isCancelled else { throw CancellationError() }
             do { return try await read() }
             catch {
-                guard !(error is DecodingError), !(error is CancellationError),
-                      ErrorState(error).isTransient else { throw error }
-                delay = max(interval, min(60, delay * 2))
+                guard !Task.isCancelled, await client.isCurrentOwner(access.auth) else { throw CancellationError() }
+                let state = ErrorState(error)
+                if !(error is DecodingError), !(error is CancellationError), state.isTransient {
+                    delay = max(interval, min(60, delay * 2))
+                    continue
+                }
+                // A rejected status read says nothing about the accepted write.
+                // Keep its ID and retry the read on the next foreground transition.
+                show(state.message, failed: true)
+                for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
+                    break
+                }
+                try Task.checkCancellation()
+                delay = max(1, interval)
             }
         }
     }
