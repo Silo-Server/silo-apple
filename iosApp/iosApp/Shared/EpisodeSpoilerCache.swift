@@ -18,18 +18,7 @@ enum EpisodeSpoilerCache {
         in defaults: UserDefaults = SharedStorage.suite,
         legacyOwner: AccountScopedKeyAdoption.LegacyOwner = LegacyLocalDataOwner.localAccountId(forServer:)
     ) -> Bool {
-        guard let scope, scope.profileId != nil else { return false }
-        return confirmedImagePolicy(scope: scope, in: defaults, legacyOwner: legacyOwner) ?? true
-    }
-
-    /// No answer is distinct from a confirmed "show". Do not rewrite the
-    /// record from the extension or adopt another account's legacy setting.
-    static func confirmedImagePolicy(
-        scope: AccountScope,
-        in defaults: UserDefaults = SharedStorage.suite,
-        legacyOwner: AccountScopedKeyAdoption.LegacyOwner = LegacyLocalDataOwner.localAccountId(forServer:)
-    ) -> Bool? {
-        guard let profileId = scope.profileId else { return nil }
+        guard let scope, let profileId = scope.profileId else { return false }
         let key = AccountScopedKeyAdoption.readableKey(
             prefix,
             serverId: scope.serverId,
@@ -41,11 +30,12 @@ enum EpisodeSpoilerCache {
         let scopedKey = AccountScopedKeyAdoption.key(prefix, serverId: scope.serverId,
             localAccountId: scope.localAccountId, profileId: profileId)
         if defaults.bool(forKey: scopedKey + ".unsupported") {
-            return defaults.object(forKey: key) == nil ? false : nil
+            // Conflicting evidence stays masked until the app resolves it.
+            return defaults.object(forKey: key) != nil
         }
         guard let data = defaults.data(forKey: key),
               let stored = try? JSONDecoder().decode(Stored.self, from: data)
-        else { return nil }
+        else { return true }
         return stored.values.hidesImages
     }
 

@@ -107,8 +107,7 @@ enum HomeWatchStateRealtime {
         let session = URLSession(configuration: options, delegate: SocketDelegate(), delegateQueue: nil)
         let (signals, output) = AsyncStream<(UUID, Signal)>.makeStream()
         var reads = [UUID: Task<Void, Never>]()
-        var accepted = [UUID: Set<String>]()
-        var current: UUID?
+        var current: (id: UUID, channels: Set<String>)?
         var recent = [String]()
         var gap = negotiationFailures > 0
         var failures = 0
@@ -131,27 +130,25 @@ enum HomeWatchStateRealtime {
         connect()
         for await (id, signal) in signals {
             guard !Task.isCancelled, generation == configuration.generation,
-                  owner.account.credentialGenerationID == tokens.ownerSnapshot.credentialGenerationID,
-                  tokens.ownerSnapshot.profileId == profile else { break }
+                  tokens.ownerSnapshot.matches(owner) else { break }
             guard reads[id] != nil else { continue }
             switch signal {
             case .subscribed(let subscribed):
-                if let old = current, old != id {
-                    if let prior = accepted[old], !prior.isSubset(of: subscribed) { gap = true }
-                    reads.removeValue(forKey: old)?.cancel()
-                    accepted[old] = nil
+                if let old = current, old.id != id {
+                    if !old.channels.isSubset(of: subscribed) { gap = true }
+                    reads.removeValue(forKey: old.id)?.cancel()
                 } else if subscribed.contains("user_state") {
                     NotificationCenter.default.post(name: changed, object: nil)
                 }
                 failures = 0
-                current = id
-                accepted[id] = subscribed
+                current = (id, subscribed)
                 if gap { configuration.invalidateSettings(afterGap: true) }
                 gap = false
             case .renew:
-                if id == current, reads.count == 1 { connect() }
+                if id == current?.id, reads.count == 1 { connect() }
             case .event(let frame):
-                guard let channel = frame.channel, accepted[id]?.contains(channel) == true else { continue }
+                guard let current, current.id == id, let channel = frame.channel,
+                      current.channels.contains(channel) else { continue }
                 if let eventID = frame.eventID, !eventID.isEmpty {
                     let key = channel + "/" + eventID
                     if recent.contains(key) { continue }
@@ -165,22 +162,18 @@ enum HomeWatchStateRealtime {
                 }
             case .disconnected(let accessChanged):
                 reads[id] = nil
-                accepted[id] = nil
-                if current == id {
+                if accessChanged || current?.id == id {
                     current = nil
-                    gap = true
+                    gap = !accessChanged
                 }
                 if accessChanged {
                     for read in reads.values { read.cancel() }
                     reads.removeAll()
-                    accepted.removeAll()
-                    current = nil
                     let immediate = lastAccessChange.map { ContinuousClock.now - $0 > .seconds(10) } ?? true
                     lastAccessChange = .now
                     // A changed access fingerprint is narrower than an
                     // outage. Recheck the affected account and library data.
                     configuration.invalidateSettings(keys: [.uiDisabledLibraryIds], accessChanged: true)
-                    gap = false
                     // The server can change the library or language scope
                     // without ending this login. Recheck before minting a ticket.
                     let verified = try? await tokens.withOwnerFence(owner) {

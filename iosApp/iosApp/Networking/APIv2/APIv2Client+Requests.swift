@@ -15,10 +15,7 @@ extension APIv2Client {
     // MARK: getRequestStatus
 
     func requestsStatus(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> RequestsFeatureStatus {
-        let response = try await requestsSend("GET", path: "/api/v2/requests/status", status: 200,
-                                              expectedIdentity: expectedIdentity)
-        return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url)
-            .decode(RequestsFeatureStatus.self, from: response.data)
+        try await requestsCall("GET", path: "/api/v2/requests/status", status: 200, expectedIdentity: expectedIdentity)
     }
 
     // MARK: searchRequestMedia
@@ -145,8 +142,10 @@ extension APIv2Client {
     // MARK: Transport
 
     private func requestsCall<T: Decodable>(_ method: String, path: String, query: [String: String] = [:],
-                                            body: Data? = nil, status: Int) async throws -> T {
-        let response = try await requestsSend(method, path: path, query: query, body: body, status: status)
+                                            body: Data? = nil, status: Int,
+                                            expectedIdentity: HTTPRequestIdentity? = nil) async throws -> T {
+        let response = try await requestsSend(method, path: path, query: query, body: body, status: status,
+                                              expectedIdentity: expectedIdentity)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(T.self, from: response.data)
     }
 

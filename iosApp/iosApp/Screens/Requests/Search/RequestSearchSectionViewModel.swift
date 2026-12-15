@@ -37,33 +37,32 @@ final class RequestSearchSectionViewModel {
     func onQueryChanged(_ query: String) {
         cancelPendingSearch()
         let trimmed = query.trimmingCharacters(in: .whitespaces)
-        guard RequestsFeatureStore.shared.isEnabled, trimmed.count > 1 else {
+        let access = RequestsFeatureStore.shared
+        guard access.isEnabled, trimmed.count > 1 else {
             results = []
             settled = nil
             return
         }
-        let access = RequestsFeatureStore.shared
-        let generation = access.generation
-        let input = RequestSearchInput(query: trimmed, granted: true, generation: generation)
+        let input = RequestSearchInput(query: trimmed, granted: true, generation: access.generation)
         guard input != settled else { return }
         settled = nil
         results = []
         searchTask = Task {
             // Same 300ms debounce as `SearchViewModel` for a single feel.
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled, generation == access.generation else { return }
+            guard !Task.isCancelled, input.generation == access.generation else { return }
             if access.needsCheck { await access.ensureAccess() }
-            guard !Task.isCancelled, generation == access.generation, access.canSend else { return }
-            await performSearch(trimmed, generation: generation)
+            guard !Task.isCancelled, input.generation == access.generation, access.canSend else { return }
+            await performSearch(input)
         }
     }
 
-    private func performSearch(_ trimmed: String, generation: Int) async {
+    private func performSearch(_ input: RequestSearchInput) async {
         do {
-            let page = try await api.requestsSearch(query: trimmed)
-            guard !Task.isCancelled, RequestsFeatureStore.shared.generation == generation,
+            let page = try await api.requestsSearch(query: input.query)
+            guard !Task.isCancelled, RequestsFeatureStore.shared.generation == input.generation,
                   RequestsFeatureStore.shared.canSend else { return }
-            settled = RequestSearchInput(query: trimmed, granted: true, generation: generation)
+            settled = input
             // Only titles the library can't already answer — in-library
             // matches are what the catalog grid above is for.
             results = Array(page.results.lazy
@@ -73,9 +72,7 @@ final class RequestSearchSectionViewModel {
             guard !Task.isCancelled else { return }
             // A refusal triggers a status recheck. Replaying this same
             // query on every affirmative recheck would loop indefinitely.
-            if RequestsFeatureStore.shouldReprobe(after: error) {
-                settled = RequestSearchInput(query: trimmed, granted: true, generation: generation)
-            }
+            if RequestsFeatureStore.shouldReprobe(after: error) { settled = input }
             results = []
         }
     }
