@@ -271,6 +271,9 @@ struct TVSubtitleAppearanceDialog: View {
             .tvPlayerGlassPanel()
             .focusSection()
             .defaultFocus($focusedField, .style)
+            .modifier(HUDPaneEntry {
+                if activePicker == nil { focusedField = .style }
+            })
             .disabled(activePicker != nil)
             .opacity(activePicker != nil ? 0.28 : 1)
 
@@ -297,7 +300,9 @@ struct TVSubtitleAppearanceDialog: View {
     private func closePicker() {
         guard let field = activePicker?.returnField else { return }
         activePicker = nil
-        focusedField = field
+        DispatchQueue.main.async {
+            if activePicker == nil { focusedField = field }
+        }
     }
 
     private var opacityLabel: String {
@@ -460,6 +465,9 @@ struct TVSubtitleBrightnessDialog: View {
             .tvPlayerGlassPanel()
             .focusSection()
             .defaultFocus($focusedField, matchesSystem ? .close : .range(orderedRanges[0]))
+            .modifier(HUDPaneEntry {
+                if activePicker == nil { focusedField = matchesSystem ? .close : .range(orderedRanges[0]) }
+            })
             .disabled(activePicker != nil)
             .opacity(activePicker != nil ? 0.28 : 1)
 
@@ -483,7 +491,9 @@ struct TVSubtitleBrightnessDialog: View {
     private func closePicker() {
         guard let field = activePicker?.returnField else { return }
         activePicker = nil
-        focusedField = field
+        DispatchQueue.main.async {
+            if activePicker == nil { focusedField = field }
+        }
     }
 
     private static func brightnessOptions(current: Int) -> [HUDDropdownOption] {
