@@ -152,13 +152,16 @@ struct SyncPairingView: View {
         }
     }
 
-    /// What the scanned code asks for, with whom, in the words of the alert.
+    /// What the scanned code asks for, in the words of the alert. Silo's own text comes
+    /// first; a name the other device supplied follows it, cleaned and in quotes.
     private var question: (title: Text, message: String) {
         switch step {
         case .device(let offer):
-            (Text(.siloSyncReviewDeviceTitle), offer.peer.name + "\n\n" + AppLanguage.string(.siloSyncTransferPrompt))
+            let name = SyncDevicePeer.display(offer.peer.name)
+            let prompt = AppLanguage.string(.siloSyncTransferPrompt)
+            return (Text(.siloSyncReviewDeviceTitle), name.isEmpty ? prompt : prompt + "\n\n“" + name + "”")
         default:
-            (Text(.siloSyncReviewPageTitle), SyncServices.selected.page + "\n\n" + AppLanguage.string(.siloSyncReviewPage))
+            return (Text(.siloSyncReviewPageTitle), AppLanguage.string(.siloSyncReviewPage) + "\n\n" + SyncServices.selected.page)
         }
     }
 
@@ -200,7 +203,7 @@ struct SyncPairingView: View {
             ContentUnavailableView {
                 Label(.siloSyncReviewDeviceTitle, systemImage: "person.badge.key")
             } description: {
-                Text(verbatim: offer.peer.name)
+                Text(verbatim: SyncDevicePeer.display(offer.peer.name))
             } actions: {
                 // The alert is gone once answered: a send that couldn't start or didn't finish is retried here.
                 if sending != nil {
