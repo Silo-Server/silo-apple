@@ -199,7 +199,9 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
     /// page does the same on iPhone and iPad.
     var onBack: (() -> Void)?
     @ViewBuilder var topBar: () -> TopBar
-    @ViewBuilder var content: () -> Content
+    // Build the form with its parent. Keyboard and window size changes should
+    // lay out the existing fields without running their builder on every frame.
+    @ViewBuilder var content: Content
 
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -313,7 +315,7 @@ struct MarqueeStage<TopBar: View, Content: View>: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         Spacer(minLength: 0)
-                        content()
+                        content
                         if centered {
                             Spacer(minLength: 0)
                         }
@@ -521,7 +523,7 @@ extension MarqueeStage where TopBar == EmptyView {
         maxWidth: CGFloat = 440,
         avoidsKeyboard: Bool = true,
         onBack: (() -> Void)? = nil,
-        @ViewBuilder content: @escaping () -> Content
+        @ViewBuilder content: () -> Content
     ) {
         self.scrim = scrim
         self.frostStart = frostStart
@@ -529,7 +531,7 @@ extension MarqueeStage where TopBar == EmptyView {
         self.avoidsKeyboard = avoidsKeyboard
         self.onBack = onBack
         self.topBar = { EmptyView() }
-        self.content = content
+        self.content = content()
     }
 }
 
