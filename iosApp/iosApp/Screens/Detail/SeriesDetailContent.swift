@@ -344,14 +344,14 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             toggles: actionToggles,
             isProvisional: isProvisional
         ) {
-            if DownloadManager.shared.downloadsEnabled {
+            if DownloadManager.shared.selectedAccess == .usable {
                 Button(action: showSeriesDownload) {
                     Label(
                         .audiobookDetailDownload,
                         systemImage: isSeriesMonitored ? "arrow.down.circle.fill" : "arrow.down.to.line"
                     )
                 }
-            } else if DownloadManager.shared.downloadsRestricted {
+            } else if DownloadManager.shared.selectedAccess == .restricted {
                 Button { showsDownloadRestrictedReason = true } label: {
                     Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
                 }
@@ -463,10 +463,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 .disabled(!canPlay)
 
             PhoneLabeledActionRow(toggles: actionToggles) {
-                if DownloadManager.shared.downloadsEnabled {
+                if DownloadManager.shared.selectedAccess == .usable {
                     SeriesDownloadButton(isMonitored: isSeriesMonitored, action: showSeriesDownload)
-                } else if DownloadManager.shared.downloadsRestricted {
+                } else if DownloadManager.shared.selectedAccess == .restricted {
                     DownloadUnavailableButton()
+                } else if DownloadManager.shared.showsDownloads {
+                    DownloadUnavailableButton().disabled(true)
                 }
                 PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
                     overflowMenuItems

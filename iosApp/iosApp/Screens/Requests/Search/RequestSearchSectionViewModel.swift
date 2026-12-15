@@ -1,5 +1,11 @@
 import Foundation
 
+struct RequestSearchInput: Equatable {
+    let query: String
+    let granted: Bool
+    let generation: Int
+}
+
 /// Backs the "Available to request" section embedded in the library
 /// `SearchView`. Driven by the same query string the catalog search owns
 /// (one text field, one debounce feel, two independent result sets and
@@ -21,25 +27,43 @@ final class RequestSearchSectionViewModel {
         self.api = api
     }
 
-    func onQueryChanged(_ query: String) {
+    private var settled: RequestSearchInput?
+
+    func cancelPendingSearch() {
         searchTask?.cancel()
+        searchTask = nil
+    }
+
+    func onQueryChanged(_ query: String) {
+        cancelPendingSearch()
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard RequestsFeatureStore.shared.isEnabled, trimmed.count > 1 else {
             results = []
+            settled = nil
             return
         }
+        let access = RequestsFeatureStore.shared
+        let generation = access.generation
+        let input = RequestSearchInput(query: trimmed, granted: true, generation: generation)
+        guard input != settled else { return }
+        settled = nil
+        results = []
         searchTask = Task {
             // Same 300ms debounce as `SearchViewModel` for a single feel.
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            await performSearch(trimmed)
+            guard !Task.isCancelled, generation == access.generation else { return }
+            if access.needsCheck { await access.ensureAccess() }
+            guard !Task.isCancelled, generation == access.generation, access.canSend else { return }
+            await performSearch(trimmed, generation: generation)
         }
     }
 
-    private func performSearch(_ trimmed: String) async {
+    private func performSearch(_ trimmed: String, generation: Int) async {
         do {
             let page = try await api.requestsSearch(query: trimmed)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, RequestsFeatureStore.shared.generation == generation,
+                  RequestsFeatureStore.shared.canSend else { return }
+            settled = RequestSearchInput(query: trimmed, granted: true, generation: generation)
             // Only titles the library can't already answer — in-library
             // matches are what the catalog grid above is for.
             results = Array(page.results.lazy
@@ -47,7 +71,11 @@ final class RequestSearchSectionViewModel {
                 .prefix(maxResults))
         } catch {
             guard !Task.isCancelled else { return }
-            // Silent: this is a supplementary strip, not the primary search.
+            // A refusal triggers a status recheck. Replaying this same
+            // query on every affirmative recheck would loop indefinitely.
+            if RequestsFeatureStore.shouldReprobe(after: error) {
+                settled = RequestSearchInput(query: trimmed, granted: true, generation: generation)
+            }
             results = []
         }
     }

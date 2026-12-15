@@ -18,8 +18,8 @@ struct TVSubtitleSettingsPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             profileSection
-            if AICapabilities.shared.metadataEnabled {
-                metadataLanguageSection
+            if AICapabilities.shared.showsMetadataSettings {
+                metadataLanguageSection.disabled(!AICapabilities.shared.metadataEnabled)
             }
             appearanceSection
             if viewModel.offersSubtitleBrightness {

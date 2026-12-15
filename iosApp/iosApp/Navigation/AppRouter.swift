@@ -1370,6 +1370,7 @@ final class AppRouter {
     /// Transition to the authenticated home screen. After a session expiry,
     /// the same profile of the same account returns to the screens it was on.
     func resetToHome() {
+        SessionConfiguration.shared.seed()
         recordScreenBreadcrumb(target: "home", action: "reset")
         accountSignIn = nil
         AccountDirectory.shared.reload()

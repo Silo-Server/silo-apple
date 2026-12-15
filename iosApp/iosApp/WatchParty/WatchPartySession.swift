@@ -152,6 +152,9 @@ final class WatchPartySession {
                 && playbackCaps.features.contains("watch_party_coordinator_v1") && playbackCaps.features.contains("fixed_media_file_v1")
             supportsFallback = playbackCaps.features.contains("watch_party_source_fallback_v1")
             auth = captured
+            if self === Self.shared, captured.credentialOwner != .temporary {
+                SessionConfiguration.shared.record { $0.watchParty = self.supportsSynchronizedParty }
+            }
             errorMessage = nil
             return true
         } catch {

@@ -30,13 +30,11 @@ enum EpisodeSpoilerContract {
         keys.allSatisfy(capabilities.supports)
     }
 
-    /// Both keys default to false; anything that is not a boolean reads as
-    /// the default.
-    static func resolve(_ response: EffectiveSettingValuesResponse) -> EpisodeSpoilerSettings {
-        EpisodeSpoilerSettings(
-            hidesImages: response.byKey[.catalogHideUnwatchedEpisodeImages]?.value.boolValue ?? false,
-            hidesOverviews: response.byKey[.catalogHideUnwatchedEpisodeOverviews]?.value.boolValue ?? false
-        )
+    /// The server sends explicit booleans even for contract defaults.
+    /// Missing, duplicated or malformed rows carry no new information.
+    static func answer(_ key: SettingKey, in response: EffectiveSettingValuesResponse) -> Bool? {
+        let rows = response.settings.filter { $0.key == key.rawValue }
+        return rows.count == 1 ? rows.first?.value.boolValue : nil
     }
 }
 
@@ -101,13 +99,31 @@ final class EpisodeSpoilerPreferences {
     private(set) var writeErrors: [SettingKey: String] = [:]
     private(set) var readErrorMessage: String?
 
-    /// What every surface applies right now. Off until a server that serves
-    /// both keys has answered for this profile.
-    var settings: EpisodeSpoilerSettings { currentValues() ?? .off }
+    /// Partial replies can protect one field before the other resolves.
+    /// Only a complete, confirmed pair is editable or written to the cache.
+    private var partial: EpisodeSpoilerSettings?
+    var settings: EpisodeSpoilerSettings {
+        guard let identity = requestIdentity() else { return .off }
+        let key = Self.cacheKey(for: identity)
+        if defaults.bool(forKey: key + ".unsupported"), defaults.data(forKey: key) != nil {
+            return EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+        }
+        if loadedCacheKey == key, let partial { return partial }
+        if let values = currentValues() { return values }
+        if defaults.bool(forKey: Self.cacheKey(for: identity) + ".unsupported") { return .off }
+        return EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true)
+    }
+
+    var awaitingAnswer: Bool {
+        guard let identity = requestIdentity(), currentValues() == nil || partial != nil else { return false }
+        let key = Self.cacheKey(for: identity)
+        return !defaults.bool(forKey: key + ".unsupported") || defaults.data(forKey: key) != nil
+    }
+
     /// The settings rows appear only for a server known to serve the keys, or
     /// while a cached answer from one is on screen.
     var showsSettings: Bool { syncState == .supported || values != nil }
-    var allowsEditing: Bool { syncState == .supported && values != nil }
+    var allowsEditing: Bool { syncState == .supported && values != nil && partial == nil }
     var statusMessage: String? { readErrorMessage ?? syncState.userMessage }
 
     @ObservationIgnored private let defaults: SharedDefaults
@@ -117,6 +133,8 @@ final class EpisodeSpoilerPreferences {
     /// Last value the server confirmed per key; a failed write rolls back to it.
     @ObservationIgnored private var confirmed: [SettingKey: Bool] = [:]
     @ObservationIgnored private var latestWriteGeneration: [SettingKey: Int] = [:]
+    func invalidateRead() { refreshSequence &+= 1 }
+
     @ObservationIgnored private var refreshSequence = 0
     @ObservationIgnored private var localMutationRevision = 0
     /// Writes still in flight, per profile cache key.
@@ -188,9 +206,15 @@ final class EpisodeSpoilerPreferences {
         readErrorMessage = nil
 
         let capabilities = await transport.contractCapabilities(requestIdentity: identity)
-        guard refreshSequence == sequence, isCurrent(context) else { return }
+        guard !Task.isCancelled, refreshSequence == sequence, isCurrent(context) else { return }
         switch capabilities {
         case .available(let capabilities) where EpisodeSpoilerContract.isSupported(by: capabilities):
+            if defaults.bool(forKey: context.cacheKey + ".unsupported") {
+                // A conflicting record cannot become authoritative simply
+                // because the new contract probe succeeded.
+                defaults.removeObject(forKey: context.cacheKey)
+                defaults.removeObject(forKey: context.cacheKey + ".unsupported")
+            }
             syncState = .supported
         case .available, .serverUpgradeRequired:
             syncState = .serverUpgradeRequired
@@ -207,13 +231,32 @@ final class EpisodeSpoilerPreferences {
                 keys: EpisodeSpoilerContract.keys,
                 requestIdentity: identity
             )
-            guard refreshSequence == sequence, isCurrent(context) else { return }
+            guard !Task.isCancelled, refreshSequence == sequence, isCurrent(context) else { return }
             // A write made or settled while this refresh ran is newer than the
             // answer; keep it and let the next refresh reconcile.
             guard localMutationRevision == mutationRevision,
                   settledWrites[context.cacheKey, default: 0] == settledBefore,
                   pendingWrites[context.cacheKey, default: 0] == 0 else { return }
-            let resolved = EpisodeSpoilerContract.resolve(response)
+            let images = EpisodeSpoilerContract.answer(.catalogHideUnwatchedEpisodeImages, in: response)
+            let overviews = EpisodeSpoilerContract.answer(.catalogHideUnwatchedEpisodeOverviews, in: response)
+            guard let images, let overviews else {
+                let previous = settings
+                // A partial response may tighten an existing confirmed
+                // policy. Retire a conflicting pair so offline readers and
+                // Top Shelf mask unknown fields until a complete reply.
+                if let values, (images == true && !values.hidesImages)
+                    || (overviews == true && !values.hidesOverviews) {
+                    defaults.removeObject(forKey: context.cacheKey)
+                    self.values = nil
+                    confirmed = [:]
+                }
+                partial = EpisodeSpoilerSettings(hidesImages: images ?? previous.hidesImages,
+                                                  hidesOverviews: overviews ?? previous.hidesOverviews)
+                readErrorMessage = AppLanguage.string(.detailSpoilersRefreshFailed)
+                return
+            }
+            partial = nil
+            let resolved = EpisodeSpoilerSettings(hidesImages: images, hidesOverviews: overviews)
             for setting in EpisodeSpoilerSetting.allCases {
                 confirmed[setting.key] = resolved[setting]
             }
@@ -221,7 +264,7 @@ final class EpisodeSpoilerPreferences {
             values = resolved
             persistConfirmed(cacheKey: context.cacheKey)
         } catch {
-            guard refreshSequence == sequence, isCurrent(context) else { return }
+            guard !Task.isCancelled, refreshSequence == sequence, isCurrent(context) else { return }
             if SettingsAPIError.from(error) == .serverUpgradeRequired {
                 syncState = .serverUpgradeRequired
                 clearServerValues(cacheKey: context.cacheKey)
@@ -295,6 +338,7 @@ final class EpisodeSpoilerPreferences {
                 value: .bool(isOn),
                 requestIdentity: context.requestIdentity
             )
+            guard AccountLocalData.permitsWrite(context.requestIdentity) else { return }
             // The server now holds this value for the profile it was made on,
             // even if the app has moved to another profile since.
             guard loadedCacheKey == context.cacheKey else {
@@ -344,20 +388,24 @@ final class EpisodeSpoilerPreferences {
 
     private func writeCache(_ values: EpisodeSpoilerSettings, cacheKey: String) {
         if let data = try? JSONEncoder().encode(Cache(values: values)) {
+            defaults.removeObject(forKey: cacheKey + ".unsupported")
             defaults.set(data, forKey: cacheKey)
         }
     }
 
     private func clearServerValues(cacheKey: String) {
         confirmed = [:]
+        partial = nil
         writeErrors = [:]
         values = nil
         defaults.removeObject(forKey: cacheKey)
+        defaults.set(true, forKey: cacheKey + ".unsupported")
     }
 
     private func loadCache(for key: String?) {
         guard key != loadedCacheKey else { return }
         loadedCacheKey = key
+        partial = nil
         isSaving = pendingWrites[key ?? "", default: 0] > 0
         syncState = .checking
         readErrorMessage = nil
@@ -373,14 +421,15 @@ final class EpisodeSpoilerPreferences {
     }
 
     private func cachedValues(for key: String) -> EpisodeSpoilerSettings? {
-        defaults.data(forKey: key)
+        guard !defaults.bool(forKey: key + ".unsupported") else { return nil }
+        return defaults.data(forKey: key)
             .flatMap { try? JSONDecoder().decode(Cache.self, from: $0) }
             .map(\.values)
     }
 
     private func isCurrent(_ context: OperationContext) -> Bool {
         guard let identity = requestIdentity() else { return false }
-        return identity == context.requestIdentity
+        return AccountLocalData.permitsWrite(identity) && identity == context.requestIdentity
             && loadedCacheKey == context.cacheKey
     }
 

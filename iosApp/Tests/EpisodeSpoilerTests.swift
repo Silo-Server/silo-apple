@@ -146,21 +146,12 @@ final class EpisodeSpoilerContractTests: XCTestCase {
         XCTAssertFalse(EpisodeSpoilerContract.isSupported(by: spoilerCapabilities(revision: 17, allowed: false)))
     }
 
-    func testResolveReadsBooleansAndDefaultsTheRest() throws {
-        XCTAssertEqual(
-            EpisodeSpoilerContract.resolve(try spoilerResponse([
-                "catalog.hide_unwatched_episode_images": true,
-            ])),
-            EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: false)
-        )
-        XCTAssertEqual(EpisodeSpoilerContract.resolve(try spoilerResponse([:])), .off)
-        XCTAssertEqual(
-            EpisodeSpoilerContract.resolve(try spoilerResponse([
-                "catalog.hide_unwatched_episode_images": "yes",
-                "catalog.hide_unwatched_episode_overviews": 1,
-            ])),
-            .off
-        )
+    func testOnlyUnambiguousBooleanRowsAnswerAPolicyQuestion() throws {
+        let images = SettingKey.catalogHideUnwatchedEpisodeImages
+        let result = try spoilerResponse([images.rawValue: true])
+        XCTAssertEqual(EpisodeSpoilerContract.answer(images, in: result), true)
+        XCTAssertNil(EpisodeSpoilerContract.answer(.catalogHideUnwatchedEpisodeOverviews, in: result))
+        XCTAssertNil(EpisodeSpoilerContract.answer(images, in: try spoilerResponse([images.rawValue: "yes"])))
     }
 }
 
@@ -218,10 +209,24 @@ final class EpisodeSpoilerPreferencesTests: XCTestCase {
         EpisodeSpoilerPreferences.cacheKey(for: Self.profileA)
     }
 
-    func testBeforeAnyAnswerNothingIsHiddenAndTheRowsStayHidden() {
+    func testMalformedSiblingIsMaskedWithoutInventingAnEditableOrStoredAnswer() async {
+        transport.effective = [
+            "catalog.hide_unwatched_episode_images": false,
+            "catalog.hide_unwatched_episode_overviews": "bad",
+        ]
+        let store = makeStore()
+        await store.refresh()
+        XCTAssertEqual(store.settings, EpisodeSpoilerSettings(hidesImages: false, hidesOverviews: true))
+        XCTAssertFalse(store.allowsEditing)
+        XCTAssertTrue(store.awaitingAnswer)
+        XCTAssertNil(store.values)
+        XCTAssertTrue(makeStore().settings.hidesImages)
+    }
+
+    func testBeforeAnyAnswerMasksUnwatchedEpisodesWithoutOfferingEditing() {
         let store = makeStore()
         XCTAssertNil(store.values)
-        XCTAssertEqual(store.settings, .off)
+        XCTAssertEqual(store.settings, EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true))
         XCTAssertFalse(store.showsSettings)
         XCTAssertFalse(store.allowsEditing)
     }
@@ -336,9 +341,9 @@ final class EpisodeSpoilerPreferencesTests: XCTestCase {
         await store.refresh()
         XCTAssertTrue(store.settings.hidesImages)
 
-        // Switched, no refresh yet: B has no cached answer, so nothing hides.
+        // B has no cached answer. Keep both fields hidden until its own read.
         identity = Self.profileB
-        XCTAssertEqual(store.settings, .off)
+        XCTAssertEqual(store.settings, EpisodeSpoilerSettings(hidesImages: true, hidesOverviews: true))
 
         transport.effective = ["catalog.hide_unwatched_episode_overviews": true]
         await store.refresh()
@@ -410,7 +415,7 @@ final class EpisodeSpoilerPreferencesTests: XCTestCase {
             )
         }
         XCTAssertTrue(hidesImages("profile-a"))
-        XCTAssertFalse(hidesImages("profile-b"))
+        XCTAssertTrue(hidesImages("profile-b"))
         XCTAssertFalse(hidesImages(nil))
     }
 
@@ -437,6 +442,16 @@ final class EpisodeSpoilerPreferencesTests: XCTestCase {
         await store.refresh()
         XCTAssertTrue(store.settings.hidesOverviews)
         XCTAssertNotNil(store.readErrorMessage)
+    }
+
+    func testMalformedValueCannotClearAConfirmedRestriction() async {
+        transport.effective = ["catalog.hide_unwatched_episode_images": true]
+        let store = makeStore()
+        await store.refresh()
+        transport.effective = ["catalog.hide_unwatched_episode_images": "wrong type"]
+        await store.refresh()
+        XCTAssertTrue(store.settings.hidesImages)
+        XCTAssertTrue(makeStore().settings.hidesImages)
     }
 
     func testServerDowngradeClearsTheCache() async {
@@ -826,7 +841,10 @@ private final class FakeEpisodeSpoilerTransport: ProfileScopedSettingTransport, 
             requestedKeys = keys
             readIdentities.append(requestIdentity)
             if let effectiveError { throw effectiveError }
-            return try spoilerResponse(effective)
+            // A healthy server resolves even unset preferences to explicit defaults.
+            let defaults: [String: Any] = ["catalog.hide_unwatched_episode_images": false,
+                                            "catalog.hide_unwatched_episode_overviews": false]
+            return try spoilerResponse(defaults.merging(effective) { _, current in current })
         }
     }
 
@@ -844,5 +862,43 @@ private final class FakeEpisodeSpoilerTransport: ProfileScopedSettingTransport, 
                 throw SettingsAPIError.server(status: 500, code: "internal", message: "boom")
             }
         }
+    }
+}
+
+extension EpisodeSpoilerPreferencesTests {
+    func testPartialRestrictionSurvivesRelaunchAndTopShelf() async {
+        let store = makeStore()
+        await store.refresh()
+        XCTAssertEqual(store.settings, .off)
+        let scope = AccountScope(serverId: "server-1", localAccountId: Self.account, profileId: "profile-a")
+        transport.effective = ["catalog.hide_unwatched_episode_images": true,
+                               "catalog.hide_unwatched_episode_overviews": "damaged"]
+        await store.refresh()
+        XCTAssertTrue(store.settings.hidesImages)
+        XCTAssertTrue(EpisodeSpoilerCache.hidesImages(scope: scope, in: suite, legacyOwner: { _ in nil }),
+                      "Top Shelf reverted to the old show-images policy")
+        XCTAssertTrue(makeStore().settings.hidesImages, "Offline relaunch forgot the new restriction")
+    }
+
+    func testOpposingPartialRepliesKeepBothRestrictions() async {
+        let store = makeStore()
+        transport.effective = ["catalog.hide_unwatched_episode_images": true,
+                               "catalog.hide_unwatched_episode_overviews": "damaged"]
+        await store.refresh()
+        transport.effective = ["catalog.hide_unwatched_episode_images": "damaged",
+                               "catalog.hide_unwatched_episode_overviews": true]
+        await store.refresh()
+        XCTAssertTrue(store.settings.hidesImages)
+        XCTAssertTrue(store.settings.hidesOverviews)
+        XCTAssertFalse(store.allowsEditing)
+    }
+
+    func testConflictingUnsupportedMarkerAndCacheMasksImages() async {
+        let store = makeStore()
+        await store.refresh()
+        suite.set(true, forKey: cacheKey + ".unsupported")
+        let scope = AccountScope(serverId: "server-1", localAccountId: Self.account, profileId: "profile-a")
+        XCTAssertTrue(EpisodeSpoilerCache.hidesImages(scope: scope, in: suite, legacyOwner: { _ in nil }))
+        XCTAssertTrue(makeStore().settings.hidesImages, "Main app must also mask when support evidence conflicts")
     }
 }

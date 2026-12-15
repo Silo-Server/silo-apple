@@ -24,7 +24,7 @@ final class CurrentProfileStore {
 
     /// Load the active profile if it isn't cached yet. Concurrent callers
     /// share one request. Pass `force` to refetch after a known change.
-    func refresh(force: Bool = false) async {
+    func refresh(force: Bool = false, foreground: StartupContentPrefetcher.ForegroundProfiles? = nil) async {
         if !force, profile != nil { return }
         if let inFlight {
             await inFlight.value
@@ -35,10 +35,16 @@ final class CurrentProfileStore {
             // A load that `reset()` superseded must not clear its successor.
             defer { if gen == generation { inFlight = nil } }
             guard let profileId = AuthService.shared.profileId else { return }
-            guard let profiles = try? await AuthService.shared.getProfiles(),
-                  gen == generation else { return }
+            let result: [UserProfile]?
+            if let foreground {
+                result = try? await foreground.values()
+            } else {
+                result = try? await StartupContentPrefetcher.fetchProfiles()
+            }
+            guard let profiles = result, gen == generation else { return }
+            let previous = profile
             profile = profiles.first(where: { $0.id == profileId })
-                .map { Self.keepingCachedAvatar($0, from: profile) }
+                .map { Self.keepingCachedAvatar($0, from: previous) }
         }
         inFlight = task
         await task.value
@@ -87,10 +93,14 @@ final class CurrentProfileStore {
         ProfileAvatarResolver.serverResolvedImageURL(profile.avatarImageUrl).flatMap(URL.init(string:))
     }
 
-    func reset() {
+    func invalidateRead() {
         generation &+= 1
         inFlight?.cancel()
         inFlight = nil
+    }
+
+    func reset() {
+        invalidateRead()
         profile = nil
     }
 }

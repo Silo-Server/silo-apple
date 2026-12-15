@@ -166,7 +166,7 @@ struct TVGeneralSettingsPane: View {
             customizableLibraries = (try? await StartupContentPrefetcher.fetchUserLibraries())?.libraries ?? []
         }
         .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) { note in
-            if let response = note.object as? LibrariesResponse {
+            if let response = (note.object as? StartupContentPrefetcher.LibraryUpdate)?.current {
                 customizableLibraries = response.libraries
             }
         }

@@ -9,8 +9,8 @@ import Foundation
 extension SiloAPI {
     /// Profile-scoped capability probe. Entry points gate on
     /// `RequestsFeatureStatus.isAvailable`.
-    func requestsStatus() async throws -> RequestsFeatureStatus {
-        try await apiV2Client.requestsStatus()
+    func requestsStatus(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> RequestsFeatureStatus {
+        try await apiV2Client.requestsStatus(expectedIdentity: expectedIdentity)
     }
 
     /// TMDB search annotated with availability + per-user request state.
@@ -78,11 +78,19 @@ extension SiloAPI {
     /// points hide and an open Requests screen closes (see
     /// `RequestsFeatureStore.shouldReprobe(after:)` and `isKnownUnavailable`).
     private func reprobingWhenRequestsAreOff<T>(_ call: () async throws -> T) async throws -> T {
+        let owner = ownerSnapshot
+        let revision = await RequestsFeatureStore.shared.revision
         do {
             return try await call()
         } catch {
             if RequestsFeatureStore.shouldReprobe(after: error) {
-                Task { @MainActor in await RequestsFeatureStore.shared.refresh() }
+                Task { @MainActor in
+                    let store = RequestsFeatureStore.shared
+                    guard self === SiloAPI.shared, self.ownerSnapshot == owner,
+                          revision == store.revision else { return }
+                    store.requireFreshCheck()
+                    await store.ensureAccess()
+                }
             }
             throw error
         }

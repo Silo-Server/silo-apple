@@ -444,8 +444,12 @@ struct SearchView: View {
         #endif
         .onChange(of: viewModel.query) { _, _ in
             viewModel.onQueryChanged()
+        }
+        .task(id: RequestSearchInput(query: viewModel.query, granted: RequestsFeatureStore.shared.isEnabled,
+                                     generation: RequestsFeatureStore.shared.generation)) {
             requestsViewModel.onQueryChanged(viewModel.query)
         }
+        .onDisappear { requestsViewModel.cancelPendingSearch() }
         .task(id: seededQuery?.id) {
             guard let seed = seededQuery else { return }
             // A filter left from an earlier search could hide the title.

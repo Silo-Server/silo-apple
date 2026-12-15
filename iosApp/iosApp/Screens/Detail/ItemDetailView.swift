@@ -759,6 +759,9 @@ private struct ItemDetailPhoneContent: View {
         .onChange(of: PlaybackConnection.shared.tier) { previousTier, _ in
             reconcileTracksAfterConnectionChange(previousTier: previousTier)
         }
+        #if !os(tvOS)
+        .task(id: contentId) { await DownloadManager.shared.ensureCapability() }
+        #endif
         .task(id: contentId) {
             // Returning from the player restarts this task. Keep the episode
             // and season the page was showing instead of the entry context.

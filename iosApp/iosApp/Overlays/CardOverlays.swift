@@ -424,7 +424,8 @@ private struct OverlayBadgeView: View {
     }
 
     private func usable(_ asset: OverlayImageAsset?) -> OverlayImageAsset? {
-        guard let asset, !failedImages.contains(asset.url) else { return nil }
+        guard let asset else { return nil }
+        if let url = asset.url, failedImages.contains(url) { return nil }
         return asset
     }
 
@@ -516,15 +517,21 @@ private struct OverlayBadgeView: View {
     }
 
     private func uploadedImage(_ asset: OverlayImageAsset, height: CGFloat) -> some View {
-        LazyImage(url: asset.url) { state in
-            if let image = state.image {
-                image.resizable().aspectRatio(contentMode: .fit)
+        Group {
+            if let url = asset.url {
+                LazyImage(url: url) { state in
+                    if let image = state.image {
+                        image.resizable().aspectRatio(contentMode: .fit)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .onCompletion { result in
+                    if case .failure = result { failedImages.insert(url) }
+                }
             } else {
                 Color.clear
             }
-        }
-        .onCompletion { result in
-            if case .failure = result { failedImages.insert(asset.url) }
         }
         .aspectRatio(asset.aspectRatio, contentMode: .fit)
         .frame(height: height)

@@ -8,6 +8,9 @@ import Foundation
 actor SiloAPI {
     static let shared = SiloAPI()
 
+    // The setting stores each have a different transport, but share this facade.
+    var contractFlights: [SettingsContractRead] = []
+
     /// Non-private so playback can build media requests on the same transport.
     let http: HTTPClient
     private let tokenStore: TokenStore
@@ -563,8 +566,8 @@ actor SiloAPI {
     /// `GET /api/v2/user/libraries`. The rows keep their numeric app IDs; a
     /// row whose ID is not a canonical positive integer fails the whole read
     /// rather than disappearing from the list.
-    func libraries() async throws -> LibrariesResponse {
-        let rows = try await apiV2Client.userLibraries()
+    func libraries(requestIdentity: HTTPRequestIdentity? = nil) async throws -> LibrariesResponse {
+        let rows = try await apiV2Client.userLibraries(expectedIdentity: requestIdentity)
         return LibrariesResponse(libraries: try rows.map(Library.init(v2:)))
     }
 
@@ -944,7 +947,7 @@ enum APIError: LocalizedError {
     }
 }
 
-private extension APIv2Error {
+extension APIv2Error {
     /// A legacy server or an absent optional route, never a transient failure.
     var indicatesMissingEndpoint: Bool {
         switch self {

@@ -119,6 +119,7 @@ class SearchViewModel {
     /// The server's search features; `nil` until a search first needs them.
     /// A failed read is not kept, so the next search asks again.
     private var searchFeatures: CatalogSearchFeatures?
+    private var featuresOwner: CredentialOwnerSnapshot?
     /// The read in flight, shared by the title and people lookups.
     private var searchFeaturesTask: Task<CatalogSearchFeatures, Error>?
     private static let logger = Logger(
@@ -253,12 +254,23 @@ class SearchViewModel {
     /// The server's search features, read once per model. Concurrent callers
     /// share one request.
     private func loadSearchFeatures() async throws -> CatalogSearchFeatures {
+        let owner = api.ownerSnapshot
+        if featuresOwner != owner {
+            searchFeaturesTask?.cancel()
+            searchFeaturesTask = nil
+            searchFeatures = nil
+            featuresOwner = owner
+        }
         if let searchFeatures { return searchFeatures }
         let task = searchFeaturesTask ?? Task { [api] in try await api.catalogSearchFeatures() }
         searchFeaturesTask = task
         do {
             let features = try await task.value
+            guard featuresOwner == owner, api.ownerSnapshot == owner, !task.isCancelled else {
+                throw CancellationError()
+            }
             searchFeatures = features
+            searchFeaturesTask = nil
             return features
         } catch {
             if searchFeaturesTask == task { searchFeaturesTask = nil }

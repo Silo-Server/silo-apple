@@ -14,8 +14,11 @@ import Foundation
 extension APIv2Client {
     // MARK: getRequestStatus
 
-    func requestsStatus() async throws -> RequestsFeatureStatus {
-        try await requestsCall("GET", path: "/api/v2/requests/status", status: 200)
+    func requestsStatus(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> RequestsFeatureStatus {
+        let response = try await requestsSend("GET", path: "/api/v2/requests/status", status: 200,
+                                              expectedIdentity: expectedIdentity)
+        return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url)
+            .decode(RequestsFeatureStatus.self, from: response.data)
     }
 
     // MARK: searchRequestMedia
@@ -117,6 +120,7 @@ extension APIv2Client {
         var seen: Set<String> = []
         for _ in 0..<maxPages {
             try await gate()
+            try await requireRequestsAccess(identity)
             var query = ["limit": "50"]
             if let cursor { query["cursor"] = cursor }
             let requestQuery = query
@@ -146,15 +150,31 @@ extension APIv2Client {
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(T.self, from: response.data)
     }
 
+    /// A view task can survive a dismissal or wait behind a profile switch.
+    /// Recheck the live grant after the dispatch gate, including each page.
+    private func requireRequestsAccess(_ identity: HTTPRequestIdentity) async throws {
+        guard tokenStore === TokenStore.shared else { return }
+        guard await RequestsFeatureStore.shared.permits(identity) else {
+            throw HTTPError.requestIdentityChanged
+        }
+    }
+
     /// Sends one profile-scoped call and requires `status`; the caller reads
     /// the body, if there is one.
     private func requestsSend(_ method: String, path: String, query: [String: String] = [:],
-                              body: Data? = nil, status: Int) async throws -> HTTPRawResponse {
+                              body: Data? = nil, status: Int,
+                              expectedIdentity: HTTPRequestIdentity? = nil) async throws -> HTTPRawResponse {
+        let origin = tokenStore.ownerSnapshot
         try await gate()
         guard let auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
             throw HTTPError.requestIdentityChanged
         }
         let identity = Self.requestIdentity(auth, profile: profile)
+        try Self.requireSettingsIdentity(expectedIdentity, matches: identity)
+        if path != "/api/v2/requests/status" {
+            guard origin.matches(auth) else { throw HTTPError.requestIdentityChanged }
+            try await requireRequestsAccess(identity)
+        }
         let response: HTTPRawResponse
         do {
             response = try await tokenStore.withOwnerFence(auth) {

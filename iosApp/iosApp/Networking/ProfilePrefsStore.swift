@@ -37,7 +37,12 @@ final class ProfilePrefsStore: ObservableObject {
     /// Resolve the active profile's subtitle language from
     /// `CurrentProfileStore`. A failed load leaves `hasHydrated` false so the
     /// next `hydrateIfNeeded()` retries.
-    func refresh() async {
+    func invalidateRead() {
+        hydrationGeneration &+= 1
+        hasHydrated = false
+    }
+
+    func refresh(force: Bool = false, foreground: StartupContentPrefetcher.ForegroundProfiles? = nil) async {
         guard let profileId = ServerRegistry.shared.activeProfileId else {
             // No active profile yet — nothing to resolve, but don't mark
             // hydrated so a later sign-in retries.
@@ -45,8 +50,8 @@ final class ProfilePrefsStore: ObservableObject {
         }
         let generation = hydrationGeneration
         let profiles = CurrentProfileStore.shared
-        await profiles.refresh()
-        if profiles.profile?.id != profileId {
+        await profiles.refresh(force: force, foreground: foreground)
+        if foreground == nil, profiles.profile?.id != profileId {
             // The cached profile predates a switch that has not reset it yet.
             await profiles.refresh(force: true)
         }

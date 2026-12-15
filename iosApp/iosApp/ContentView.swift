@@ -15,6 +15,7 @@ struct ContentView: View {
         _router = State(initialValue: router ?? AppRouter())
     }
     @State private var serverRegistry = ServerRegistry.shared
+    @State private var configuration = SessionConfiguration.shared
     #if os(iOS)
     /// The app's one audiobook player, shared with CarPlay.
     @State private var audioStore = AudioPlaybackStore.shared
@@ -52,10 +53,10 @@ struct ContentView: View {
     /// present anything.
     @State private var deepLinkRevision: UInt = 0
     @State private var playDeepLinkTask: Task<Void, Never>?
-    /// `downloadsEnabled == false` is ambiguous until the current scope's
-    /// capability refresh finishes. Keep Downloads links queued during that
-    /// window instead of treating the initial false value as authoritative.
-    @State private var isDownloadCapabilityHydrated = false
+    #if !os(tvOS)
+    @State private var downloadLinkOwner: AccountScope?
+    @State private var downloadLinkExpiry: Task<Void, Never>?
+    #endif
     /// Shared with every screen that renders cards. Injected, not observed:
     /// nothing here draws from it, and observing it re-ran this whole body on
     /// every publish.
@@ -322,6 +323,20 @@ struct ContentView: View {
             .map { $0 ?? "-" }.joined(separator: "|")
     }
 
+    private struct ConfigurationKey: Equatable {
+        let signedIn: Bool
+        let server: String?
+        let profile: String?
+        let generation: UInt64
+        let switching: Bool
+    }
+
+    private var configurationKey: ConfigurationKey {
+        ConfigurationKey(signedIn: router.authState == .authenticated,
+                         server: serverRegistry.activeServerId, profile: serverRegistry.activeProfileId,
+                         generation: configuration.generation, switching: configuration.switchingAccounts)
+    }
+
     private var sessionTaskContent: some View {
         appEventContent
         #if DEBUG
@@ -340,10 +355,10 @@ struct ContentView: View {
         #endif
         .task(id: router.authState) {
             if router.authState != .authenticated {
+                if router.authState != .loading { configuration.leaveProfile() }
                 WatchPartySession.shared.leave(forgetRecent: router.authState != .loading && router.authState != .needsProfile)
                 playDeepLinkTask?.cancel()
                 playDeepLinkTask = nil
-                isDownloadCapabilityHydrated = false
             }
             #if os(iOS) || os(tvOS)
             if router.authState != .authenticated {
@@ -382,13 +397,11 @@ struct ContentView: View {
                 }
                 #endif
                 let hasPendingDeepLink = pendingDeepLink != nil
-                isDownloadCapabilityHydrated = false
                 drainPendingDeepLinkIfReady()
                 #if os(tvOS)
                 restoreTrailerReturnIfNeeded(hasPriorityLaunchIntent: hasPendingDeepLink)
                 await ExitSentinel.shared.captureLeftoverIfNeeded()
                 #endif
-                await refreshSessionStores()
             }
         }
         // A signed-in profile reads the server's speed reading at once, so a
@@ -402,26 +415,39 @@ struct ContentView: View {
         // screen for bandwidth, waits until the splash has lifted.
         .task(id: isAuthenticatedAppVisible) {
             guard isAuthenticatedAppVisible else { return }
+            #if !os(tvOS)
+            DownloadManager.shared.resumeSyncAfterReveal()
+            #endif
             #if os(iOS) || os(tvOS)
             await diagnosticsModel.handleForeground()
             #endif
             #if os(iOS)
-            // Doesn't wait for the permission alert, so it can't delay onAppActive.
             await ApplePushRegistrationCoordinator.shared.prepareForAuthenticatedProfile()
             #endif
-            #if !os(tvOS)
-            // Drain a queued Downloads link as soon as the capability is
-            // known. The reconciliation and sync that follow inside
-            // onAppActive() can take several network round-trips on a slow
-            // server and must not hold a notification tap hostage.
-            await DownloadManager.shared.onAppActive {
-                guard !Task.isCancelled,
-                      router.authState == .authenticated else { return }
-                isDownloadCapabilityHydrated = true
-                drainPendingDeepLinkIfReady()
-            }
-            #endif
         }
+        #if !os(tvOS)
+        .task(id: configurationKey) {
+            guard router.authState == .authenticated, !configuration.switchingAccounts,
+                  await HTTPClient.shared.waitForRequestDispatchOpen(), !Task.isCancelled,
+                  TokenStore.shared.temporaryOwnerSnapshot == nil,
+                  HTTPRequestIdentity.activeProfile() != nil else { return }
+            await DownloadManager.shared.onAppActive { isAuthenticatedAppVisible }
+        }
+        .onChange(of: DownloadManager.shared.selectedAccess) { _, access in
+            if access == .usable { drainPendingDeepLinkIfReady() }
+        }
+        .onChange(of: DownloadManager.shared.capabilityDecision) { _, decision in
+            guard let decision, decision == AccountScope.current else { return }
+            drainPendingDeepLinkIfReady()
+        }
+        .onChange(of: configuration.generation) { _, _ in
+            if downloadLinkOwner != nil { cancelDownloadLink() }
+        }
+        .onChange(of: router.path.count) { _, _ in cancelDownloadLink() }
+        #if os(iOS)
+        .onChange(of: router.activeDestinationID) { _, _ in cancelDownloadLink() }
+        #endif
+        #endif
         #if DEBUG
         #if os(iOS) || os(tvOS)
         .task(id: router.authState) {
@@ -429,6 +455,24 @@ struct ContentView: View {
         }
         #endif
         #endif
+        .task(id: configurationKey) {
+            guard router.authState == .authenticated, !configuration.switchingAccounts,
+                  await HTTPClient.shared.waitForRequestDispatchOpen(), !Task.isCancelled else { return }
+            configuration.seed()
+            await configuration.refresh(reason: "session_hydrate")
+        }
+        .onChange(of: ConnectionMonitor.shared.isServerReachable) { _, reachable in
+            guard isAuthenticatedAppVisible, scenePhase == .active,
+                  keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground() else { return }
+            #if !os(tvOS)
+            if !reachable { drainPendingDeepLinkIfReady() }
+            #endif
+            guard reachable else { return }
+            Task { await configuration.refresh(reason: "reconnect", force: true) }
+            #if !os(tvOS)
+            Task { await DownloadManager.shared.ensureCapability(force: true) }
+            #endif
+        }
         .task(id: serverRegistry.activeServerId) {
             // ServerRegistry publishes the destination ID while its identity
             // transition lease is still held. Wait before reading or
@@ -447,7 +491,6 @@ struct ContentView: View {
             await TokenStore.shared.switchActiveServer(
                 serverId: serverRegistry.activeServerId ?? ""
             )
-            overlayPrefs.clear()
             guard !Task.isCancelled else { return }
             // A restored session can reach `.authenticated` before this
             // commit, and a server switch can stay `.authenticated` across
@@ -458,20 +501,6 @@ struct ContentView: View {
                 // Keep household profiles current across server switches so the
                 // native toolbar profile menu stays reconciled without per-tab fetches.
                 StartupContentPrefetcher.prefetchProfiles()
-                // Nothing below reads title art, and surfaces show its cached
-                // answer meanwhile, so it need not hold up overlay hydration.
-                Task { await TitleArtPreferences.shared.refresh() }
-                Task { await ThemeMusicPreferences.shared.refresh() }
-                Task { await AppLanguagePreferences.shared.refresh() }
-                await uiCustomization.refresh()
-                await SeekIntervalPreferences.shared.refresh()
-                await EpisodeSpoilerPreferences.shared.refresh()
-                // The one hydration whose outcome is never optional: `clear()`
-                // above guarantees a real fetch, so the wrapper's
-                // short-circuit case cannot apply here and a failure leaves
-                // every card — including the server-wide overlay default — on registry
-                // defaults for a server the user just switched to.
-                await hydrateOverlayPrefs(phase: "server_switch_hydrate")
                 #if os(iOS) || os(tvOS)
                 await diagnosticsModel.handleForeground()
                 #endif
@@ -490,17 +519,9 @@ struct ContentView: View {
             #if os(iOS) || os(tvOS)
             diagnosticsModel.reset()
             #endif
-            if router.authState == .authenticated {
-                Task { await TitleArtPreferences.shared.refresh() }
-                Task { await ThemeMusicPreferences.shared.refresh() }
-                Task { await AppLanguagePreferences.shared.refresh() }
-                await uiCustomization.refresh()
-                await SeekIntervalPreferences.shared.refresh()
-                await EpisodeSpoilerPreferences.shared.refresh()
-                #if os(iOS) || os(tvOS)
-                await diagnosticsModel.handleForeground()
-                #endif
-            }
+            #if os(iOS) || os(tvOS)
+            if router.authState == .authenticated { await diagnosticsModel.handleForeground() }
+            #endif
         }
     }
 
@@ -597,71 +618,13 @@ struct ContentView: View {
             updateProfileAwayStartForBackgroundPlayback()
         }
         #endif
+        .modifier(ConfigurationVisibility(authenticated: router.authState == .authenticated
+            && (keepsProfileActiveInBackground || !launchPreferences.requiresSelectionAfterBackground())))
         .modifier(RequestsScreensCloser(router: router))
     }
 
-    /// Overlay hydration is the one post-authentication refresh whose failure
-    /// is silently sticky: `hydrateIfNeeded()` leaves `hasHydrated == false`
-    /// and every card renders from registry defaults — including the
-    /// server-wide overlay default — until a later foreground happens to succeed. Wrapping the
-    /// single funnel both call sites already share turns "my badges are wrong"
-    /// into a dated line with an outcome.
-    ///
-    /// The store swallows the error and exposes it as `lastError`, so the
-    /// reason is read back rather than caught. That text is server-authored, so
-    /// only its presence is logged, as a fixed token. A still-broken store
-    /// leaves `hasHydrated == false` and therefore re-fetches — and re-reports
-    /// a failure — on every foreground; that repetition is the intended signal
-    /// that overlays are persistently stale rather than transiently slow.
-    ///
-    /// Only the call that actually performed the fetch reports an outcome.
-    /// `hydrateIfNeeded()` short-circuits when the store is already hydrated or
-    /// a hydration is in flight — the cold-start case, where
-    /// `StartupContentPrefetcher.prefetchAuthenticatedContent()` starts an
-    /// unawaited hydration before this runs. In that window `lastError` has
-    /// already been cleared by the running `refresh()` and reads as success, so
-    /// reporting here would stamp a near-zero-duration success on a request
-    /// that may still fail. A missing line costs a reader nothing; a false
-    /// success actively misdirects the person debugging that cold start.
     private var isAuthenticatedAppVisible: Bool {
         router.authState == .authenticated && !isShowingStartupSplash
-    }
-
-    /// Session-scoped stores read after every sign-in or cold start. They are
-    /// independent, so they load together rather than one round trip at a time.
-    private func refreshSessionStores(overlayPhase: String = "session_hydrate") async {
-        async let overlay: Void = hydrateOverlayPrefs(phase: overlayPhase)
-        async let ai: Void = AICapabilities.shared.refresh()
-        async let imageSize: Void = ImageSizeCapability.shared.refresh()
-        async let requests: Void = RequestsFeatureStore.shared.refresh()
-        async let shuffle: Void = ShuffleFeatureStore.shared.refresh()
-        async let ratingSources: Void = RatingSourcesStore.shared.refresh()
-        async let subtitles: Void = SubtitleProvidersStore.shared.refresh()
-        async let sectionItemLimit: Void = SectionItemLimitSupport.shared.refresh()
-        async let profile: Void = CurrentProfileStore.shared.refresh()
-        async let customization: Void = uiCustomization.refresh()
-        async let seek: Void = SeekIntervalPreferences.shared.refresh()
-        async let titleArt: Void = TitleArtPreferences.shared.refresh()
-        async let spoilers: Void = EpisodeSpoilerPreferences.shared.refresh()
-        async let themeMusic: Void = ThemeMusicPreferences.shared.refresh()
-        async let appLanguage: Void = AppLanguagePreferences.shared.refresh()
-        _ = await (overlay, ai, imageSize, requests, shuffle, ratingSources, subtitles, sectionItemLimit, profile,
-                   customization, seek, titleArt, spoilers, themeMusic, appLanguage)
-    }
-
-    @MainActor
-    private func hydrateOverlayPrefs(phase: String) async {
-        #if os(iOS) || os(tvOS)
-        let mark = LaunchTimeline.mark()
-        guard await overlayPrefs.hydrateIfNeeded() else { return }
-        LaunchTimeline.recordRefreshOutcome(
-            phase: phase,
-            since: mark,
-            failureReason: overlayPrefs.lastError == nil ? nil : "overlay_prefs_unavailable"
-        )
-        #else
-        await overlayPrefs.hydrateIfNeeded()
-        #endif
     }
 
     /// Hands the signed-in session to the speed scheduler, and sends the plan
@@ -826,6 +789,7 @@ struct ContentView: View {
             #if os(iOS) || os(tvOS)
             LaunchTimeline.recordSplashFinished()
             #endif
+            configuration.mark("splash finished")
             didFinishStartupSplash = true
         }
         .task {
@@ -870,16 +834,70 @@ struct ContentView: View {
 
     private func drainPendingDeepLinkIfReady() {
         guard let url = pendingDeepLink else { return }
-        guard !shouldWaitForDownloadCapability(url) else { return }
+        #if !os(tvOS)
+        if url.host?.lowercased() == "downloads" {
+            if let owner = downloadLinkOwner, owner != AccountScope.current {
+                cancelDownloadLink()
+                return
+            }
+            if shouldWaitForDownloadCapability(url) {
+                bindDownloadLink()
+                return
+            }
+            downloadLinkExpiry?.cancel()
+            downloadLinkOwner = nil
+        }
+        #endif
         pendingDeepLink = nil
         handleDeepLink(url, revision: deepLinkRevision)
+    }
+
+    #if !os(tvOS)
+    private func cancelDownloadLink() {
+        downloadLinkExpiry?.cancel()
+        downloadLinkOwner = nil
+        if pendingDeepLink?.host?.lowercased() == "downloads" { pendingDeepLink = nil }
+    }
+
+    private func bindDownloadLink() {
+        guard downloadLinkOwner == nil, router.authState == .authenticated,
+              let scope = AccountScope.current, scope.profileId != nil else { return }
+        downloadLinkOwner = scope
+        let revision = deepLinkRevision
+        downloadLinkExpiry = Task {
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            guard revision == deepLinkRevision, downloadLinkOwner == scope else { return }
+            // Last opportunity to serve a slow check from local media.
+            // Never transfer this intent to a different owner or queue it again.
+            let local = AccountScope.current == scope && DownloadManager.shared.selectedAccess == .usable
+            cancelDownloadLink()
+            if local && isAuthenticatedAppVisible && !launchPreferences.requiresSelectionAfterBackground() {
+                openDownloadsTab()
+            }
+        }
+    }
+    #endif
+
+    private func openDownloadsTab() {
+        // Select the tab rather than pushing the route — a push stacks
+        // a duplicate Downloads screen when that tab is already showing,
+        // and hides the tab context from anywhere else.
+        #if os(iOS)
+        router.popToRoot(for: .app(.downloads))
+        #else
+        router.popToRoot()
+        #endif
+        router.switchTab(to: .downloads)
     }
 
     private func shouldWaitForDownloadCapability(_ url: URL) -> Bool {
         #if os(tvOS)
         false
         #else
-        url.host?.lowercased() == "downloads" && !isDownloadCapabilityHydrated
+        let downloads = DownloadManager.shared
+        return url.host?.lowercased() == "downloads" &&
+            (!downloads.isLoaded(AccountScope.current) || (downloads.capabilityDecision != AccountScope.current &&
+                !(downloads.downloadsEnabled && !ConnectionMonitor.shared.isServerReachable)))
         #endif
     }
 
@@ -888,6 +906,9 @@ struct ContentView: View {
     /// cancelling its async play lookup prevents stale startup work from
     /// overriding the user's newest tap.
     private func acceptDeepLink(_ url: URL) {
+        #if !os(tvOS)
+        cancelDownloadLink()
+        #endif
         deepLinkRevision &+= 1
         pendingDeepLink = nil
         #if os(iOS)
@@ -982,21 +1003,16 @@ struct ContentView: View {
             }
             guard !shouldWaitForDownloadCapability(url) else {
                 pendingDeepLink = url
+                #if !os(tvOS)
+                bindDownloadLink()
+                #endif
                 return
             }
             // The tab only exists while downloads are enabled — a stale
             // download notification tapped after a profile/capability
             // change must not select a tab that never renders.
             guard DownloadManager.shared.downloadsEnabled else { return }
-            // Select the tab rather than pushing the route — a push stacks
-            // a duplicate Downloads screen when that tab is already showing,
-            // and hides the tab context from anywhere else.
-            #if os(iOS)
-            router.popToRoot(for: .app(.downloads))
-            #else
-            router.popToRoot()
-            #endif
-            router.switchTab(to: .downloads)
+            openDownloadsTab()
             return
         }
 
@@ -1148,8 +1164,10 @@ struct ContentView: View {
         #if os(iOS) || os(tvOS)
         LaunchTimeline.recordInitialStateResolved(state: state.diagnosticsState)
         #endif
+        if state == .authenticated { configuration.seed() }
         StartupContentPrefetcher.prefetchForInitialRoute(state)
         router.commitLaunchRoute(state)
+        configuration.mark("route committed")
     }
 
     /// Saved servers' push registrations still need renewing while no
@@ -1185,24 +1203,25 @@ struct ContentView: View {
             launchPreferences.clearBackgroundedAt()
         }
 
-        // Capabilities and settings may have changed while the app was
-        // away. Most of these refreshes go to the network every time.
-        #if os(tvOS)
+        #if os(iOS) || os(tvOS)
+        let stamp = configuration.generation
         Task {
+            guard await HTTPClient.shared.waitForRequestDispatchOpen(), stamp == configuration.generation,
+                  let owner = configuration.owner, owner == HTTPRequestIdentity.activeProfile(),
+                  TokenStore.shared.temporaryOwnerSnapshot == nil, scenePhase != .background,
+                  router.authState == .authenticated else { return }
+            let profiles = StartupContentPrefetcher.ForegroundProfiles()
+            async let profile: Void = configuration.refreshProfile(stamp: stamp, foreground: profiles)
+            #if os(tvOS)
             await ExitSentinel.shared.captureLeftoverIfNeeded()
-            await diagnosticsModel.handleForeground()
+            #endif
+            await diagnosticsModel.handleForeground(profiles: profiles)
+            await profile
         }
-        #elseif os(iOS)
-        Task { await diagnosticsModel.handleForeground() }
         #endif
         // Detail pages read this lazily, so the next one re-reads it
         // instead of every foreground paying for a request.
         AdvisoryAgePreferenceStore.shared.markStale()
-        Task { await refreshSessionStores(overlayPhase: "foreground_refresh") }
-        // The account's profiles and profile limit, which the profile menu
-        // draws its profile row from; a cold launch reads them in
-        // `StartupContentPrefetcher.prefetchForInitialRoute`.
-        StartupContentPrefetcher.prefetchProfiles()
         #if os(iOS)
         Task {
             await ApplePushRegistrationCoordinator.shared.prepareForAuthenticatedProfile()
@@ -1225,6 +1244,7 @@ struct ContentView: View {
     }
 
     private func startupContentRevealed() {
+        configuration.mark("content revealed")
         #if os(iOS) || os(tvOS)
         LaunchTimeline.recordFirstContent(state: router.authState.diagnosticsState)
         #endif

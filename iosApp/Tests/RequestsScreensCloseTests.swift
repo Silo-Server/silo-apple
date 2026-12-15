@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Silo
 
@@ -9,9 +10,180 @@ import XCTest
 final class RequestsScreensCloseTests: XCTestCase {
     private struct ProbeFailed: Error {}
 
+    func testOnlyActiveUnlockedWindowResumesConfiguration() {
+        XCTAssertEqual(ConfigurationVisibility.visibility(authenticated: true, scenePhase: .background), false)
+        XCTAssertNil(ConfigurationVisibility.visibility(authenticated: true, scenePhase: .inactive))
+        XCTAssertEqual(ConfigurationVisibility.visibility(authenticated: false, scenePhase: .active), false)
+        XCTAssertEqual(ConfigurationVisibility.visibility(authenticated: true, scenePhase: .active), true)
+    }
+
+    func testRemovalPurgesLatePreferenceWritesOnlyOnCommit() {
+        let account = UUID().uuidString
+        let owner = HTTPRequestIdentity(serverId: "test", serverURL: "https://test.invalid",
+                                        profileId: "p", clientFamily: "ios", localAccountId: account)
+        let key = owner.accountScopedKey("silo.test")
+        let defaults = SharedDefaults.shared
+        defer { defaults.removeObject(forKey: key) }
+        let first = AccountLocalData.beginRemoval(serverId: "test", localAccountId: account)
+        let second = AccountLocalData.beginRemoval(serverId: "test", localAccountId: account)
+        defaults.set(Data([1]), forKey: key)
+        AccountLocalData.endRemoval(first)
+        XCTAssertNotNil(defaults.data(forKey: key))
+        XCTAssertFalse(AccountLocalData.permitsWrite(owner))
+        AccountLocalData.endRemoval(second, committed: true)
+        XCTAssertNil(defaults.data(forKey: key))
+        XCTAssertTrue(AccountLocalData.permitsWrite(owner))
+    }
+
     private static func status(available: Bool) -> RequestsFeatureStatus {
         RequestsFeatureStatus(requestsEnabled: available, state: available ? "available" : "disabled", allowed: true)
     }
+
+    func testReturningSlotDoesNotGrantAccessAndLateAnswerCannotMoveTheNextProfile() async throws {
+        var resume: CheckedContinuation<RequestsFeatureStatus, Never>?
+        var calls = 0
+        let store = RequestsFeatureStore {
+            calls += 1
+            return await withCheckedContinuation { resume = $0 }
+        }
+        let first = HTTPRequestIdentity(serverId: "server", serverURL: "https://test.invalid",
+                                        profileId: "one", clientFamily: "ios", localAccountId: "a")
+        let second = HTTPRequestIdentity(serverId: "server", serverURL: "https://test.invalid",
+                                         profileId: "one", clientFamily: "ios", localAccountId: "b")
+        XCTAssertNotEqual(SessionConfiguration.key(for: first), SessionConfiguration.key(for: second))
+        store.select(first, hint: true)
+        XCTAssertTrue(store.showsEntry)
+        XCTAssertFalse(store.isEnabled)
+        let initial = Task { await store.ensureAccess() }
+        while resume == nil { await Task.yield() }
+        let duplicate = Task { await store.ensureAccess() }
+        await Task.yield()
+        XCTAssertEqual(calls, 1)
+        store.select(second, hint: true)
+        resume?.resume(returning: Self.status(available: false))
+        await initial.value
+        await duplicate.value
+        XCTAssertTrue(store.showsEntry)
+        XCTAssertFalse(store.isResolved)
+    }
+
+    func testSuspensionKeepsGeometryAndWithdrawsGrantUntilSelectionCommits() async {
+        let store = RequestsFeatureStore { Self.status(available: true) }
+        let account = HTTPRequestIdentity(serverId: "s", serverURL: "https://test.invalid",
+                                          profileId: "p", clientFamily: "ios", localAccountId: "a")
+        store.select(account, hint: true)
+        XCTAssertFalse(store.permits(account))
+        await store.ensureAccess()
+        XCTAssertTrue(store.permits(account))
+        store.suspend()
+        XCTAssertTrue(store.showsEntry)
+        XCTAssertFalse(store.permits(account))
+        store.select(nil)
+        XCTAssertFalse(store.showsEntry)
+        store.select(account, hint: true)
+        XCTAssertTrue(store.showsEntry)
+        XCTAssertFalse(store.permits(account))
+    }
+
+    func testRecheckPreservesMountedOwnerButBlocksReadsUntilConfirmed() async {
+        var response: Result<RequestsFeatureStatus, Error> = .success(Self.status(available: true))
+        let store = RequestsFeatureStore { try response.get() }
+        let owner = HTTPRequestIdentity(serverId: "s", serverURL: "https://test.invalid",
+                                        profileId: "p", clientFamily: "ios", localAccountId: "a")
+        store.select(owner, hint: true)
+        await store.ensureAccess()
+        let mounted = store.generation
+        XCTAssertTrue(store.permits(owner))
+        store.requireFreshCheck()
+        XCTAssertFalse(store.permits(owner))
+        response = .failure(ProbeFailed())
+        await store.ensureAccess()
+        XCTAssertTrue(store.checkFailed)
+        XCTAssertTrue(store.isEnabled)
+        XCTAssertFalse(store.canSend)
+        XCTAssertEqual(store.generation, mounted)
+        response = .success(Self.status(available: true))
+        await store.ensureAccess()
+        XCTAssertEqual(store.generation, mounted)
+        XCTAssertTrue(store.permits(owner))
+        response = .success(Self.status(available: false))
+        store.requireFreshCheck()
+        await store.ensureAccess()
+        XCTAssertFalse(store.showsEntry)
+        XCTAssertFalse(store.permits(owner))
+    }
+
+    func testParkedReplyCannotRestoreSlotDuringAccountRemoval() async {
+        let owner = HTTPRequestIdentity(serverId: "s", serverURL: "https://test.invalid",
+                                        profileId: "p", clientFamily: "ios", localAccountId: "a")
+        var resume: CheckedContinuation<Void, Never>?
+        let store = RequestsFeatureStore {
+            await withCheckedContinuation { resume = $0 }
+            return Self.status(available: true)
+        }
+        store.select(owner, hint: false)
+        let task = Task { await store.ensureAccess() }
+        while resume == nil { await Task.yield() }
+        let removal = AccountLocalData.beginRemoval(serverId: "s", localAccountId: "a")
+        let other = HTTPRequestIdentity(serverId: "s", serverURL: "https://test.invalid",
+                                        profileId: "p", clientFamily: "ios", localAccountId: "b")
+        XCTAssertTrue(AccountLocalData.permitsWrite(other))
+        resume?.resume()
+        await task.value
+        XCTAssertFalse(store.showsEntry)
+        AccountLocalData.endRemoval(removal)
+        XCTAssertTrue(AccountLocalData.permitsWrite(owner))
+    }
+
+    func testHintSurvivesFailureButOnlyConfirmedDenialRemovesIt() async {
+        var next: Result<RequestsFeatureStatus, Error> = .failure(ProbeFailed())
+        let store = RequestsFeatureStore { try next.get() }
+        let identity = HTTPRequestIdentity(serverId: "s", serverURL: "https://test.invalid",
+                                           profileId: "p", clientFamily: "ios", localAccountId: "a")
+        store.select(identity, hint: true)
+        await store.ensureAccess()
+        XCTAssertTrue(store.showsEntry)
+        XCTAssertEqual(store.access, .failed)
+        next = .success(Self.status(available: true))
+        await store.ensureAccess()
+        XCTAssertTrue(store.isEnabled)
+        next = .success(Self.status(available: false))
+        await store.ensureAccess(force: true)
+        XCTAssertTrue(store.isKnownUnavailable)
+        XCTAssertFalse(store.showsEntry)
+    }
+
+    #if !os(tvOS)
+    func testDeferredSyncIsClaimedOnceAcrossOverlappingWakesAndCancellation() throws {
+        var cycle = DownloadManager.SyncCycle()
+        XCTAssertNil(cycle.recover())
+        let foreground = cycle.begin()
+        let push = cycle.begin()
+        XCTAssertFalse(cycle.checked(push, usable: false))
+        XCTAssertNil(cycle.recover())
+        XCTAssertTrue(cycle.checked(foreground, usable: true))
+        cycle.finish(foreground, completed: false)
+        let retry = try XCTUnwrap(cycle.recover())
+        XCTAssertNil(cycle.recover())
+        let overlapping = cycle.begin()
+        cycle.finish(retry, completed: true)
+        XCTAssertFalse(cycle.checked(overlapping, usable: true))
+        XCTAssertNil(cycle.recover())
+        let later = cycle.begin()
+        XCTAssertTrue(cycle.checked(later, usable: true))
+        cycle = DownloadManager.SyncCycle()
+        cycle.finish(later, completed: false)
+        XCTAssertNil(cycle.recover())
+    }
+
+    func testCapabilityAgeDoesNotTrustClockRollbackOrExtendLiveAnswers() {
+        let now = Date()
+        XCTAssertTrue(DownloadManager.capabilityDue(fetchedAt: nil, now: now))
+        XCTAssertTrue(DownloadManager.capabilityDue(fetchedAt: now.addingTimeInterval(5), now: now))
+        XCTAssertFalse(DownloadManager.capabilityDue(fetchedAt: now.addingTimeInterval(-299), now: now))
+        XCTAssertTrue(DownloadManager.capabilityDue(fetchedAt: now, now: now, elapsed: .seconds(300)))
+    }
+    #endif
 
     // MARK: Which routes close
 
@@ -188,4 +360,50 @@ final class RequestsScreensCloseTests: XCTestCase {
         XCTAssertTrue(router.itemDetailPath.isEmpty)
     }
     #endif
+}
+
+@MainActor
+final class SessionConfigurationTests: XCTestCase {
+    func testRenewalReservesTimeForATicketAndBoundsOverlapForShortConnections() {
+        func lead(lifetime: Int, latency: Int) -> Duration {
+            HomeWatchStateRealtime.Ticket(ticket: "test", expiresIn: 15, maxConnectionSeconds: lifetime,
+                                          protocol: "silo.events.v2").renewalLead(ticketLatency: .seconds(latency))
+        }
+        XCTAssertEqual(lead(lifetime: 300, latency: 1), .seconds(20))
+        XCTAssertEqual(lead(lifetime: 300, latency: 8), .seconds(24))
+        XCTAssertEqual(lead(lifetime: 300, latency: 15), .seconds(30))
+        XCTAssertEqual(lead(lifetime: 20, latency: 10), .seconds(5))
+        XCTAssertEqual(lead(lifetime: 1, latency: 1), .milliseconds(250))
+    }
+
+    func testSettingsFramesDistinguishAccountDefaultsProfileAndWatchState() throws {
+        func frame(_ payload: String) throws -> HomeWatchStateRealtime.Frame {
+            try JSONDecoder().decode(HomeWatchStateRealtime.Frame.self, from: Data(payload.utf8))
+        }
+        let admin = try frame(#"{"type":"event","channel":"user_settings","event":"user_settings.changed","data":{"scope":"default","key":"ui.title_art"}}"#)
+        XCTAssertEqual(admin.setting(profileID: "a"), .uiTitleArt)
+        XCTAssertFalse(admin.isWatchStateChange(profileID: "a"))
+        let edit = try frame(#"{"type":"event","channel":"user_settings","event":"user_settings.changed","data":{"scope":"profile","profile_id":"a","key":"ui.disabled_library_ids"}}"#)
+        XCTAssertNil(edit.setting(profileID: "b"))
+        XCTAssertEqual(edit.setting(profileID: "a"), .uiDisabledLibraryIds)
+        let wrong = try frame(#"{"type":"event","channel":"user_settings","event":"user_settings.changed","data":{"scope":"profile","key":"ui.title_art"}}"#)
+        XCTAssertNil(wrong.setting(profileID: "a"))
+        let watch = try frame(#"{"type":"event","channel":"user_state","event":"user_state.changed","data":{"profile_id":"a"}}"#)
+        XCTAssertTrue(watch.isWatchStateChange(profileID: "a"))
+        XCTAssertFalse(watch.isWatchStateChange(profileID: "b"))
+        XCTAssertNil(watch.setting(profileID: "a"))
+    }
+
+    func testChangesInvalidateDependentDataWithoutRestartingUnrelatedWork() {
+        let library = SessionConfiguration.Changes(keys: [.uiDisabledLibraryIds], all: false)
+        XCTAssertTrue(library.libraries && library.home)
+        XCTAssertFalse(library.player)
+        let subtitle = SessionConfiguration.Changes(keys: [.playbackSubtitleLanguage], all: false)
+        XCTAssertTrue(subtitle.profile && subtitle.player)
+        XCTAssertFalse(subtitle.home)
+        let metadata = SessionConfiguration.Changes(keys: [.catalogMetadataLanguage], all: false)
+        XCTAssertTrue(metadata.metadata && metadata.home && metadata.profile)
+        let gap = SessionConfiguration.Changes(keys: [], all: true)
+        XCTAssertTrue(gap.libraries && gap.player && gap.spoilers && gap.theme && gap.overlays)
+    }
 }
