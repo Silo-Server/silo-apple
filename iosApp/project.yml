@@ -74,10 +74,10 @@ packages:
     revision: 16ee9d866a6dd48f7a171a23736936d9873db37a
   SwiftLibass:
     url: https://github.com/mihai8804858/swift-libass
-    exactVersion: 1.4.0
+    exactVersion: 1.5.0
   Nuke:
     url: https://github.com/kean/Nuke
-    from: "13.2.0"
+    from: "13.2.3"
 
 targets:
   Silo:
