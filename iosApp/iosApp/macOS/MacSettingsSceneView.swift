@@ -110,7 +110,7 @@ struct MacSettingsSceneView: View {
                 if downloadManager.showsDownloads {
                     Tab(value: Pane.downloads) {
                         NavigationStack {
-                            DownloadStoreGate { DownloadsSettingsView() }
+                            DownloadStoreGate(onBack: { selectedPane = .general }) { DownloadsSettingsView() }
                         }
                         .id(sessionKey)
                     } label: {

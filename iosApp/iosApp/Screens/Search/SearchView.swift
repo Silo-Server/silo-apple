@@ -449,6 +449,9 @@ struct SearchView: View {
                                      generation: RequestsFeatureStore.shared.generation)) {
             requestsViewModel.onQueryChanged(viewModel.query)
         }
+        .onChange(of: requestsViewModel.waitingForGrant && RequestsFeatureStore.shared.canSend) { _, resume in
+            if resume { requestsViewModel.onQueryChanged(viewModel.query) }
+        }
         .onDisappear { requestsViewModel.cancelPendingSearch() }
         .task(id: seededQuery?.id) {
             guard let seed = seededQuery else { return }

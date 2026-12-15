@@ -835,15 +835,13 @@ struct ContentView: View {
     private func drainPendingDeepLinkIfReady() {
         guard let url = pendingDeepLink else { return }
         #if !os(tvOS)
-        if url.host?.lowercased() == "downloads" {
-            if let owner = downloadLinkOwner, owner != AccountScope.current {
+        // Only a link already admitted by handleDeepLink can own a timer.
+        if let owner = downloadLinkOwner {
+            guard owner == AccountScope.current else {
                 cancelDownloadLink()
                 return
             }
-            if shouldWaitForDownloadCapability(url) {
-                bindDownloadLink()
-                return
-            }
+            guard !shouldWaitForDownloadCapability(url) else { return }
             downloadLinkExpiry?.cancel()
             downloadLinkOwner = nil
         }
@@ -859,7 +857,7 @@ struct ContentView: View {
         if pendingDeepLink?.host?.lowercased() == "downloads" { pendingDeepLink = nil }
     }
 
-    private func bindDownloadLink() {
+    private func bindDownloadLink(_ url: URL) {
         guard downloadLinkOwner == nil, router.authState == .authenticated,
               let scope = AccountScope.current, scope.profileId != nil else { return }
         downloadLinkOwner = scope
@@ -871,9 +869,11 @@ struct ContentView: View {
             // Never transfer this intent to a different owner or queue it again.
             let local = AccountScope.current == scope && DownloadManager.shared.selectedAccess == .usable
             cancelDownloadLink()
-            if local && isAuthenticatedAppVisible && !launchPreferences.requiresSelectionAfterBackground() {
-                openDownloadsTab()
-            }
+            guard local, isAuthenticatedAppVisible, !launchPreferences.requiresSelectionAfterBackground() else { return }
+            #if os(iOS)
+            guard pushAdmission(for: url) == .open else { return }
+            #endif
+            openDownloadsTab()
         }
     }
     #endif
@@ -922,6 +922,17 @@ struct ContentView: View {
         handleDeepLink(url, revision: deepLinkRevision)
     }
 
+    #if os(iOS)
+    private func pushAdmission(for url: URL) -> ApplePushDeepLinkCoordinator.Admission {
+        ApplePushDeepLinkCoordinator.admission(
+            for: url,
+            profileInUse: router.authState == .authenticated && !launchPreferences.requiresSelectionAfterBackground(),
+            activeServer: serverRegistry.activeServer,
+            activeProfileID: serverRegistry.activeProfileId
+        )
+    }
+    #endif
+
     private func handleDeepLink(_ url: URL, revision: UInt) {
         // Nothing opens over the startup splash; `startupContentRevealed`
         // replays the link once it lifts.
@@ -933,12 +944,7 @@ struct ContentView: View {
         // A notification from another server or profile does not navigate,
         // whichever branch below its link would take. A link held for
         // profile selection is decided again for the profile chosen.
-        switch ApplePushDeepLinkCoordinator.admission(
-            for: url,
-            profileInUse: router.authState == .authenticated && !launchPreferences.requiresSelectionAfterBackground(),
-            activeServer: serverRegistry.activeServer,
-            activeProfileID: serverRegistry.activeProfileId
-        ) {
+        switch pushAdmission(for: url) {
         case .open: break
         case .wait:
             pendingDeepLink = url
@@ -1004,7 +1010,7 @@ struct ContentView: View {
             guard !shouldWaitForDownloadCapability(url) else {
                 pendingDeepLink = url
                 #if !os(tvOS)
-                bindDownloadLink()
+                bindDownloadLink(url)
                 #endif
                 return
             }

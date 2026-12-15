@@ -117,8 +117,10 @@ final class RequestsScreensCloseTests: XCTestCase {
         let owner = HTTPRequestIdentity(serverId: "s", serverURL: "https://test.invalid",
                                         profileId: "p", clientFamily: "ios", localAccountId: "a")
         var resume: CheckedContinuation<Void, Never>?
+        var calls = 0
         let store = RequestsFeatureStore {
-            await withCheckedContinuation { resume = $0 }
+            calls += 1
+            if calls == 1 { await withCheckedContinuation { resume = $0 } }
             return Self.status(available: true)
         }
         store.select(owner, hint: false)
@@ -131,8 +133,13 @@ final class RequestsScreensCloseTests: XCTestCase {
         resume?.resume()
         await task.value
         XCTAssertFalse(store.showsEntry)
+        await store.recheckAfterRefusedRemoval(removal)
+        XCTAssertEqual(calls, 1)
         AccountLocalData.endRemoval(removal)
         XCTAssertTrue(AccountLocalData.permitsWrite(owner))
+        await store.recheckAfterRefusedRemoval(removal)
+        XCTAssertEqual(calls, 2)
+        XCTAssertTrue(store.permits(owner))
     }
 
     func testHintSurvivesFailureButOnlyConfirmedDenialRemovesIt() async {
@@ -405,5 +412,8 @@ final class SessionConfigurationTests: XCTestCase {
         XCTAssertTrue(metadata.metadata && metadata.home && metadata.profile)
         let gap = SessionConfiguration.Changes(keys: [], all: true)
         XCTAssertTrue(gap.libraries && gap.player && gap.spoilers && gap.theme && gap.overlays)
+        XCTAssertFalse(gap.home)
+        XCTAssertTrue(SessionConfiguration.Changes(keys: [.homeHideWatchedItems], all: true).home)
+        XCTAssertFalse(SessionConfiguration.Changes(keys: [.uiAppLanguage], all: true).home)
     }
 }

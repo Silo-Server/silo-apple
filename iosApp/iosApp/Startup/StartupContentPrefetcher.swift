@@ -514,6 +514,9 @@ enum StartupContentPrefetcher {
             return response
         } catch {
             prefetch.finish(error: error)
+            // A cancelled transport can throw URLError instead of CancellationError.
+            guard revision == librariesRevision, scope == AccountScope.current,
+                  snapshot == TokenStore.shared.ownerSnapshot else { throw CancellationError() }
             throw error
         }
     }

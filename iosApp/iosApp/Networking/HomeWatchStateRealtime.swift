@@ -164,15 +164,15 @@ enum HomeWatchStateRealtime {
                 reads[id] = nil
                 if accessChanged || current?.id == id {
                     current = nil
-                    gap = !accessChanged
+                    // Edits can land between disconnect and the replacement subscription.
+                    gap = true
                 }
                 if accessChanged {
                     for read in reads.values { read.cancel() }
                     reads.removeAll()
                     let immediate = lastAccessChange.map { ContinuousClock.now - $0 > .seconds(10) } ?? true
                     lastAccessChange = .now
-                    // A changed access fingerprint is narrower than an
-                    // outage. Recheck the affected account and library data.
+                    // Enforce access immediately, even if reconnecting takes time.
                     configuration.invalidateSettings(keys: [.uiDisabledLibraryIds], accessChanged: true)
                     // The server can change the library or language scope
                     // without ending this login. Recheck before minting a ticket.

@@ -1020,7 +1020,7 @@ struct MainTabView: View {
             CalendarView()
 
         case .downloads:
-            DownloadStoreGate { DownloadsView() }
+            DownloadStoreGate(onBack: { currentDestinationID = .app(.home) }) { DownloadsView() }
 
         case .requests:
             RequestsHubView(onBack: { currentDestinationID = .app(.home) })

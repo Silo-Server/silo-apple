@@ -163,7 +163,15 @@ struct TVGeneralSettingsPane: View {
             }
         }
         .task {
-            customizableLibraries = (try? await StartupContentPrefetcher.fetchUserLibraries())?.libraries ?? []
+            do {
+                let response = try await StartupContentPrefetcher.fetchUserLibraries()
+                try Task.checkCancellation()
+                customizableLibraries = response.libraries
+            } catch is CancellationError {
+                // A newer library notification may already have populated this list.
+            } catch {
+                if !Task.isCancelled { customizableLibraries = [] }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .userLibrariesDidRefresh)) { note in
             if let response = (note.object as? StartupContentPrefetcher.LibraryUpdate)?.current {

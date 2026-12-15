@@ -266,8 +266,11 @@ final class SessionConfiguration {
         var metadata: Bool { contains(.catalogMetadataLanguage) || contains(.catalogMetadataLanguageOverrides) }
         var profile: Bool { metadata || contains(.playbackSubtitleLanguage) || contains(.playbackSubtitleMode)
             || contains(.playbackShowForcedSubtitles) || contains(.playbackAudioLanguage) }
-        var home: Bool { libraries || metadata || contains(.homeHideWatchedItems)
-            || contains(.uiNextUpMode) || contains(.uiNextUpNewReleasesFirst) }
+        // A gap alone calls for comparison. An explicit edit always invalidates Home.
+        var home: Bool {
+            !keys.isDisjoint(with: [.uiDisabledLibraryIds, .catalogMetadataLanguage, .catalogMetadataLanguageOverrides,
+                                    .homeHideWatchedItems, .uiNextUpMode, .uiNextUpNewReleasesFirst])
+        }
         var overlays: Bool { contains(.uiCardOverlays) || contains(.uiCardOverlaysEnabled) }
         var theme: Bool { contains(.uiThemeMusicEnabled) || contains(.uiThemeMusicLoop) }
         var spoilers: Bool { contains(.catalogHideUnwatchedEpisodeImages) || contains(.catalogHideUnwatchedEpisodeOverviews) }
@@ -285,7 +288,7 @@ final class SessionConfiguration {
             overrides = nil
             invalidateMetadata()
         }
-        if changes.home && !changes.all { PersonalStateSync.invalidateDerivedLists() }
+        if changes.home { PersonalStateSync.invalidateDerivedLists() }
         await withTaskGroup(of: Void.self) { group in
             func schedule(_ enabled: Bool, _ work: @escaping @MainActor @Sendable () async -> Void) {
                 guard enabled else { return }

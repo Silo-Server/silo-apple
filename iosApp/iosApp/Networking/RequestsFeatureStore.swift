@@ -52,6 +52,14 @@ final class RequestsFeatureStore {
         showsEntry = owner != nil && hint == true
     }
 
+    /// A reply discarded during removal cannot be used after rollback.
+    func recheckAfterRefusedRemoval(_ account: AccountScope) async {
+        guard let identity, identity.serverId == account.serverId,
+              identity.localAccountId == account.localAccountId, AccountLocalData.permitsWrite(identity) else { return }
+        requireFreshCheck()
+        await ensureAccess()
+    }
+
     func requireFreshCheck() {
         revision &+= 1
         flight?.cancel()

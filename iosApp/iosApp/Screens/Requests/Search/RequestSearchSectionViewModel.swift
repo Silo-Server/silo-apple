@@ -28,10 +28,12 @@ final class RequestSearchSectionViewModel {
     }
 
     private var settled: RequestSearchInput?
+    private(set) var waitingForGrant = false
 
     func cancelPendingSearch() {
         searchTask?.cancel()
         searchTask = nil
+        waitingForGrant = false
     }
 
     func onQueryChanged(_ query: String) {
@@ -48,6 +50,13 @@ final class RequestSearchSectionViewModel {
         settled = nil
         results = []
         searchTask = Task {
+            // A recheck can interrupt dispatch or discard a reply. Only resume
+            // unfinished work, never a settled result or a refused query.
+            defer {
+                if !Task.isCancelled, input.generation == access.generation, settled == nil {
+                    waitingForGrant = access.needsCheck
+                }
+            }
             // Same 300ms debounce as `SearchViewModel` for a single feel.
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, input.generation == access.generation else { return }

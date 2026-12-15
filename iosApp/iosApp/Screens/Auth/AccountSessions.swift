@@ -77,7 +77,7 @@ enum AccountSessions {
               let account = try? AccountStore.shared.account(localAccountId, onServer: serverId) else { return .refused }
         let fence = AccountLocalData.beginRemoval(serverId: serverId, localAccountId: localAccountId)
         var removed = false
-        defer { AccountLocalData.endRemoval(fence, committed: removed) }
+        defer { finishRemoval(fence, committed: removed) }
         await deleteLocalData(of: account)
 
         defer { AccountDirectory.shared.reload() }
@@ -125,10 +125,17 @@ enum AccountSessions {
         let wasActive = ServerRegistry.shared.activeServerId == serverId
         let removed = await ServerRegistry.shared.remove(serverId: serverId, resolveFallbackProfile: wasActive,
                                                          onlyIf: stillRemovable)
-        for fence in fences { AccountLocalData.endRemoval(fence, committed: removed) }
+        for fence in fences { finishRemoval(fence, committed: removed) }
         if removed { accounts.forEach(revoke) }
         AccountDirectory.shared.reload()
         return removed
+    }
+
+    private static func finishRemoval(_ account: AccountScope, committed: Bool) {
+        AccountLocalData.endRemoval(account, committed: committed)
+        if !committed {
+            Task { await RequestsFeatureStore.shared.recheckAfterRefusedRemoval(account) }
+        }
     }
 
     /// Whether no account, signed in or waiting to sign in again, is saved
