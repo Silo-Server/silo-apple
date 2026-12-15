@@ -140,14 +140,14 @@ runs:
     - name: Restore package sources and binary artifacts
       if: inputs.operation == 'restore' && inputs.mode != 'off'
       id: spm
-      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/${{ inputs.root }}/.ci-cache/packages
         key: ${{ steps.scope.outputs.spm-key }}
     - name: Restore compilation state (experiment)
       if: inputs.operation == 'restore' && inputs.mode == 'derived_data'
       id: derived
-      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/${{ inputs.root }}/.ci-cache/derived/${{ inputs.scheme }}
         key: ${{ steps.scope.outputs.derived-prefix }}-${{ inputs.namespace }}-${{ inputs.toolchain-key }}-${{ inputs.scheme }}-Debug-${{ inputs.project-key }}-${{ inputs.lock-key }}-${{ inputs.source-sha }}
@@ -158,7 +158,7 @@ runs:
         inputs.operation == 'save' && inputs.mode != 'off' &&
         inputs.save-cache == 'true' && inputs.save-dependencies == 'true' &&
         inputs.spm-cache-hit != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/${{ inputs.root }}/.ci-cache/packages
         key: ${{ steps.scope.outputs.spm-key }}
@@ -166,7 +166,7 @@ runs:
       if: >-
         inputs.operation == 'save' && inputs.mode == 'derived_data' &&
         inputs.save-cache == 'true' && inputs.derived-cache-hit != 'true'
-      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ github.workspace }}/${{ inputs.root }}/.ci-cache/derived/${{ inputs.scheme }}
         key: ${{ steps.scope.outputs.derived-prefix }}-${{ inputs.namespace }}-${{ inputs.toolchain-key }}-${{ inputs.scheme }}-Debug-${{ inputs.project-key }}-${{ inputs.lock-key }}-${{ inputs.source-sha }}
