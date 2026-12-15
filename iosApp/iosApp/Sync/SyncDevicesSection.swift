@@ -78,10 +78,44 @@ extension SyncStore {
     }
 }
 
+/// One way in for every kind of device. The scanner keeps the purpose picked here.
+struct SyncAddDeviceSection: View {
+    let store: SyncStore
+    let scanOther: () -> Void
+    @State private var adding: SyncPairIntent?
+
+    private var canAddPersonal: Bool { store.enabled || !store.accounts.isEmpty }
+
+    var body: some View {
+        Section {
+            Menu {
+                #if os(iOS)
+                Button(.siloSyncPairTV, systemImage: "tv") { adding = .tv }
+                #endif
+                if canAddPersonal {
+                    Button(.siloSyncPersonalDevice, systemImage: "iphone") { adding = .device }
+                }
+                Button(.siloSyncScanOther, systemImage: "qrcode.viewfinder", action: scanOther)
+            } label: {
+                Label(.siloSyncAddDevice, systemImage: "plus")
+            }
+            .disabled(store.busy)
+        } footer: {
+            if canAddPersonal { Text(.siloSyncPersonalAccess) }
+        }
+        .sheet(item: $adding) { intent in
+            SyncPairingView(store: store, code: "", expected: intent)
+        }
+    }
+}
+
+extension SyncPairIntent: Identifiable {
+    var id: Self { self }
+}
+
 struct SyncDevicesSection: View {
     let store: SyncStore
     let receive: () -> Void
-    @State private var scanning = false
     @State private var target: SyncAccessEntry?
 
     private var devices: [SyncAccessEntry] {
@@ -102,10 +136,6 @@ struct SyncDevicesSection: View {
         Section(.siloSyncDevices) {
             if store.canReceiveDevice {
                 Button(.siloSyncReceiveDevice, systemImage: "qrcode") { receive() }
-            }
-            if store.enabled || !store.accounts.isEmpty {
-                Button(.siloSyncPersonalDevice, systemImage: "iphone") { scanning = true }
-                Text(.siloSyncPersonalAccess).foregroundStyle(.secondary)
             }
             ForEach(devices) { entry in
                 if entry.id == store.vault?.id {
@@ -139,9 +169,6 @@ struct SyncDevicesSection: View {
                     }
                 }
             }
-        }
-        .sheet(isPresented: $scanning) {
-            SyncPairingView(store: store, code: "", expected: .device)
         }
         .confirmationDialog(target?.app == true ? .siloSyncDisconnectApp : .siloSyncRemoveDevice,
             isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),

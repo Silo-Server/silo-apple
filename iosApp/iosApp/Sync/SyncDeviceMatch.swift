@@ -24,6 +24,8 @@ struct SyncDeviceMatch: Equatable {
     var empty: Bool { keep.isEmpty && add.isEmpty }
     var canRemove: Bool { !blocked && !keep.isEmpty && add.isEmpty && !remove.isEmpty }
     var matched: Bool { !blocked && !empty && add.isEmpty && remove.isEmpty }
+    /// The device and the list differ in a way the match page can act on.
+    var needsReview: Bool { !matched && !empty }
 
     init(state: SyncVault, saved: [Account], verifiedServer: (Account) -> String?) throws {
         guard let remote = state.remote, state.uncertainDelete == nil, state.pendingRecovery == nil,

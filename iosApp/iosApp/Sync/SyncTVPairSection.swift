@@ -220,22 +220,6 @@ struct SyncPairingView: View {
 #endif
 
 #if os(iOS)
-struct SyncTVPairSection: View {
-    let store: SyncStore
-    @Binding var pairing: String
-    @State private var presenting = false
-
-    var body: some View {
-        Section {
-            Button(.siloSyncPairTV, systemImage: "tv") { presenting = true }
-                .disabled(store.busy)
-        }
-        .sheet(isPresented: $presenting, onDismiss: { pairing = "" }) {
-            SyncPairingView(store: store, code: pairing, expected: .tv)
-        }
-    }
-}
-
 struct SyncTVInviteMenu: View {
     let store: SyncStore
     let account: SyncAccount
