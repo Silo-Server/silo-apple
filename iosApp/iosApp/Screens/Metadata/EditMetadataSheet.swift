@@ -15,7 +15,7 @@ final class EditMetadataViewModel {
     private(set) var original: ItemDetail?
     private(set) var isLoading = true
     private(set) var isSaving = false
-    private(set) var errorMessage: String?
+    var errorMessage: String?
 
     // Draft fields
     var title = ""
@@ -203,6 +203,14 @@ final class EditMetadataViewModel {
         commitTag("countries", to: \.countries)
     }
 
+    /// The metadata endpoint replaces the entire lock list and has no revision
+    /// precondition. Apply just this draft's changes to the latest server list.
+    func reconciledLocks(_ proposed: [Int], latest: [Int]) -> [Int] {
+        let base = Set(original?.lockedFields ?? [])
+        let intended = Set(proposed)
+        return Set(latest).subtracting(base.subtracting(intended)).union(intended.subtracting(base)).sorted()
+    }
+
     func save() async -> Bool {
         guard let access, access.isCurrent, !isSaving, !isStartingTranslation else { return false }
         commitTags()
@@ -211,7 +219,7 @@ final class EditMetadataViewModel {
             errorMessage = validationError
             return false
         }
-        let patch = buildPatch(from: diff)
+        var patch = buildPatch(from: diff)
         guard !patch.isEmpty else { return true }
 
         isSaving = true
@@ -219,6 +227,12 @@ final class EditMetadataViewModel {
         defer { isSaving = false }
 
         do {
+            if let locks = patch.lockedFields {
+                let fresh = try await SiloAPI.shared.itemDetail(contentId: target.contentId, libraryId: target.libraryId,
+                                                               owner: access.auth)
+                guard access.isCurrent, fresh.contentId == target.contentId else { throw HTTPError.requestIdentityChanged }
+                patch.lockedFields = reconciledLocks(locks, latest: fresh.lockedFields ?? [])
+            }
             _ = try await SiloAPI.shared.apiV2Client.updateAdminItemMetadata(
                 id: target.contentId,
                 patch: patch, auth: access.auth
@@ -583,7 +597,7 @@ struct EditMetadataSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let error = model.errorMessage {
+                if let error = model.errorMessage, model.original == nil {
                     Text(error).foregroundStyle(Color.siloErrorInk)
                     if model.original == nil {
                         Button(.commonRetry) { Task { await model.loadIfNeeded() } }
@@ -638,6 +652,12 @@ struct EditMetadataSheet: View {
         }
         .interactiveDismissDisabled(model.hasUnsavedChanges || busy)
         .task { await model.loadIfNeeded() }
+        .alert(Text(.curationNotice), isPresented: Binding(
+            get: { model.errorMessage != nil && model.original != nil },
+            set: { if !$0 { model.errorMessage = nil } }
+        )) { Button(.commonDone, role: .cancel) {} } message: {
+            Text(model.errorMessage ?? "")
+        }
         .confirmationDialog(Text(.curationDiscardChangesTitle), isPresented: $discard, titleVisibility: .visible) {
             Button(.curationDiscardChangesButton, role: .destructive) { dismiss() }
             Button(.curationKeepEditingButton, role: .cancel) {}

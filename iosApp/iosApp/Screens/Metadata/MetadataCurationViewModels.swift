@@ -145,7 +145,7 @@ final class FixMatchViewModel {
     }
 
     func switchLibrary(to newLibraryId: Int?) {
-        guard selectedLibraryId != newLibraryId else { return }
+        guard !isApplying, selectedLibraryId != newLibraryId else { return }
         discardResults()
         selectedLibraryId = newLibraryId
         hints = nil
@@ -217,6 +217,7 @@ final class FixMatchViewModel {
     }
 
     func triggerSearch() {
+        guard !isApplying else { return }
         discardResults()
         let gen = searchGeneration
         let scopeLibraryId = selectedLibraryId
@@ -301,7 +302,7 @@ final class FixMatchViewModel {
         } catch {
             guard !Task.isCancelled, gen == searchGeneration else { return }
             let state = ErrorState(error)
-            errorMessage = scopeLibraryId == nil && [400, 422].contains(state.statusCode ?? 0)
+            errorMessage = scopeLibraryId == nil && state.message.contains("library_id")
                 ? AppLanguage.string(.curationLibraryRequired) : state.message
         }
         if gen == searchGeneration {

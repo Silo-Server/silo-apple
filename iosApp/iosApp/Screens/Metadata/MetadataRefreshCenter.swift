@@ -102,7 +102,14 @@ final class MetadataRefreshCenter {
         let key = UUID()
         active[key] = Notice(text: AppLanguage.string(message), running: true)
         tasks[key] = Task {
+            let reminder = Task {
+                try await Task.sleep(for: .seconds(180))
+                guard !Task.isCancelled, active[key] != nil, access.isCurrent else { return }
+                active[key] = nil
+                show(AppLanguage.string(.curationStillRunning(target.displayTitle)))
+            }
             defer {
+                reminder.cancel()
                 tasks[key] = nil
                 active[key] = nil
             }
@@ -130,7 +137,8 @@ final class MetadataRefreshCenter {
             guard await client.isCurrentOwner(access.auth), !Task.isCancelled else { throw CancellationError() }
             do { return try await read() }
             catch {
-                guard ErrorState(error).isTransient else { throw error }
+                guard !(error is DecodingError), !(error is CancellationError),
+                      ErrorState(error).isTransient else { throw error }
                 delay = max(interval, min(60, delay * 2))
             }
         }

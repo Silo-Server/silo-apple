@@ -492,6 +492,9 @@ final class MetadataCurationTests: XCTestCase {
         XCTAssertEqual(patch.genres, ["Drama", "Comedy"])
         XCTAssertEqual(patch.ratingImdb, .set(8.25))
         XCTAssertEqual(patch.lockedFields, [92])
+        // Another edit removed 92 and pinned the backdrop while this draft was open.
+        XCTAssertEqual(model.reconciledLocks([92], latest: [14, 15]), [15])
+        XCTAssertEqual(model.reconciledLocks([0, 14, 92], latest: [15, 99]), [0, 15, 99])
         XCTAssertEqual(MetadataFieldLock.lock(forFieldKey: "title", mediaType: " TVSHOWS "), .name)
         XCTAssertEqual(MetadataFieldLock.supportedLocks(for: "episodes").last, .still)
     }

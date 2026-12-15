@@ -404,7 +404,7 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Movies always get the More menu: it holds "Find Trailers" and, with
     /// downloads on, the download options sheet.
     private var hasOverflowMenu: Bool {
-        detail.type == "movie"
+        SiloMediaType.isMovieLibrary(detail.type)
     }
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
