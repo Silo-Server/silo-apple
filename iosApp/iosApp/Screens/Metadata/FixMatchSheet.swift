@@ -26,10 +26,20 @@ struct FixMatchSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(.commonCancel) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(.curationApplyMatchDefault) {
+            }
+            // Active search replaces the navigation bar, including its toolbar items.
+            .safeAreaInset(edge: .bottom) {
+                if model.selectedCandidate != nil {
+                    Button {
                         if model.isCurrentlyMatched { confirm = true } else { apply() }
-                    }.disabled(!model.canApply)
+                    } label: {
+                        Text(.curationApplyMatchDefault).frame(maxWidth: .infinity)
+                    }
+                    .siloPrimaryButton(isLoading: model.isApplying)
+                    .controlSize(.large)
+                    .disabled(!model.canApply)
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
                 }
             }
             .disabled(model.isApplying)

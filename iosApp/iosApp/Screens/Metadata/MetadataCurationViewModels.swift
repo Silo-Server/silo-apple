@@ -43,7 +43,7 @@ final class FixMatchViewModel {
     /// Tracks which library scope produced the currently displayed `candidates`.
     /// Apply is blocked whenever the user switched libraries and results for
     /// that scope have not finished loading yet.
-    private(set) var searchedLibraryId: Int?
+    private(set) var lastSearch: AdminMatchSearchRequest?
     private(set) var hasCompletedSearch = false
     private(set) var itemFiles: [AdminItemFile] = []
 
@@ -116,7 +116,7 @@ final class FixMatchViewModel {
             && hasCompletedSearch
             && !isSearching
             && !isApplying
-            && searchedLibraryId == selectedLibraryId
+            && lastSearch == buildSearchRequest(libraryId: selectedLibraryId)
     }
 
     func loadInitial() async {
@@ -126,18 +126,12 @@ final class FixMatchViewModel {
         errorMessage = nil
 
         guard let access else { return }
-        if detail == nil {
-            if let fetched = try? await SiloAPI.shared.itemDetail(
-                contentId: target.contentId,
-                libraryId: target.libraryId, owner: access.auth
-            ) {
-                detail = fetched
-            }
-        }
+        detail = try? await SiloAPI.shared.itemDetail(contentId: target.contentId,
+                                                     libraryId: target.libraryId, owner: access.auth)
 
         guard !Task.isCancelled, access.isCurrent else { return }
         if access.canEditArtwork {
-            await loadMultiLibraryContext()
+            await loadMultiLibraryContext(generation: initialGeneration)
         }
 
         guard initialGeneration == searchGeneration, !Task.isCancelled else { return }
@@ -235,14 +229,14 @@ final class FixMatchViewModel {
         do {
             let request = AdminMatchApplyRequest(
                 providerIds: candidate.providerIds,
-                libraryId: searchedLibraryId.map(String.init)
+                libraryId: lastSearch?.libraryId
             )
             let response = try await SiloAPI.shared.apiV2Client.applyAdminItemMatch(
                 id: target.contentId,
                 request: request, auth: access.auth
             )
             guard access.isCurrent else { return nil }
-            MetadataCurationCache.invalidate(target, replacedBy: response.contentId, libraryId: searchedLibraryId)
+            MetadataCurationCache.invalidate(target, replacedBy: response.contentId, libraryId: selectedLibraryId)
             return response.contentId
         } catch {
             errorMessage = ErrorState(error).message
@@ -278,7 +272,7 @@ final class FixMatchViewModel {
             guard gen == searchGeneration else { return }
             candidates = []
             selectedCandidate = nil
-            searchedLibraryId = scopeLibraryId
+            lastSearch = request
             hasCompletedSearch = true
             isSearching = false
             return
@@ -292,9 +286,13 @@ final class FixMatchViewModel {
                 request: request, auth: access.auth
             )
             guard !Task.isCancelled, gen == searchGeneration else { return }
+            guard request == buildSearchRequest(libraryId: selectedLibraryId) else {
+                discardResults()
+                return
+            }
             candidates = response.candidates
             isTruncated = response.truncated
-            searchedLibraryId = scopeLibraryId
+            lastSearch = request
             hasCompletedSearch = true
             selectedCandidate = response.candidates.first
         } catch is CancellationError {
@@ -342,14 +340,14 @@ final class FixMatchViewModel {
         )
     }
 
-    private func loadMultiLibraryContext() async {
+    private func loadMultiLibraryContext(generation: Int) async {
         guard let access, let profile = access.auth.profileId else { return }
         let identity = APIv2Client.requestIdentity(access.auth, profile: profile)
         async let filesFetch: [AdminItemFile]? = try? SiloAPI.shared.apiV2Client.adminItemFiles(id: target.contentId, auth: access.auth)
         async let librariesFetch: LibrariesResponse? = try? SiloAPI.shared.libraries(requestIdentity: identity)
         let (files, librariesResponse) = await (filesFetch, librariesFetch)
 
-        guard let files else { return }
+        guard let files, generation == searchGeneration, !Task.isCancelled else { return }
         itemFiles = files
         let distinctLibraryIds = Set(files.compactMap { Int($0.libraryId) })
         guard distinctLibraryIds.count > 1 else { return }
