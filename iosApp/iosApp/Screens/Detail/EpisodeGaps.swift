@@ -1066,7 +1066,13 @@ final class EpisodeGapsStore {
             readGeneration += 1
             let generation = readGeneration
             await readRequestStates()
-            guard await service.isCurrentOwner(read.owner), readGeneration == generation else { return }
+            guard await service.isCurrentOwner(read.owner), requestIdentity() == pageOwner else { return }
+            guard readGeneration == generation else {
+                // A sibling request took over the season reads. Its answer
+                // updates this rail but cannot confirm the toggle for other pages.
+                if bus.isTitleLookupCurrent(lookup) { refreshOtherPages(tmdbId) }
+                return
+            }
             let answer = reconciliationAnswer(
                 for: gap.seasonId, tmdbId: tmdbId, owner: read.owner, generation: generation
             )

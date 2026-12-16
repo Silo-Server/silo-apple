@@ -2827,10 +2827,13 @@ final class EpisodeGapGroupingTests: XCTestCase {
     }
 
     func testOlderFollowRecoveryCannotHideANewerSeasonRequestAnswer() async throws {
-        for offline in [false, true] {
+        for (offline, refused) in [(false, false), (true, false), (false, true)] {
             let bus = RequestsEventBus.shared
             bus.reset()
             defer { bus.reset() }
+            var refreshes: [RequestDetailCache.Key] = []
+            let listener = bus.titleRefresh.sink { refreshes.append($0) }
+            defer { listener.cancel() }
             let server = RequestServer(answers: [
                 "season-1": Self.requestedBy(viewer: false, 1), "season-2": Self.requestable(2),
             ])
@@ -2842,7 +2845,10 @@ final class EpisodeGapGroupingTests: XCTestCase {
                 server.readsFail = offline
                 throw HTTPError.network(underlying: URLError(.timedOut))
             }
-            server.create = { _ in try Self.record() }
+            server.create = { _ in
+                if refused { throw APIv2Error.httpStatus(422) }
+                return try Self.record()
+            }
             let gate = Gate()
             var checkingRecovery = false
             server.checkingOwner = {
@@ -2856,14 +2862,19 @@ final class EpisodeGapGroupingTests: XCTestCase {
             await server.waitFor("owner check after follow recovery", releasing: gate) { checkingRecovery }
             server.answers = [
                 "season-1": Self.requestedBy(viewer: false, following: true, 1),
-                "season-2": Self.requestedBy(viewer: true, 2),
+                "season-2": refused ? Self.requestable(2) : Self.requestedBy(viewer: true, 2),
             ]
             await store.request(second)
             gate.open()
             await recovery.value
             XCTAssertEqual(store.requestState(for: first), offline ? .none : .notifying)
-            XCTAssertEqual(store.requestState(for: second), offline ? .pending : .requested)
-            XCTAssertNil(store.requestError)
+            if refused {
+                XCTAssertEqual(refreshes, [.init(mediaType: .series, tmdbId: 42)])
+                XCTAssertNotNil(store.requestError)
+            } else {
+                XCTAssertEqual(store.requestState(for: second), offline ? .pending : .requested)
+                XCTAssertNil(store.requestError)
+            }
         }
     }
 
