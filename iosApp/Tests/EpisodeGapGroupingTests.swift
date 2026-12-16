@@ -1405,6 +1405,49 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    func testLoadingAnotherSeasonRechecksAConflictingNotificationBeforeTheNextTap() async throws {
+        for following in [true, false] {
+            let server = RequestServer(answers: [
+                "season-1": Self.requestedBy(viewer: false, following: !following, 1),
+                "season-2": Self.requestedBy(viewer: false, following: following, 2),
+            ])
+            let store = requestsStore(server)
+            await load(store, "season-1")
+            let first = try gap("s1e2", in: store)
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: following, 1)
+            await load(store, "season-2")
+            XCTAssertEqual(store.requestState(for: first), .none)
+            await store.toggleFollow(first)
+            XCTAssertTrue(server.follows.isEmpty)
+            await store.retryDeferredRequests(including: "season-1")
+            XCTAssertEqual(server.reads, ["season-1", "season-2", "season-1"])
+            XCTAssertEqual(store.requestState(for: first), following ? .notifying : .notifyMe)
+            await store.toggleFollow(first)
+            XCTAssertEqual(server.follows.map(\.on), [!following])
+        }
+    }
+
+    func testOverlappingSeasonReadsCannotSettleConflictingNotificationsByArrivalOrder() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, 1),
+            "season-2": Self.requestedBy(viewer: false, following: true, 2),
+        ])
+        let store = requestsStore(server)
+        let gate = Gate()
+        server.heldReads["season-1"] = gate
+        let earlier = Task { await self.load(store, "season-1") }
+        await server.waitFor("first season read", releasing: gate) { server.inFlight == 1 }
+        await server.finishWhileHeld(gate) { await self.load(store, "season-2") }
+        gate.open()
+        await earlier.value
+        let first = try gap("s1e2", in: store)
+        XCTAssertEqual(store.requestState(for: first), .none)
+        XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .none)
+        server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
+        await store.retryRequestState(for: "season-1")
+        XCTAssertEqual(store.requestState(for: first), .notifying)
+    }
+
     /// Notify me follows the title (PUT) and Notifying stops following it
     /// (DELETE). A follow covers the title's request, so every loaded
     /// season is read again and shows what the server says now.
@@ -2161,13 +2204,15 @@ final class EpisodeGapGroupingTests: XCTestCase {
             missing["season-3"] = [Self.episode("s3e2", season: 3, number: 2, airDate: "2003-01-01")]
             let server = RequestServer(answers: [
                 "season-1": Self.requestedBy(viewer: false, 1),
-                "season-2": Self.requestedBy(viewer: false, following: secondFollows, 2),
-                "season-3": Self.requestedBy(viewer: false, following: !secondFollows, 3),
+                "season-2": Self.requestedBy(viewer: false, 2),
+                "season-3": Self.requestedBy(viewer: false, 3),
             ])
             let store = requestsStore(server, missing: missing)
             await load(store, "season-1", "season-2", "season-3")
             let first = try gap("s1e2", in: store)
             server.followAction = { _ in
+                server.answers["season-2"] = Self.requestedBy(viewer: false, following: secondFollows, 2)
+                server.answers["season-3"] = Self.requestedBy(viewer: false, following: !secondFollows, 3)
                 server.failingSeasons = ["season-1"]
                 throw HTTPError.network(underlying: URLError(.timedOut))
             }

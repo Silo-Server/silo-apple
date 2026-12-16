@@ -131,6 +131,7 @@ enum EpisodeGapRequestState: Equatable {
 /// sent for that owner only.
 struct EpisodeGapSeasonRead {
     let answer: EpisodeGapSeasonRequest
+    let receivedAt = ContinuousClock.now
     let owner: CapturedOrdinaryRequestAuth
     /// The season response has no request ID. Never attribute a recovered
     /// follow to a title request that appeared after this read started.
@@ -1542,18 +1543,22 @@ final class EpisodeGapsStore {
                 bus.beginTitleLookup(.init(mediaType: .series, tmdbId: $0))
             }
             defer { if let lookup { bus.finishTitleLookup(lookup) } }
+            let startedAt = lookup?.startedAt ?? .now
             let cachedId = self.seriesTmdbId.flatMap { service.titleState($0)?.requestId }
             var answer = generation == self.readGeneration && self.requestIdentity() == self.pageOwner
                 ? try? await service.requestState(seasonId, libraryId) : nil
             self.releaseReadSlot()
             answer?.cachedRequestId = cachedId
-            await self.apply(answer, for: seasonId, generation: generation, lookup: lookup)
+            await self.apply(answer, for: seasonId, generation: generation, lookup: lookup, startedAt: startedAt)
         }
         seasonReads[seasonId] = (generation, task)
         return task
     }
 
-    private func apply(_ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int, lookup: RequestsEventBus.TitleLookup?) async {
+    private func apply(
+        _ answer: EpisodeGapSeasonRead?, for seasonId: String, generation: Int,
+        lookup: RequestsEventBus.TitleLookup?, startedAt: ContinuousClock.Instant
+    ) async {
         if seasonReads[seasonId]?.generation == generation { seasonReads[seasonId] = nil }
         guard generation == readGeneration, requestIdentity() == pageOwner else { return }
         if let lookup, !RequestsEventBus.shared.isTitleLookupCurrent(lookup) {
@@ -1572,6 +1577,17 @@ final class EpisodeGapsStore {
         }
         if !isSending, !isUnconfirmedForGood {
             isUnconfirmed = false
+        }
+        // Another device can change notifications between season reads.
+        // Overlapping reads have no reliable order, so recheck both.
+        if requests.followSupported, !isReconcilingFollow, unconfirmedFollow == nil,
+           let title = answer.answer.followableTmdbId, let following = answer.answer.following {
+            for (id, prior) in seasonRequests where prior.answer.followableTmdbId == title {
+                guard prior.owner.sameCredentialIdentity(as: answer.owner),
+                      prior.answer.following != following else { continue }
+                uncertainFollowSeasons.insert(id)
+                if prior.receivedAt >= startedAt { uncertainFollowSeasons.insert(seasonId) }
+            }
         }
         guard let pending = unconfirmedFollow, let lookup,
               answer.owner.sameCredentialIdentity(as: pending.owner) else { return }
