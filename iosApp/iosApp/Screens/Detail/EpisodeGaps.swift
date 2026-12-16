@@ -1094,7 +1094,8 @@ final class EpisodeGapsStore {
             // Not sent again for the title's full state: by now its open
             // request may be another one the viewer never chose to follow.
             await publishFollow(
-                follow, tmdbId: tmdbId, answered: nil, owner: read.owner, lookup: lookup, confirmedRequestId: requestId
+                follow, tmdbId: tmdbId, answered: nil, owner: read.owner, lookup: lookup,
+                confirmedRequestId: requestId == fresh.cachedRequestId ? requestId : nil
             )
             return
         }
@@ -1137,7 +1138,12 @@ final class EpisodeGapsStore {
             deferredTitleState = update
             return false
         }
-        guard !isSending, !isUnconfirmedForGood else { return false }
+        guard !isSending, !isUnconfirmedForGood else {
+            // The create owns the next reads. A failed read cannot leave
+            // the old notification action enabled after a title change.
+            markFollowUncertain(forTitle: seriesTmdbId)
+            return false
+        }
         // Season answers lack request IDs. A delayed confirmation or
         // overlapping writes that may have committed in either order
         // need a fresh answer before the card can offer another action.
@@ -1243,7 +1249,8 @@ final class EpisodeGapsStore {
     }
 
     /// A successful DELETE clears the whole title. A later season read
-    /// only confirms a follow bit for the request the app already knows.
+    /// only confirms a follow bit if the tap, the confirming read and
+    /// the current cache all identify the same request.
     private func publishFollow(
         _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth,
         lookup: RequestsEventBus.TitleLookup, acceptedGeneration: Int? = nil, confirmedRequestId: String? = nil
@@ -1275,8 +1282,10 @@ final class EpisodeGapsStore {
                 } else {
                     markFollowUncertain(forTitle: tmdbId)
                 }
-                refreshOtherPages(tmdbId)
             }
+            // A record reload can also supersede a recovered toggle during
+            // the owner check. A newer title event already reached the other pages.
+            if accepted || bus.isTitleLookupCurrent(lookup) { refreshOtherPages(tmdbId) }
             return
         }
         guard bus.isTitleLookupCurrent(lookup) else {
@@ -1584,7 +1593,7 @@ final class EpisodeGapsStore {
         defer { isPublishingFollowConfirmation = false }
         await publishFollow(
             pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner,
-            lookup: lookup, confirmedRequestId: pending.requestId
+            lookup: lookup, confirmedRequestId: pending.requestId == answer.cachedRequestId ? pending.requestId : nil
         )
     }
 }

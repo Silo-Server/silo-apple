@@ -56,11 +56,10 @@ struct RequestDetailView: View {
         .sensoryFeedback(.success, trigger: viewModel.submittedCount)
         .sensoryFeedback(.success, trigger: viewModel.followToggledCount)
         .sensoryFeedback(trigger: viewModel.actionErrorMessage) { _, message in
-            guard let message else { return nil }
+            guard message != nil else { return nil }
             // An unconfirmed create or cancel may still have landed, so it
             // warns.
-            let unconfirmed = viewModel.isSubmissionUnconfirmed
-                || message == RequestErrorCopy.unconfirmedCancelMessage
+            let unconfirmed = viewModel.isSubmissionUnconfirmed || viewModel.isCancelUnconfirmed
             return unconfirmed ? .warning : .error
         }
         .onChange(of: RequestsEventBus.shared.lastUpdate) { _, update in

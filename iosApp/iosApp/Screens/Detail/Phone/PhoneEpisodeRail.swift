@@ -97,8 +97,9 @@ struct PhoneEpisodeRail: View {
             }
         }
         .onScrollPhaseChange { _, newPhase in
-            // The collapse and the return to the stack are not the viewer
-            // choosing an episode.
+            // A new drag takes over from the return animation. Let its
+            // eventual idle phase select the episode the viewer chose.
+            if newPhase == .interacting { cancelFoldReturn() }
             guard selectsCenteredEpisode, foldReturn == nil,
                   newPhase == .idle,
                   let visibleEpisodeId,

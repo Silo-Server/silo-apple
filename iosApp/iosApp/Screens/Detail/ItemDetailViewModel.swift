@@ -1442,6 +1442,8 @@ class ItemDetailViewModel {
         episodes = page
         loadedSeasonNumber = season.seasonNumber
         isLoadingEpisodes = false
+        episodesLoadFailed = false
+        failedEpisodeSeasonNumber = nil
     }
     #endif
 

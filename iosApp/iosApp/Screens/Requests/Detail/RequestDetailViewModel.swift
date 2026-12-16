@@ -43,7 +43,7 @@ final class RequestDetailViewModel {
     /// A cancel was sent without a usable answer. Cancel is
     /// `non_retryable`, so it stays hidden until a successful read of the
     /// user's requests shows the result.
-    private(set) var isCancelUnconfirmed = false
+    var isCancelUnconfirmed: Bool { unconfirmedCancelText != nil }
     var isLoading = false
     var error: ErrorState?
     private(set) var isSubmitting = false
@@ -51,7 +51,7 @@ final class RequestDetailViewModel {
     /// quota, …) — informational, never a blocking alert.
     private var mutationError: String?
     private var titleRefreshError: String?
-    var actionErrorMessage: String? { titleRefreshError ?? mutationError }
+    var actionErrorMessage: String? { unconfirmedCancelText ?? titleRefreshError ?? mutationError }
     /// The unconfirmed-cancel notice as it was shown, cleared once a read
     /// settles the cancel.
     private var unconfirmedCancelText: String?
@@ -132,6 +132,8 @@ final class RequestDetailViewModel {
         if isSubmitting { return .submitting }
         if isSubmissionUnconfirmed { return .status(.unavailable(reason: RequestErrorCopy.unconfirmedToken)) }
         if needsTitleRefresh && !canFollow { return .retry }
+        // A pending title alone cannot tell us which request we may cancel.
+        if needsOwnRecordRefresh, !needsTitleRefresh, titleRefreshError != nil, state == .pending { return .retry }
         if let state { return .status(state) }
         // The title annotation drops a request whose download finished but
         // hasn't reached the library, and would offer a duplicate request;
@@ -322,10 +324,9 @@ final class RequestDetailViewModel {
     @discardableResult
     func refreshTitle(_ key: RequestDetailCache.Key) -> Task<Void, Never>? {
         guard api.ownerSnapshot == owner, key.mediaType == mediaType, key.tmdbId == tmdbId else { return nil }
-        // Only a fresh /mine result can restore progress and Cancel for this record.
-        if record?.outcome == .active || cache.needsOwnRecordRefresh(key) {
-            needsOwnRecordRefresh = true
-        }
+        // A detail read can omit a download that is still being imported.
+        // An empty cache cannot rule it out. Wait for a current /mine answer.
+        needsOwnRecordRefresh = true
         record = nil
         followNotice = nil
         // Invalidate older reads now. A foreground read may also start
@@ -350,6 +351,7 @@ final class RequestDetailViewModel {
             // Overlapping writes can commit in either order. Only a fresh
             // read can settle them. An older read or queued reply cannot.
             if update.receivedAt >= followStartedAt {
+                needsTitleRefresh = true
                 titleStateRevision &+= 1
                 Task { await load() }
             }
@@ -425,7 +427,7 @@ final class RequestDetailViewModel {
                 applyOwnRecords(mine, startedAt: mineStartedAt)
             } catch {
                 guard api.ownerSnapshot == owner, generation == loadGeneration else { return }
-                if needsOwnRecordRefresh, primaryAction == .retry {
+                if needsOwnRecordRefresh, primaryAction == .retry || primaryAction == .status(.pending) {
                     titleRefreshError = RequestErrorCopy.message(for: error)
                 }
             }
@@ -469,11 +471,7 @@ final class RequestDetailViewModel {
         guard cache.hasCurrentOwnRecords(for: key) else { return }
         needsOwnRecordRefresh = false
         // The list now shows what the held cancel did.
-        if isCancelUnconfirmed {
-            isCancelUnconfirmed = false
-            if let shown = unconfirmedCancelText, mutationError == shown { mutationError = nil }
-            unconfirmedCancelText = nil
-        }
+        unconfirmedCancelText = nil
         record = cache.ownRecord(key)
     }
 
@@ -488,10 +486,8 @@ final class RequestDetailViewModel {
             await load()
         } catch where RequestMutationFailure.isUncertain(error) {
             // Never resend: hold Cancel until a fresh read shows the result.
-            isCancelUnconfirmed = true
-            // Kept as shown, so a language switch meanwhile still matches it.
+            // Follow confirmations cannot settle an unrelated cancellation.
             unconfirmedCancelText = RequestErrorCopy.unconfirmedCancelMessage
-            mutationError = unconfirmedCancelText
             if !RequestMutationFailure.isOwnerChanged(error) { await load() }
         } catch {
             mutationError = RequestErrorCopy.message(for: error)

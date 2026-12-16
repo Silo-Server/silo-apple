@@ -33,8 +33,8 @@ final class RequestDetailCache {
     private var seeds: [Key: RequestMediaResult] = [:]
     /// Cards already on screen may seed the page again before a fresh read.
     private var awaitingRefresh: Set<Key> = []
-    /// A title read can omit a completed download that is still being imported.
-    private var awaitingOwnRecords: Set<Key> = []
+    /// A card already on screen can predate a confirmed notification change.
+    private var verifiedSeeds: Set<Key> = []
     // Both a confirmed write and a refresh supersede older list reads.
     // Only a refresh leaves the record unknown.
     private var changedAt: [Key: ContinuousClock.Instant] = [:]
@@ -61,7 +61,7 @@ final class RequestDetailCache {
 
     func needsRefresh(_ key: Key) -> Bool { awaitingRefresh.contains(key) }
 
-    func needsOwnRecordRefresh(_ key: Key) -> Bool { awaitingOwnRecords.contains(key) }
+    func needsOwnRecordRefresh(_ key: Key) -> Bool { invalidated.contains(key) }
 
     /// The page also derives progress and Cancel directly from this record.
     func ownRecord(_ key: Key) -> MediaRequest? {
@@ -84,6 +84,8 @@ final class RequestDetailCache {
     func store(_ detail: RequestMediaDetail) {
         let key = Key(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
         awaitingRefresh.remove(key)
+        verifiedSeeds.remove(key)
+        seeds[key]?.request = detail.request
         details[key] = detail
         detailOrder.removeAll { $0 == key }
         detailOrder.append(key)
@@ -111,7 +113,6 @@ final class RequestDetailCache {
         invalidated.formIntersection(changedAt.keys)
         for key in changedAt.keys { snapshot[key] = ownRecords[key] }
         ownRecords = snapshot
-        awaitingOwnRecords.formIntersection(invalidated)
     }
 
     /// The one of a title's requests that speaks for it: the newest active
@@ -128,7 +129,6 @@ final class RequestDetailCache {
         let key = Key(mediaType: record.mediaType, tmdbId: record.tmdbId)
         changedAt[key] = .now
         invalidated.remove(key)
-        awaitingOwnRecords.remove(key)
         if record.outcome == .cancelled {
             ownRecords.removeValue(forKey: key)
         } else {
@@ -149,7 +149,7 @@ final class RequestDetailCache {
         changedAt[key] = .now
         invalidated.insert(key)
         awaitingRefresh.insert(key)
-        if ownRecords[key]?.outcome == .active { awaitingOwnRecords.insert(key) }
+        verifiedSeeds.remove(key)
         if let record = ownRecords.removeValue(forKey: key), details[key] == nil, seeds[key] == nil {
             seeds[key] = RequestMediaResult(
                 mediaType: record.mediaType, tmdbId: record.tmdbId, title: record.title,
@@ -171,7 +171,11 @@ final class RequestDetailCache {
             awaitingRefresh.remove(key)
         }
         if let current = details[key]?.request { details[key]?.request = update.applying(to: current) }
-        if let current = seeds[key]?.request { seeds[key]?.request = update.applying(to: current) }
+        if let current = seeds[key]?.request {
+            if update.followingOnly, update.request?.requestId != current.requestId { return }
+            seeds[key]?.request = update.applying(to: current)
+            verifiedSeeds.insert(key)
+        }
     }
 
     /// The title's request state as the app last read it: from its cached
@@ -183,8 +187,13 @@ final class RequestDetailCache {
 
     func seed(_ result: RequestMediaResult) {
         let key = Key(mediaType: result.mediaType, tmdbId: result.tmdbId)
-        seeds[key] = result
-        if awaitingRefresh.contains(key) { seeds[key]?.request = Self.unknownRequest }
+        var seed = result
+        if awaitingRefresh.contains(key) {
+            seed.request = Self.unknownRequest
+        } else if verifiedSeeds.contains(key), let verified = seeds[key]?.request {
+            seed.request = verified
+        }
+        seeds[key] = seed
     }
 
     func clear() {
@@ -201,7 +210,7 @@ final class RequestDetailCache {
         ownRecords.removeAll()
         seeds.removeAll()
         awaitingRefresh.removeAll()
-        awaitingOwnRecords.removeAll()
+        verifiedSeeds.removeAll()
     }
 
     // MARK: - Prefetch
