@@ -4,7 +4,7 @@ import SwiftUI
 /// Horizontal scroll of season chips for the phone series detail page.
 /// Selected = filled white capsule with dark text; unselected =
 /// outlined transparent capsule. The Mac shows each season as a poster card
-/// with its name and episode count, the selected one outlined.
+/// with its season number and episode count, the selected one outlined.
 struct PhoneSeasonChips: View {
     let seasons: [Season]
     let selected: Season?
@@ -166,7 +166,7 @@ struct PhoneSeasonChips: View {
                     }
                 }
 
-                Text(label(for: season))
+                Text(season.displayName(locale: locale))
                     .font(.siloCardTitle)
                     .foregroundStyle(Color.siloOnSurface)
                     .lineLimit(1)
@@ -180,7 +180,7 @@ struct PhoneSeasonChips: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.siloFlat)
-        .accessibilityLabel(label(for: season))
+        .accessibilityLabel(season.displayName(locale: locale))
         .accessibilityValue(season.userData?.played == true ? Text(.detailWatched) : Text(verbatim: ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu { watchedMenu(for: season) }
@@ -192,7 +192,7 @@ struct PhoneSeasonChips: View {
         return Button {
             onSelect(season)
         } label: {
-            Text(label(for: season))
+            Text(season.displayName(locale: locale))
                 .font(.subheadline.weight(isSelected ? .semibold : .medium))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -217,12 +217,6 @@ struct PhoneSeasonChips: View {
             .padding(.vertical, 4)
         )
         .buttonStyle(.plain)
-    }
-
-    private func label(for season: Season) -> String {
-        if let title = season.title, !title.isEmpty { return title }
-        if season.seasonNumber == 0 { return AppLanguage.string(.detailSpecials, locale: locale) }
-        return AppLanguage.string(.detailSeason(LocaleFormat.integer(season.seasonNumber, locale: locale)), locale: locale)
     }
 }
 #endif

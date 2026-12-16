@@ -596,7 +596,7 @@ struct TVSeriesDetailView: View {
             tabs: SeriesEpisodeWindow.orderedSeasons(seasons).map { season in
                 TVSeriesSeasonRow.Tab(
                     id: season.id,
-                    title: seasonLabel(season),
+                    title: season.displayName(locale: locale),
                     isWatched: season.userData?.played == true,
                     canSetWatched: !isUpdatingWatched && season.episodeCount != 0
                 )
@@ -1128,12 +1128,6 @@ struct TVSeriesDetailView: View {
         return nextUpVersions.contains(where: { $0.fileId == selectedNextUpFileId })
             ? selectedNextUpFileId
             : nil
-    }
-
-    private func seasonLabel(_ season: Season) -> String {
-        if let title = season.title, !title.isEmpty { return title }
-        if season.seasonNumber == 0 { return AppLanguage.string(.detailSpecials, locale: locale) }
-        return AppLanguage.string(.detailSeason(LocaleFormat.integer(season.seasonNumber, locale: locale)), locale: locale)
     }
 
     // MARK: - Supporting rails
