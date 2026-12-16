@@ -363,15 +363,11 @@ struct ProfileAvatarMenu: View {
     /// Capability-gated: the Requests row exists only when the server has
     /// the feature enabled (older servers 404 the probe and read as off).
     private var requestsEnabled: Bool {
-        RequestsFeatureStore.shared.isEnabled
+        RequestsFeatureStore.shared.showsEntry
     }
 
     private var showsWatchParty: Bool {
-        #if os(iOS) || os(tvOS)
-        WatchPartyEntry.isAvailable
-        #else
-        false
-        #endif
+        WatchPartyEntry.showsMenuEntry
     }
 
     @ViewBuilder
@@ -383,7 +379,6 @@ struct ProfileAvatarMenu: View {
                 Label(.menuRequests, systemImage: "sparkles")
             }
         }
-        #if os(iOS) || os(tvOS)
         if showsWatchParty {
             Button(
                 WatchPartySession.shared.isEngaged
@@ -398,7 +393,6 @@ struct ProfileAvatarMenu: View {
                 }
             }
         }
-        #endif
     }
 
     @ViewBuilder

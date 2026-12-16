@@ -410,8 +410,8 @@ struct EpisodeGapsService {
     /// read that offered it only. A follow answers the title's request
     /// state; an unfollow answers nothing.
     var setFollowing: (
-        _ tmdbId: Int, _ following: Bool, _ owner: CapturedOrdinaryRequestAuth
-    ) async throws -> RequestState? = { _, _, _ in nil }
+        _ tmdbId: Int, _ following: Bool, _ seasonId: String, _ owner: CapturedOrdinaryRequestAuth
+    ) async throws -> RequestState? = { _, _, _, _ in nil }
     /// Synchronous so the request ID can be checked in the same main-actor
     /// turn as publication, after confirming the read still owns the page.
     var titleState: @MainActor (_ tmdbId: Int) -> RequestState? = { _ in nil }
@@ -428,11 +428,11 @@ struct EpisodeGapsService {
         requestState: { try await SiloAPI.shared.seasonRequestState(seasonId: $0, libraryId: $1) },
         createRequest: { try await SiloAPI.shared.createRequest($0, owner: $1) },
         isCurrentOwner: { await SiloAPI.shared.isCurrentOwner($0) },
-        setFollowing: { tmdbId, following, owner in
+        setFollowing: { tmdbId, following, seasonId, owner in
             if following {
-                return try await SiloAPI.shared.followRequestMedia(mediaType: .series, tmdbId: tmdbId, owner: owner)
+                return try await SiloAPI.shared.followRequestMedia(mediaType: .series, tmdbId: tmdbId, catalogSeasonId: seasonId, owner: owner)
             }
-            try await SiloAPI.shared.unfollowRequestMedia(mediaType: .series, tmdbId: tmdbId, owner: owner)
+            try await SiloAPI.shared.unfollowRequestMedia(mediaType: .series, tmdbId: tmdbId, catalogSeasonId: seasonId, owner: owner)
             return nil
         },
         titleState: { tmdbId in
@@ -531,6 +531,7 @@ final class EpisodeGapsStore {
     /// has answered. Every Request chip of the title waits: the server
     /// allows one active request per title, and a create is never sent twice.
     private var isSending = false
+    private var isRefreshingAfterCreate = false
     private var isUnconfirmed = false
     /// The profile changed under an unconfirmed request, so no read on this
     /// page can settle it.
@@ -718,7 +719,30 @@ final class EpisodeGapsStore {
         await read.value
     }
 
-    var missingSeasonsRequestable: Bool { requests.missingSeasonsRequestable }
+    var missingSeasonsRequestable: Bool { requests.canSend && requests.missingSeasonsRequestable }
+
+    private var currentDay = Calendar.current.startOfDay(for: Date())
+
+    /// An episode airing today becomes missing on the next local day.
+    /// Its season may never have needed a request read before.
+    func refreshDay(at date: Date = Date()) async {
+        let day = Calendar.current.startOfDay(for: date)
+        guard day != currentDay else { return }
+        currentDay = day
+        await readRequestStates(only: Set(seasons.keys))
+    }
+
+    func resume(including seasonId: String?) async {
+        guard requestIdentity() == pageOwner else { return }
+        await requests.ensureAccess(force: true)
+        guard requestIdentity() == pageOwner else { return }
+        // A read following a 403 can answer none before access returns.
+        for (id, read) in seasonRequests where read.answer.state == .none {
+            staleSeasons.insert(id)
+        }
+        await refreshDay()
+        await retryDeferredRequests(including: seasonId)
+    }
 
     /// The page can become active before the session's capability refresh
     /// finishes. Resume only the season reads the old answer suppressed.
@@ -762,7 +786,7 @@ final class EpisodeGapsStore {
     func merged(
         _ episodes: [EpisodeListItem],
         spoilers: EpisodeSpoilerSettings = .off,
-        today: Date = Date()
+        today: Date? = nil
     ) -> EpisodeGapMerge {
         guard !seasons.isEmpty, !episodes.isEmpty else { return .plain(episodes) }
         let listed = Self.listedIds(episodes)
@@ -778,7 +802,7 @@ final class EpisodeGapsStore {
         // Per season, the inserted items in order with the number they sort by.
         var inserts: [Int: [(number: Int, item: EpisodeListItem)]] = [:]
         for (seasonId, season) in seasons {
-            let split = EpisodeGapRules.split(season.episodes, listed: listed, today: today)
+            let split = EpisodeGapRules.split(season.episodes, listed: listed, today: today ?? currentDay)
             let gap = { (kind: EpisodeGapKind, pair: (EpisodeListItem, Date)) in
                 EpisodeGap(
                     seasonId: seasonId, episode: pair.0, kind: kind, airDate: pair.1,
@@ -880,7 +904,7 @@ final class EpisodeGapsStore {
     /// answer a request outdated shows nothing until its read answers.
     func requestState(for gap: EpisodeGap) -> EpisodeGapRequestState {
         guard gap.kind == .missing,
-              requests.missingSeasonsRequestable,
+              missingSeasonsRequestable,
               let answer = seasonRequests[gap.seasonId]?.answer else { return .none }
         switch answer.state {
         case .requested:
@@ -896,7 +920,7 @@ final class EpisodeGapsStore {
             }
             return following ? .notifying : .notifyMe
         case .requestable where answer.request != nil && !refusedSeasons.contains(gap.seasonId):
-            if isSending || isUnconfirmed { return .pending }
+            if isSending || isRefreshingAfterCreate || isUnconfirmed { return .pending }
             // Its offer may predate a request; nobody here is requesting,
             // so it shows nothing until its read answers again.
             return staleSeasons.contains(gap.seasonId) ? .none : .requestable
@@ -948,6 +972,10 @@ final class EpisodeGapsStore {
         isUnconfirmed = true
         isSending = false
         if !isUnconfirmedForGood {
+            // The first answer can settle the write, but another season may
+            // still be checking whether the same request covers it.
+            isRefreshingAfterCreate = true
+            defer { isRefreshingAfterCreate = false }
             await readRequestStates(first: gap.seasonId)
         }
     }
@@ -1004,7 +1032,7 @@ final class EpisodeGapsStore {
         let sentGeneration = readGeneration
         let answered: RequestState?
         do {
-            answered = try await service.setFollowing(tmdbId, follow, read.owner)
+            answered = try await service.setFollowing(tmdbId, follow, gap.seasonId, read.owner)
         } catch {
             let message = RequestErrorCopy.message(for: error)
             // As on the request page: a toggle that may have landed, or one
@@ -1347,7 +1375,7 @@ final class EpisodeGapsStore {
         return record.mediaType == .series && record.tmdbId == seriesTmdbId
     }
 
-    /// The server refused the request itself: a 4xx other than 401, 408,
+    /// The server refused the request itself: a 4xx other than 401, 403 (access may return), 408,
     /// 409 (a request for the title made meanwhile) and 429. After those,
     /// as after a 5xx or a network failure, the read that follows decides.
     private static func isRefusal(_ error: Error) -> Bool {
@@ -1359,7 +1387,7 @@ final class EpisodeGapsStore {
         default: status = nil
         }
         guard let status else { return false }
-        return (400..<500).contains(status) && ![401, 408, 409, 429].contains(status)
+        return (400..<500).contains(status) && ![401, 403, 408, 409, 429].contains(status)
     }
 
     func clearRequestError() {
@@ -1387,17 +1415,17 @@ final class EpisodeGapsStore {
         let ids = seasons.compactMap { id, season -> String? in
             if let retries, !retries.contains(id) || !needsRequestRetry(id) { return nil }
             guard let number = season.episodes.first?.seasonNumber,
-                  !EpisodeGapRules.split(season.episodes, listed: listedEpisodes[number] ?? []).missing.isEmpty
+                  !EpisodeGapRules.split(season.episodes, listed: listedEpisodes[number] ?? [], today: currentDay).missing.isEmpty
             else { return nil }
             return id
         }
         guard !ids.isEmpty else { return }
         // The requests probe may still be running when the page opens.
-        if !requests.isResolved {
-            await requests.refresh()
+        if !requests.isResolved || requests.needsCheck {
+            await requests.ensureAccess()
             guard requestIdentity() == pageOwner else { return }
         }
-        guard requests.missingSeasonsRequestable else {
+        guard missingSeasonsRequestable else {
             // A forced refresh can invalidate coverage we already showed.
             // Keep those actions hidden until a read succeeds.
             if retries == nil { staleSeasons.formUnion(ids) }

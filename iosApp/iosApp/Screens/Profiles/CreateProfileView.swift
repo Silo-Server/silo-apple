@@ -9,8 +9,9 @@ struct CreateProfileView: View {
 
     @State private var name: String = ""
     @State private var farmAvatarsSupported = false
-    @State private var category = ProfileAvatarPresets.categories[0]
-    @State private var activePreset: ProfileAvatarPresets.Preset?
+    @State private var categories: [ProfileAvatarCatalog.Category] = []
+    @State private var selectedCategoryID: String?
+    @State private var activePreset: ProfileAvatarCatalog.Preset?
     @State private var pin: String = ""
     @State private var isChild: Bool = false
     @State private var maxContentRating: String = "PG"
@@ -54,6 +55,10 @@ struct CreateProfileView: View {
         case failed(String)
     }
 
+    private var avatarLanguage: String? {
+        farmAvatarsSupported ? AppLanguage.language(of: locale) : nil
+    }
+
     var body: some View {
         Group {
             #if os(tvOS)
@@ -84,6 +89,12 @@ struct CreateProfileView: View {
         }
         .task {
             await loadProfileSupport()
+        }
+        .task(id: avatarLanguage) {
+            guard let avatarLanguage else { return }
+            let catalog = await SiloAPI.shared.profileAvatarCatalog(locale: avatarLanguage)
+            guard !Task.isCancelled else { return }
+            categories = catalog
         }
         .onChange(of: isChild) { _, child in
             // Matches the web Kids preset: request discovery browses titles
@@ -185,7 +196,7 @@ struct CreateProfileView: View {
 
     private var pickerColumn: some View {
         VStack(alignment: .leading, spacing: 32) {
-            if farmAvatarsSupported {
+            if !categories.isEmpty {
                 section(title: .profilesFormAvatar) {
                     categoryPicker
                     presetGrid
@@ -271,7 +282,7 @@ struct CreateProfileView: View {
                             .allowsHitTesting(false)
                             .disabled(true)
 
-                        if farmAvatarsSupported {
+                        if !categories.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text(.profilesFormAvatar)
                                     .font(.siloCaption)
@@ -363,14 +374,18 @@ struct CreateProfileView: View {
 
     #endif
 
+    private var category: ProfileAvatarCatalog.Category? {
+        categories.first { $0.id == selectedCategoryID } ?? categories.first
+    }
+
     private var categoryPicker: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
-                ForEach(ProfileAvatarPresets.categories) { item in
+                ForEach(categories) { item in
                     CategoryChip(
                         category: item,
-                        isSelected: item.id == category.id,
-                        onSelect: { category = item }
+                        isSelected: item.id == category?.id,
+                        onSelect: { selectedCategoryID = item.id }
                     )
                 }
             }
@@ -387,7 +402,7 @@ struct CreateProfileView: View {
             columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 6),
             spacing: 10
         ) {
-            ForEach(category.presets) { preset in
+            ForEach(category?.presets ?? []) { preset in
                 let selected = preset.id == activePreset?.id
                 PresetCell(
                     preset: preset,
@@ -555,6 +570,10 @@ struct CreateProfileView: View {
         if let list = try? await SiloAPI.shared.householdProfileList() {
             requestsAllowedSupported = list.requestsAllowedSupported
             farmAvatarsSupported = list.farmAvatarsSupported
+            if !farmAvatarsSupported {
+                categories = []
+                activePreset = nil
+            }
         }
     }
 
@@ -683,7 +702,7 @@ struct CreateProfileFailure: Equatable {
 }
 
 private struct CategoryChip: View {
-    let category: ProfileAvatarPresets.Category
+    let category: ProfileAvatarCatalog.Category
     let isSelected: Bool
     let onSelect: () -> Void
 
@@ -744,7 +763,7 @@ private struct CategoryChip: View {
 // MARK: - Preset cell
 
 private struct PresetCell: View {
-    let preset: ProfileAvatarPresets.Preset
+    let preset: ProfileAvatarCatalog.Preset
     let isSelected: Bool
     let onSelect: () -> Void
 
@@ -762,7 +781,7 @@ private struct PresetCell: View {
             .frame(maxWidth: cellSize, maxHeight: cellSize)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let url = ProfileAvatarResolver.serverResolvedImageURL(preset.path) {
+                if let url = ProfileAvatarResolver.serverResolvedImageURL(preset.url) {
                     AsyncImageView(url: url, contentMode: .fill)
                         .clipShape(Circle())
                 }

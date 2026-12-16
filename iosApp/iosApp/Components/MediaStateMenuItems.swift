@@ -110,8 +110,10 @@ extension View {
     /// A card without actions should not respond to a long press. Build its
     /// state buttons only when SwiftUI requests the menu.
     @ViewBuilder
-    func mediaCardMenu(
+    func mediaCardMenu<Extra: View>(
         hasStateActions: Bool,
+        hasExtraActions: Bool = false,
+        @ViewBuilder extra: @escaping () -> Extra = { EmptyView() },
         playTitle: String? = nil,
         play: (() -> Void)? = nil,
         detailTitle: String? = nil,
@@ -120,7 +122,7 @@ extension View {
         remove: (() -> Void)? = nil,
         stateMenu: @escaping () -> MediaStateMenuItems?
     ) -> some View {
-        if hasStateActions || (playTitle != nil && play != nil) || openDetail != nil || remove != nil {
+        if hasExtraActions || hasStateActions || (playTitle != nil && play != nil) || openDetail != nil || remove != nil {
             contextMenu {
                 if let playTitle, let play {
                     Button(action: play) { Label(playTitle, systemImage: "play.fill") }
@@ -129,6 +131,7 @@ extension View {
                     Button(action: openDetail) { Label(detailTitle, systemImage: "info.circle") }
                 }
                 if let items = stateMenu() { items }
+                if hasExtraActions { extra() }
                 if let remove {
                     Button(role: .destructive, action: remove) {
                         Label(removalTitle, systemImage: "xmark.circle")

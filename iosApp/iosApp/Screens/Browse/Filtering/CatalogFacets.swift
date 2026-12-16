@@ -93,7 +93,12 @@ struct CatalogFacets {
 final class FacetLoader {
     static let shared = FacetLoader()
 
-    private var inFlight: [String: Task<APIv2CatalogFilters, Error>] = [:]
+    private struct Request: Hashable, Sendable {
+        let key: String
+        let revision: UInt64
+    }
+
+    private let inFlight = MetadataSingleFlight<Request, APIv2CatalogFilters>()
 
     func facets(libraryId: Int?, includeTechnical: Bool = true) async throws -> CatalogFacets {
         let key = CacheKey.catalogFilters(libraryId: libraryId, includeTechnical: includeTechnical)
@@ -112,19 +117,13 @@ final class FacetLoader {
     }
 
     private func fetch(libraryId: Int?, includeTechnical: Bool, key: String) async throws -> APIv2CatalogFilters {
-        if let existing = inFlight[key] { return try await existing.value }
-        let task = Task {
+        let cache = ResponseCache.shared
+        let request = Request(key: key, revision: cache.invalidationToken(for: key))
+        let result = try await inFlight.value(for: request) {
             try await SiloAPI.shared.catalogFilters(libraryId: libraryId, includeTechnical: includeTechnical)
         }
-        inFlight[key] = task
-        do {
-            let result = try await task.value
-            inFlight[key] = nil
-            ResponseCache.shared.set(result, for: key)
-            return result
-        } catch {
-            inFlight[key] = nil
-            throw error
-        }
+        guard !cache.wasInvalidated(key, after: request.revision) else { throw CancellationError() }
+        cache.set(result, for: key)
+        return result
     }
 }

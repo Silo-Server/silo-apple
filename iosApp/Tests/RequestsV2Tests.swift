@@ -203,6 +203,26 @@ final class RequestsV2Tests: XCTestCase {
 
     // MARK: Mutations
 
+    func testSeasonCardMutationsPreserveTheCatalogSeason() async throws {
+        let (api, _) = try await client()
+        let season = "series:signal-harbor-S01"
+        stub.reply(200, #"{"state":"requestable","season_number":1,"request":{"catalog_season_id":"series:signal-harbor-S01","media_type":"series","tmdb_id":900000041,"title":"Signal Harbor","seasons":[1]}}"#)
+        let read = try await api.catalogRequestState(seasonId: season)
+        let offer = try XCTUnwrap(read.answer.request)
+        stub.reply(201, Self.record)
+        _ = try await api.createRequest(offer, owner: read.owner)
+        let post = try XCTUnwrap(stub.requests.last?.body)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: post) as? [String: Any])
+        XCTAssertEqual(body["catalog_season_id"] as? String, season)
+
+        stub.reply(200, Self.followedState)
+        _ = try await api.followRequestMedia(mediaType: .series, tmdbId: offer.tmdbId, catalogSeasonId: season, owner: read.owner)
+        XCTAssertEqual(stub.requests.last?.query, ["catalog_season_id": season])
+        stub.reply(.response(StubURLProtocol.Response(status: 204, headers: [:], body: Data())))
+        try await api.unfollowRequestMedia(mediaType: .series, tmdbId: offer.tmdbId, catalogSeasonId: season, owner: read.owner)
+        XCTAssertEqual(stub.requests.last?.query, ["catalog_season_id": season])
+    }
+
     func testCreateSendsTheContractBodyAndRequires201() async throws {
         let (api, _) = try await client()
         stub.reply(201, Self.record)
@@ -217,6 +237,7 @@ final class RequestsV2Tests: XCTestCase {
         XCTAssertEqual(body["tmdb_id"] as? Int, 949)
         XCTAssertEqual(body["imdb_id"] as? String, "tt0113277")
         XCTAssertEqual(body["poster_path"] as? String, "/heat.jpg")
+        XCTAssertNil(body["catalog_season_id"])
         XCTAssertNil(body["tvdb_id"], "absent members are omitted, not null")
 
         // Any other 2xx means the server acted but did not answer as the

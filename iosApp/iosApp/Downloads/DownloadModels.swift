@@ -34,7 +34,7 @@ struct DownloadCapability: Codable, Hashable, Sendable {
     let revokedRemovesLocal: Bool
 
     /// What the app offers for downloads.
-    enum Access: Equatable {
+    enum Access: String, Codable {
         /// Downloads work for this account.
         case usable
         /// The server offers downloads, and this account's policy denies

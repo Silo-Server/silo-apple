@@ -92,6 +92,9 @@ struct SeriesDetailContent<BelowOverview: View>: View {
     /// site (which owns the view model) and rendered under the overview.
     @ViewBuilder let belowOverview: () -> BelowOverview
 
+    #if os(iOS)
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     @Environment(AppRouter.self) private var router
     #if os(iOS)
@@ -154,9 +157,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             .environment(\.scrollToEpisodeStack) { id in page.scrollTo(id, anchor: .center) }
         }
         #if os(iOS)
+        .environment(\.metadataSeries, detail)
+        #endif
         .environment(\.watchPartyEpisodePreview) { [detail, seasons] episode in
             WatchPartySelectedItem(previewing: episode, series: detail, seasons: seasons)
         }
+        #if os(iOS)
         .toolbar {
             if usesDuoLandscapeCanvas {
                 duoToolbarRail
@@ -351,14 +357,14 @@ struct SeriesDetailContent<BelowOverview: View>: View {
             toggles: actionToggles,
             isProvisional: isProvisional
         ) {
-            if DownloadManager.shared.downloadsEnabled {
+            if DownloadManager.shared.selectedAccess == .usable {
                 Button(action: showSeriesDownload) {
                     Label(
                         .audiobookDetailDownload,
                         systemImage: isSeriesMonitored ? "arrow.down.circle.fill" : "arrow.down.to.line"
                     )
                 }
-            } else if DownloadManager.shared.downloadsRestricted {
+            } else if DownloadManager.shared.selectedAccess == .restricted {
                 Button { showsDownloadRestrictedReason = true } label: {
                     Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
                 }
@@ -470,10 +476,12 @@ struct SeriesDetailContent<BelowOverview: View>: View {
                 .disabled(!canPlay)
 
             PhoneLabeledActionRow(toggles: actionToggles) {
-                if DownloadManager.shared.downloadsEnabled {
+                if DownloadManager.shared.selectedAccess == .usable {
                     SeriesDownloadButton(isMonitored: isSeriesMonitored, action: showSeriesDownload)
-                } else if DownloadManager.shared.downloadsRestricted {
+                } else if DownloadManager.shared.selectedAccess == .restricted {
                     DownloadUnavailableButton()
+                } else if DownloadManager.shared.showsDownloads {
+                    DownloadUnavailableButton().disabled(true)
                 }
                 PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
                     overflowMenuItems
@@ -568,12 +576,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         if canShuffleSeries || shuffleSeason != nil {
             Divider()
         }
-        #if os(iOS)
         if let episode = nextUpEpisode {
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload title and type (D44)
                 fileId: watchPartyFileId(for: episode), episode: episode)
         }
-        #endif
         if let selectedSeason {
             Button {
                 setSeasonWatched(selectedSeason, !(selectedSeason.userData?.played ?? false))
@@ -611,6 +617,10 @@ struct SeriesDetailContent<BelowOverview: View>: View {
         }
         .disabled(isFindingTrailers)
         NotInterestedMenuButton(isNotInterested: isNotInterested, action: onToggleNotInterested)
+        #if os(iOS)
+        MetadataManageMenu(target: .from(detail: detail, libraryId: metadataLibrary),
+                           season: selectedSeason, episode: nextUpEpisode, detail: detail)
+        #endif
     }
 
     private var canShuffleSeries: Bool {

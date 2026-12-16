@@ -107,6 +107,7 @@ final class MetadataRequestPool: Sendable {
         let scope: RequestScope
         let seriesID: String
         let seasonNumber: Int
+        let invalidationToken: UInt64
     }
 
     private struct WatchDetailKey: Hashable, Sendable {
@@ -150,10 +151,12 @@ final class MetadataRequestPool: Sendable {
     }
 
     func episodes(seriesId: String, seasonNumber: Int, libraryId: Int? = nil) async throws -> EpisodesResponse {
+        let cacheKey = CacheKey.itemEpisodes(seriesId: seriesId, seasonNumber: seasonNumber, libraryId: libraryId)
         let key = EpisodesKey(
             scope: await requestScope(libraryId: libraryId),
             seriesID: seriesId,
-            seasonNumber: seasonNumber
+            seasonNumber: seasonNumber,
+            invalidationToken: await ResponseCache.shared.invalidationToken(for: cacheKey)
         )
         return try await episodesFlights.value(for: key) {
             try await self.api.episodes(

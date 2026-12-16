@@ -326,6 +326,49 @@ final class DetailDismissalNavigationTests: XCTestCase {
         ResponseCache.shared.removeAll(withPrefix: "item:resume-speed-series")
     }
 
+    func testCurationRefreshReplacesVisibleEpisodesAndDropsOtherPagesDespiteLateReads() async throws {
+        let (detail, seasons, fresh) = try resumeLoadFixture()
+        defer { clearResumeLoadFixture() }
+        let id = detail.contentId
+        let model = ItemDetailViewModel()
+        ResponseCache.shared.set(detail, for: CacheKey.itemDetail(id))
+        ResponseCache.shared.set(seasons, for: CacheKey.itemSeasons(id))
+        model.hydrateFromCache(contentId: id)
+        model.selectedSeason = seasons.seasons[0]
+        model.episodesBySeason = [1: [], 3: []]
+        let gate = ContinueWatchingResponseGate()
+        let started = expectation(description: "Read started before the change")
+        let earlier = Task {
+            await model.loadEpisodes(seriesId: id, seasonNumber: 3, refreshFavoriteStates: false) { _, _ in
+                started.fulfill()
+                await gate.wait()
+                return EpisodesResponse(episodes: [])
+            }
+        }
+        await fulfillment(of: [started], timeout: 2)
+        ResponseCache.shared.removeItemMetadata(contentId: id)
+        await model.reloadAfterCuration(contentId: id, fetchDetail: { _ in detail },
+            fetchSeasons: { _ in seasons }, fetchEpisodes: { _, _ in fresh })
+        await gate.open()
+        await earlier.value
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 3)
+        XCTAssertEqual(model.episodes.map(\.episodeNumber), [1, 2])
+        XCTAssertNil(model.episodesBySeason[1])
+        XCTAssertEqual(model.episodesBySeason[3], model.episodes)
+
+        let remaining = try JSONDecoder().decode(Season.self, from: Data(#"{"contentId":"remaining","seasonNumber":1,"episodeCount":1}"#.utf8))
+        ResponseCache.shared.removeItemMetadata(contentId: id)
+        await model.reloadAfterCuration(contentId: id, fetchDetail: { _ in detail },
+            fetchSeasons: { _ in SeasonsResponse(seasons: [remaining]) },
+            fetchEpisodes: { _, number in
+                XCTAssertEqual(number, 1)
+                return EpisodesResponse(episodes: [])
+            })
+        XCTAssertEqual(model.selectedSeason?.seasonNumber, 1)
+        XCTAssertNil(model.episodesBySeason[3])
+        XCTAssertTrue(model.episodes.isEmpty)
+    }
+
     func testContinueWatchingCachedSeasonAndEpisodesPaintWithoutAwaitingNetwork() throws {
         let (detail, seasons, episodes) = try resumeLoadFixture()
         defer { clearResumeLoadFixture() }
@@ -822,14 +865,55 @@ final class DetailDismissalNavigationTests: XCTestCase {
         XCTAssertFalse(DetailSwipeBackPolicy.shouldComplete(translation: 20, velocity: 1200, width: 466))
     }
 
-    func testCatalogCoverAcceptsSidewaysSwipeAndLeavesVerticalDragsToContent() {
+    func testCatalogCoverAcceptsPullDownWithoutCompetingWithNativeDismissalOrRefresh() {
+        let id = UUID()
+        let title = AppRouter.ItemDetailPresentation(contentId: "movie", zoomSourceID: id)
+        let boxSet = AppRouter.ItemDetailPresentation(boxSet: .init(id: "set", libraryId: 7))
+        let section = AppRouter.ItemDetailPresentation(section: .init(
+            scope: .library(7), sectionId: "recent", title: "Recently Added"
+        ))
+        let request = AppRouter.ItemDetailPresentation(request: .init(mediaType: .movie, tmdbId: 603))
+        let mode = DetailSwipeBackMode.detail(title, usesSystemZoom: false)
+        XCTAssertEqual(mode, .catalog(sourceID: id))
+        XCTAssertTrue(DetailSwipeBackMode.detail(boxSet, usesSystemZoom: false).allowsVerticalPull)
+        XCTAssertEqual(DetailSwipeBackMode.detail(title, usesSystemZoom: true), .systemZoom)
+        XCTAssertEqual(DetailSwipeBackMode.detail(section, usesSystemZoom: false), .sideways)
+        XCTAssertEqual(DetailSwipeBackMode.detail(request, usesSystemZoom: false), .sideways)
         XCTAssertEqual(
-            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 400, y: 40), direction: 1, allowsVerticalPull: false),
-            .horizontal
+            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 20, y: 400), direction: 1,
+                                            allowsVerticalPull: mode.allowsVerticalPull),
+            .vertical
         )
-        XCTAssertNil(
-            DetailSwipeBackPolicy.beginAxis(velocity: .init(x: 20, y: 400), direction: 1, allowsVerticalPull: false)
-        )
+    }
+
+    func testCatalogPullKeepsArtworkAndLowerTouchPointsUnderTheFinger() {
+        let bounds = CGRect(x: 0, y: 0, width: 466, height: 678)
+        let drag = CGPoint(x: 18, y: 90)
+        for origin in [CGPoint(x: 80, y: 70), CGPoint(x: 320, y: 560)] {
+            let transform = DetailSwipeBackPolicy.catalogTransform(
+                translation: drag, origin: origin, bounds: bounds, progress: 0.3
+            )
+            let point = CGPoint(x: origin.x - bounds.midX, y: origin.y - bounds.midY)
+            let moved = point.applying(transform)
+            XCTAssertEqual(moved.x, point.x + drag.x, accuracy: 0.01)
+            XCTAssertEqual(moved.y, point.y + drag.y, accuracy: 0.01)
+            XCTAssertLessThan(transform.a, 1)
+            XCTAssertEqual(transform.a, transform.d)
+        }
+    }
+
+    func testLowPullNeedsLessTravelAndAnUpwardReversalCancels() {
+        func finishes(from y: CGFloat, distance: CGFloat, speed: CGFloat = 0) -> Bool {
+            DetailSwipeBackPolicy.shouldFinish(
+                mode: .catalog(sourceID: nil), axis: .vertical, distance: distance, speed: speed,
+                origin: CGPoint(x: 180, y: y), bounds: CGRect(x: 0, y: 0, width: 466, height: 678)
+            )
+        }
+        XCTAssertTrue(finishes(from: 540, distance: 85))
+        XCTAssertFalse(finishes(from: 610, distance: 35))
+        XCTAssertFalse(finishes(from: 100, distance: 85))
+        XCTAssertTrue(finishes(from: 100, distance: 205))
+        XCTAssertFalse(finishes(from: 100, distance: 205, speed: -700))
     }
 
     func testFullScreenRemoteAcceptsSidewaysSwipeAndPullDownFromTheTop() {

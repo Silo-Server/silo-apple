@@ -53,8 +53,15 @@ final class PhoneDetailCenteredColumnTests: XCTestCase {
         XCTAssertEqual(PhoneDetailHeroLayout.centeredColumnWidth(forPageWidth: 0), 520)
     }
 
-    func testCentredArtworkLeavesTheTitleAndActionsOnTheFirstScreen() {
-        let height = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: 669)
+    func testOpenDuoShowsMoreArtworkAndKeepsActionsOnScreen() {
+        let height = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: 669, duoPortrait: true)
+        XCTAssertGreaterThan(height, 951 / 2)
+        XCTAssertLessThan(height + 290, 951)
+        XCTAssertEqual(PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: 0, duoPortrait: true), height)
+    }
+
+    func testPadArtworkLeavesTheTitleAndActionsOnTheFirstScreen() {
+        let height = PhoneDetailHeroLayout.centeredArtworkHeight(forWidth: 669, duoPortrait: false)
         // Shorter than the compact hero's artwork at the same width, which
         // would push Play below the middle of the 951pt window.
         XCTAssertLessThan(height, PhoneDetailHeroLayout.compactArtworkHeight(forWidth: 669))

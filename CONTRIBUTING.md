@@ -3,12 +3,9 @@
 > [!IMPORTANT]
 > The most helpful way to contribute to Silo right now is a clear, accurate
 > issue. Feature ideas go in
-> [Discussions → Ideas](https://github.com/Silo-Server/silo-apple/discussions/categories/ideas),
-> not issues. Pull requests are welcome from contributors who've had one merged
-> in a Silo repository, or when a maintainer asks for one; a feature pull request
-> also needs an issue a maintainer has labeled `accepted`. Every pull request
-> needs evidence. Other pull requests, drafts, and pull requests still without
-> evidence a day after they open are closed automatically without review.
+> [Discussions → Ideas](https://github.com/Silo-Server/silo-apple/discussions/categories/ideas).
+> Check [who can submit a pull request](#pull-requests) before starting work.
+> Every pull request needs evidence.
 
 ## Why we're asking for issues
 
@@ -64,41 +61,41 @@ help building it.
 
 ## Pull requests
 
-Pull requests are welcome from contributors who've had a pull request merged in
-a Silo repository, and from anyone a maintainer has asked for one, usually in
-an issue comment. A feature pull request (a `feat` title) from someone without
-triage or write access must also link, in its description, an issue in this
-repository that a maintainer has labeled `accepted`. The rest of this guide applies to those pull requests.
-
-A workflow closes other pull requests without review when they open. That isn't
-a judgment of the work. If the problem still matters, open an issue for it, or
-post a feature idea in Ideas, and link the closed pull request; we may use the
-code as a reference. Once a feature's issue is labeled `accepted`, link it in
-a new pull request, or ask a maintainer to reopen the closed one. If a
-maintainer asked you for a pull request and you haven't had one merged yet, the
-workflow still closes it when it opens; the maintainer reopens it, and the
-check leaves it alone from then on.
-
-Two more rules apply to pull requests from anyone without triage or write
-access, including invited ones:
-
-- Open the pull request ready for review. The workflow closes drafts, both when
-  they open and when they are converted to drafts.
-- Every pull request needs evidence, as [Show visible changes](#show-visible-changes)
-  describes. A pull request whose `Evidence` check still asks for evidence 24
-  hours after it opens, or after a maintainer reopens it, is closed without
-  review. Publish or attach evidence soon after you open it.
-
 The [Silo contribution guide](https://github.com/Silo-Server/.github/blob/main/CONTRIBUTING.md)
 covers project-wide coordination, focused changes, evidence, AI disclosure, and
 pull request expectations. Those requirements apply here; this guide adds the
 Apple-specific workflow.
 
+Authors with triage or higher access can go straight to
+[preparing the change](#before-you-start). Everyone follows the validation,
+evidence and disclosure requirements.
+
+### Contributor eligibility
+
+These rules apply to authors without triage or higher access.
+
+- You need a merged pull request in a Silo repository or a maintainer’s
+  invitation. Until you have a merged pull request, the workflow closes new
+  submissions automatically. The inviting maintainer can reopen yours.
+- For a feature (`feat`), propose the idea in Discussions → Ideas first.
+  In the pull request description, link an issue in this repository that
+  a maintainer has labeled `accepted`.
+- Open the pull request ready for review. The workflow closes drafts,
+  including pull requests converted to drafts.
+- If the `Evidence` check still needs evidence after 24 hours, the workflow
+  closes the pull request. The clock starts when the PR opens. It restarts
+  when a maintainer reopens it or someone marks it ready for review.
+  Reopening your own PR as a contributor does not reset the clock.
+
+If the workflow closes your pull request, link it from the bug report or
+feature idea. Once you meet the requirements, ask a maintainer to reopen it.
+
 ## Before you start
 
-A feature needs an issue labeled `accepted` before you implement it; start
-with an idea in Ideas. Open an
-[issue](https://github.com/Silo-Server/silo-apple/issues) before implementing a
+For a feature, check [contributor eligibility](#contributor-eligibility)
+if you lack triage access.
+
+Open an [issue](https://github.com/Silo-Server/silo-apple/issues) before implementing a
 navigation or behavior change, large refactor, or work that changes the shared
 server contract. Documentation in this repository, narrow fixes, and
 well-scoped parity corrections can go straight to a pull request. The docs on
@@ -143,17 +140,17 @@ xcodebuild test \
 Simulator tests use ad-hoc signing so Keychain-dependent tests have an application
 identity; they do not require a distribution certificate.
 
-The `SiloTests` bundle belongs to the `Silo` scheme; there are currently no
-separate tvOS or macOS test bundles. Use `SiloTV` with a tvOS simulator for tvOS
-builds and `SiloMac` with `platform=macOS` for macOS builds. Exercise visible
-changes in each affected app.
+The `Silo` scheme runs `SiloTests` on iOS. Run `SiloTVTests` with the `SiloTV`
+scheme on a tvOS simulator. The `SiloMac` scheme runs the Watch Party suite in
+`SiloMacTests` with `-destination 'platform=macOS'`. The Mac app needs a
+development signing identity for its entitlements. Exercise visible changes
+in each affected app.
 
 ## Show visible changes
 
-Every pull request shows evidence that the change works, so reviewers can see it
-without building the branch. A change users can see shows the change itself. A
-change users can't see shows how you checked it: the steps you ran, the build or
-commit, and trimmed test results.
+Every pull request needs evidence. For changes with no visible effect, give
+the steps, build or commit and a short test or command result. Put the result
+in a fenced code block under Evidence or link the private evidence page.
 
 A pull request that changes what a user sees must show the change in its
 Evidence section. In this repository that means iOS, tvOS, and macOS. A change
@@ -207,29 +204,42 @@ one of two places:
   maintainer approves you once before your first upload. If that approval
   hasn't come through, attach the evidence on GitHub instead.
 
+If the evidence CLI exits 4, the developer runs `npx @silo-server/evidence login`.
+Agents must never approve that login or read the saved key.
+
 The pull request's `Evidence` check asks for evidence on every pull request and
 passes once evidence is published or attached. A maintainer can waive it with
 the `evidence-not-needed` label, for example for an automated dependency
-update. A pull request from someone without triage or write access whose check
-still asks for evidence 24 hours after it opens is closed without review; a
-maintainer can reopen it once evidence is up. If you could not capture part of
-the evidence, say why; the reviewer decides whether the pull request can merge
-without it.
+update. See [contributor eligibility](#contributor-eligibility) for the
+deadline. If you could not capture part of the evidence, explain why so the
+reviewer can decide whether the pull request can merge without it.
 
 ## Open the pull request
+
+Authors without triage access should check [eligibility](#contributor-eligibility)
+first. For changes users notice, follow [cross-client parity](#cross-client-parity).
 
 Use a Conventional Commit title, fill in the pull request template, explain
 which platforms are affected, paste the actual validation results, and call out
 any server coordination. Read the [AI-assisted contribution policy](https://github.com/Silo-Server/silo-server/blob/main/docs/ai-contributions.md)
 and include its disclosure block.
 
-A change users can notice is not done until each other Silo client (Android,
-Roku, and Web) has been handled or ruled out. For each one that needs the same
-change, open an issue in its repository at minimum, linking your pull request;
-search first and add to an existing issue when there is one. Open a pull request
-there too if you can build and verify that client and its contribution rules let
-you. List the outcome on the template's `Other clients:` line. [Cross-client
-parity](AGENTS.md#cross-client-parity) has the details.
+### Cross-client parity
+
+For behavior users can observe, check Apple, Android, Roku and Web. Explain which
+clients already behave correctly, differ by design or fall outside scope.
+When opening the pull request, search each affected client’s issues.
+Update an existing report or file one for each gap. Use
+`Parity: <behavior> (from Silo-Server/silo-apple#NNN)` and link the pull request
+and implementation. When you can build and verify the change and that
+repository permits it, open a linked pull request there too.
+
+For agents, permission to open the original pull request covers parity
+issues unless the developer limits publication. Open additional pull
+requests only when the developer or an authorized workflow covers them.
+
+Record each issue, pull request or reason for exclusion on `Other clients:`.
+Use `Other clients: N/A (no client-visible change)` when appropriate.
 
 ## Licensing of contributions
 

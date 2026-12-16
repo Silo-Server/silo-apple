@@ -53,6 +53,11 @@ class CollectionsViewModel {
     }
 
     var canManageGroups: Bool { groupSupport == .available }
+    var showsGroupControl: Bool {
+        canManageGroups || (groupSupport != .unavailable && api === SiloAPI.shared
+            && SessionConfiguration.shared.layout.collectionGroups == true)
+    }
+    private var supportRevision = 0
 
     // Create-collection sheet
     var showCreateSheet = false {
@@ -127,9 +132,12 @@ class CollectionsViewModel {
             isRefreshing = true
         }
         error = nil
+        let owner = api.ownerSnapshot
         async let support: Void = refreshGroupSupport()
+        defer { isLoading = false; isRefreshing = false }
         do {
             let response: CollectionsResponse = try await api.collections()
+            guard !Task.isCancelled, api.ownerSnapshot == owner else { return }
             ResponseCache.shared.set(response, for: CacheKey.collections)
             collections = response.collections ?? []
             groups = sortGroups(response.groups ?? [])
@@ -140,8 +148,6 @@ class CollectionsViewModel {
             }
         }
         await support
-        isLoading = false
-        isRefreshing = false
     }
 
     /// Re-reads group support after a failed capability read.
@@ -153,10 +159,18 @@ class CollectionsViewModel {
     /// A failed read keeps an answer this page already has; without one it
     /// leaves a retryable state instead of deciding groups are unsupported.
     private func refreshGroupSupport() async {
+        supportRevision &+= 1
+        let revision = supportRevision
+        let owner = api.ownerSnapshot
         do {
             let capabilities = try await api.collectionCapabilities()
+            guard !Task.isCancelled, revision == supportRevision, owner == api.ownerSnapshot else { return }
             groupSupport = capabilities.supportsGroups ? .available : .unavailable
+            if api === SiloAPI.shared {
+                SessionConfiguration.shared.record { $0.collectionGroups = capabilities.supportsGroups }
+            }
         } catch {
+            guard !Task.isCancelled, revision == supportRevision, owner == api.ownerSnapshot else { return }
             switch groupSupport {
             case .available, .unavailable: break
             case .checking, .unknown:
@@ -419,7 +433,9 @@ class CollectionsViewModel {
     /// if the capability read said otherwise: hide the group controls.
     private func markGroupsUnsupported(_ err: Error, sheet: Int) -> Bool {
         guard let problem = Self.problem(err), problem.status == 501 else { return false }
+        supportRevision &+= 1
         groupSupport = .unavailable
+        if api === SiloAPI.shared { SessionConfiguration.shared.record { $0.collectionGroups = false } }
         if sheet == sheetGeneration {
             groupError = problem.detail.isEmpty
                 ? AppLanguage.string(.collectionsErrorGroupsUnavailable)

@@ -236,7 +236,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
 
         /// Each follow (true, PUT) or unfollow (false, DELETE) and its title.
-        private(set) var follows: [(tmdbId: Int, on: Bool)] = []
+        private(set) var follows: [(tmdbId: Int, on: Bool, seasonId: String)] = []
         /// Who each follow or unfollow went out for.
         private(set) var followOwners: [CapturedOrdinaryRequestAuth] = []
         /// What a follow or unfollow does once recorded.
@@ -253,9 +253,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
         )
 
         func setFollowing(
-            _ tmdbId: Int, _ on: Bool, for owner: CapturedOrdinaryRequestAuth
+            _ tmdbId: Int, _ on: Bool, _ seasonId: String, for owner: CapturedOrdinaryRequestAuth
         ) async throws -> RequestState? {
-            follows.append((tmdbId, on))
+            follows.append((tmdbId, on, seasonId))
             followOwners.append(owner)
             try await followAction(on)
             return on ? followAnswer : nil
@@ -347,7 +347,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
                     await server.checkingOwner?()
                     return $0.sameCredentialIdentity(as: server.currentOwner)
                 },
-                setFollowing: { try await server.setFollowing($0, $1, for: $2) },
+                setFollowing: { try await server.setFollowing($0, $1, $2, for: $3) },
                 titleState: { _ in server.titleState }
             ),
             requests: requests, requestIdentity: requestIdentity
@@ -380,6 +380,25 @@ final class EpisodeGapGroupingTests: XCTestCase {
         let gap = try gap("s1e2", in: store)
         XCTAssertEqual(gap.kind, .missing)
         XCTAssertEqual(store.requestState(for: gap), .requestable)
+        XCTAssertEqual(server.reads, ["season-1"])
+    }
+
+    func testMidnightMakesTheFirstMissingEpisodeRequestableWithoutReopening() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1)])
+        let store = requestsStore(server, missing: [
+            "season-1": [Self.episode("s1e2", number: 2, airDate: "2026-03-08")]
+        ])
+        let airing = try XCTUnwrap(EpisodeGapRules.airDate("2026-03-08"))
+        let nextDay = try XCTUnwrap(EpisodeGapRules.airDate("2026-03-09"))
+        await store.refreshDay(at: airing)
+        await load(store, "season-1")
+        XCTAssertEqual(try gap("s1e2", in: store).kind, .upcoming)
+        XCTAssertTrue(server.reads.isEmpty)
+
+        await store.refreshDay(at: nextDay)
+        let missing = try gap("s1e2", in: store)
+        XCTAssertEqual(missing.kind, .missing)
+        XCTAssertEqual(store.requestState(for: missing), .requestable)
         XCTAssertEqual(server.reads, ["season-1"])
     }
 
@@ -1012,11 +1031,27 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.merged(realEpisodes).items.map(\.contentId), ["e1", "e3"])
     }
 
+    func testFailedRequestWaitsForSiblingReadBeforeOfferingAnotherCreate() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requestable(2)])
+        server.create = { _ in throw HTTPError.http(statusCode: 503, body: nil) }
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let held = Gate()
+        server.heldReads["season-2"] = held
+        let send = Task { await store.request(first) }
+        await server.waitFor("sibling read", releasing: held) { server.reads.filter { $0 == "season-2" }.count == 2 }
+        XCTAssertEqual(store.requestState(for: first), .pending)
+        held.open()
+        await send.value
+        XCTAssertEqual(store.requestState(for: first), .requestable)
+    }
+
     /// A request that failed on the server's side (5xx) or met a request
     /// made meanwhile (409) says why, and the read that follows decides
     /// whether the card can be requested again.
     func testAFailedRequestSaysWhyAndTheReadDecides() async throws {
-        for status in [503, 409, 401, 408, 429] {
+        for status in [503, 409, 401, 403, 408, 429] {
             let server = RequestServer(answers: ["season-1": Self.requestable(1)])
             server.create = { _ in throw HTTPError.http(statusCode: status, body: nil) }
             let store = requestsStore(server)
@@ -1028,11 +1063,31 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
+    func testReturningAfterAForbiddenRequestRechecksTheSuppressedOffer() async throws {
+        let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requestable(2)])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let card = try gap("s1e2", in: store)
+        server.create = { _ in
+            server.answers["season-1"] = Self.withdrawn(1)
+            server.answers["season-2"] = Self.withdrawn(2)
+            throw APIv2Error.httpStatus(403)
+        }
+        await store.request(card)
+        XCTAssertEqual(store.requestState(for: card), .none)
+        server.answers["season-1"] = Self.requestable(1)
+        server.answers["season-2"] = Self.requestable(2)
+        await store.resume(including: "season-1")
+        XCTAssertEqual(store.requestState(for: card), .requestable)
+        await store.retryRequestState(for: "season-2")
+        XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .requestable)
+    }
+
     /// The request state reads no TMDB data, so it can offer a season TMDB
     /// does not list, which the server then refuses (4xx). The page stops
     /// offering that season, though the read still says requestable.
     func testASeasonTheServerRefusedIsNotOfferedAgain() async throws {
-        for status in [422, 403] {
+        for status in [400, 422] {
             let server = RequestServer(answers: ["season-1": Self.requestable(1), "season-2": Self.requestable(2)])
             server.create = { _ in throw HTTPError.http(statusCode: status, body: nil) }
             let store = requestsStore(server)
@@ -1364,6 +1419,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
 
         await store.toggleFollow(second)
         XCTAssertEqual(server.follows.map(\.on), [true, false])
+        XCTAssertEqual(server.follows.map(\.seasonId), ["season-1", "season-2"])
         XCTAssertEqual(server.reads.count, 6)
         XCTAssertEqual(store.requestState(for: first), .notifyMe)
         XCTAssertEqual(store.requestState(for: second), .notifyMe)

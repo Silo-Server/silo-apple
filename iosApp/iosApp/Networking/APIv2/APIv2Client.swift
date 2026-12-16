@@ -147,8 +147,17 @@ struct APIv2Client: Sendable {
     }
 
     /// Account discovery is valid before selecting a household profile.
-    func userLibraries() async throws -> [APIv2UserLibrary] {
-        let collection: APIv2CatalogReadCollection<APIv2UserLibrary> = try await requestGet("/api/v2/user/libraries")
+    func userLibraries(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> [APIv2UserLibrary] {
+        let collection: APIv2CatalogReadCollection<APIv2UserLibrary>
+        if let expectedIdentity {
+            let raw = try await settingsResponse("/api/v2/user/libraries", expectedIdentity: expectedIdentity,
+                                                 profileRequired: true)
+            collection = try HTTPClient.makeJSONDecoder(artworkServerURL: raw.url).decode(
+                APIv2CatalogReadCollection<APIv2UserLibrary>.self, from: raw.data
+            )
+        } else {
+            collection = try await requestGet("/api/v2/user/libraries")
+        }
         return try collection.completeItems()
     }
 
@@ -252,7 +261,7 @@ struct APIv2Client: Sendable {
     /// longer the captured one. The captured account URL is normalized; a
     /// caller's identity may carry the registry spelling, which HTTPClient
     /// normalizes the same way.
-    private static func requireSettingsIdentity(_ expected: HTTPRequestIdentity?,
+    static func requireSettingsIdentity(_ expected: HTTPRequestIdentity?,
                                                 matches identity: HTTPRequestIdentity?) throws {
         guard let expected else { return }
         let normalizedExpected = HTTPRequestIdentity(
@@ -384,6 +393,11 @@ struct APIv2Client: Sendable {
                     expectedAccount: auth.account, expectedAuth: auth)
             }
         }
+    }
+
+    func profileAvatarCatalog(locale: String) async throws -> ProfileAvatarCatalog {
+        try await householdRequest("GET", path: "/api/v2/profiles/avatar-catalog",
+            query: ["locale": locale], status: 200, namesProfile: false)
     }
 
     func householdProfiles() async throws -> [UserProfile] {
@@ -1405,7 +1419,8 @@ struct APIv2Client: Sendable {
     /// dispatch gate and owner checks), and `HTTPError.requestIdentityChanged`
     /// or `.authorityChanged` when the request was sent and its outcome
     /// discarded.
-    func ownedRequest(method: String, path: String, body: Data? = nil, contentType: String = "application/json",
+    func ownedRequest(method: String, path: String, query: [String: String] = [:], body: Data? = nil,
+                      contentType: String = "application/json",
                       timeout: HTTPTimeout = .standard,
                       auth: CapturedOrdinaryRequestAuth) async throws -> HTTPRawResponse {
         try await gate()
@@ -1415,7 +1430,7 @@ struct APIv2Client: Sendable {
             let identity = auth.profileId.map { Self.requestIdentity(auth, profile: $0) }
             return try await tokenStore.withOwnerFence(auth) {
                 try await mapErrors {
-                    try await http.requestData(method: method, path: path, body: body, contentType: contentType,
+                    try await http.requestData(method: method, path: path, query: query, body: body, contentType: contentType,
                         headers: auth.profileId == nil ? ["X-Profile-Id": ""] : [:], timeout: timeout,
                         requestIdentity: identity, expectedAccount: auth.account, expectedAuth: auth,
                         dispatchRecord: dispatch)

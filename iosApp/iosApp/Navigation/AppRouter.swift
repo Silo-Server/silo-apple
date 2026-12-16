@@ -92,6 +92,7 @@ final class AppRouter {
             // session) is ended here rather than waiting on a view callback
             // that treats engaged PiP as a presentation handoff.
             if authState != .authenticated {
+                pendingSoloPlayback = nil
                 watchPartySheetPresented = false
                 pendingWatchPartyPresentation = nil
                 PlayerIdentityBoundary.endEngagedVideoPictureInPicture()
@@ -428,6 +429,33 @@ final class AppRouter {
         return [root] + itemDetailPushedRoutes.prefix(itemDetailPath.count).map(\.route)
     }
 
+    /// A match can split just one library from a shared title. Keep the path
+    /// and its mirror in step so Back and More Like This use the new identity.
+    func applyMetadataChange(_ event: MetadataItemChangeEvent) {
+        guard var root = presentedItemDetail else { return }
+        if root.request == nil, root.section == nil, root.boxSet == nil,
+           let id = event.replacement(for: root.contentId, library: root.libraryId) {
+            root.contentId = id
+            root.resumeContext = nil
+            itemDetailSeriesSelection = nil
+            presentedItemDetail = root
+        }
+        var routes = Array(itemDetailPushedRoutes.prefix(itemDetailPath.count))
+        var changed = false
+        for index in routes.indices {
+            let entry = routes[index]
+            guard case let .itemDetail(id, _, library, _) = entry.route,
+                  let newID = event.replacement(for: id, library: library) else { continue }
+            routes[index] = PushedRoute(route: .itemDetail(contentId: newID, libraryId: library),
+                                        fromRelatedRail: entry.fromRelatedRail)
+            changed = true
+        }
+        if changed {
+            itemDetailPushedRoutes = routes
+            itemDetailPath = NavigationPath(routes.map(\.route))
+        }
+    }
+
     /// Kept current by the tab view: true while its window would split a
     /// detail page (see `PhoneDetailHeroLayout.usesSplitLayout`), as on an
     /// iPad or the iPhone Duo's open display held in landscape. A page sheet
@@ -499,7 +527,34 @@ final class AppRouter {
         #endif
     }
 
-    @ObservationIgnored private var watchPartySheetPresented = false
+    struct SoloPlaybackChoice {
+        let roomId: String
+        let selectionRevision: Int64
+        let play: @MainActor (AppRouter) -> Void
+    }
+    var pendingSoloPlayback: SoloPlaybackChoice?
+
+    // The party picker never calls a solo presentation. A title page can,
+    // and the owner must decide before a local player replaces the room.
+    private func needsPartyDeparture(_ play: @escaping @MainActor (AppRouter) -> Void) -> Bool {
+        let party = WatchPartySession.shared
+        guard party.isEngaged, let room = party.room else { return false }
+        pendingSoloPlayback = SoloPlaybackChoice(roomId: room.roomId, selectionRevision: room.selectionRevision, play: play)
+        return true
+    }
+
+    func leavePartyAndPlay(_ choice: SoloPlaybackChoice) {
+        pendingSoloPlayback = nil
+        let party = WatchPartySession.shared
+        guard party.isEngaged, let room = party.room, room.roomId == choice.roomId,
+              room.selectionRevision == choice.selectionRevision else { return }
+        party.leaveRoom()
+        choice.play(self)
+    }
+
+    // The sheet binding clears before the full-screen dismissal finishes.
+    // The lobby restores focus after the native presenter hands it back.
+    private(set) var watchPartySheetPresented = false
     @ObservationIgnored private var pendingWatchPartyPresentation: WatchPartyPlaybackContext?
 
     func watchPartySheetWillPresent() { watchPartySheetPresented = true }
@@ -624,7 +679,13 @@ final class AppRouter {
     /// Each sign-in it pushes makes its server active, and the setup screen
     /// routes on itself once the session ends, so nothing may navigate away
     /// from it before then.
-    var isReceivingCompanionSetup = false
+    private(set) var companionRoot: String?
+    var isReceivingCompanionSetup = false {
+        didSet {
+            guard isReceivingCompanionSetup != oldValue else { return }
+            companionRoot = isReceivingCompanionSetup ? ServerRegistry.shared.activeServerId : nil
+        }
+    }
 
     func switchTab(to tab: AppTab) {
         requestedTab = tab
@@ -667,6 +728,13 @@ final class AppRouter {
         posterURL: String? = nil,
         backdropURL: String? = nil
     ) {
+        if needsPartyDeparture({ router in
+            router.presentPlayer(contentId: contentId, libraryId: libraryId, fileId: fileId, pinsVersion: pinsVersion,
+                                 audioTrackIndex: audioTrackIndex, subtitleTrackIndex: subtitleTrackIndex,
+                                 startFromBeginning: startFromBeginning, resumePosition: resumePosition,
+                                 prefersLastUsedVersion: prefersLastUsedVersion, returnToContentId: returnToContentId,
+                                 posterURL: posterURL, backdropURL: backdropURL)
+        }) { return }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .focus,
@@ -756,6 +824,9 @@ final class AppRouter {
     /// then offers the shuffle's picks until the viewer stops. A shuffle
     /// always plays here: an engaged TV would play the first pick alone.
     func presentShuffle(_ shuffle: APIv2Shuffle) {
+        if needsPartyDeparture({ router in
+            router.presentShuffle(shuffle)
+        }) { return }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .focus,
@@ -789,6 +860,10 @@ final class AppRouter {
         startFromBeginning: Bool = false,
         resumePosition: Double? = nil
     ) {
+        if needsPartyDeparture({ router in
+            router.presentOfflinePlayer(downloadId: downloadId, contentId: contentId,
+                                        startFromBeginning: startFromBeginning, resumePosition: resumePosition)
+        }) { return }
         #if os(iOS) || os(tvOS)
         DiagnosticsCoordinator.recordBreadcrumb(
             category: .focus,
@@ -1322,6 +1397,7 @@ final class AppRouter {
     /// Transition to the authenticated home screen. After a session expiry,
     /// the same profile of the same account returns to the screens it was on.
     func resetToHome() {
+        SessionConfiguration.shared.seed()
         recordScreenBreadcrumb(target: "home", action: "reset")
         accountSignIn = nil
         AccountDirectory.shared.reload()
@@ -1465,16 +1541,15 @@ final class AppRouter {
                 setAuthState(.needsServerSetup, reason: "sessionExpiredNoServer")
                 return
             }
-            switch signedOutDestination() {
+            let destination = signedOutDestination()
+            accountSignIn = destination.renewalRequest
+            switch destination {
             case .changeAccount:
                 recordScreenBreadcrumb(target: "profileSelection", action: "sessionExpired")
                 setAuthState(.needsProfile, reason: "sessionExpired")
-            case .signIn(let renewing):
+            case .signIn:
                 recordScreenBreadcrumb(target: "login", action: "sessionExpired")
                 loginNotice = .sessionExpired
-                accountSignIn = renewing.map {
-                    AccountSignInRequest(serverId: $0.serverId, username: $0.username, renewingAccountId: $0.localAccountId)
-                }
                 setAuthState(.needsLogin, reason: "sessionExpired")
             }
         }

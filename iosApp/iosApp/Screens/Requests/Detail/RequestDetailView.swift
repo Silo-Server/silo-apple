@@ -32,6 +32,10 @@ struct RequestDetailView: View {
     }
 
     var body: some View {
+        RequestsAccessGate { authorizedContent }
+    }
+
+    private var authorizedContent: some View {
         Group {
             if let detail = viewModel.detail {
                 loadedContent(detail)

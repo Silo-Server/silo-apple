@@ -103,6 +103,11 @@ func episodeRailAccessibilityLabel(
     return components.joined(separator: ", ")
 }
 
+extension EnvironmentValues {
+    /// The party picker supplies a private dismissal only for its own history cards.
+    @Entry var watchPartyCardRemoval: ((String, Bool) -> (() -> Void)?)? = nil
+}
+
 /// A poster-style media card with title, year, and optional progress.
 /// On tvOS the card uses `TVCardOutlineButtonStyle`, which lifts and
 /// outlines the poster on focus.
@@ -186,6 +191,13 @@ struct MediaCard: View {
     #endif
     @Environment(\.locale) private var locale
 
+    @Environment(\.watchPartyCardRemoval) private var watchPartyCardRemoval
+
+    private var partyRemoval: (() -> Void)? {
+        guard let contentId else { return nil }
+        return watchPartyCardRemoval?(contentId, false)
+    }
+
     private var cardWidth: CGFloat { artworkSize.width }
     private var cardHeight: CGFloat { artworkSize.height }
     private var artworkSize: CGSize {
@@ -207,6 +219,24 @@ struct MediaCard: View {
         cardBody.mediaActionFeedback(personalState.feedback)
     }
 
+    private var hasManagementActions: Bool {
+        #if os(iOS)
+        managementTarget != nil
+        #else
+        false
+        #endif
+    }
+
+    #if os(iOS)
+    private var managementTarget: MetadataCurationTarget? {
+        guard boxSet == nil, seriesContext == nil, let contentId, let access = SessionConfiguration.shared.metadataAccess,
+              let target = MetadataCurationTarget.fromCard(contentId: contentId, mediaType: mediaType,
+                  title: title, year: year, libraryId: browseLibraryId, posterUrl: posterUrl),
+              MetadataManageMenu.available(target, card: true, access: access) else { return nil }
+        return target
+    }
+    #endif
+
     private var cardBody: some View {
         #if os(tvOS)
         // tvOS: button label is just the poster (so the card style lifts the image),
@@ -226,7 +256,8 @@ struct MediaCard: View {
             contextPlayTitle: contextPlayTitle,
             contextDetailTitle: contextDetailTitle,
             onOpenContextDetail: onOpenContextDetail,
-            onRemoveFromContinueWatching: onRemoveFromContinueWatching,
+            onRemoveFromContinueWatching: partyRemoval ?? onRemoveFromContinueWatching,
+            removalTitle: partyRemoval == nil ? .cardMenuRemoveContinueWatching : .watchPartyNextHide,
             stateMenu: stateMenu
         ) {
             posterImage
@@ -237,8 +268,14 @@ struct MediaCard: View {
         #else
         iosCardButton.mediaCardMenu(
             hasStateActions: hasStateActions,
-            removalTitle: removalTitle,
-            remove: onRemoveFromContinueWatching
+            hasExtraActions: hasManagementActions,
+            extra: {
+                #if os(iOS)
+                if let managementTarget { MetadataManageMenu(target: managementTarget, card: true) }
+                #endif
+            },
+            removalTitle: partyRemoval == nil ? removalTitle : .watchPartyNextHide,
+            remove: partyRemoval ?? onRemoveFromContinueWatching
         ) { stateMenu }
         .onChange(of: userState) { _, _ in
             personalState.reset()
@@ -488,6 +525,7 @@ private struct FocusableMediaCard<Content: View>: View {
     let contextDetailTitle: String?
     let onOpenContextDetail: (() -> Void)?
     let onRemoveFromContinueWatching: (() -> Void)?
+    let removalTitle: LocalizedStringResource
     let stateMenu: MediaStateMenuItems?
     @ViewBuilder var content: () -> Content
     @Environment(\.locale) private var locale
@@ -554,6 +592,7 @@ private struct FocusableMediaCard<Content: View>: View {
             play: playAction,
             detailTitle: contextDetailTitle,
             openDetail: onOpenContextDetail,
+            removalTitle: removalTitle,
             remove: onRemoveFromContinueWatching
         ) { stateMenu }
     }

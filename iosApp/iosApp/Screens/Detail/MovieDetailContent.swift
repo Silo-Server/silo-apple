@@ -66,6 +66,9 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// site (which owns the view model) and rendered under the overview.
     @ViewBuilder let belowOverview: () -> BelowOverview
 
+    #if os(iOS)
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     #if os(iOS)
     @Environment(AppRouter.self) private var router
@@ -318,6 +321,8 @@ struct MovieDetailContent<BelowOverview: View>: View {
                     DownloadActionButton(actions: downloads, target: downloadTarget)
                 } else if showsUnavailableDownload {
                     DownloadUnavailableButton()
+                } else if detail.type == "movie", DownloadManager.shared.showsDownloads {
+                    DownloadUnavailableButton().disabled(true)
                 }
                 if hasOverflowMenu {
                     PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
@@ -385,29 +390,31 @@ struct MovieDetailContent<BelowOverview: View>: View {
     /// Download is offered for movies once the
     /// server advertises the capability for this profile.
     private var showsDownloadButton: Bool {
-        DownloadManager.shared.downloadsEnabled
+        DownloadManager.shared.selectedAccess == .usable
             && detail.type == "movie"
     }
 
     /// The server offers downloads but this account may not use them:
     /// Download stays in its place, unavailable, and says why when tapped.
     private var showsUnavailableDownload: Bool {
-        DownloadManager.shared.downloadsRestricted
+        DownloadManager.shared.selectedAccess == .restricted
             && detail.type == "movie"
     }
 
     /// Movies always get the More menu: it holds "Find Trailers" and, with
     /// downloads on, the download options sheet.
     private var hasOverflowMenu: Bool {
+        #if os(iOS)
+        SiloMediaType.isMovieLibrary(detail.type)
+        #else
         detail.type == "movie"
+        #endif
     }
     /// Menu contents for the action row's named "More" entry.
     @ViewBuilder
     private var overflowMenuItems: some View {
-        #if os(iOS)
         WatchPartyMenuButton(contentId: detail.contentId, title: detail.title, type: detail.type,
             fileId: watchPartyFileId, preview: WatchPartySelectedItem(previewing: detail))
-        #endif
         Button {
             #if os(iOS)
             if !hasDeferredRefitForCollectionSheet {
@@ -433,6 +440,9 @@ struct MovieDetailContent<BelowOverview: View>: View {
             .disabled(isFindingTrailers)
         }
         NotInterestedMenuButton(isNotInterested: isNotInterested, action: onToggleNotInterested)
+        #if os(iOS)
+        MetadataManageMenu(target: .from(detail: detail, libraryId: metadataLibrary))
+        #endif
     }
 
     // MARK: - Below the fold

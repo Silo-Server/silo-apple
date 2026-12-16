@@ -10,7 +10,7 @@ struct RequestSearchSectionView: View {
     @Environment(AppRouter.self) private var router
 
     var body: some View {
-        if !viewModel.results.isEmpty {
+        if RequestsFeatureStore.shared.isEnabled, !viewModel.results.isEmpty {
             VStack(alignment: .leading, spacing: RequestsUI.headerSpacing) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {

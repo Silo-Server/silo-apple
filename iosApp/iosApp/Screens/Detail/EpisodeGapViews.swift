@@ -378,18 +378,27 @@ private struct EpisodeGapRequestRetry: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear(perform: retry)
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+                Task { await store.refreshDay() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                Task { await store.refreshDay() }
+            }
             .task(id: store.missingSeasonsRequestable) {
                 await store.retryDeferredRequests()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
-                    Task { await store.retryDeferredRequests(including: seasonId) }
+                    Task { await store.resume(including: seasonId) }
                 }
             }
     }
 
     private func retry() {
         guard let seasonId else { return }
-        Task { await store.retryRequestState(for: seasonId) }
+        Task {
+            await store.refreshDay()
+            await store.retryRequestState(for: seasonId)
+        }
     }
 }

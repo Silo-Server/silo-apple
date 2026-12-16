@@ -719,8 +719,7 @@ final class ReceiverPairingCoordinator {
     /// Commit the now-trusted server + tokens. Runs only after a successful
     /// poll. Returns the account saved, or nil when nothing was committed.
     static func persistServer(_ pairing: PersistedPairing) async -> CommittedAccount? {
-        let access = pairing.accessToken
-        let refresh = pairing.refreshToken
+        let revision = TokenStore.shared.selectionRevision
         guard let transitionLease = await HTTPClient.shared.beginIdentityTransition() else {
             return nil
         }
@@ -733,10 +732,6 @@ final class ReceiverPairingCoordinator {
             await HTTPClient.shared.endIdentityTransition(transitionLease)
             return nil
         }
-        let previousTokenServerID = await TokenStore.shared.getActiveServerId()
-        let previousServerURL = await TokenStore.shared.getServerUrl()
-        let previousProfileID = await TokenStore.shared.getProfileId()
-        let previousProfileToken = await TokenStore.shared.getProfileToken()
         // A server already saved under a differently cased URL keeps that
         // entry's id and URL, which key its credentials and settings. Look
         // it up inside the transition so a pairing that saved it first is seen.
@@ -756,72 +751,34 @@ final class ReceiverPairingCoordinator {
             lastUsedAt: Date(),
             verifiedServerId: pairing.verifiedServerId
         )
-        // Re-pairing an already saved server changes its accounts in the
-        // install below, before the registry commit can still fail. Keep
-        // what the server's accounts and their profile proofs held, so
-        // either failure puts them back instead of leaving the new
-        // credentials behind a reported failure.
-        let previousSession = await TokenStore.shared.accountSessionSnapshot(for: id)
-        guard previousSession != .unreadable else {
-            // A slot that cannot be read cannot be restored either; refuse
-            // before anything is mutated rather than fail half way.
+        guard TokenStore.shared.selectionRevision == revision else {
             await HTTPClient.shared.endIdentityTransition(transitionLease)
             return nil
         }
-        // From this first persistent mutation onward the transaction must
-        // finish even if the pairing task is cancelled. Publishing failure
-        // after committed credentials would make the phone and TV disagree.
-        guard ServerRegistry.shared.addOrUpdate(entry) != nil else {
-            await HTTPClient.shared.endIdentityTransition(transitionLease)
-            return nil
-        }
-        await TokenStore.shared.setServerUrl(url)
-        await TokenStore.shared.switchActiveServer(serverId: id)
-        await TokenStore.shared.setProfileId(nil)
-        await TokenStore.shared.setProfileToken(nil)
-        // One rollback for both failure points below. The slot is restored
-        // first (a failed install has still blocked the runtime session
-        // and may have adopted the slot; a failed commit has the candidate's
-        // tokens persisted in it), then the URL and profile, so the previous
-        // server reads exactly as it did before pairing started. When the
-        // slot itself cannot be restored the token store keeps that server
-        // blocked (fail closed) and pairing still reports failure; the
-        // registry entry stays either way so the user can retry.
-        func rollBack() async {
-            let restored = await TokenStore.shared.restoreAccountSession(previousSession, for: id)
-            if !restored {
-                Self.logger.error("pairing rollback could not restore the previous session; the server stays blocked until relaunch")
-            }
-            await TokenStore.shared.setServerUrl(previousServerURL)
-            await TokenStore.shared.switchActiveServer(serverId: previousTokenServerID)
-            await TokenStore.shared.setProfileId(previousProfileID)
-            _ = await TokenStore.shared.setProfileToken(previousProfileToken)
-            await HTTPClient.shared.endIdentityTransition(transitionLease)
-        }
-        let installed: AccountSignInResult
+        let installation: TokenStore.PairingInstallation
         do {
-            // Added beside the server's other accounts, as every sign-in
-            // is: a phone may send several accounts for one server.
-            installed = try await TokenStore.shared.installAccountSession(
-                accessToken: access,
-                refreshToken: refresh,
-                accountID: pairing.accountID,
-                username: pairing.username,
-                clearProfile: false,
-                replacingOtherAccounts: AuthService.signInReplacesOtherAccounts
+            installation = try await TokenStore.shared.installPairing(
+                serverID: id, origin: url, accessToken: pairing.accessToken, refreshToken: pairing.refreshToken,
+                accountID: pairing.accountID, username: pairing.username,
+                replacingOtherAccounts: AuthService.signInReplacesOtherAccounts, expectedRevision: revision
             )
         } catch {
             Self.logger.error("pairing session install failed: \(String(describing: error), privacy: .private)")
-            await rollBack()
+            await HTTPClient.shared.endIdentityTransition(transitionLease)
             return nil
         }
-        guard await ServerRegistry.shared.commitSwitchTo(
-            serverId: id,
-            holding: transitionLease
-        ) else {
-            await rollBack()
+        // Commit the entry and active selection together, even if the pairing
+        // view has been dismissed. A refused switch leaves the registry alone.
+        guard TokenStore.shared.selectionRevision == installation.revision,
+              await ServerRegistry.shared.commitSwitchTo(serverId: id, holding: transitionLease,
+                                                         installation: installation, saving: (entry, saved)) else {
+            if !(await TokenStore.shared.rollbackPairing(installation)) {
+                Self.logger.error("pairing rollback superseded or unavailable")
+            }
+            await HTTPClient.shared.endIdentityTransition(transitionLease)
             return nil
         }
+        let installed = installation.result
         // A new account starts on Who's Watching, and any account it
         // replaced leaves nothing remembered behind. A saved account that
         // signed in again keeps its remembered profile (contract §B.7).

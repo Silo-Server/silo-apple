@@ -7,6 +7,24 @@ import XCTest
 /// iPhone and iPad size: avatars that fit their columns and the screen, and
 /// that only get smaller as the household grows.
 final class ProfilePickerLayoutTests: XCTestCase {
+    @MainActor
+    func testPendingSelectionAndRememberOfferRejectAnotherPick() {
+        let first = UserProfile(id: "a", name: "A", avatarEmoji: nil, hasPin: false, isChild: false)
+        let second = UserProfile(id: "b", name: "B", avatarEmoji: nil, hasPin: false, isChild: false)
+        let picker = ProfileSelectionViewModel()
+        XCTAssertTrue(picker.beginSelection(first))
+        XCTAssertFalse(picker.beginSelection(second))
+        XCTAssertFalse(picker.beginSelection(first))
+        XCTAssertEqual(picker.selectingProfileID, first.id)
+
+        let offering = ProfileSelectionViewModel()
+        offering.rememberOffer = first
+        XCTAssertFalse(offering.beginSelection(second))
+        XCTAssertNil(offering.selectingProfileID)
+        offering.rememberOffer = nil
+        XCTAssertTrue(offering.beginSelection(second))
+    }
+
     /// Grid room (width, height between title and footer) on representative
     /// screens, measured from the picker at default text size.
     private let screens: [(name: String, width: CGFloat, height: CGFloat)] = [

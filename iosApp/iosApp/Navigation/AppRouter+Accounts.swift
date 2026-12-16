@@ -128,6 +128,12 @@ enum SignedOutDestination: Equatable {
     /// Nothing else to choose: sign-in, for the account signing in again
     /// when there is one.
     case signIn(renewing: SavedAccountSummary?)
+
+    var renewalRequest: AccountSignInRequest? {
+        guard case .signIn(let account?) = self else { return nil }
+        return AccountSignInRequest(serverId: account.serverId, username: account.username,
+                                    renewingAccountId: account.localAccountId)
+    }
 }
 
 extension AppRouter {
@@ -737,17 +743,16 @@ extension AppRouter {
     /// The active server's account is gone: Change Account when another
     /// account can be chosen, sign-in when it was the last account (spec §4.4).
     func routeWithoutSignedInAccount() {
+        routeSignedOut(to: ServerRegistry.shared.hasActiveServer ? signedOutDestination() : nil)
+    }
+
+    func routeSignedOut(to destination: SignedOutDestination?) {
+        accountSignIn = destination?.renewalRequest
         let state: AuthState
-        if !ServerRegistry.shared.hasActiveServer {
-            state = .needsServerSetup
-        } else {
-            switch signedOutDestination() {
-            case .changeAccount:
-                // With no account open, the profile flow's root is Change Account.
-                state = .needsProfile
-            case .signIn:
-                state = .needsLogin
-            }
+        switch destination {
+        case nil: state = .needsServerSetup
+        case .changeAccount: state = .needsProfile
+        case .signIn: state = .needsLogin
         }
         // Signing out from Settings or a pushed Change Account replaces that stack.
         withoutStackCrossfade { resetAfterServerResolution(to: state) }

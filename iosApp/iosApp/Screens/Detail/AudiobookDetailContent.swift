@@ -162,7 +162,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
         ) {
             if let downloadTarget {
                 DownloadMenuItems(actions: downloads, target: downloadTarget)
-            } else if downloadablePart != nil, DownloadManager.shared.downloadsRestricted {
+            } else if downloadablePart != nil, DownloadManager.shared.selectedAccess == .restricted {
                 Button { downloads.showsRestrictedReason = true } label: {
                     Label(.audiobookDetailDownload, systemImage: "arrow.down.to.line")
                 }
@@ -191,7 +191,7 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
 
     /// The book, when downloads are on and it is stored as one file.
     private var downloadTarget: DownloadTarget? {
-        guard DownloadManager.shared.downloadsEnabled, let part = downloadablePart else { return nil }
+        guard DownloadManager.shared.selectedAccess == .usable, let part = downloadablePart else { return nil }
         return DownloadTarget(
             audiobook: detail,
             part: part,
@@ -237,8 +237,10 @@ struct AudiobookDetailContent<BelowOverview: View>: View {
             PhoneLabeledActionRow(toggles: actionToggles) {
                 if let downloadTarget {
                     DownloadActionButton(actions: downloads, target: downloadTarget)
-                } else if downloadablePart != nil, DownloadManager.shared.downloadsRestricted {
+                } else if downloadablePart != nil, DownloadManager.shared.selectedAccess == .restricted {
                     DownloadUnavailableButton()
+                } else if downloadablePart != nil, DownloadManager.shared.showsDownloads {
+                    DownloadUnavailableButton().disabled(true)
                 }
                 PhoneLabeledMenu(label: AppLanguage.string(.detailMore, locale: locale)) {
                     moreMenuItems

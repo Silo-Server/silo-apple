@@ -87,6 +87,7 @@ struct PhonePrimaryPillButton: View {
                 PlaybackButtonBackground(progress: progress)
                     .clipShape(Capsule())
             }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }

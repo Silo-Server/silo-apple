@@ -104,6 +104,9 @@ class DownloadScopeTestCase: XCTestCase {
             let switched = await ServerRegistry.shared.switchTo(serverId: serverId)
             XCTAssertTrue(switched)
 
+            // On a fresh host the first activation retires pre-migration
+            // downloads. Complete it before installing the current-format fixture.
+            _ = await DownloadManager.shared.activateScopeIfNeeded()
             var storeFile = DownloadStoreFile.empty
             storeFile.records[record.id] = record
             if includePlaybackData {

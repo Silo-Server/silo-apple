@@ -14,8 +14,8 @@ import Foundation
 extension APIv2Client {
     // MARK: getRequestStatus
 
-    func requestsStatus() async throws -> RequestsFeatureStatus {
-        try await requestsCall("GET", path: "/api/v2/requests/status", status: 200)
+    func requestsStatus(expectedIdentity: HTTPRequestIdentity? = nil) async throws -> RequestsFeatureStatus {
+        try await requestsCall("GET", path: "/api/v2/requests/status", status: 200, expectedIdentity: expectedIdentity)
     }
 
     // MARK: searchRequestMedia
@@ -103,21 +103,25 @@ extension APIv2Client {
     /// request state for the viewer. With `owner`, it is sent only for the
     /// owner of the read that offered it.
     func followRequestMedia(
-        mediaType: RequestMediaType, tmdbId: Int, owner: CapturedOrdinaryRequestAuth? = nil
+        mediaType: RequestMediaType, tmdbId: Int, catalogSeasonId: String? = nil,
+        owner: CapturedOrdinaryRequestAuth? = nil
     ) async throws -> RequestState {
         let type = try Self.requestableMediaType(mediaType)
-        return try await requestsCall("PUT", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 200,
-                                      owner: owner)
+        let query = catalogSeasonId.map { ["catalog_season_id": $0] } ?? [:]
+        return try await requestsCall("PUT", path: "/api/v2/requests/follows/\(type)/\(tmdbId)",
+                                      query: query, status: 200, owner: owner)
     }
 
     /// `DELETE /api/v2/requests/follows/{media_type}/{tmdb_id}`. Answers 204
     /// with no body. With `owner`, as for `followRequestMedia`.
     func unfollowRequestMedia(
-        mediaType: RequestMediaType, tmdbId: Int, owner: CapturedOrdinaryRequestAuth? = nil
+        mediaType: RequestMediaType, tmdbId: Int, catalogSeasonId: String? = nil,
+        owner: CapturedOrdinaryRequestAuth? = nil
     ) async throws {
         let type = try Self.requestableMediaType(mediaType)
-        _ = try await requestsSend("DELETE", path: "/api/v2/requests/follows/\(type)/\(tmdbId)", status: 204,
-                                   owner: owner)
+        let query = catalogSeasonId.map { ["catalog_season_id": $0] } ?? [:]
+        _ = try await requestsSend("DELETE", path: "/api/v2/requests/follows/\(type)/\(tmdbId)",
+                                   query: query, status: 204, owner: owner)
     }
 
     /// Follows `page.next_cursor` under one owner captured at the start. A
@@ -132,6 +136,7 @@ extension APIv2Client {
         var seen: Set<String> = []
         for _ in 0..<maxPages {
             try await gate()
+            try await requireRequestsAccess(identity)
             var query = ["limit": "50"]
             if let cursor { query["cursor"] = cursor }
             let requestQuery = query
@@ -157,10 +162,20 @@ extension APIv2Client {
 
     private func requestsCall<T: Decodable>(_ method: String, path: String, query: [String: String] = [:],
                                             body: Data? = nil, status: Int,
-                                            owner: CapturedOrdinaryRequestAuth? = nil) async throws -> T {
+                                            owner: CapturedOrdinaryRequestAuth? = nil,
+                                            expectedIdentity: HTTPRequestIdentity? = nil) async throws -> T {
         let response = try await requestsSend(method, path: path, query: query, body: body, status: status,
-                                              owner: owner)
+                                              owner: owner, expectedIdentity: expectedIdentity)
         return try HTTPClient.makeJSONDecoder(artworkServerURL: response.url).decode(T.self, from: response.data)
+    }
+
+    /// A view task can survive a dismissal or wait behind a profile switch.
+    /// Recheck the live grant after the dispatch gate, including each page.
+    private func requireRequestsAccess(_ identity: HTTPRequestIdentity) async throws {
+        guard tokenStore === TokenStore.shared else { return }
+        guard await RequestsFeatureStore.shared.permits(identity) else {
+            throw HTTPError.requestIdentityChanged
+        }
     }
 
     /// Sends one profile-scoped call and requires `status`; the caller reads
@@ -168,7 +183,9 @@ extension APIv2Client {
     /// owner still acts.
     private func requestsSend(_ method: String, path: String, query: [String: String] = [:],
                               body: Data? = nil, status: Int,
-                              owner: CapturedOrdinaryRequestAuth? = nil) async throws -> HTTPRawResponse {
+                              owner: CapturedOrdinaryRequestAuth? = nil,
+                              expectedIdentity: HTTPRequestIdentity? = nil) async throws -> HTTPRawResponse {
+        let origin = tokenStore.ownerSnapshot
         try await gate()
         guard var auth = await tokenStore.captureOrdinaryRequestAuth(), let profile = auth.profileId else {
             throw HTTPError.requestIdentityChanged
@@ -178,6 +195,11 @@ extension APIv2Client {
             auth = owner
         }
         let identity = Self.requestIdentity(auth, profile: profile)
+        try Self.requireSettingsIdentity(expectedIdentity, matches: identity)
+        if path != "/api/v2/requests/status" {
+            guard origin.matches(auth) else { throw HTTPError.requestIdentityChanged }
+            try await requireRequestsAccess(identity)
+        }
         let response: HTTPRawResponse
         do {
             response = try await tokenStore.withOwnerFence(auth) {

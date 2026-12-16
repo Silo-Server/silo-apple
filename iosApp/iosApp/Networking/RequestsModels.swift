@@ -306,6 +306,8 @@ struct CreateRequestInput: Codable, Equatable {
     let backdropPath: String?
     /// The seasons a series request asks for; nil lets the server pick.
     var seasons: [Int]? = nil
+    /// Only season cards carry a catalog target for the server to recheck.
+    var catalogSeasonId: String? = nil
 }
 
 extension CreateRequestInput {

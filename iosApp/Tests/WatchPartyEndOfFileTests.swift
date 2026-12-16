@@ -16,6 +16,52 @@ final class WatchPartyEndOfFileTests: XCTestCase {
         return (player, adapter)
     }
 
+    func testPreparationRequiresMovementOnTheReleasedFileAndSession() {
+        let player = PlayerViewModel()
+        let adapter = WatchPartyPlaybackAdapter(player: player)
+        defer { adapter.stop() }
+        adapter.prepare(WatchPartyPlaybackContext(
+            roomId: "room", selectionRevision: 2, contentId: "episode",
+            fileId: 42, libraryId: nil, startPosition: 0,
+            preparation: WatchPartyPreparation(roomId: "room", transitionId: "next")
+        ))
+        var sample = WatchPartyPlaybackSnapshot(sessionId: "a", fileId: 42, isPlaying: true, isReady: true)
+        adapter.update(sample)
+        sample.sourceTime = 0.25
+        adapter.update(sample)
+        XCTAssertTrue(adapter.awaitsFirstFrame)
+        adapter.releasePreparation()
+        adapter.update(sample)
+        sample.sessionId = "b"
+        sample.sourceTime = 0.5
+        adapter.update(sample)
+        XCTAssertNil(adapter.startedPreparationSessionId)
+        sample.sourceTime = 0.75
+        adapter.update(sample)
+        XCTAssertEqual(adapter.startedPreparationSessionId, "b")
+        XCTAssertFalse(adapter.awaitsFirstFrame)
+    }
+
+    func testRevokedGuestSeekDoesNotPreviewOrSendAMarker() {
+        let (player, adapter) = partyPlayer()
+        defer { adapter.stop() }
+        adapter.canPlayPause = true
+        adapter.canSeek = true
+        var markers: [String] = []
+        adapter.onMarkerSeek = { _, paused, intent in
+            XCTAssertTrue(paused)
+            markers.append(intent)
+            return true
+        }
+        player.seekTo(seconds: 22, intent: "skip_intro")
+        adapter.canSeek = false
+        player.seekTo(seconds: 44, intent: "skip_recap")
+        XCTAssertFalse(player.skipForward())
+        XCTAssertFalse(player.skipBackward())
+        XCTAssertFalse(player.isScrubbing)
+        XCTAssertEqual(markers, ["skip_intro"])
+    }
+
     func testEndedStreamStillReportsAndTakesRoomCommands() {
         XCTAssertTrue(PlayerViewModel.isWatchPartyReadyPhase(.ended))
         XCTAssertTrue(PlayerViewModel.isWatchPartyReadyPhase(.paused))

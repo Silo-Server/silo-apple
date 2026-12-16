@@ -485,6 +485,10 @@ enum PhoneEpisodeRailLayout {
 }
 
 private struct PhoneEpisodeCard: View {
+    #if os(iOS)
+    @Environment(\.metadataSeries) private var metadataSeries
+    @Environment(\.browseLibraryId) private var metadataLibrary
+    #endif
     @Environment(\.locale) private var locale
     let episode: EpisodeListItem
     /// Another card in the row shows episode tabs; keep the same height.
@@ -564,10 +568,13 @@ private struct PhoneEpisodeCard: View {
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: stillCornerRadius))
         #endif
         .contextMenu {
-            #if os(iOS)
+            if EpisodeSpoilerPreferences.shared.awaitingAnswer {
+                Button(.commonRetry, systemImage: "arrow.clockwise") {
+                    Task { await EpisodeSpoilerPreferences.shared.refresh() }
+                }
+            }
             WatchPartyMenuButton(contentId: episode.contentId, title: episode.title ?? "Episode", type: "episode", // i18n-ignore: watch-party payload (D44)
                 episode: episode)
-            #endif
             MediaStateMenuItems(
                 isWatched: episode.userData?.played == true,
                 isFavorite: isFavorite,
@@ -584,6 +591,12 @@ private struct PhoneEpisodeCard: View {
                     { actionFeedback.perform { await update(episode.contentId, !inWatchlist) } }
                 }
             )
+            #if os(iOS)
+            if let metadataSeries {
+                MetadataManageMenu(target: .from(episode: episode, part: episode.tabbedPart(selectedId: selectedPartId),
+                                                  seriesDetail: metadataSeries, libraryId: metadataLibrary, locale: locale))
+            }
+            #endif
         }
     }
 

@@ -85,6 +85,152 @@ final class WatchPartyAPITests: XCTestCase {
         XCTAssertFalse(decoded.isPlaying)
     }
 
+    @MainActor
+    func testRoomPreparationSuppressesTransportUntilTheRoomReleasesIt() throws {
+        let decoder = HTTPClient.makeJSONDecoder()
+        var payload = roomObject()
+        payload["phase"] = "playing"
+        payload["playback_state"] = "waiting"
+        payload["self_role"] = "guest"
+        payload["self_can_manage_room"] = false
+        payload["self_can_seek"] = true
+        payload["up_next"] = ["transition_id": "transition-a", "starts_at": "2026-09-21T15:30:10.500Z",
+                              "ready_count": 1, "participant_count": 2]
+        let decoded = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: payload))
+        XCTAssertFalse(decoded.permitsPlayPause)
+        XCTAssertFalse(decoded.permitsSeeking)
+        let transition = try XCTUnwrap(decoded.upNext)
+        XCTAssertEqual(transition.secondsRemaining(serverNow: transition.startsAt.addingTimeInterval(-0.1)), 1)
+        XCTAssertEqual(transition.secondsRemaining(serverNow: transition.startsAt.addingTimeInterval(0.1)), 0)
+        let context = try XCTUnwrap(WatchPartySession.playbackContext(for: decoded))
+        XCTAssertEqual(context.preparation, WatchPartyPreparation(roomId: roomId, transitionId: "transition-a"))
+
+        payload.removeValue(forKey: "up_next")
+        let released = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: payload))
+        XCTAssertTrue(released.permitsSeeking)
+        XCTAssertNil(WatchPartySession.playbackContext(for: released)?.preparation)
+        payload.removeValue(forKey: "self_can_seek")
+        let legacy = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: payload))
+        XCTAssertTrue(legacy.permitsPlayPause)
+        XCTAssertFalse(legacy.permitsSeeking)
+    }
+
+    func testProvisionalLobbyDoesNotTearDownAPreparedRoomOnReconnect() throws {
+        let decoder = HTTPClient.makeJSONDecoder()
+        var original = roomObject()
+        original["phase"] = "playing"
+        original["playback_state"] = "waiting"
+        original["up_next"] = ["transition_id": "next", "starts_at": "2026-09-21T15:30:10.500Z",
+                               "ready_count": 1, "participant_count": 2]
+        let preparing = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: original))
+        var placeholder = roomObject()
+        placeholder["preparation_pending"] = true
+        let pending = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: placeholder))
+
+        var state = WatchPartyRoomState()
+        XCTAssertTrue(state.accept(pending), "A new viewer still needs a room to connect to")
+        XCTAssertTrue(state.accept(preparing))
+        XCTAssertFalse(state.accept(pending, requestReceipt: state.receipt))
+        XCTAssertFalse(state.accept(pending))
+        XCTAssertEqual(state.room?.upNext?.transitionId, "next")
+        let lobby = try decoder.decode(WatchPartyRoom.self, from: JSONSerialization.data(withJSONObject: roomObject()))
+        XCTAssertTrue(state.accept(lobby), "Cancellation and servers without the new field still update the lobby")
+        XCTAssertFalse(state.room?.isPlaying ?? true)
+    }
+
+    func testPreparedPlayerReadinessHasASoftBufferTargetAndHardPlaybackChecks() {
+        let deadline = Date()
+        let transition = WatchPartyUpNext(transitionId: "one", startsAt: deadline, readyCount: 0, participantCount: 2)
+        let early = deadline.addingTimeInterval(-6)
+        var sample = WatchPartyPlaybackSnapshot(duration: 900, isReady: true, bufferedAhead: 2.9)
+        XCTAssertFalse(sample.canPrepare(for: transition, serverNow: early))
+        XCTAssertTrue(sample.canPrepare(for: transition, serverNow: deadline.addingTimeInterval(-1)))
+        sample.bufferedAhead = 3
+        XCTAssertTrue(sample.canPrepare(for: transition, serverNow: early))
+        sample.isSeeking = true
+        XCTAssertFalse(sample.canPrepare(for: transition, serverNow: deadline))
+        sample.isSeeking = false
+        sample.isBuffering = true
+        XCTAssertFalse(sample.canPrepare(for: transition, serverNow: deadline))
+        sample.isBuffering = false
+        sample.isEnded = true
+        XCTAssertFalse(sample.canPrepare(for: transition, serverNow: deadline))
+    }
+
+    func testActivityAndHostControlMessagesUseRoomWireNames() throws {
+        let data = Data(#"{"type":"room_activity","event_id":"ev1","actor_name":"Maya","action":"seek","position_seconds":12.5}"#.utf8)
+        guard case .activity(let event) = try HTTPClient.makeJSONDecoder().decode(WatchPartyServerMessage.self, from: data) else {
+            return XCTFail("Missing activity")
+        }
+        XCTAssertEqual(event.actorName, "Maya")
+        XCTAssertEqual(event.positionSeconds, 12.5)
+        let action = WatchPartyClientMessage(type: "advance_action", action: "play_now", transitionId: "one")
+        let fields = try JSONSerialization.jsonObject(with: Data(action.encoded().utf8)) as? [String: String]
+        XCTAssertEqual(fields, ["type": "advance_action", "action": "play_now", "transition_id": "one"])
+        let policy = WatchPartyClientMessage(type: "party_options", guestControlPolicy: .guestPlayPause, guestsCanSeek: true)
+        let body = try JSONSerialization.jsonObject(with: Data(policy.encoded().utf8)) as? [String: Any]
+        XCTAssertEqual(body?["guest_control_policy"] as? String, "guest_play_pause")
+        XCTAssertEqual(body?["guests_can_seek"] as? Bool, true)
+    }
+
+    @MainActor
+    func testControlReceiptsRequireMatchingActionAndRequestAndPreserveEarlyReplies() async throws {
+        let receipt = WatchPartyControlReceipt(action: "hide_personal")
+        var message = WatchPartyVisibilityChange(id: "title", personal: true, hidden: false).message
+        message.requestId = receipt.id
+        let fields = try JSONSerialization.jsonObject(with: Data(message.encoded().utf8)) as? [String: Any]
+        XCTAssertEqual(fields?["request_id"] as? String, receipt.id)
+        XCTAssertEqual(fields?["hidden"] as? Bool, false)
+        receipt.receive(.init(requestId: receipt.id, action: "party_start", ok: false))
+        receipt.receive(.init(requestId: "stale", action: "hide_personal", ok: false))
+        let data = Data(#"{"type":"party_result","action":"hide_personal","request_id":"\#(receipt.id)","ok":true}"#.utf8)
+        guard case .controlResult(let result) = try HTTPClient.makeJSONDecoder().decode(WatchPartyServerMessage.self, from: data) else {
+            return XCTFail("Missing party_result")
+        }
+        receipt.receive(result)
+        receipt.didWrite(true)
+        let outcome = await receipt.outcome()
+        XCTAssertEqual(outcome, .accepted)
+    }
+
+    @MainActor
+    func testResumeDistinguishesDroppedRejectedAndUnconfirmedSocketWrites() async {
+        let dropped = WatchPartyControlReceipt(action: "party_start")
+        dropped.didWrite(false)
+        let failed = await dropped.outcome()
+        XCTAssertEqual(failed, .dropped)
+        let rejected = WatchPartyControlReceipt(action: "party_start")
+        rejected.didWrite(true)
+        rejected.receive(.init(requestId: rejected.id, action: "party_start", ok: false))
+        let denial = await rejected.outcome()
+        XCTAssertEqual(denial, .rejected)
+        let legacy = WatchPartyControlReceipt(action: "party_start")
+        legacy.didWrite(true)
+        let unknown = await legacy.outcome(timeout: .zero)
+        XCTAssertEqual(unknown, .unconfirmed)
+    }
+
+    @MainActor
+    func testVisibilityWriteInFlightRemainsUnconfirmedOnTimeoutOrDisconnect() async {
+        let pending = WatchPartyControlReceipt(action: "hide_personal")
+        pending.willWrite()
+        let timeout = await pending.outcome(timeout: .zero)
+        XCTAssertEqual(timeout, .unconfirmed)
+        XCTAssertTrue(pending.didWrite(true), "A delayed completion needs another shelf read")
+
+        let disconnected = WatchPartyControlReceipt(action: "hide_together")
+        disconnected.willWrite()
+        disconnected.close()
+        let lost = await disconnected.outcome()
+        XCTAssertEqual(lost, .unconfirmed)
+        XCTAssertTrue(disconnected.didWrite(false))
+
+        let unsent = WatchPartyControlReceipt(action: "hide_personal")
+        unsent.close()
+        let cancelled = await unsent.outcome()
+        XCTAssertEqual(cancelled, .dropped)
+    }
+
     func testReplacementIsTerminalMessageRatherThanRoomClosure() throws {
         let decoder = HTTPClient.makeJSONDecoder()
         let data = Data(#"{"type":"connection_replaced","reason":"This profile joined the Watch Party on another device."}"#.utf8)
@@ -175,6 +321,19 @@ final class WatchPartyAPITests: XCTestCase {
         }
         XCTAssertEqual(stub.requests.count, 1)
         XCTAssertEqual(stub.requests.first?.path, "/api/v2/watch-together/rooms/\(roomId)/playback/start")
+    }
+
+    func testPreparingEpisodeRefreshesARejectedHeaderWithoutSendingProgress() async throws {
+        let (_, tokens, auth) = try await client()
+        let authority = PlaybackV2SessionAuthority(owner: auth, installationID: "test-installation")
+        let http = HTTPClient(session: stub.makeSession(), tokenStore: tokens)
+        stub.reply(200, #"{"access_token":"access-two","refresh_token":"refresh-two","expires_in":3600}"#)
+        let rejected = ["Authorization": "Bearer access-one"]
+        try await authority.refreshPreparedMedia(rejectedHeaders: rejected, http: http)
+        let current = await tokens.currentOrdinaryRequestAuth(matchingIdentityOf: auth)
+        XCTAssertEqual(current?.accessToken, "access-two")
+        try await authority.refreshPreparedMedia(rejectedHeaders: rejected, http: http)
+        XCTAssertEqual(stub.requests.map(\.path), [HTTPClient.refreshPath])
     }
 
     func testSocketTicket401RefreshesOnceAndResends() async throws {

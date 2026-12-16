@@ -50,7 +50,7 @@ struct CollectionsView: View {
         .siloNavigationTitleDisplayMode(.large)
         .toolbar {
             #if os(macOS)
-            if viewModel.canManageGroups {
+            if viewModel.showsGroupControl {
                 ToolbarItem {
                     Button {
                         viewModel.pendingGroupAction = .create
@@ -58,6 +58,7 @@ struct CollectionsView: View {
                         Image(systemName: "folder.badge.plus")
                             .foregroundColor(.siloPrimary)
                     }
+                    .disabled(!viewModel.canManageGroups)
                 }
             }
             ToolbarItem {
@@ -69,7 +70,7 @@ struct CollectionsView: View {
                 }
             }
             #else
-            if viewModel.canManageGroups {
+            if viewModel.showsGroupControl {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         viewModel.pendingGroupAction = .create
@@ -77,6 +78,7 @@ struct CollectionsView: View {
                         Image(systemName: "folder.badge.plus")
                             .foregroundColor(.siloPrimary)
                     }
+                    .disabled(!viewModel.canManageGroups)
                 }
             }
             ToolbarItem(placement: .topBarTrailing) {
