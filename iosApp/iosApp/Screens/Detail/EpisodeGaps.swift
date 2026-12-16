@@ -1074,7 +1074,7 @@ final class EpisodeGapsStore {
                 return
             }
             let answer = reconciliationAnswer(
-                for: gap.seasonId, tmdbId: tmdbId, owner: read.owner, generation: generation
+                for: gap.seasonId, following: follow, tmdbId: tmdbId, owner: read.owner, generation: generation
             )
             guard let fresh = answer, fresh.answer.followableTmdbId == tmdbId else {
                 // A missing or closed request leaves unread siblings unverified.
@@ -1177,26 +1177,25 @@ final class EpisodeGapsStore {
         return true
     }
 
-    /// The answer that settles a toggle whose own answer was lost: the
-    /// tapped season's, if its read in `generation` answered; else another
-    /// season's that answered in `generation` and covers the same request
-    /// (one follow covers the whole title). Only answers for `owner` count.
+    /// A fresh tapped season can confirm the toggle or show that the
+    /// request changed. Its old value cannot rule out a commit between
+    /// reads, so check for agreement before treating the toggle as failed.
     private func reconciliationAnswer(
-        for seasonId: String, tmdbId: Int, owner: CapturedOrdinaryRequestAuth, generation: Int
+        for seasonId: String, following: Bool, tmdbId: Int, owner: CapturedOrdinaryRequestAuth, generation: Int
     ) -> EpisodeGapSeasonRead? {
         func isFresh(_ id: String) -> Bool { answeredGenerations[id] == generation }
-        let tapped = seasonRequests[seasonId].flatMap { $0.owner.sameCredentialIdentity(as: owner) ? $0 : nil }
-        if tapped != nil, isFresh(seasonId) { return tapped }
-        // A toggle can commit between two sibling reads. Neither season
-        // number nor completion order tells us which answer is current.
-        var sibling: EpisodeGapSeasonRead?
+        if isFresh(seasonId), let tapped = seasonRequests[seasonId], tapped.owner.sameCredentialIdentity(as: owner),
+           tapped.answer.followableTmdbId != tmdbId || tapped.answer.following == following {
+            return tapped
+        }
+        var agreed: EpisodeGapSeasonRead?
         for (id, read) in seasonRequests where isFresh(id) {
             guard read.owner.sameCredentialIdentity(as: owner), read.answer.followableTmdbId == tmdbId else { continue }
-            if let sibling, sibling.answer.following != read.answer.following ||
-                sibling.cachedRequestId != read.cachedRequestId { return nil }
-            sibling = read
+            if let agreed, agreed.answer.following != read.answer.following ||
+                agreed.cachedRequestId != read.cachedRequestId { return nil }
+            agreed = read
         }
-        return sibling
+        return agreed
     }
 
     /// A follow receipt confirms notifications, but only a season read

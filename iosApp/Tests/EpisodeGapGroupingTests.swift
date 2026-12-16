@@ -2119,6 +2119,38 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: stale), .none)
     }
 
+    func testTappedSeasonCannotRejectAToggleAlreadySeenByASibling() async throws {
+        let bus = RequestsEventBus.shared
+        for wanted in [true, false] {
+            bus.reset()
+            defer { bus.reset() }
+            let server = RequestServer(answers: [
+                "season-1": Self.requestedBy(viewer: false, following: !wanted, 1),
+                "season-2": Self.requestedBy(viewer: false, following: !wanted, 2),
+            ])
+            let store = requestsStore(server)
+            await load(store, "season-1", "season-2")
+            let first = try gap("s1e2", in: store)
+            let second = try gap("s2e2", in: store)
+            server.followAction = { _ in
+                server.answers["season-2"] = Self.requestedBy(viewer: false, following: wanted, 2)
+                throw HTTPError.network(underlying: URLError(.timedOut))
+            }
+            await store.toggleFollow(first)
+            XCTAssertEqual(store.requestState(for: first), .none)
+            XCTAssertEqual(store.requestState(for: second), .none)
+            XCTAssertNil(bus.lastTitleState)
+
+            let reads = server.reads.count
+            server.answers["season-1"] = Self.requestedBy(viewer: false, following: wanted, 1)
+            await store.retryDeferredRequests(including: "season-1")
+            XCTAssertGreaterThan(server.reads.count, reads)
+            XCTAssertEqual(store.requestState(for: first), wanted ? .notifying : .notifyMe)
+            XCTAssertEqual(bus.lastTitleState?.following, wanted)
+            XCTAssertEqual(server.follows.count, 1)
+        }
+    }
+
     func testConflictingSiblingAnswersCannotSettleALostFollowBySeasonOrder() async throws {
         let bus = RequestsEventBus.shared
         for secondFollows in [true, false] {
