@@ -1318,7 +1318,12 @@ final class EpisodeGapsStore {
         }
         // Apply the receipt and publish it under the same owner and generation.
         if accepted {
-            if let requestId = answered?.requestId { checkSeasonCoverage(for: requestId) }
+            if !follow {
+                // DELETE settles notifications for the title, not season coverage.
+                uncertainFollowSeasons.removeAll()
+            } else if let requestId = answered?.requestId {
+                checkSeasonCoverage(for: requestId)
+            }
             setFollowing(follow, forTitle: tmdbId, confirmedFor: owner)
             readGeneration += 1
         }

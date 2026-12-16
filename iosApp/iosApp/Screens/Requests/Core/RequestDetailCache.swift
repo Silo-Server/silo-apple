@@ -34,7 +34,7 @@ final class RequestDetailCache {
     /// Cards already on screen may seed the page again before a fresh read.
     private var awaitingRefresh: Set<Key> = []
     /// A card already on screen can predate a confirmed notification change.
-    private var verifiedSeeds: Set<Key> = []
+    private var seedUpdates: [Key: RequestTitleStateUpdate] = [:]
     // Both a confirmed write and a refresh supersede older list reads.
     // Only a refresh leaves the record unknown.
     private var changedAt: [Key: ContinuousClock.Instant] = [:]
@@ -84,7 +84,7 @@ final class RequestDetailCache {
     func store(_ detail: RequestMediaDetail) {
         let key = Key(mediaType: detail.mediaType, tmdbId: detail.tmdbId)
         awaitingRefresh.remove(key)
-        verifiedSeeds.remove(key)
+        seedUpdates.removeValue(forKey: key)
         seeds[key]?.request = detail.request
         details[key] = detail
         detailOrder.removeAll { $0 == key }
@@ -149,7 +149,7 @@ final class RequestDetailCache {
         changedAt[key] = .now
         invalidated.insert(key)
         awaitingRefresh.insert(key)
-        verifiedSeeds.remove(key)
+        seedUpdates.removeValue(forKey: key)
         if let record = ownRecords.removeValue(forKey: key), details[key] == nil, seeds[key] == nil {
             seeds[key] = RequestMediaResult(
                 mediaType: record.mediaType, tmdbId: record.tmdbId, title: record.title,
@@ -174,8 +174,10 @@ final class RequestDetailCache {
         if let current = seeds[key]?.request {
             if update.followingOnly, update.request?.requestId != current.requestId { return }
             seeds[key]?.request = update.applying(to: current)
-            verifiedSeeds.insert(key)
         }
+        // A season card can change notifications before the first
+        // recommendation for this title opens the detail page.
+        seedUpdates[key] = update
     }
 
     /// The title's request state as the app last read it: from its cached
@@ -190,8 +192,8 @@ final class RequestDetailCache {
         var seed = result
         if awaitingRefresh.contains(key) {
             seed.request = Self.unknownRequest
-        } else if verifiedSeeds.contains(key), let verified = seeds[key]?.request {
-            seed.request = verified
+        } else if let update = seedUpdates[key] {
+            seed.request = seeds[key]?.request ?? update.applying(to: result.request)
         }
         seeds[key] = seed
     }
@@ -210,7 +212,7 @@ final class RequestDetailCache {
         ownRecords.removeAll()
         seeds.removeAll()
         awaitingRefresh.removeAll()
-        verifiedSeeds.removeAll()
+        seedUpdates.removeAll()
     }
 
     // MARK: - Prefetch

@@ -1743,6 +1743,23 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testUnfollowBeforeFirstRecommendationSeedPreservesRequestDetails() throws {
+        let cache = RequestDetailCache()
+        let key = RequestDetailCache.Key(mediaType: .series, tmdbId: 949)
+        let decoder = HTTPClient.makeJSONDecoder()
+        let json = Self.requestedByOther(following: true).replacingOccurrences(of: "movie", with: "series")
+        let card = try decoder.decode(RequestMediaResult.self, from: Data(json.utf8))
+        cache.applyTitleState(.unfollowed(mediaType: .series, tmdbId: 949))
+        cache.seed(card)
+        let request = try XCTUnwrap(cache.firstFrameDetail(key)?.request)
+        XCTAssertEqual(request.following, false)
+        XCTAssertEqual(request.requestId, "request-two")
+        XCTAssertEqual(request.status, .pending)
+        cache.store(try decoder.decode(RequestMediaDetail.self, from: Data(json.utf8)))
+        XCTAssertEqual(cache.firstFrameDetail(key)?.request.following, true)
+    }
+
+    @MainActor
     func testTitleRefreshSurvivesAFollowBeforeTheFirstCardSeed() throws {
         let cache = RequestDetailCache()
         let key = RequestDetailCache.Key(mediaType: .movie, tmdbId: 949)

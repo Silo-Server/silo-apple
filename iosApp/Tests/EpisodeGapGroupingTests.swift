@@ -2522,6 +2522,25 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertNil(bus.lastTitleState, "the request may have changed during the write")
     }
 
+    func testUnfollowingClearsUncertaintyOnOtherLoadedSeasons() async throws {
+        let server = RequestServer(answers: [
+            "season-1": Self.requestedBy(viewer: false, following: true, 1),
+            "season-2": Self.requestedBy(viewer: false, following: true, 2),
+        ])
+        let store = requestsStore(server)
+        await load(store, "season-1", "season-2")
+        let first = try gap("s1e2", in: store)
+        let second = try gap("s2e2", in: store)
+        server.failingSeasons = ["season-2"]
+        await store.applyTitleState(.init(mediaType: .series, tmdbId: 42, request: server.followAnswer, followingOnly: true))
+        XCTAssertEqual(store.requestState(for: first), .notifying)
+        XCTAssertEqual(store.requestState(for: second), .none)
+        server.readsFail = true
+        await store.toggleFollow(first)
+        XCTAssertEqual(server.follows.map(\.on), [false])
+        XCTAssertEqual(store.requestState(for: second), .notifyMe)
+    }
+
     func testConfirmedUnfollowSupersedesAnUnverifiedFollowNotice() async throws {
         let server = RequestServer(answers: ["season-1": Self.requestedBy(viewer: false, following: true, 1)])
         let store = requestsStore(server)
