@@ -60,6 +60,14 @@ struct HUDVideoPane: View {
                             )
                         }
                         .focused($focusedField, equals: .quality)
+                        .accessibilityHint(Text(verbatim: viewModel.qualitySwitchError ?? ""))
+                        if let error = viewModel.qualitySwitchError {
+                            Text(error)
+                                .font(.system(size: 20))
+                                .foregroundStyle(.white)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.horizontal, 14)
+                        }
                     }
 
                     HUDSettingRow(label: .playerHudAspect, value: viewModel.settings.videoGravity.label) {
@@ -153,8 +161,20 @@ struct HUDVideoPane: View {
                         restoreFocus(.stats)
                     }
             } else if let activePicker {
-                HUDPickerDialog(presentation: activePicker, onClose: closePicker, onCommit: viewModel.closeHUD)
-                    .fixedSize(horizontal: false, vertical: true)
+                HUDPickerDialog(presentation: activePicker, onClose: closePicker) {
+                    // A refused switch leaves its error on the Quality row.
+                    // That error can outlive the picker that produced it.
+                    if activePicker.returnField == .quality, viewModel.qualitySwitchError != nil {
+                        closePicker()
+                    } else {
+                        viewModel.closeHUD()
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .onDisappear {
+                    // The picker covers the return row until its transition ends.
+                    if viewModel.isHUDPresented { restoreFocus(activePicker.returnField) }
+                }
             }
         }
         .animation(.easeOut(duration: SiloTheme.fastDuration), value: activePicker?.id)
@@ -163,9 +183,6 @@ struct HUDVideoPane: View {
     private var qualityValue: String {
         if viewModel.isQualitySwitching {
             return AppLanguage.string(.playerHudQualitySwitching, locale: locale)
-        }
-        if let error = viewModel.qualitySwitchError, !error.isEmpty {
-            return error
         }
         // A local Settings rung's bitrate is not the session's, so the
         // fallback names the preference without one.
@@ -188,9 +205,7 @@ struct HUDVideoPane: View {
     }
 
     private func closePicker() {
-        guard let field = activePicker?.returnField else { return }
         activePicker = nil
-        restoreFocus(field)
     }
 
     private func restoreFocus(_ field: Field) {
