@@ -440,6 +440,9 @@ class PlayerViewModel {
         let sheets = ServerTrickplaySheets(trickplay) {
             try? await SiloAPI.shared.watchTrickplay(contentId: contentId, fileId: fileId)
         }
+        #if os(tvOS)
+        chapterPreviews = sheets
+        #endif
         scrubPreviewProvider.serverPreviews = sheets
         return sheets
     }
@@ -451,6 +454,9 @@ class PlayerViewModel {
         if let sheets = scrubPreviewProvider.serverPreviews {
             Task { await sheets.shutdown() }
         }
+        #if os(tvOS)
+        chapterPreviews = nil
+        #endif
         scrubPreviewProvider.serverPreviews = nil
     }
 
@@ -862,7 +868,7 @@ class PlayerViewModel {
     /// True while the tvOS floating options HUD is presented. Single source
     /// of truth so both `TVPlayerControls` (presentation) and `PlayerView`
     /// (shell-level Menu / exit handling) can agree on state without relying
-    /// on an indirection flag. Driven by `openHUD()` / `closeHUD()`.
+    /// on an indirection flag. Driven by `openHUD(_:)` / `closeHUD()`.
     var isHUDPresented = false {
         // An open menu counts as the controls being down for the skip pills.
         didSet { if isHUDPresented != oldValue { syncIntroSkipPrompt() } }
@@ -974,12 +980,16 @@ class PlayerViewModel {
     var isHoldSeeking: Bool { holdSeekRate != 0 }
 
     #if os(tvOS)
-    enum TVHUDEntryPoint: Equatable {
-        /// Down with the controls hidden: the menu opens on Info.
-        case info
-    }
+    var tvMenu: TVPlayerMenu = .info
+    var tvPlaybackDetail: TVPlaybackDetail?
 
-    var requestedTVHUDEntryPoint: TVHUDEntryPoint?
+    var showsTVInfo: Bool {
+        isHUDPresented && (tvMenu == .info || tvPlaybackDetail == .info)
+    }
+    private var infoOpenedOverVideo = false
+
+    /// Also observed by the chapter strip if the manifest arrives while it is open.
+    private(set) var chapterPreviews: ServerTrickplaySheets?
     #endif
 
     /// Signed speed ladder the user steps through with Left/Right taps
@@ -7886,10 +7896,23 @@ class PlayerViewModel {
     }
 
     #if os(tvOS)
-    /// Native-player Select behavior for timeline entry: pause immediately
-    /// and keep the full transport mounted. When controls were hidden,
-    /// `TVPlayerControls` consumes a separate request token to focus and
-    /// activate its timeline scrubber.
+    /// Select on the video acts on a pending seek or prompt first. Otherwise
+    /// it reveals the controls, where a second Select can start a scrub.
+    func handleTVSelect(selectBufferingTarget: () -> Void) {
+        if isHoldSeeking {
+            commitHoldSeek()
+        } else if showBufferingPill {
+            selectBufferingTarget()
+        } else if showIntroSkip {
+            selectIntroSkipPrompt()
+        } else if showSegmentSkip {
+            skipCurrentSegment()
+        } else {
+            revealControls()
+        }
+    }
+
+    /// Pause for an explicit scrub on the focused timeline.
     func pauseForTimelineSelection() {
         if watchPartyAdapter?.request(.pause) == true {
             pinControlsVisible()
@@ -10161,25 +10184,15 @@ class PlayerViewModel {
         scheduleHideControls()
     }
 
-    /// Open the tvOS options HUD. Synchronous so the shell-level Menu handler
-    /// and the transport overlay see a consistent state within one run loop.
-    func openHUD() {
-        if isHoldSeeking {
-            cancelHoldSeek()
-        }
+    #if os(tvOS)
+    func openHUD(_ menu: TVPlayerMenu) {
+        if isHoldSeeking { cancelHoldSeek() }
+        infoOpenedOverVideo = menu == .info && !showControls
+        tvPlaybackDetail = nil
+        tvMenu = menu
         pinControlsVisible()
         isHUDPresented = true
         refreshSubtitleProviders()
-    }
-
-    #if os(tvOS)
-    func openInfoHUD() {
-        requestedTVHUDEntryPoint = .info
-        openHUD()
-    }
-
-    func consumeTVHUDEntryRequest() {
-        requestedTVHUDEntryPoint = nil
     }
     #endif
 
@@ -10188,6 +10201,13 @@ class PlayerViewModel {
     func closeHUD() {
         guard isHUDPresented else { return }
         isHUDPresented = false
+        #if os(tvOS)
+        tvPlaybackDetail = nil
+        if infoOpenedOverVideo && isPlaying && !keepsControlsPinned {
+            dismissControls()
+            return
+        }
+        #endif
         scheduleHideControls()
     }
 
