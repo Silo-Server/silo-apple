@@ -400,5 +400,77 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         XCTAssertEqual(model.profiles["b"], .synced)
         XCTAssertEqual(model.step, .backup)
     }
+
+    func testResumePreservesFailedCommittedProfileDeliveryForRetry() async throws {
+        let fixture = try Fixture(["a", "b"])
+        fixture.failures["b"] = .renewSignIn
+        let first = Coordinator(entry: .existingAccounts, store: fixture.store, base: "https://example.org",
+            enrollAccount: { row, _, _ in
+                fixture.calls.append("join:" + row.id)
+                if let failure = fixture.failures[row.id] { throw failure }
+                return try fixture.add(row)
+            },
+            enableSync: { _ in
+                fixture.calls.append("enable")
+                try fixture.enable()
+            },
+            applyProfileChoice: { target, login, _ in
+                fixture.calls.append("profiles:" + login.id)
+                // Commit consent on account "a", then fail delivery so it stays retryable.
+                if login.id == "a" {
+                    var vault = try XCTUnwrap(fixture.store.vault)
+                    var list = try vault.list
+                    var entry = try list.profileAccount(target)
+                    entry["uses_profiles"] = true
+                    try list.replaceProfileAccount(target, entry)
+                    vault.listBytes = try list.syncData
+                    try fixture.store.save(vault)
+                    throw SyncFailure.unavailable
+                }
+                return .synced
+            },
+            chooseSeparate: { _, _ in XCTFail() })
+        try first.prepare(accounts: fixture.logins, servers: fixture.servers, activeID: "a")
+        await first.enroll()
+        XCTAssertEqual(first.memberships["a"], .enrolled)
+        XCTAssertEqual(first.profiles["a"], .unavailable)
+        XCTAssertEqual(first.memberships["b"], .requiresRenewal)
+        let rowB = try XCTUnwrap(first.trackedRows.first { $0.id == "b" })
+        let resume = try XCTUnwrap(first.resume(for: rowB))
+        XCTAssertTrue(resume.profiles.isEmpty)
+        XCTAssertEqual(resume.deliveries, ["a/a": .init(join: "join", outcome: .unavailable)])
+
+        var renewedB = fixture.logins[1]
+        renewedB.epoch = UUID()
+        let renewed = try XCTUnwrap(resume.renewed(with: renewedB))
+        fixture.failures["b"] = nil
+        fixture.calls.removeAll()
+
+        let resumed = Coordinator(entry: .resume(renewed), store: fixture.store, base: "https://example.org",
+            enrollAccount: { row, _, _ in
+                fixture.calls.append("join:" + row.id)
+                return try fixture.add(row)
+            },
+            enableSync: { _ in XCTFail("Sync is already enabled") },
+            applyProfileChoice: { _, login, _ in
+                fixture.calls.append("profiles:" + login.id)
+                return .synced
+            },
+            chooseSeparate: { _, _ in XCTFail() })
+        try resumed.prepare(accounts: [fixture.logins[0], renewedB], servers: fixture.servers, activeID: "a")
+        XCTAssertEqual(resumed.memberships["a"], .enrolled)
+        XCTAssertEqual(resumed.profiles["a"], .unavailable)
+        await resumed.enroll()
+        // Account "a" keeps its retryable delivery failure instead of being treated as synced.
+        XCTAssertEqual(fixture.calls, ["join:b", "profiles:b"])
+        XCTAssertEqual(resumed.step, .resolving)
+        XCTAssertEqual(resumed.profiles["a"], .unavailable)
+        XCTAssertEqual(resumed.profiles["b"], .synced)
+        let rowA = try XCTUnwrap(resumed.trackedRows.first { $0.id == "a" })
+        await resumed.retry(rowA)
+        XCTAssertEqual(fixture.calls.last, "profiles:a")
+        XCTAssertEqual(resumed.profiles["a"], .synced)
+        XCTAssertEqual(resumed.step, .backup)
+    }
 }
 #endif

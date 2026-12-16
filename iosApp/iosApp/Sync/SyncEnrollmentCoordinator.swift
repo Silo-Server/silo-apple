@@ -106,7 +106,7 @@ final class SyncEnrollmentCoordinator {
     func prepare(accounts: [Account], servers: [ServerEntry], activeID: String?) throws {
         guard step == .preparing, store.vault != nil else { throw SyncFailure.changed }
         let candidates: [Account]
-        var restoredProfiles = [(Account, SyncAccount)]()
+        var restoredProfiles = [(Account, SyncAccount, ProfileOutcome?)]()
         switch entry {
         case .existingAccounts: candidates = accounts
         case .firstLogin(let selection), .addAccount(let selection):
@@ -118,21 +118,28 @@ final class SyncEnrollmentCoordinator {
                 accounts.first { wanted.matches($0) && $0.id != renewed.id }
             }
             var seen = Set(([renewed] + rest).map(\.id))
-            for member in resume.pendingProfiles(in: store.verifiedAccounts) {
+            func restore(_ member: SyncAccount, outcome: ProfileOutcome?) {
                 if let login = accounts.first(where: {
                     $0.serverUserId == member.account && member.contains($0.origin) &&
                         store.vault?.sessionEpochs?[member.id] == $0.epoch && seen.insert($0.id).inserted
                 }) {
-                    restoredProfiles.append((login, member))
+                    restoredProfiles.append((login, member, outcome))
                 }
+            }
+            for member in resume.pendingProfiles(in: store.verifiedAccounts) {
+                restore(member, outcome: nil)
+            }
+            for (member, outcome) in resume.pendingDeliveries(in: store.verifiedAccounts) {
+                restore(member, outcome: outcome)
             }
             candidates = [renewed] + rest + restoredProfiles.map(\.0)
         }
         hadLocalAccounts = !store.accounts.isEmpty
         plan = SyncEnrollmentPlan(accounts: candidates, servers: servers, activeID: activeID, store: store)
-        for (login, member) in restoredProfiles {
+        for (login, member, outcome) in restoredProfiles {
             members[login.id] = SyncJoinReview(member)
             memberships[login.id] = .enrolled
+            if let outcome { profiles[login.id] = outcome }
         }
         step = .choosing
     }
@@ -241,7 +248,7 @@ final class SyncEnrollmentCoordinator {
             guard let target = member(for: row) else { memberships[row.id] = .changed; continue }
             currentRow = row
             do {
-                if target.consent == true && retryingProfiles && row.id == id && syncProfiles {
+                if target.consent == true && retryingProfiles && row.id == id {
                     profiles[row.id] = try await applyProfileChoice(target, row.selection, pin)
                 } else if let consent = target.consent {
                     profiles[row.id] = consent ? .synced : .separate
@@ -285,11 +292,17 @@ final class SyncEnrollmentCoordinator {
         guard memberships[row.id] == .requiresRenewal else { return nil }
         let remaining = trackedRows.filter { $0.id != row.id && memberships[$0.id] != .enrolled }
         var pending = [String: String]()
+        var deliveries = [String: SyncEnrollmentResume.PendingDelivery]()
         for row in trackedRows where profiles[row.id] != .synced && profiles[row.id] != .separate {
-            if let member = member(for: row), member.consent == nil { pending[member.id] = member.join }
+            guard let member = member(for: row) else { continue }
+            if member.consent == nil {
+                pending[member.id] = member.join
+            } else if member.consent == true, let outcome = profiles[row.id] {
+                deliveries[member.id] = .init(join: member.join, outcome: outcome)
+            }
         }
         return .init(login: row.selection, remaining: remaining.map(\.selection), profiles: pending,
-                     syncProfiles: syncProfiles, enabledHere: enabledHere)
+                     deliveries: deliveries, syncProfiles: syncProfiles, enabledHere: enabledHere)
     }
 
     /// Backgrounding after activation must never strand the sheet on `.enrolling`
