@@ -6,7 +6,7 @@ texts are bundled beside this file and are available from Settings > About >
 Acknowledgements.
 
 AetherEngine
-  Revision: 16ee9d866a6dd48f7a171a23736936d9873db37a (upstream release
+  Revision: 0ec76b86b802787c6afa4ad9efeb1bd38849eddd (upstream release
   7.82.0 and upstream main through commit 9f61a88a, plus Silo patches for
   subtitle renditions, source timing, primary ASS routing with normalized
   secondary/PiP text, refreshable authorization for native HLS, sidecar
@@ -17,8 +17,10 @@ AetherEngine
   ASS and SSA events from 9ed9577c)
   Silo also preserves PGS contrast on white backgrounds, keeps long text
   cues across seeks and assigns distinct names to HLS subtitles.
+  The fork also updates decoder selection, startup, buffering, seeking
+  and frame timing.
   License: GNU LGPL version 3 with the upstream Apple Store / DRM exception
-  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/16ee9d866a6dd48f7a171a23736936d9873db37a
+  Source (modified, as built): https://github.com/Silo-Server/AetherEngine/tree/0ec76b86b802787c6afa4ad9efeb1bd38849eddd
   Upstream base: https://github.com/superuser404notfound/AetherEngine/tree/9f61a88afb1e87543cc8d7cab4e8b39397266d19
   Rebuild: use Package.swift and the source tree at the Silo revision above.
   The default traits exclude TrueHD Atmos and DTS:X object rendering,
