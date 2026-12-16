@@ -293,10 +293,19 @@ final class SyncEnrollmentCoordinator {
     }
 
     /// Backgrounding after activation must never strand the sheet on `.enrolling`
-    /// or drop the post-activation backup step.
+    /// or drop the post-activation backup step. Mark any interrupted membership
+    /// or profile work retryable so the user can finish it after unlocking.
     func recoverFromInterruption() {
         currentRow = nil
         guard step == .enrolling, enabledHere else { return }
+        for row in trackedRows {
+            if memberships[row.id] == nil {
+                memberships[row.id] = .unavailable
+            }
+            if memberships[row.id] == .enrolled && profiles[row.id] == nil {
+                profiles[row.id] = .unavailable
+            }
+        }
         step = hasUnresolvedIssues ? .resolving : .backup
     }
 

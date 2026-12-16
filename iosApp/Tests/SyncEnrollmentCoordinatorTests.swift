@@ -366,13 +366,38 @@ final class SyncEnrollmentCoordinatorTests: XCTestCase {
         XCTAssertEqual(resumed.step, .backup)
     }
 
-    func testRecoverFromInterruptionMovesActivatedEnrollmentOutOfEnrolling() async throws {
-        let fixture = try Fixture(["a"])
-        let model = try fixture.make()
-        let task = Task { await model.enroll() }
-        await task.value
-        XCTAssertEqual(model.step, .backup)
-        model.recoverFromInterruption()
+    func testRecoverFromInterruptionMarksUnprocessedProfilesRetryableAndReachesBackup() async throws {
+        let fixture = try Fixture(["a", "b"])
+        var task: Task<Void, Never>?
+        let model = Coordinator(entry: .existingAccounts, store: fixture.store, base: "https://example.org",
+            enrollAccount: { row, _, _ in
+                fixture.calls.append("join:" + row.id)
+                return try fixture.add(row)
+            },
+            enableSync: { _ in
+                fixture.calls.append("enable")
+                try fixture.enable()
+            },
+            applyProfileChoice: { _, login, _ in
+                fixture.calls.append("profiles:" + login.id)
+                if login.id == "a" {
+                    // Simulate backgrounding immediately after row "a" finishes its profile step,
+                    // cancelling the loop before row "b" is processed.
+                    task?.cancel()
+                }
+                return .synced
+            },
+            chooseSeparate: { _, _ in XCTFail() })
+        try model.prepare(accounts: fixture.logins, servers: fixture.servers, activeID: "a")
+        task = Task { await model.enroll() }
+        await task?.value
+        XCTAssertTrue(model.enabledHere)
+        XCTAssertEqual(model.step, .resolving)
+        XCTAssertEqual(model.profiles["a"], .synced)
+        XCTAssertEqual(model.profiles["b"], .unavailable)
+        let rowB = try XCTUnwrap(model.trackedRows.first { $0.id == "b" })
+        await model.retry(rowB)
+        XCTAssertEqual(model.profiles["b"], .synced)
         XCTAssertEqual(model.step, .backup)
     }
 }
