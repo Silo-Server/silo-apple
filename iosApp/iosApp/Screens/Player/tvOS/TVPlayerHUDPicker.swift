@@ -57,6 +57,7 @@ struct HUDPickerPresentation<Field: Hashable>: Identifiable {
 struct HUDPickerDialog<Field: Hashable>: View {
     let presentation: HUDPickerPresentation<Field>
     let onClose: () -> Void
+    var onCommit: (() -> Void)? = nil
 
     @FocusState private var focusedOptionID: String?
 
@@ -75,7 +76,7 @@ struct HUDPickerDialog<Field: Hashable>: View {
                                 isSelected: isSelected(option)
                             ) {
                                 presentation.onSelect(option.id)
-                                onClose()
+                                (onCommit ?? onClose)()
                             }
                             .focused($focusedOptionID, equals: option.id)
                             .id(option.id)
@@ -83,12 +84,12 @@ struct HUDPickerDialog<Field: Hashable>: View {
                     }
                 }
                 .frame(maxHeight: 520)
-                .onAppear {
+                .modifier(HUDPaneEntry {
                     if let initialFocusID {
                         proxy.scrollTo(initialFocusID, anchor: .center)
                         focusedOptionID = initialFocusID
                     }
-                }
+                })
             }
         }
         .padding(.horizontal, 34)

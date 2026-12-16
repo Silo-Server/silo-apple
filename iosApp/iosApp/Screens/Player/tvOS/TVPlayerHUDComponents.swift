@@ -1,24 +1,67 @@
 #if os(tvOS)
 import SwiftUI
 
+/// The presenting controls are disabled while the menu owns focus. Give the
+/// new rows a turn to mount, including when tvOS returns from sleep.
+struct HUDPaneEntry: ViewModifier {
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isEnabled) private var enabled
+    @State private var wakeCount = 0
+    let focus: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: phase) { _, newPhase in
+            if newPhase == .active { wakeCount += 1 }
+        }
+        .task(id: wakeCount) {
+            guard enabled else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            focus()
+        }
+    }
+}
+
+/// Measure the eager stack inside the scroll view so a two-track menu hugs
+/// its rows and a long list scrolls without changing the focus hierarchy.
+struct HUDMenuList<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @State private var contentHeight: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18, content: content)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                    contentHeight = $0
+                }
+        }
+        .frame(width: 530, height: min(contentHeight ?? 540, 540))
+        .padding(20)
+        .tvPlayerGlassPanel(isDialog: false)
+    }
+}
+
 // MARK: - Shared column header
 
 struct HUDPaneColumn<Content: View>: View {
     let header: LocalizedStringResource
+    let containsRows: Bool
     let content: () -> Content
 
-    init(_ header: LocalizedStringResource, @ViewBuilder content: @escaping () -> Content) {
+    init(_ header: LocalizedStringResource, containsRows: Bool = true, @ViewBuilder content: @escaping () -> Content) {
         self.header = header
+        self.containsRows = containsRows
         self.content = content
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: containsRows ? 8 : 14) {
             Text(header)
                 .font(.system(size: 14, weight: .semibold))
                 .tracking(1.6)
                 .foregroundStyle(.white.opacity(0.5))
                 .textCase(.uppercase)
+                .padding(.leading, containsRows ? 14 : 0)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -28,8 +71,7 @@ struct HUDPaneColumn<Content: View>: View {
 struct HUDScrollablePane<Content: View>: View {
     let accessibilityLabel: LocalizedStringResource
     let scrollTargetIDs: [String]
-    @Binding var isAtTop: Bool
-    let onMoveToTabs: () -> Void
+    let maxHeight: CGFloat
     let content: () -> Content
 
     @State private var scrollTargetIndex = 0
@@ -45,14 +87,12 @@ struct HUDScrollablePane<Content: View>: View {
     init(
         accessibilityLabel: LocalizedStringResource,
         scrollTargetIDs: [String] = [],
-        isAtTop: Binding<Bool>,
-        onMoveToTabs: @escaping () -> Void,
+        maxHeight: CGFloat = 320,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.accessibilityLabel = accessibilityLabel
         self.scrollTargetIDs = scrollTargetIDs
-        self._isAtTop = isAtTop
-        self.onMoveToTabs = onMoveToTabs
+        self.maxHeight = maxHeight
         self.content = content
     }
 
@@ -68,32 +108,18 @@ struct HUDScrollablePane<Content: View>: View {
             } action: { _, size in
                 viewport = size
             }
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(height: viewport.content > 0 ? min(maxHeight, ceil(viewport.content)) : maxHeight)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .focusable(true)
             .focused($isFocused)
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(isFocused ? Color.white.opacity(0.86) : Color.clear, lineWidth: 2)
-                    .padding(-10)
-            )
-            .scaleEffect(isFocused ? 1.01 : 1)
-            .animation(.easeOut(duration: SiloTheme.fastDuration), value: isFocused)
+            .modifier(HUDPaneEntry { isFocused = true })
+            .focusEffectDisabled()
             .accessibilityLabel(Text(accessibilityLabel))
             .onMoveCommand { direction in
                 handleMove(direction, proxy: proxy)
             }
             .onChange(of: scrollTargetIDs) { _, targets in
                 scrollTargetIndex = min(scrollTargetIndex, max(targets.count - 1, 0))
-            }
-            .onChange(of: scrollTargetIndex) { _, index in
-                isAtTop = index == 0
-            }
-            .onAppear {
-                isAtTop = scrollTargetIndex == 0
-            }
-            .onDisappear {
-                isAtTop = true
             }
         }
     }
@@ -107,12 +133,10 @@ struct HUDScrollablePane<Content: View>: View {
             let step = viewport.visible * 0.85
             let end = max(0, viewport.content - viewport.visible)
             switch direction {
-            case .up where scrollOffset <= 0: return onMoveToTabs()
             case .up: scrollOffset = max(0, scrollOffset - step)
             case .down: scrollOffset = min(end, scrollOffset + step)
             default: return
             }
-            isAtTop = scrollOffset == 0
             withAnimation(.easeOut(duration: SiloTheme.fastDuration)) {
                 position.scrollTo(y: scrollOffset)
             }
@@ -122,10 +146,6 @@ struct HUDScrollablePane<Content: View>: View {
         let nextIndex: Int
         switch direction {
         case .up:
-            guard scrollTargetIndex > 0 else {
-                onMoveToTabs()
-                return
-            }
             nextIndex = max(scrollTargetIndex - 1, 0)
         case .down:
             nextIndex = min(scrollTargetIndex + 1, scrollTargetIDs.count - 1)
@@ -386,17 +406,20 @@ struct HUDTrackRowLabel: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(isFocused ? .black : .white)
-                    .lineLimit(1)
-                if let attributes {
-                    Text(attributes)
-                        .font(.system(size: 17))
-                        .foregroundStyle(isFocused ? .black.opacity(0.62) : .white.opacity(0.55))
-                        .lineLimit(1)
+            if let attributes {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        trackName
+                        detail(attributes)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 3) {
+                        trackName
+                        detail(attributes)
+                    }
                 }
+            } else {
+                trackName
             }
             Spacer(minLength: 8)
             if isSelected {
@@ -405,6 +428,20 @@ struct HUDTrackRowLabel: View {
                     .foregroundStyle(isFocused ? .black : .white)
             }
         }
+    }
+
+    private var trackName: some View {
+        Text(name)
+            .font(.system(size: 22, weight: .medium))
+            .foregroundStyle(isFocused ? .black : .white)
+            .lineLimit(1)
+    }
+
+    private func detail(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 17))
+            .foregroundStyle(isFocused ? .black.opacity(0.62) : .white.opacity(0.55))
+            .lineLimit(1)
     }
 }
 #endif
