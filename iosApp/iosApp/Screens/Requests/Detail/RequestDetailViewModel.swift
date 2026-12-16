@@ -126,7 +126,9 @@ final class RequestDetailViewModel {
         // it only when no active request says otherwise (missing seasons on
         // their way, a failure).
         let state = RequestDisplayState(availability: detail.availability, request: detail.request)
-        if let contentId = state?.libraryItemToOpen(contentId: detail.libraryContentId) {
+        // An invalidated request can hide a missing season on a partially
+        // available series. Keep Retry reachable until the title read settles.
+        if !needsTitleRefresh, let contentId = state?.libraryItemToOpen(contentId: detail.libraryContentId) {
             return .openInLibrary(contentId: contentId)
         }
         if isSubmitting { return .submitting }

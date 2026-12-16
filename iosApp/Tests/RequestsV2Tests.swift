@@ -1675,6 +1675,24 @@ final class RequestsV2Tests: XCTestCase {
     }
 
     @MainActor
+    func testInvalidatedPartialSeriesCanRetryBeforeOpeningLibrary() async throws {
+        let tokens = try await tokens()
+        let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
+        let cache = RequestDetailCache()
+        let series = Self.requestedByOther()
+            .replacingOccurrences(of: "movie", with: "series")
+            .replacingOccurrences(of: #""availability":"missing""#,
+                with: #""availability":"available","library_content_id":"series-1""#)
+        cache.store(try HTTPClient.makeJSONDecoder().decode(RequestMediaDetail.self, from: Data(series.utf8)))
+        cache.invalidateRequestState(.init(mediaType: .series, tmdbId: 949))
+        let model = RequestDetailViewModel(mediaType: .series, tmdbId: 949, api: api, cache: cache)
+        stub.fail(.timedOut)
+        await model.load()
+        XCTAssertEqual(model.primaryAction, .retry)
+        XCTAssertNotNil(model.actionErrorMessage)
+    }
+
+    @MainActor
     func testReopeningAnInvalidatedTitleCanRetry() async throws {
         let tokens = try await tokens()
         let api = SiloAPI(http: HTTPClient(session: stub.makeSession(), tokenStore: tokens), tokenStore: tokens)
