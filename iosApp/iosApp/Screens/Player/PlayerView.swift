@@ -58,7 +58,6 @@ struct PlayerView: View {
     private let controlReceiver = TVControlReceiver.shared
     @State private var remoteIdentityNotice: RemotePlaybackIdentityManager.ActiveIdentity?
     @State private var isTimelinePreviewVisible = false
-    @State private var timelineSelectionRequest: UUID?
     @State private var timelinePreviewHideTask: Task<Void, Never>?
     /// The buffering pill's buttons. Owned here because the pill is drawn at
     /// the notice position; `TVPlayerControls` applies its focus rules.
@@ -170,9 +169,8 @@ struct PlayerView: View {
                         //
                         // Two modes:
                         //   • Not in seek mode: Tap Left/Right = quick skip,
-                        //     Tap Down = show Info, Tap Up = reveal the
-                        //     full transport HUD, Tap Select = pause and
-                        //     enter the focused timeline,
+                        //     Tap Down = show Info, Up or Select = reveal
+                        //     the transport controls without pausing,
                         //     Hold Left/Right = enter seek mode.
                         //   • In seek mode: Tap Left/Right = adjust rate along
                         //     the signed ladder, Tap Select = commit + exit,
@@ -228,25 +226,7 @@ struct PlayerView: View {
                                     scheduleTimelinePreviewHide()
                                 },
                                 onSelect: {
-                                    if viewModel.isHoldSeeking {
-                                        viewModel.commitHoldSeek()
-                                    } else if viewModel.showBufferingPill {
-                                        // Never up together with the intro
-                                        // pill: the controller holds one back.
-                                        selectBufferingTarget()
-                                    } else if viewModel.showIntroSkip {
-                                        viewModel.selectIntroSkipPrompt()
-                                    } else if viewModel.showSegmentSkip {
-                                        // After the intro pill, which the
-                                        // recap/credits pill waits for.
-                                        viewModel.skipCurrentSegment()
-                                    } else if viewModel.isPlaying {
-                                        hideTimelinePreview(immediately: true)
-                                        viewModel.pauseForTimelineSelection()
-                                        timelineSelectionRequest = UUID()
-                                    } else {
-                                        viewModel.revealControls()
-                                    }
+                                    viewModel.handleTVSelect(selectBufferingTarget: selectBufferingTarget)
                                 }
                             )
                             .ignoresSafeArea()
@@ -277,7 +257,6 @@ struct PlayerView: View {
                             TVPlayerControls(
                                 viewModel: viewModel,
                                 showsTimelinePreview: isTimelinePreviewVisible,
-                                timelineSelectionRequest: timelineSelectionRequest,
                                 bufferingPillFocus: $focusedBufferingAction,
                                 showsCornerCapsule: showsWatchPartySyncCapsule,
                                 onTimelineScrubbingChange: { isTimelineScrubbing = $0 },

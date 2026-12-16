@@ -7896,10 +7896,23 @@ class PlayerViewModel {
     }
 
     #if os(tvOS)
-    /// Native-player Select behavior for timeline entry: pause immediately
-    /// and keep the full transport mounted. When controls were hidden,
-    /// `TVPlayerControls` consumes a separate request token to focus and
-    /// activate its timeline scrubber.
+    /// Select on the video acts on a pending seek or prompt first. Otherwise
+    /// it reveals the controls, where a second Select can start a scrub.
+    func handleTVSelect(selectBufferingTarget: () -> Void) {
+        if isHoldSeeking {
+            commitHoldSeek()
+        } else if showBufferingPill {
+            selectBufferingTarget()
+        } else if showIntroSkip {
+            selectIntroSkipPrompt()
+        } else if showSegmentSkip {
+            skipCurrentSegment()
+        } else {
+            revealControls()
+        }
+    }
+
+    /// Pause for an explicit scrub on the focused timeline.
     func pauseForTimelineSelection() {
         if watchPartyAdapter?.request(.pause) == true {
             pinControlsVisible()

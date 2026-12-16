@@ -11,7 +11,6 @@ struct TVPlayerControls: View {
 
     let viewModel: PlayerViewModel
     let showsTimelinePreview: Bool
-    let timelineSelectionRequest: UUID?
     /// The buffering pill's buttons. The shell draws the pill at the notice
     /// position, outside this overlay, but it follows the intro pill's focus
     /// rules, which live here.
@@ -36,10 +35,6 @@ struct TVPlayerControls: View {
     /// puck). Held here so the transport cluster can leave the focus graph
     /// while the scrub is modal.
     @State private var isTimelineScrubbing: Bool = false
-    /// Tracks whether the current explicit timeline session interrupted
-    /// active playback. Exiting a timeline opened from an already-paused
-    /// HUD must leave playback paused, while Select from playing resumes.
-    @State private var resumePlaybackAfterTimelineSelection = false
     @State private var infoReturnButton: TVPlayerTransportCluster.FocusTarget?
     /// Bumped each time the controls hide, which replaces the skip pill's
     /// view (see `skipPillLayer`).
@@ -163,13 +158,6 @@ struct TVPlayerControls: View {
                 }
             }
         }
-        .onChange(of: timelineSelectionRequest) { _, request in
-            guard request != nil else { return }
-            // PlayerView only issues this request from its playing Select
-            // path, immediately after pausing the backend.
-            resumePlaybackAfterTimelineSelection = true
-            enterTimelineSelection()
-        }
         .onChange(of: viewModel.showControls) { _, shown in
             if !shown { skipPillGeneration += 1 }
         }
@@ -192,7 +180,6 @@ struct TVPlayerControls: View {
             guard playing, isTimelineScrubbing else { return }
             viewModel.cancelScrub()
             isTimelineScrubbing = false
-            resumePlaybackAfterTimelineSelection = false
             viewModel.resumeAutoHide()
         }
         // Re-arm the auto-hide whenever focus moves between transport controls,
@@ -290,9 +277,8 @@ struct TVPlayerControls: View {
             // When a buffering or timed skip pill is showing, let it own
             // first focus instead of racing this scrubber seed — otherwise
             // revealing the controls while it is up lands focus
-            // nondeterministically on the scrubber or the pill. A timeline
-            // selection that revealed the controls keeps the scrubber: the
-            // pills are disabled mid-scrub. The untimed skip pill that comes
+            // nondeterministically on the scrubber or the pill. The pills
+            // are disabled mid-scrub. The untimed skip pill that comes
             // back with the controls leaves first focus to the scrubber.
             if isTimelineScrubbing {
                 isScrubberFocused = true
@@ -456,7 +442,6 @@ struct TVPlayerControls: View {
                     }
                 },
                 isTimelineScrubbing: $isTimelineScrubbing,
-                resumePlaybackAfterTimelineSelection: $resumePlaybackAfterTimelineSelection,
                 cancelOnBlur: cancelPendingScrub
             )
             .mediaLayoutDirection()
@@ -510,25 +495,6 @@ struct TVPlayerControls: View {
     }
 
     // MARK: - HUD open/close
-
-    private func enterTimelineSelection() {
-        cancelPendingScrub = false
-        focusedTransportButton = nil
-        isSkipPillFocused = false
-        viewModel.pinControlsVisible()
-
-        guard viewModel.duration > 0 else {
-            isTimelineScrubbing = false
-            resumePlaybackAfterTimelineSelection = false
-            isScrubberFocused = true
-            return
-        }
-
-        let fraction = min(max(viewModel.currentTime / viewModel.duration, 0), 1)
-        viewModel.beginScrub(fraction: fraction)
-        isTimelineScrubbing = true
-        isScrubberFocused = true
-    }
 
     private func openHUD(_ menu: TVPlayerMenu) {
         cancelPendingScrub = true

@@ -4,6 +4,21 @@ import XCTest
 
 @MainActor
 final class TVPlayerHUDNavigationTests: XCTestCase {
+    func testSelectRevealsControlsWithoutPausingOrStartingAScrub() {
+        let player = PlayerViewModel()
+        player.isLoading = false
+        player.duration = 120
+        player.aetherPlaybackController.play()
+        player.isPlaying = true
+        player.dismissControls()
+
+        player.handleTVSelect { XCTFail("No buffering prompt is visible") }
+
+        XCTAssertTrue(player.showControls)
+        XCTAssertTrue(player.aetherPlaybackController.shouldPlayWhenReady)
+        XCTAssertFalse(player.isScrubbing)
+    }
+
     func testTransportMenusFollowTheCurrentItem() {
         let player = PlayerViewModel()
         XCTAssertEqual(TVPlayerMenu.controls(for: player), [.playback])

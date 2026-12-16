@@ -20,10 +20,8 @@ struct TVPlayerScrubber: View {
     /// natively, before `onMoveCommand` ever fires.
     @Binding var isTimelineScrubbing: Bool
 
-    /// Whether this explicit timeline session paused active playback and
-    /// should therefore resume it when committed. Kept by the shell so an
-    /// externally-requested session can carry its pre-pause state in.
-    @Binding var resumePlaybackAfterTimelineSelection: Bool
+    /// Resume on commit only if the viewer was playing or resuming on entry.
+    @State private var resumePlaybackAfterTimelineSelection = false
 
     /// When true, blurring the scrubber cancels the in-progress scrub rather
     /// than committing it. The shell flips this on before opening a sheet so
@@ -162,6 +160,7 @@ struct TVPlayerScrubber: View {
                     // resuming from outside the scrubber); a held Left/Right
                     // must not keep stepping a preview that is gone.
                     stopTimelineAutoSeek()
+                    resumePlaybackAfterTimelineSelection = false
                     holdPausedPendingResume = false
                 }
             }
