@@ -38,11 +38,10 @@ final class SeriesSeasonSelection {
 }
 
 extension Season {
-    /// The season's name in the app language: a specials season's own title
-    /// (or "Specials"), otherwise "Season N".
+    /// Use the same localized number or Specials label even when the catalog supplies a title.
     func displayName(locale: Locale) -> String {
         if isSpecials == true || seasonNumber == 0 {
-            return title ?? AppLanguage.string(.detailSpecials, locale: locale)
+            return AppLanguage.string(.detailSpecials, locale: locale)
         }
         return AppLanguage.string(.detailSeason(LocaleFormat.integer(seasonNumber, locale: locale)), locale: locale)
     }
