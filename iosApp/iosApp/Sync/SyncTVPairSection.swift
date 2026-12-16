@@ -301,20 +301,29 @@ struct SyncTVInviteMenu: View {
     @State private var pin = ""
     @State private var invited: Set<String> = []
 
+    private func inviteKey(for tv: SyncPairedTV) -> String {
+        "\(account.id)/\(tv.id)"
+    }
+
+    private var hasInvitedForAccount: Bool {
+        store.pairedTVs.contains { invited.contains(inviteKey(for: $0)) }
+    }
+
     var body: some View {
         Menu {
             ForEach(store.pairedTVs) { tv in
+                let key = inviteKey(for: tv)
                 Button { invite(tv) } label: {
-                    if invited.contains(tv.id) {
+                    if invited.contains(key) {
                         Label(tv.name, systemImage: "checkmark")
                     } else {
                         Text(verbatim: tv.name)
                     }
                 }
-                .disabled(invited.contains(tv.id))
+                .disabled(invited.contains(key))
             }
         } label: {
-            if invited.isEmpty {
+            if !hasInvitedForAccount {
                 Text(.siloSyncInviteTV)
             } else {
                 Label(.siloSyncInviteTV, systemImage: "checkmark.circle.fill")
@@ -331,11 +340,12 @@ struct SyncTVInviteMenu: View {
 
     private func invite(_ tv: SyncPairedTV, entered: String = "") {
         pin = ""
+        let key = inviteKey(for: tv)
         Task {
             await store.run {
                 do {
                     try await store.invite(tv, account: account, pin: entered)
-                    invited.insert(tv.id)
+                    invited.insert(key)
                 } catch SyncFailure.profilePINRequired {
                     selected = tv
                     throw CancellationError()

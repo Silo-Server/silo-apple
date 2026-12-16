@@ -154,5 +154,28 @@ final class SyncEnrollmentPlanTests: XCTestCase {
             root: .join, pathEmpty: true, isRelayLink: false, hasResume: false, hasSelection: false, store: store
         ))
     }
+
+    @MainActor func testAccountReviewPresenterOwnershipSurvivesChildDismissalRace() throws {
+        let store = SyncStore(vault: try .fresh(), persist: { _ in })
+        let parent = UUID()
+        let child = UUID()
+        XCTAssertFalse(store.canReviewAccount)
+        store.setAccountReviewPresenter(parent, active: true)
+        XCTAssertTrue(store.canReviewAccount)
+        // Child opens, parent becomes inactive, then on dismiss parent reactivates BEFORE child's onDisappear fires.
+        store.setAccountReviewPresenter(child, active: true)
+        store.setAccountReviewPresenter(parent, active: false)
+        XCTAssertTrue(store.canReviewAccount)
+        store.setAccountReviewPresenter(parent, active: true)
+        store.setAccountReviewPresenter(child, active: false)
+        XCTAssertTrue(store.canReviewAccount)
+        store.setAccountReviewPresenter(parent, active: false)
+        XCTAssertFalse(store.canReviewAccount)
+    }
+
+    func testServiceMismatchUsesDedicatedErrorSeparatelyFromIdentity() {
+        XCTAssertEqual(SyncSettings.error(.serviceMismatch).key, LocalizedStringResource.siloSyncServiceMismatch.key)
+        XCTAssertEqual(SyncSettings.error(.identity).key, LocalizedStringResource.siloSyncIdentityError.key)
+    }
 }
 #endif

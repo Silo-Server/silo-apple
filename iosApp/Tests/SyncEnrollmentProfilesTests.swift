@@ -18,7 +18,8 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
     }
 
     private func draft(_ locals: [SyncJSON], shared: [SyncJSON] = [], members: [SyncJSON] = [],
-                       maximum: Int = 0, deleted: [SyncJSON] = [], review: Bool = true) throws -> SyncProfiles {
+                       maximum: Int = 0, deleted: [SyncJSON] = [], review: Bool = true,
+                       heldVersion: Int = 1) throws -> SyncProfiles {
         let entry: SyncJSON = ["account_id": "account", "added_at": "join"]
         let server: SyncJSON = ["server_id": "server", "addresses": [["url": "https://example.org"]], "accounts": [entry]]
         let target = try SyncAccount(server: server, account: entry)
@@ -26,7 +27,7 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         set["main"] = shared.first?.sharedID
         let list: SyncJSON = ["version": 1, "servers": [server], "profiles": set, "removed": ["profiles": [SyncJSON]()]]
         let held: SyncJSON = ["items": members, "local_only": locals, "deleted_here": deleted, "max_profiles": maximum,
-                              "participating": !members.isEmpty, "edits_token": "", "version": 1]
+                              "participating": !members.isEmpty, "edits_token": "", "version": heldVersion]
         return try SyncProfiles(account: target, list: list, held: held, excluded: ["server"], review: review)
     }
 
@@ -124,6 +125,18 @@ final class SyncEnrollmentProfilesTests: XCTestCase {
         let replaced = try SyncAccount(server: ["server_id": target.server, "addresses": [SyncJSON]()],
                                        account: ["account_id": target.account, "added_at": "new", "uses_profiles": true])
         XCTAssertThrowsError(try SyncStore.profileDestinations(in: [offline, replaced], only: target))
+    }
+
+    func testRecoveredParticipatingRestrictionDropRequiresReview() throws {
+        var restrictedShared = shared("Main")
+        restrictedShared["max_content_rating"] = "PG"
+        var unrestrictedMember = local("Main", primary: true)
+        unrestrictedMember["sync_id"] = "shared-Main"
+        unrestrictedMember["max_content_rating"] = ""
+        let input = try draft([], shared: [restrictedShared], members: [unrestrictedMember], heldVersion: 2)
+        guard case .review(_, .restrictions) = SyncEnrollmentProfiles.prepareDefault(from: input) else {
+            return XCTFail("Expected review when a newer participating account drops an existing shared restriction")
+        }
     }
 }
 #endif

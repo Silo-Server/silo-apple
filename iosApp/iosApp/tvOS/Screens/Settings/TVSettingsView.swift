@@ -121,9 +121,14 @@ struct TVSettingsView: View {
         }) {
             SyncTVView { accounts in
                 showSyncPairing = false
-                if case .openPicker = PairingSessionEnd(committed: accounts) {
+                switch PairingSessionEnd(committed: accounts) {
+                case .nothingSignedIn:
+                    break
+                case .openPicker:
                     router.skipsSingleProfilePicker = true
                     router.showProfileSelection()
+                case .changeAccount:
+                    router.showChangeAccount()
                 }
             }
         }

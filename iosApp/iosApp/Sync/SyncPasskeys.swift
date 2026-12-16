@@ -26,7 +26,7 @@ private final class SyncPasskeys: NSObject, ASAuthorizationControllerDelegate,
         let services = SyncServices.selected
         try services.validate()
         guard base == services.store, rp == URL(string: services.page)?.host
-        else { throw SyncFailure.identity }
+        else { throw SyncFailure.serviceMismatch }
         provider = .init(relyingPartyIdentifier: rp)
         challenge = try options.syncBytes("challenge")
     }

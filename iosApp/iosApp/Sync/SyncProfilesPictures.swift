@@ -85,6 +85,7 @@ extension SyncStore {
                     }) else { continue }
                     try await refreshIfAvailable()
                     guard try profileList().syncNumber("version") == list.syncNumber("version") else { throw SyncFailure.changed }
+                    try api.checkLogin()
                     try await api.upload(bytes, hash: String(picture.dropFirst(7)), local: destination.localID, auth: auth)
                     let delivered = try await api.read(list)
                     guard delivered.members.contains(where: {

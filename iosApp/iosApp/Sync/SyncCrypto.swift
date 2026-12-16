@@ -7,7 +7,7 @@ enum SyncFailure: Error, Equatable {
     case signatureInvalid, serverKeyChanged, personKeyConflict
     case sessionCannotManageKeys, primaryRequired, profilePINRequired
     case providerUnavailable, providerRenewal, providerDenied, renewSignIn, approvalDenied, appCheckRequired
-    case diagnosticsCleanup
+    case serviceMismatch, diagnosticsCleanup
     case server(Int)
 }
 

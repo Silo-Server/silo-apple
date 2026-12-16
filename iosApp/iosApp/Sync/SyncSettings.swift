@@ -170,7 +170,6 @@ struct SyncSettings: View {
     @State private var typedAddress = ""
     @State private var scanKit = false
     @State private var transferred: SyncPlatformTransfer.Item?
-    @State private var serviceMismatch = false
     @State private var profileQueue = [SyncAccount]()
     @State private var passkeyProblem = false
     @State private var turningOff = false
@@ -523,7 +522,7 @@ struct SyncSettings: View {
 
     private func destinations(_ content: some View) -> some View {
         removals(content)
-            .sheet(isPresented: $services) { SyncServiceEditor { base = $0.store; serviceMismatch = false } }
+            .sheet(isPresented: $services) { SyncServiceEditor { base = $0.store } }
             .sheet(isPresented: $enrollingSheet, onDismiss: {
                 try? reloadLogins()
                 transferred = try? SyncPlatformTransfer.read()
@@ -600,7 +599,7 @@ struct SyncSettings: View {
     private var errorMessage: LocalizedStringResource {
         if store.vault?.uncertainDelete != nil { return .siloSyncDeleteUncertain }
         if store.vault?.pendingRecovery != nil { return .siloSyncRecoveryUnknown }
-        if serviceMismatch { return .siloSyncServiceMismatch }
+        if store.failure == .serviceMismatch { return .siloSyncServiceMismatch }
         if passkeyProblem { return .siloSyncPasskeyAlternative }
         if store.failure == .changed { return .siloSyncReviewAgain }
         return Self.error(store.failure)
@@ -714,8 +713,7 @@ struct SyncSettings: View {
                     defer { kit = ""; password = "" }
                     let value = kit.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard Self.isKit(value) else { throw SyncFailure.malformed }
-                    do { try await store.recover(item: value, password: password) }
-                    catch SyncFailure.identity { serviceMismatch = true; throw SyncFailure.identity }
+                    try await store.recover(item: value, password: password)
                     try await finishRestore()
                 }
             }
@@ -1124,6 +1122,7 @@ struct SyncSettings: View {
                 return
                 #endif
             }
+            guard !Task.isCancelled, phase != .background else { return }
             deviceAuthenticated = true
         }
         guard !Task.isCancelled, phase != .background else { return }
@@ -1205,7 +1204,6 @@ struct SyncSettings: View {
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
         passkeyProblem = false
-        serviceMismatch = false
         enrollmentFailure = nil
         Task {
             await store.run {
@@ -1215,8 +1213,9 @@ struct SyncSettings: View {
                         (destination == .join && !store.enabled && !link.hasPrefix(SyncRelay.prefix))
                     if !bypassAction {
                         try await SyncAuthPolicy.unlock(locale: locale)
+                        guard unlocked, phase != .background else { throw CancellationError() }
+                        deviceAuthenticated = true
                     }
-                    deviceAuthenticated = true
                 }
                 try await action()
                 try reloadLogins()
@@ -1244,6 +1243,7 @@ struct SyncSettings: View {
         case .providerRenewal: .siloSyncProviderRenewal
         case .renewSignIn: .accountSignInAgain
         case .serverKeyChanged: .siloSyncServerKeyChanged
+        case .serviceMismatch: .siloSyncServiceMismatch
         case .signatureInvalid: .siloSyncIdentityError
         case .appCheckRequired: .siloSyncAppCheckRequired
         case .unsupported: .siloSyncUnsupported

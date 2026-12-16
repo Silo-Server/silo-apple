@@ -28,7 +28,21 @@ final class SyncStore {
         self.persist = persist
     }
 
-    var canReviewAccount = false
+    private var manualCanReviewAccount = false
+    private var reviewPresenters = Set<UUID>()
+    var canReviewAccount: Bool {
+        get { manualCanReviewAccount || !reviewPresenters.isEmpty }
+        set { manualCanReviewAccount = newValue }
+    }
+
+    func setAccountReviewPresenter(_ id: UUID, active: Bool) {
+        if active {
+            reviewPresenters.insert(id)
+        } else {
+            reviewPresenters.remove(id)
+            if !canReviewAccount { resolveReview(.cancel) }
+        }
+    }
     var keyReview: SyncReplacement.Review?
     var identityReview: SyncAccountReview?
     private var cleanupScheduled = false
@@ -499,7 +513,7 @@ final class SyncStore {
             try parts[0] == "silo-recovery-v1" ? raw : SyncCrypto.recoverySecret(raw, record: id, password: password)
         }.value
         let base = try parts.count == 4 ? String(decoding: Data(syncEncoded: parts[3]), as: UTF8.self) : SyncPlatform.hosted
-        guard base == SyncServices.selected.store else { throw SyncFailure.identity }
+        guard base == SyncServices.selected.store else { throw SyncFailure.serviceMismatch }
         let transport = try SyncTransport(base)
         let token = SyncCrypto.derive(secret, id, "silo-sync-v1.recovery.token")
         let device = try Data.syncRandom()

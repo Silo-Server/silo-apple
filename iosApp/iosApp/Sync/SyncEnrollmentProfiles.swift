@@ -41,12 +41,19 @@ enum SyncEnrollmentProfiles {
             try check.fold(accept: false)
             try check.prepareChoice()
             _ = try check.body()
+            let originalItems = try draft.profiles.syncObjects("items")
+            let limits = ["is_child", "requests_blocked", "max_content_rating", "max_advisory_age", "require_advisory_age"]
             for item in check.items where check.selection.contains(item.sharedID) && !check.hidden.contains(item.sharedID) {
                 guard !item.requiresPINRecovery else { return .review(choice, .pin) }
+                if let original = originalItems.first(where: { $0.sharedID == item.sharedID }) {
+                    guard limits.allSatisfy({ field in
+                        item[field] != nil && original[field] != nil &&
+                            SyncMerge.canonical(item[field]) == SyncMerge.canonical(original[field])
+                    }) else { return .review(choice, .restrictions) }
+                }
                 let destination = check.members.first { $0.sharedID == item.sharedID } ??
                     check.locals.first { $0.localID == check.matches[item.sharedID] }
                 guard let destination else { continue }
-                let limits = ["is_child", "requests_blocked", "max_content_rating", "max_advisory_age", "require_advisory_age"]
                 guard limits.allSatisfy({ field in
                     item[field] != nil && destination[field] != nil &&
                         SyncMerge.canonical(item[field]) == SyncMerge.canonical(destination[field])

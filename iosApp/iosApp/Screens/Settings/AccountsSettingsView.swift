@@ -76,6 +76,7 @@ struct AccountsSettingsView: View {
             ForEach(directory.accounts(onServer: server.id)) { account in
                 let status = syncStatus(for: account, on: server)
                 let savedLogin = login(for: account)
+                let addToSyncLogin: Account? = (status == .notSynced && syncStore.enabled) ? savedLogin : nil
                 NavigationLink {
                     AccountDetailView(serverId: server.id, localAccountId: account.localAccountId,
                                       downloads: downloads, originScene: originScene)
@@ -87,11 +88,9 @@ struct AccountsSettingsView: View {
                         syncStatus: syncStore.enabled ? status : nil
                     )
                 }
-                .accessibilityAction(named: Text(.siloSyncAddLoginAction)) {
-                    if status == .notSynced, let savedLogin, syncStore.enabled {
-                        syncEnrollment = SyncEnrollmentPresentation(entry: .addAccount(SyncLoginSelection(savedLogin)))
-                    }
-                }
+                .modifier(OptionalSyncAccessibilityAction(login: addToSyncLogin) { login in
+                    syncEnrollment = SyncEnrollmentPresentation(entry: .addAccount(SyncLoginSelection(login)))
+                })
                 // Not `.destructive`: that removes the row at once, and it
                 // would stay gone after Cancel in the confirmation.
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -381,6 +380,22 @@ private struct AccountDetailView: View {
         guard let summary = downloads[localAccountId], summary.count > 0 else { return .accountDownloadsNone }
         let size = LocaleFormat.bytes(summary.bytes)
         return .verbatim("\(LocaleFormat.integer(summary.count)) · \(size)")
+    }
+}
+
+private struct OptionalSyncAccessibilityAction: ViewModifier {
+    let login: Account?
+    let action: (Account) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let login {
+            content.accessibilityAction(named: Text(.siloSyncAddLoginAction)) {
+                action(login)
+            }
+        } else {
+            content
+        }
     }
 }
 #endif

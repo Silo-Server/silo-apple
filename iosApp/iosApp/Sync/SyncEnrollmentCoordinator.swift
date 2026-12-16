@@ -42,18 +42,25 @@ final class SyncEnrollmentCoordinator {
     private var members = [String: SyncJoinReview]()
     private var hadLocalAccounts = false
 
-    var totalRows: Int { plan?.selected.count ?? 0 }
+    var trackedRows: [SyncEnrollmentAccountRow] {
+        plan?.rows.filter { ($0.eligible && $0.isSelected) || memberships[$0.id] == .enrolled } ?? []
+    }
+
+    var totalRows: Int {
+        plan?.rows.filter { $0.eligible && $0.isSelected && memberships[$0.id] != .enrolled }.count ?? 0
+    }
 
     var hasUnresolvedIssues: Bool {
         if activationFailure != nil { return true }
-        return plan?.selected.contains { row in
+        return trackedRows.contains { row in
             memberships[row.id] != .enrolled || (profiles[row.id] != .synced && profiles[row.id] != .separate)
-        } ?? false
+        }
     }
 
     var allMembershipsEnrolled: Bool {
-        guard activationFailure == nil, let selected = plan?.selected, !selected.isEmpty else { return false }
-        return selected.allSatisfy { memberships[$0.id] == .enrolled }
+        let rows = trackedRows
+        guard activationFailure == nil, !rows.isEmpty else { return false }
+        return rows.allSatisfy { memberships[$0.id] == .enrolled }
     }
 
     init(entry: Entry, store: SyncStore, base: String = SyncServices.selected.store,
@@ -99,6 +106,7 @@ final class SyncEnrollmentCoordinator {
     func prepare(accounts: [Account], servers: [ServerEntry], activeID: String?) throws {
         guard step == .preparing, store.vault != nil else { throw SyncFailure.changed }
         let candidates: [Account]
+        var restoredProfiles = [(Account, SyncAccount)]()
         switch entry {
         case .existingAccounts: candidates = accounts
         case .firstLogin(let selection), .addAccount(let selection):
@@ -109,10 +117,23 @@ final class SyncEnrollmentCoordinator {
             let rest = resume.remaining.compactMap { wanted in
                 accounts.first { wanted.matches($0) && $0.id != renewed.id }
             }
-            candidates = [renewed] + rest
+            var seen = Set(([renewed] + rest).map(\.id))
+            for member in resume.pendingProfiles(in: store.verifiedAccounts) {
+                if let login = accounts.first(where: {
+                    $0.serverUserId == member.account && member.contains($0.origin) &&
+                        store.vault?.sessionEpochs?[member.id] == $0.epoch && seen.insert($0.id).inserted
+                }) {
+                    restoredProfiles.append((login, member))
+                }
+            }
+            candidates = [renewed] + rest + restoredProfiles.map(\.0)
         }
         hadLocalAccounts = !store.accounts.isEmpty
         plan = SyncEnrollmentPlan(accounts: candidates, servers: servers, activeID: activeID, store: store)
+        for (login, member) in restoredProfiles {
+            members[login.id] = SyncJoinReview(member)
+            memberships[login.id] = .enrolled
+        }
         step = .choosing
     }
 
@@ -126,7 +147,8 @@ final class SyncEnrollmentCoordinator {
         step = .enrolling
         completedRows = 0
         for row in plan.rows {
-            guard !Task.isCancelled else { currentRow = nil; return }
+            guard !Task.isCancelled else { recoverFromInterruption(); return }
+            if memberships[row.id] == .enrolled { continue }
             if row.eligible && row.isSelected {
                 currentRow = row
                 await attempt(row, pin: "", replacement: nil)
@@ -138,7 +160,7 @@ final class SyncEnrollmentCoordinator {
     }
 
     func retry(_ row: SyncEnrollmentAccountRow, pin: String = "", replacement: SyncReplacement.Review? = nil) async {
-        guard step == .resolving, let current = plan?.selected.first(where: { $0.selection == row.selection }) else { return }
+        guard step == .resolving, let current = trackedRows.first(where: { $0.selection == row.selection }) else { return }
         if let replacement {
             guard memberships[row.id] == .keyConflict(replacement), replacement.epoch == row.selection.epoch else { return }
         } else if case .keyConflict = memberships[row.id] { return }
@@ -197,7 +219,7 @@ final class SyncEnrollmentCoordinator {
     }
 
     private func activate(pin: String = "", for id: String? = nil, retryingProfiles: Bool = false) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { recoverFromInterruption(); return }
         activationFailure = nil
         if !store.enabled {
             guard !members.isEmpty || (hadLocalAccounts && !store.accounts.isEmpty) else { step = .resolving; return }
@@ -214,8 +236,8 @@ final class SyncEnrollmentCoordinator {
                 return
             }
         }
-        for row in plan?.selected ?? [] where memberships[row.id] == .enrolled && profiles[row.id] == nil {
-            guard !Task.isCancelled else { currentRow = nil; return }
+        for row in trackedRows where memberships[row.id] == .enrolled && profiles[row.id] == nil {
+            guard !Task.isCancelled else { recoverFromInterruption(); return }
             guard let target = member(for: row) else { memberships[row.id] = .changed; continue }
             currentRow = row
             do {
@@ -261,13 +283,21 @@ final class SyncEnrollmentCoordinator {
 
     func resume(for row: SyncEnrollmentAccountRow) -> SyncEnrollmentResume? {
         guard memberships[row.id] == .requiresRenewal else { return nil }
-        let remaining = plan?.selected.filter { $0.id != row.id && memberships[$0.id] != .enrolled } ?? []
+        let remaining = trackedRows.filter { $0.id != row.id && memberships[$0.id] != .enrolled }
         var pending = [String: String]()
-        for row in plan?.selected ?? [] {
+        for row in trackedRows where profiles[row.id] != .synced && profiles[row.id] != .separate {
             if let member = member(for: row), member.consent == nil { pending[member.id] = member.join }
         }
         return .init(login: row.selection, remaining: remaining.map(\.selection), profiles: pending,
                      syncProfiles: syncProfiles, enabledHere: enabledHere)
+    }
+
+    /// Backgrounding after activation must never strand the sheet on `.enrolling`
+    /// or drop the post-activation backup step.
+    func recoverFromInterruption() {
+        currentRow = nil
+        guard step == .enrolling, enabledHere else { return }
+        step = hasUnresolvedIssues ? .resolving : .backup
     }
 
     func finishResolution() {

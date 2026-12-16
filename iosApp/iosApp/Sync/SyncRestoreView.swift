@@ -21,7 +21,7 @@ struct SyncRestoreView: View {
     @State private var password = ""
     @State private var scanning = false
     @State private var alternative = false
-    @State private var mismatch = false
+    @State private var transferred: SyncPlatformTransfer.Item?
     @State private var running: Task<Void, Never>?
     @State private var attemptedOpen = false
     private let onConnectServer: (() -> Void)?
@@ -78,7 +78,11 @@ struct SyncRestoreView: View {
             }
         }
         .sheet(isPresented: $services) {
-            SyncServiceEditor { base = $0.store; mismatch = false; alternative = false }
+            SyncServiceEditor {
+                base = $0.store
+                alternative = false
+                transferred = try? SyncPlatformTransfer.read()
+            }
         }
         .sheet(isPresented: $receiving, onDismiss: {
             if received {
@@ -107,7 +111,7 @@ struct SyncRestoreView: View {
         #endif
         .alert(.siloSyncTitle, isPresented: Binding(get: { store.failure != nil }, set: { if !$0 { store.failure = nil } })) {
             Button(.commonDone) { store.failure = nil }
-        } message: { Text(mismatch ? LocalizedStringResource.siloSyncServiceMismatch : SyncSettings.error(store.failure)) }
+        } message: { Text(SyncSettings.error(store.failure)) }
         .onChange(of: phase) { _, phase in
             if phase == .background { clear(); dismiss() }
         }
@@ -115,6 +119,23 @@ struct SyncRestoreView: View {
     }
 
     @ViewBuilder private var options: some View {
+        if let transferred {
+            Section {
+                if transferred.store == base {
+                    Button(.siloSyncOpenTransferred) {
+                        perform {
+                            guard store.canReceiveDevice else { throw SyncFailure.changed }
+                            try await unlock()
+                            try await store.openTransferred(transferred)
+                            try await finishRestore()
+                        }
+                    }
+                } else {
+                    Text(.siloSyncServiceMismatch)
+                }
+            }
+            .disabled(!store.canReceiveDevice)
+        }
         Section {
             Button {
                 perform {
@@ -125,7 +146,7 @@ struct SyncRestoreView: View {
                         alternative = true
                         recovery = true
                         return
-                    } catch SyncFailure.identity { mismatch = true; throw SyncFailure.identity }
+                    }
                     try await finishRestore()
                 }
             } label: {
@@ -172,8 +193,7 @@ struct SyncRestoreView: View {
                         try await unlock()
                         let code = kit.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard Self.isKit(code) else { throw SyncFailure.malformed }
-                        do { try await store.recover(item: code, password: password) }
-                        catch SyncFailure.identity { mismatch = true; throw SyncFailure.identity }
+                        try await store.recover(item: code, password: password)
                         try await finishRestore()
                     }
                 }
@@ -293,6 +313,7 @@ struct SyncRestoreView: View {
 
     private func prepare() async throws {
         if needsUnlock { try await unlock() }
+        transferred = try? SyncPlatformTransfer.read()
         if store.enabled || !store.restoringAccounts.isEmpty {
             try store.reconcileRestoreSignIns(SyncSettings.personalLogins(), verifiedServer: verifiedServer)
             try await finishRestore()
@@ -373,7 +394,6 @@ struct SyncRestoreView: View {
     }
 
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
-        mismatch = false
         running = Task {
             await store.runWhenIdle {
                 guard phase != .background else { throw CancellationError() }
@@ -387,6 +407,7 @@ struct SyncRestoreView: View {
         kit = ""
         password = ""
         scanning = false
+        transferred = nil
         unlocked = false
     }
 }
