@@ -68,7 +68,6 @@ struct SyncRestoreView: View {
         .syncAccountReview(store: store, unlocked: unlocked || restoring)
         .task {
             await store.runWhenIdle {
-                store.acceptImport = false
                 try await prepare()
             }
         }
@@ -116,12 +115,6 @@ struct SyncRestoreView: View {
     }
 
     @ViewBuilder private var options: some View {
-        if store.hasLocalData {
-            Section {
-                Toggle(.siloSyncImportLocal, isOn: $store.acceptImport)
-                Text(.siloSyncImportWarning).foregroundStyle(.secondary)
-            }
-        }
         Section {
             Button {
                 perform {
@@ -148,7 +141,6 @@ struct SyncRestoreView: View {
             .listRowBackground(Color.clear)
         } footer: {
             if alternative { Text(.siloSyncPasskeyAlternative) }
-            else if store.hasLocalData && !store.acceptImport { Text(.siloSyncImportWarning) }
         }
         .disabled(!store.canReceiveDevice)
         Section {
@@ -317,7 +309,6 @@ struct SyncRestoreView: View {
         try Task.checkCancellation()
         guard phase != .background else { throw CancellationError() }
         restoring = true
-        store.acceptImport = false
         UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
         UserDefaults.standard.set(true, forKey: SyncLaunchOffer.offered)
         try await store.introducePending()
@@ -395,7 +386,6 @@ struct SyncRestoreView: View {
         running?.cancel()
         kit = ""
         password = ""
-        store.acceptImport = false
         scanning = false
         unlocked = false
     }

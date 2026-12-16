@@ -138,7 +138,7 @@ extension SyncStore {
     var canReceiveDevice: Bool {
         guard let state = vault, state.remote == nil, state.pending.isEmpty,
               state.departures?.values.allSatisfy({ $0.manual == true && $0.access == nil }) != false else { return false }
-        return !hasLocalData || acceptImport
+        return true
     }
 
     func receiveDevice(on relay: SyncRelay, base: String, selected: () -> Void) async throws -> [String: SyncFailure] {
@@ -238,7 +238,6 @@ extension SyncStore {
         try next.queueIntroductions()
         try save(next)
         try await detachDepartures()
-        acceptImport = false
         try await relay.finish()
         let failures = try await introducePending()
         try await settleRemovedDevices()

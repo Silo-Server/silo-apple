@@ -104,7 +104,6 @@ final class SyncEnrollmentPlanTests: XCTestCase {
         list["servers"] = [["server_id": "local"]]
         vault.listBytes = try list.syncData
         try store.save(vault)
-        store.acceptImport = true
         XCTAssertTrue(store.canReceiveDevice)
         XCTAssertFalse(SyncAuthPolicy.canBypassDeviceUnlockForFreshPasskey(store: store))
         XCTAssertFalse(SyncAuthPolicy.canBypassDeviceUnlockForInitialEnrollment(store: store))

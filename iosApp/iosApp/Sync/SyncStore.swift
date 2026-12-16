@@ -49,7 +49,6 @@ final class SyncStore {
             }
         }
     }
-    var acceptImport = false
     var failure: SyncFailure?
     #if DEBUG
     // Only a stage and a numeric error code. Never include URLs, request bodies or system error descriptions.
@@ -549,7 +548,6 @@ final class SyncStore {
             try state.queueIntroductions()
             try save(state)
             try await detachDepartures()
-            acceptImport = false
             return
         }
         throw SyncFailure.changed

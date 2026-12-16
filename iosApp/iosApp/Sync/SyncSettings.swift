@@ -286,7 +286,6 @@ struct SyncSettings: View {
         .onChange(of: path) { _, updated in
             mainPIN = ""
             verifying = nil
-            store.acceptImport = false
             if !updated.isEmpty && !deviceAuthenticated {
                 unlocked = false
                 unlockAttempt = UUID()
@@ -311,7 +310,6 @@ struct SyncSettings: View {
         .onDisappear {
             automaticAction = false
             store.recoveryCode = nil
-            if !receiving { store.acceptImport = false }
         }
         .onChange(of: phase) { _, value in
             if value == .background {
@@ -442,7 +440,6 @@ struct SyncSettings: View {
             }
         case .devices:
             SyncAddDeviceSection(store: store) { relay = SyncPageLink(code: "") }
-            importConsent
             SyncDevicesSection(store: store) { receiving = true }
         case .recovery:
             SyncBackupView(store: store)
@@ -454,7 +451,6 @@ struct SyncSettings: View {
                 accountsSection
             }
             if !store.enabled {
-                importConsent
                 Section {
                     if store.canReceiveDevice {
                         Button(.siloSyncReceiveDevice) { receiving = true }
@@ -476,15 +472,6 @@ struct SyncSettings: View {
                 }
             } else { Text(.siloSyncSetupMac) }
             Button(.siloSyncServices) { services = true }
-        }
-    }
-
-    @ViewBuilder private var importConsent: some View {
-        if !store.enabled && store.hasLocalData {
-            Section {
-                Toggle(isOn: $store.acceptImport) { Text(.siloSyncImportLocal) }
-                Text(.siloSyncImportWarning).foregroundStyle(.secondary)
-            }
         }
     }
 
