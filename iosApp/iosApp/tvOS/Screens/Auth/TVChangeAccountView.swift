@@ -27,7 +27,16 @@ struct TVChangeAccountView: View {
     @Environment(\.isStartupSplashVisible) private var isStartupSplashVisible
     @State private var model = ChangeAccountModel.shared
     @State private var directory = AccountDirectory.shared
+    @State private var inboxes = SyncTVInboxes.shared
+    @State private var selectedInvitation: SyncTVInvitationItem?
+    @State private var showingSyncPairing = false
+    @State private var invitationAlert: InvitationAlert?
     /// The server whose accounts the pane shows.
+
+    private enum InvitationAlert: Identifiable {
+        case ended, failed
+        var id: Self { self }
+    }
     @State private var selectedServerId: String?
     /// Where focus enters the pane.
     @State private var paneEntry: PaneItem?
@@ -36,8 +45,14 @@ struct TVChangeAccountView: View {
     @Environment(\.locale) private var locale
 
     private enum RailItem: Hashable {
+        case offer(String)
         case server(String)
         case addServer
+        case sync
+    }
+
+    private var invitations: [SyncTVInvitationItem] {
+        SyncTVSyncStatus.invitations(from: inboxes.slots)
     }
 
     private enum PaneItem: Hashable {
@@ -81,9 +96,76 @@ struct TVChangeAccountView: View {
             MarqueeScrim(style: .leading)
         }
         .onAppear(perform: seedFocus)
-        .task { model.reload() }
+        .task {
+            model.reload()
+            await inboxes.refresh()
+        }
         .onChange(of: directory.accounts) { _, _ in
             model.reload(refreshingDirectory: false)
+        }
+        .onChange(of: invitations) { previous, remaining in
+            guard case .offer(let id)? = railFocus,
+                  !remaining.contains(where: { $0.id == id }) else { return }
+            if let nextID = SyncTVSyncStatus.fallbackInvitationID(
+                afterRemoving: id, previous: previous, remaining: remaining
+            ) {
+                railFocus = .offer(nextID)
+            } else {
+                railFocus = .sync
+            }
+        }
+        .fullScreenCover(isPresented: $showingSyncPairing, onDismiss: {
+            directory.reload()
+            model.reload(refreshingDirectory: false)
+            if paneFocus == nil && railFocus == nil {
+                railFocus = .sync
+            }
+        }) {
+            SyncTVView { accounts in
+                directory.reload()
+                model.reload(refreshingDirectory: false)
+                switch PairingSessionEnd(committed: accounts) {
+                case .nothingSignedIn:
+                    break
+                case .openPicker:
+                    router.skipsSingleProfilePicker = true
+                    router.showProfileSelection()
+                case .changeAccount(let first):
+                    Task {
+                        if AuthService.shared.activeAccount?.localAccountId != first.localAccountId
+                            || ServerRegistry.shared.activeServerId != first.serverId {
+                            try? await AccountSessions.switchTo(account: first.localAccountId, onServer: first.serverId)
+                        }
+                        directory.reload()
+                        model.reload(refreshingDirectory: false)
+                        if let server = model.servers.first(where: { $0.id == first.serverId }) {
+                            select(server)
+                            railFocus = .server(server.id)
+                            paneEntry = .account(first.localAccountId)
+                        }
+                    }
+                }
+            }
+        }
+        .syncTVInvitationDialog(selection: $selectedInvitation, inboxes: inboxes) {
+            directory.reload()
+            model.reload(refreshingDirectory: false)
+            if inboxes.offerEnded {
+                invitationAlert = .ended
+            } else if inboxes.failed {
+                invitationAlert = .failed
+            }
+        }
+        .alert(.siloSyncTitle, isPresented: Binding(
+            get: { invitationAlert != nil },
+            set: { if !$0 { invitationAlert = nil } }
+        ), presenting: invitationAlert) { alert in
+            if alert == .failed {
+                Button(.commonTryAgain) { Task { await inboxes.refresh() } }
+            }
+            Button(.commonDone, role: .cancel) {}
+        } message: { alert in
+            Text(alert == .ended ? LocalizedStringResource.siloSyncTvInviteRetry : .siloSyncError)
         }
         .onChange(of: model.servers) { _, servers in
             // The selected server was removed: show the first one.
@@ -124,13 +206,58 @@ struct TVChangeAccountView: View {
     private var rail: some View {
         TVOverflowColumn {
             VStack(spacing: Layout.railGap) {
+                if !invitations.isEmpty {
+                    Text(.siloSyncTvInvitations)
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color.siloSecondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Layout.railInset)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(invitations) { item in
+                        invitationRow(item)
+                    }
+                    Spacer().frame(height: 8)
+                }
                 ForEach(model.servers) { server in
                     serverRow(server)
                 }
                 addServerRow
                     .padding(.top, Layout.addServerGap - Layout.railGap)
+                syncPairingRow
             }
         }
+    }
+
+    private func invitationRow(_ item: SyncTVInvitationItem) -> some View {
+        Button {
+            selectedInvitation = item
+        } label: {
+            railRowLabel(item.offer.label) {
+                Image(systemName: "lock.icloud")
+                    .font(.system(size: 26, weight: .medium))
+                    .frame(width: Layout.railMark, height: Layout.railMark)
+            }
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(TVChangeAccountRailRowStyle())
+        .focused($railFocus, equals: .offer(item.id))
+        .disabled(inboxes.deciding(item.slotID, offer: item.offer))
+    }
+
+    private var syncPairingRow: some View {
+        Button {
+            showingSyncPairing = true
+        } label: {
+            railRowLabel(AppLanguage.string(.siloSyncShowQR, locale: locale)) {
+                Image(systemName: "iphone")
+                    .font(.system(size: 26, weight: .medium))
+                    .frame(width: Layout.railMark, height: Layout.railMark)
+            }
+            .accessibilityElement(children: .combine)
+        }
+        .buttonStyle(TVChangeAccountRailRowStyle())
+        .focused($railFocus, equals: .sync)
     }
 
     private var addServerRow: some View {
@@ -236,7 +363,7 @@ struct TVChangeAccountView: View {
     }
 
     private var railEntry: RailItem {
-        selectedServerId.map(RailItem.server) ?? .addServer
+        selectedServerId.map(RailItem.server) ?? invitations.first.map { .offer($0.id) } ?? .sync
     }
 
     private func select(_ server: ChangeAccountServer?) {
@@ -273,7 +400,7 @@ struct TVChangeAccountView: View {
         if let entry {
             paneFocus = entry
         } else {
-            railFocus = .addServer
+            railFocus = invitations.first.map { .offer($0.id) } ?? .sync
         }
     }
 

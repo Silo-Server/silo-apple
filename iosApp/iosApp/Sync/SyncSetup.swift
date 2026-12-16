@@ -150,11 +150,23 @@ struct SyncEnrollmentResume: Identifiable, Equatable {
     let login: SyncLoginSelection
     let remaining: [SyncLoginSelection]
     let profiles: [String: String]
+    let syncProfiles: Bool
+    let enabledHere: Bool
     var id: String { login.id }
+
+    init(login: SyncLoginSelection, remaining: [SyncLoginSelection], profiles: [String: String],
+         syncProfiles: Bool = true, enabledHere: Bool = false) {
+        self.login = login
+        self.remaining = remaining
+        self.profiles = profiles
+        self.syncProfiles = syncProfiles
+        self.enabledHere = enabledHere
+    }
 
     func renewed(with signedIn: Account) -> Self? {
         guard login.acceptsRenewal(signedIn) else { return nil }
-        return Self(login: SyncLoginSelection(signedIn), remaining: remaining, profiles: profiles)
+        return Self(login: SyncLoginSelection(signedIn), remaining: remaining, profiles: profiles,
+                    syncProfiles: syncProfiles, enabledHere: enabledHere)
     }
 
     func choices(in available: [Account]) -> Set<String> {

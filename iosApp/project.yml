@@ -396,6 +396,9 @@ targets:
       - path: Tests
         includes:
           - "WatchParty*Tests.swift"
+          - "SyncEnrollmentPlanTests.swift"
+          - "SyncEnrollmentProfilesTests.swift"
+          - "SyncEnrollmentCoordinatorTests.swift"
           - "Support/APIv2TestStub.swift"
           - "Support/StubURLProtocol.swift"
     dependencies:

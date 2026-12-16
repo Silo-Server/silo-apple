@@ -299,11 +299,25 @@ struct SyncTVInviteMenu: View {
     let account: SyncAccount
     @State private var selected: SyncPairedTV?
     @State private var pin = ""
+    @State private var invited: Set<String> = []
 
     var body: some View {
-        Menu(.siloSyncInviteTV) {
+        Menu {
             ForEach(store.pairedTVs) { tv in
-                Button { invite(tv) } label: { Text(verbatim: tv.name) }
+                Button { invite(tv) } label: {
+                    if invited.contains(tv.id) {
+                        Label(tv.name, systemImage: "checkmark")
+                    } else {
+                        Text(verbatim: tv.name)
+                    }
+                }
+                .disabled(invited.contains(tv.id))
+            }
+        } label: {
+            if invited.isEmpty {
+                Text(.siloSyncInviteTV)
+            } else {
+                Label(.siloSyncInviteTV, systemImage: "checkmark.circle.fill")
             }
         }
         .disabled(store.busy)
@@ -319,8 +333,13 @@ struct SyncTVInviteMenu: View {
         pin = ""
         Task {
             await store.run {
-                do { try await store.invite(tv, account: account, pin: entered) }
-                catch SyncFailure.profilePINRequired { selected = tv; throw CancellationError() }
+                do {
+                    try await store.invite(tv, account: account, pin: entered)
+                    invited.insert(tv.id)
+                } catch SyncFailure.profilePINRequired {
+                    selected = tv
+                    throw CancellationError()
+                }
             }
         }
     }

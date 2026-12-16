@@ -21,6 +21,10 @@ struct MacSettingsSceneView: View {
     @State private var viewModel = SettingsViewModel()
     @State private var accountSignIn = AccountSignInModel.live()
     @State private var downloadManager = DownloadManager.shared
+    @State private var syncStore = SyncStore.shared
+    @State private var showsSync = false
+    @State private var showsSyncRestore = false
+    @State private var showsSyncEnroll = false
 
     private struct SessionKey: Equatable, Hashable {
         let isAuthenticated: Bool
@@ -139,7 +143,10 @@ struct MacSettingsSceneView: View {
         .frame(width: 680, height: 540)
         .modifier(ConfigurationVisibility(authenticated: isAuthenticated))
         .modifier(AccountRemovalConfirmationModifier(router: router, scene: scene))
-        .onAppear { router.settingsScene = scene }
+        .onAppear {
+            router.settingsScene = scene
+            try? syncStore.load()
+        }
         .task(id: sessionKey) {
             guard isAuthenticated, await HTTPClient.shared.waitForRequestDispatchOpen(), !Task.isCancelled,
                   !SessionConfiguration.shared.switchingAccounts else { return }
@@ -241,6 +248,27 @@ struct MacSettingsSceneView: View {
             }
 
             Section {
+                LabeledContent {
+                    Text(syncStatusValue)
+                        .foregroundStyle(Color.siloSecondaryText)
+                } label: {
+                    Label(.siloSyncTitle, systemImage: "lock.icloud")
+                }
+                if syncStore.enabled {
+                    Button(.siloSyncAccounts) { showsSync = true }
+                } else {
+                    if SyncSettings.canCreate(at: SyncServices.selected.store) {
+                        Button(.siloSyncEnable) { showsSyncEnroll = true }
+                    }
+                    Button(.siloSyncSignIn) { showsSyncRestore = true }
+                }
+            } header: {
+                Text(.siloSyncTitle)
+            } footer: {
+                Text(.siloSyncIntro)
+            }
+
+            Section {
                 NavigationLink {
                     AccountsSettingsView(originScene: scene)
                 } label: {
@@ -259,6 +287,21 @@ struct MacSettingsSceneView: View {
         }
         .formStyle(.grouped)
         .navigationTitle(Text(.accountsTitle))
+        .onAppear { try? syncStore.load() }
+        .sheet(isPresented: $showsSync, onDismiss: { try? syncStore.load() }) {
+            SyncSettings()
+        }
+        .sheet(isPresented: $showsSyncRestore, onDismiss: { try? syncStore.load() }) {
+            SyncRestoreView()
+        }
+        .sheet(isPresented: $showsSyncEnroll, onDismiss: { try? syncStore.load() }) {
+            SyncEnrollmentView(entry: .existingAccounts)
+        }
+    }
+
+    private var syncStatusValue: LocalizedStringResource {
+        if !syncStore.attention.isEmpty { return .siloSyncAttention }
+        return syncStore.enabled ? .settingsOn : .settingsOff
     }
 
     private var aboutPane: some View {

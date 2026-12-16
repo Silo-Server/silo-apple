@@ -156,20 +156,24 @@ struct SyncAccountReviewView: View {
 }
 
 extension View {
-    @MainActor func syncAccountReview(store: SyncStore, unlocked: Bool) -> some View {
+    @MainActor func syncAccountReview(store: SyncStore, unlocked: Bool, active: Bool = true) -> some View {
         sheet(item: Binding(
-            get: { store.identityReview },
-            set: { if $0 == nil { store.resolveReview(.cancel) } }
+            get: { active ? store.identityReview : nil },
+            set: { if $0 == nil && active { store.resolveReview(.cancel) } }
         )) { review in
             SyncAccountReviewView(store: store, review: review)
         }
-        .onChange(of: unlocked, initial: true) { _, value in
-            store.canReviewAccount = value
-            if !value { store.resolveReview(.cancel) }
+        .onChange(of: active && unlocked, initial: true) { _, value in
+            if active {
+                store.canReviewAccount = value
+                if !value { store.resolveReview(.cancel) }
+            }
         }
         .onDisappear {
-            store.canReviewAccount = false
-            store.resolveReview(.cancel)
+            if active {
+                store.canReviewAccount = false
+                store.resolveReview(.cancel)
+            }
         }
     }
 }

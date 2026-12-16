@@ -19,8 +19,10 @@ struct TVSettingsView: View {
     @State private var viewModel = SettingsViewModel()
     @State private var diagnosticsModel = DiagnosticsViewModel()
     @State private var experimental = ExperimentalFeatures.shared
+    @State private var inboxes = SyncTVInboxes.shared
     @State private var showPrivacyPolicy = false
     @State private var showOpenSourceAcknowledgements = false
+    @State private var showSyncPairing = false
     @State private var selectedCategory: TVSettingsCategory = .general
     @State private var activePicker: TVSettingsPickerRequest?
     @State private var pendingPickerFocus: TVSettingsDetailFocus?
@@ -77,6 +79,7 @@ struct TVSettingsView: View {
         .task {
             await viewModel.loadSettings()
             await diagnosticsModel.load(profile: viewModel.activeProfile)
+            await inboxes.refresh()
         }
         .onChange(of: railFocus) { _, focus in
             if let focus,
@@ -110,6 +113,20 @@ struct TVSettingsView: View {
                 selectedCategory = .general
             }
         }
+        .fullScreenCover(isPresented: $showSyncPairing, onDismiss: {
+            Task { await inboxes.refresh() }
+            if selectedCategory == .server {
+                detailFocus = .serverSync
+            }
+        }) {
+            SyncTVView { accounts in
+                showSyncPairing = false
+                if case .openPicker = PairingSessionEnd(committed: accounts) {
+                    router.skipsSingleProfilePicker = true
+                    router.showProfileSelection()
+                }
+            }
+        }
     }
 
     /// A picker or full-screen overlay owns focus. The sign-out
@@ -117,7 +134,7 @@ struct TVSettingsView: View {
     /// screen from the app's root instead; once it closes, focus returns to
     /// Sign Out (the rail's remembered control).
     private var isModalPresented: Bool {
-        activePicker != nil || showPrivacyPolicy || showOpenSourceAcknowledgements
+        activePicker != nil || showPrivacyPolicy || showOpenSourceAcknowledgements || showSyncPairing
     }
 
     /// Settings always enters through General. Assign the concrete rail focus
@@ -531,6 +548,33 @@ struct TVSettingsView: View {
             .buttonStyle(TVSettingsPaneRowStyle())
             .focused($detailFocus, equals: .top)
 
+            Button {
+                let paired = SyncTVSyncStatus.hasLivePairing(in: inboxes.slots)
+                let hasInvitations = !SyncTVSyncStatus.invitations(from: inboxes.slots).isEmpty
+                if paired || hasInvitations {
+                    router.navigate(to: .accounts)
+                } else {
+                    showSyncPairing = true
+                }
+            } label: {
+                HStack(spacing: 16) {
+                    Image(systemName: "lock.icloud")
+                        .font(.system(size: 22, weight: .medium))
+                    Text(.siloSyncTitle)
+                        .font(.system(size: 26))
+                    Spacer(minLength: 16)
+                    Text(SyncTVSyncStatus.settingsValue(slots: inboxes.slots))
+                        .font(.system(size: 24))
+                        .opacity(0.68)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.forward")
+                        .font(.system(size: 18, weight: .semibold))
+                        .opacity(0.55)
+                }
+            }
+            .buttonStyle(TVSettingsPaneRowStyle())
+            .focused($detailFocus, equals: .serverSync)
+
             TVSettingsSectionHeader(.settingsAboutHeaderTv)
 
             TVSettingsInfoRow(title: .settingsAboutAppVersion, value: .verbatim(Self.versionString))
@@ -649,6 +693,7 @@ enum TVSettingsDetailFocus: Hashable {
     case subtitleBrightnessSdr
     case subtitleBrightnessHdr
     case subtitleBrightnessDolbyVision
+    case serverSync
     case serverPrivacyPolicy
     case serverOpenSourceLicenses
     case serverExperimental(ExperimentalFeature)

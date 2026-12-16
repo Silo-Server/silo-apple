@@ -19,9 +19,10 @@ import SwiftUI
 struct TVAccountsSettingsView: View {
     @Environment(AppRouter.self) private var router
     @State private var inboxes = SyncTVInboxes.shared
-    @State private var invitation: Invitation?
+    @State private var invitation: SyncTVInvitationItem?
     @State private var services = false
     @State private var pairing = false
+    @State private var showAdvanced = false
     @State private var registry = ServerRegistry.shared
     @State private var directory = AccountDirectory.shared
     /// The account waiting to sign in again whose choices are open.
@@ -29,18 +30,17 @@ struct TVAccountsSettingsView: View {
     @FocusState private var focusedRow: Row?
     @Environment(\.locale) private var locale
 
-    private struct Invitation {
-        let slot: String
-        let offer: SyncTVSlot.Offer
-    }
-
     private enum Row: Hashable {
         case account(String)
         case addAccount(String)
         case removeServer(String)
-        case sync, check, services
-        case offer(String, String)
+        case sync, check, advanced, services
+        case offer(String)
         case addServer
+    }
+
+    private var invitations: [SyncTVInvitationItem] {
+        SyncTVSyncStatus.invitations(from: inboxes.slots)
     }
 
     var body: some View {
@@ -49,38 +49,54 @@ struct TVAccountsSettingsView: View {
                 header
                     .padding(.bottom, 10)
 
+                TVSettingsSectionHeader(.siloSyncTitle)
+                    .accessibilityAddTraits(.isHeader)
+
+                row(.siloSyncShowQR, id: .sync) { pairing = true }
+
+                if !invitations.isEmpty {
+                    TVSettingsSectionHeader(.siloSyncTvInvitations)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(invitations) { item in
+                        row(.verbatim(item.offer.label), id: .offer(item.id)) {
+                            invitation = item
+                        }
+                        .disabled(inboxes.deciding(item.slotID, offer: item.offer))
+                    }
+                }
+                if inboxes.failed {
+                    Text(.siloSyncError)
+                        .padding(.horizontal, 24)
+                    row(.commonTryAgain, id: .check) { Task { await inboxes.refresh() } }
+                }
+                if inboxes.offerEnded {
+                    Text(.siloSyncTvInviteRetry)
+                        .foregroundStyle(Color.siloSecondaryText)
+                        .padding(.horizontal, 24)
+                }
+                ForEach(inboxes.removals, id: \.self) { name in
+                    Text(.siloSyncTvRemoved)
+                        .foregroundStyle(Color.siloSecondaryText)
+                        .padding(.horizontal, 24)
+                    Text(verbatim: name)
+                        .padding(.horizontal, 24)
+                }
+
                 ForEach(registry.sortedEntries) { server in
                     serverSection(server)
                 }
 
-                if inboxes.slots.contains(where: { !$0.offers.isEmpty }) {
-                    TVSettingsSectionHeader(.siloSyncTvInvitations)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                ForEach(inboxes.slots) { slot in
-                    ForEach(slot.offers) { offer in
-                        row(.verbatim(offer.label), id: .offer(slot.id, offer.id)) {
-                            invitation = Invitation(slot: slot.id, offer: offer)
-                        }
-                        .disabled(inboxes.deciding(slot.id, offer: offer))
-                    }
-                }
                 row(.settingsAccountsAddServer, id: .addServer) {
                     // Pushed, so Menu returns here (TVMainTabView `.serverSetup`).
                     router.navigate(to: .serverSetup)
                 }
                 .padding(.top, 18)
 
-                row(.siloSyncServices, id: .services) { services = true }
-                row(.siloSyncShowQR, id: .sync) { pairing = true }
-                if inboxes.failed {
-                    Text(.siloSyncError)
-                    row(.commonTryAgain, id: .check) { Task { await inboxes.refresh() } }
+                row(showAdvanced ? .setupAdvancedHide : .setupAdvancedShow, id: .advanced) {
+                    showAdvanced.toggle()
                 }
-                if inboxes.offerEnded { Text(.siloSyncTvInviteRetry) }
-                ForEach(inboxes.removals, id: \.self) { name in
-                    Text(.siloSyncTvRemoved)
-                    Text(verbatim: name)
+                if showAdvanced {
+                    row(.siloSyncServices, id: .services) { services = true }
                 }
 
                 Text(.settingsAccountsFooterAppleTv)
@@ -101,6 +117,17 @@ struct TVAccountsSettingsView: View {
         .defaultFocus($focusedRow, defaultRow)
         .onAppear { directory.reload() }
         .task { await inboxes.refresh() }
+        .onChange(of: invitations) { previous, remaining in
+            guard case .offer(let id)? = focusedRow,
+                  !remaining.contains(where: { $0.id == id }) else { return }
+            if let nextID = SyncTVSyncStatus.fallbackInvitationID(
+                afterRemoving: id, previous: previous, remaining: remaining
+            ) {
+                focusedRow = .offer(nextID)
+            } else {
+                focusedRow = .sync
+            }
+        }
         .fullScreenCover(isPresented: $services) { SyncServiceEditor { _ in } }
         .fullScreenCover(isPresented: $pairing) {
             SyncTVView { accounts in
@@ -109,22 +136,8 @@ struct TVAccountsSettingsView: View {
                 if accounts.count > 1 { router.showChangeAccount() }
             }
         }
-        .confirmationDialog(
-            Text(verbatim: invitation.map { $0.offer.label + " · " + $0.offer.endpoint } ?? ""),
-            isPresented: Binding(get: { invitation != nil }, set: { if !$0 { invitation = nil } }),
-            titleVisibility: .visible,
-            presenting: invitation
-        ) { item in
-            Button(.siloSyncAccept) {
-                Task {
-                    await inboxes.decide(item.slot, offer: item.offer, accept: true)
-                    directory.reload()
-                }
-            }
-            Button(.siloSyncDecline, role: .destructive) {
-                Task { await inboxes.decide(item.slot, offer: item.offer, accept: false) }
-            }
-            Button(.siloSyncSetupLater, role: .cancel) {}
+        .syncTVInvitationDialog(selection: $invitation, inboxes: inboxes) {
+            directory.reload()
         }
         .confirmationDialog(
             expiredTarget.map { account in
@@ -168,11 +181,13 @@ struct TVAccountsSettingsView: View {
     }
 
     private var defaultRow: Row {
-        let first = registry.sortedEntries.first
-        if let account = first.flatMap({ directory.accounts(onServer: $0.id).first }) {
-            return .account(account.localAccountId)
+        if let firstOffer = invitations.first { return .offer(firstOffer.id) }
+        for server in registry.sortedEntries {
+            if let first = directory.accounts(onServer: server.id).first {
+                return .account(first.localAccountId)
+            }
         }
-        return first.map { .addAccount($0.id) } ?? .addServer
+        return .sync
     }
 
     @ViewBuilder

@@ -56,21 +56,29 @@ extension AppRouter {
 struct SyncAfterLogin: ViewModifier {
     let router: AppRouter
     let tour: OnboardingTourGateModel
-    @State private var offer: SyncLoginOffer?
+    @State private var enrollment: Presentation?
     @Environment(\.isStartupSplashVisible) private var splash
+    @Environment(\.scenePhase) private var phase
+    @AppStorage(SyncLaunchOffer.offered) private var launchOffered = false
+
+    private struct Presentation: Identifiable {
+        let id = UUID()
+        let entry: SyncEnrollmentCoordinator.Entry
+        let isLaunchOffer: Bool
+    }
 
     func body(content: Content) -> some View {
         content
-            .task(id: "\(AccountScope.current?.localAccountId ?? "")|\(AuthService.shared.profileId ?? "")|\(splash)|\(router.syncOfferDeferred)") {
-                guard !splash else { return }
+            .task(id: "\(AccountScope.current?.localAccountId ?? "")|\(AuthService.shared.profileId ?? "")|\(splash)|\(router.canOpenSyncAccount)|\(phase == .active)|\(launchOffered)") {
+                guard !splash, phase == .active else { return }
                 let auth = AuthService.shared
                 let profile = auth.profileId
+                let store = SyncStore.shared
                 if let candidate = router.syncLoginCandidate, let profile {
                     await CurrentProfileStore.shared.refresh()
                     guard !Task.isCancelled, router.syncLoginCandidate == candidate,
                           auth.profileId == profile else { return }
-                    let viewer = CurrentProfileStore.shared.profile
-                    let store = SyncStore.shared
+                    let viewer = CurrentProfileStore.shared.freshProfile
                     try? store.load()
                     let choice = SyncLoginOffer.review(
                         candidate, current: auth.openAccount, child: viewer?.id == profile ? viewer?.isChild : nil,
@@ -78,106 +86,54 @@ struct SyncAfterLogin: ViewModifier {
                         server: ServerRegistry.shared.entry(matching: candidate.server)?.verifiedServerId
                     )
                     if let ready = router.consumeSyncOffer(candidate, choice: choice) {
-                        offer = ready
+                        enrollment = Presentation(entry: .firstLogin(ready.selection), isLaunchOffer: false)
                         return
                     }
                     if router.syncOfferDeferred { return }
                 }
-                if offer == nil { await tour.check(profileId: profile) }
+                if enrollment == nil, let profile, router.canOpenSyncAccount,
+                   router.pendingRemoval == nil, store.incomingLink == nil, store.renewedLogin == nil,
+                   !launchOffered {
+                    try? store.load()
+                    if !store.enabled, SyncSettings.canCreate(at: SyncServices.selected.store),
+                       store.vault?.uncertainDelete == nil, store.vault?.pendingRecovery == nil {
+                        let initialAccount = AccountScope.current?.localAccountId
+                        await CurrentProfileStore.shared.refresh()
+                        guard !Task.isCancelled, phase == .active,
+                              auth.profileId == profile,
+                              AccountScope.current?.localAccountId == initialAccount,
+                              router.canOpenSyncAccount, router.pendingRemoval == nil,
+                              store.incomingLink == nil, store.renewedLogin == nil,
+                              !launchOffered, !store.enabled else { return }
+                        let viewer = CurrentProfileStore.shared.freshProfile
+                        let isChild = viewer?.id == profile ? viewer?.isChild : nil
+                        let accounts = (try? AccountStore.shared.accounts()) ?? []
+                        let plan = SyncEnrollmentPlan(
+                            accounts: accounts,
+                            servers: ServerRegistry.shared.entries,
+                            activeID: initialAccount,
+                            store: store
+                        )
+                        if SyncLaunchOffer.shouldOffer(
+                            offered: launchOffered,
+                            enabled: store.enabled,
+                            canCreate: SyncSettings.canCreate(at: SyncServices.selected.store),
+                            child: isChild,
+                            eligibleCount: plan.eligibleCount
+                        ) {
+                            enrollment = Presentation(entry: .existingAccounts, isLaunchOffer: true)
+                            return
+                        }
+                    }
+                }
+                if enrollment == nil { await tour.check(profileId: profile) }
             }
-            .sheet(item: $offer, onDismiss: {
+            .sheet(item: $enrollment, onDismiss: {
                 Task { await tour.check(profileId: AuthService.shared.profileId) }
-            }) { offer in
-                SyncLoginChoice(offer: offer)
+            }) { active in
+                SyncEnrollmentView(entry: active.entry)
                     .environment(router)
             }
-    }
-}
-
-struct SyncLoginChoice: View {
-    let offer: SyncLoginOffer
-    @Environment(\.dismiss) private var dismiss
-    @State private var accepted = false
-    #if os(iOS)
-    @State private var promptHeight: CGFloat = 380
-    #endif
-
-    var body: some View {
-        if accepted {
-            SyncSettings(destination: offer.enabled ? .accounts : .enroll,
-                         selected: offer.selection, localID: offer.selection.id)
-        } else {
-            VStack(spacing: 20) {
-                VStack(spacing: 8) {
-                    Image(systemName: "arrow.triangle.2.circlepath.icloud.fill")
-                        .font(.system(size: 46))
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                    Text(.siloSyncAddLoginQuestion)
-                        .font(.title2.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    Text(.siloSyncAddLoginDetail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
-                SyncAccountLine(identity: offer.identity, symbol: "person.crop.circle.fill", color: .secondary)
-                    .padding(14)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 16))
-
-                #if os(iOS)
-                VStack(spacing: 4) {
-                    Button { accepted = true } label: {
-                        Text(actionTitle)
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 28)
-                    }
-                    .siloPrimaryButton()
-                    .controlSize(.large)
-                    Button(role: .cancel, action: deferOffer) {
-                        Text(.siloSyncSetupLater).frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                }
-                .multilineTextAlignment(.center)
-                #else
-                HStack {
-                    Button(.siloSyncSetupLater, role: .cancel, action: deferOffer)
-                        .keyboardShortcut(.cancelAction)
-                    Button(actionTitle) { accepted = true }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut(.defaultAction)
-                }
-                .controlSize(.large)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                #endif
-            }
-            .padding(.horizontal, 24)
-            .padding(.top, 28)
-            #if os(iOS)
-            .padding(.bottom, 12)
-            .frame(idealWidth: 440, maxWidth: 460)
-            .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { promptHeight = $0 }
-            .syncScrollIfNeeded()
-            .presentationSizing(.fitted)
-            .presentationDetents([.height(promptHeight), .large])
-            #else
-            .padding(.bottom, 24)
-            .frame(width: 420)
-            #endif
-        }
-    }
-
-    private var actionTitle: LocalizedStringResource {
-        offer.enabled ? .siloSyncAddLoginAction : .siloSyncEnable
-    }
-
-    private func deferOffer() {
-        UserDefaults.standard.set(true, forKey: SyncFirstWatch.offered)
-        dismiss()
     }
 }
 

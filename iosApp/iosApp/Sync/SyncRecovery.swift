@@ -128,6 +128,8 @@ struct SyncRecoverySection: View {
     let store: SyncStore
     @Binding var offered: Bool
     let requestSkip: () -> Void
+    var embedded = false
+    var hasDraft: Binding<Bool>? = nil
     @State private var password = ""
     @State private var preview: SyncStore.RecoveryDraft?
     @State private var previous: String?
@@ -137,34 +139,12 @@ struct SyncRecoverySection: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        Section(.siloSyncRecoveryKit) {
-            if let pending = store.vault?.pendingRecovery {
-                Text(.siloSyncRecoveryUnknown)
-                Button(.siloSyncUpdate) {
-                    Task { await store.run {
-                        let changed = try await store.checkKitChange()
-                        outcome = changed ? (pending.id == nil ? .siloSyncReady : .siloSyncRecoveryActive) : .siloSyncRecoveryOld
-                        clear()
-                    } }
-                }
-            } else if let preview {
-                SyncKitPreview(item: preview.item)
-                Button(.siloSyncSavedCode) {
-                    if previous == nil { activate(preview) } else { confirming = true }
-                }
-                Button(.commonCancel, role: .cancel) { clear() }
+        Group {
+            if embedded {
+                sectionContent
             } else {
-                if let outcome { Text(outcome) }
-                if store.hasRecovery {
-                    DisclosureGroup(.siloSyncNewRecovery) { createForm }
-                    Button(.siloSyncRevokeRecovery, role: .destructive) {
-                        previous = store.recoveryID
-                        revoking = true
-                    }
-                } else {
-                    if offered { Text(.siloSyncSavingLater) }
-                    createForm
-                    if offered { Button(.siloSyncSetupLater, action: requestSkip) }
+                Section(.siloSyncRecoveryKit) {
+                    sectionContent
                 }
             }
         }
@@ -177,6 +157,40 @@ struct SyncRecoverySection: View {
             Button(.commonCancel, role: .cancel) {}
         } message: { Text(.siloSyncRevokeWarning) }
         .onChange(of: phase) { _, phase in if phase == .background { clear() } }
+        .onChange(of: preview != nil, initial: true) { _, active in hasDraft?.wrappedValue = active }
+        .onDisappear { hasDraft?.wrappedValue = false }
+    }
+
+    @ViewBuilder private var sectionContent: some View {
+        if let pending = store.vault?.pendingRecovery {
+            Text(.siloSyncRecoveryUnknown)
+            Button(.siloSyncUpdate) {
+                Task { await store.run {
+                    let changed = try await store.checkKitChange()
+                    outcome = changed ? (pending.id == nil ? .siloSyncReady : .siloSyncRecoveryActive) : .siloSyncRecoveryOld
+                    clear()
+                } }
+            }
+        } else if let preview {
+            SyncKitPreview(item: preview.item)
+            Button(.siloSyncSavedCode) {
+                if previous == nil { activate(preview) } else { confirming = true }
+            }
+            Button(.commonCancel, role: .cancel) { clear() }
+        } else {
+            if let outcome { Text(outcome) }
+            if store.hasRecovery {
+                DisclosureGroup(.siloSyncNewRecovery) { createForm }
+                Button(.siloSyncRevokeRecovery, role: .destructive) {
+                    previous = store.recoveryID
+                    revoking = true
+                }
+            } else {
+                if offered { Text(.siloSyncSavingLater) }
+                createForm
+                if offered { Button(.siloSyncSetupLater, action: requestSkip) }
+            }
+        }
     }
 
     @ViewBuilder private var createForm: some View {

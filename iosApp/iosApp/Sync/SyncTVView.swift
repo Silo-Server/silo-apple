@@ -124,7 +124,13 @@ struct SyncTVView: View {
                     onSuccess(active.committedAccounts)
                 }
             } else if choice.route != nil {
-                ProgressView()
+                VStack(spacing: 28) {
+                    ProgressView()
+                    Button(.commonCancel) {
+                        if setupRoute != nil { restart() } else { cancel() }
+                    }
+                    .buttonStyle(.marquee(.plain, fullWidth: false))
+                }
             } else if let useRemote {
                 TVSetupWelcome(
                     name: AppleDeviceIdentity.current.name, code: code, unavailable: error,
@@ -140,13 +146,18 @@ struct SyncTVView: View {
                             Text(.siloSyncError)
                             Button(.commonTryAgain, action: retryCode)
                         } else {
-                            Text(.siloSyncPairHelp)
+                            Text(.siloSyncTvSetupHelp)
                             Label(.siloSyncPairing, systemImage: "iphone").foregroundStyle(.secondary)
                             Button(.commonCancel) { cancel() }
                         }
                     }
                     .frame(maxWidth: 680, alignment: .leading)
-                    if let code { QRCodeView(content: code, size: 440).privacySensitive() }
+                    if let code {
+                        QRCodeView(content: code, size: 440)
+                            .padding(24)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 20))
+                            .privacySensitive()
+                    }
                 }
             }
         }
