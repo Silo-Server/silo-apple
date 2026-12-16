@@ -1718,9 +1718,9 @@ final class EpisodeGapGroupingTests: XCTestCase {
         }
     }
 
-    func testConfirmationWithoutACachedIDCannotPatchARefilledTitle() async throws {
+    func testSeasonConfirmationRequiresATitleReadEvenWithAnUnchangedCachedID() async throws {
         let bus = RequestsEventBus.shared
-        for delayed in [false, true] {
+        for (delayed, evicted) in [(false, false), (true, false), (false, true), (true, true)] {
             bus.reset()
             defer { bus.reset() }
             var refreshes: [RequestDetailCache.Key] = []
@@ -1730,9 +1730,10 @@ final class EpisodeGapGroupingTests: XCTestCase {
             let store = requestsStore(server)
             await load(store, "season-1")
             let card = try gap("s1e2", in: store)
+            // A replacement on the server need not change the cached ID.
             let original = server.titleState
             server.followAction = { _ in
-                server.titleState = nil
+                if evicted { server.titleState = nil }
                 server.readsFail = delayed
                 server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
                 throw HTTPError.network(underlying: URLError(.timedOut))
@@ -1800,14 +1801,14 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await retry.value
 
         // Once the confirmation lands, a rejected unfollow must leave
-        // the confirmed state on the rail and in Requests.
+        // the rail confirmed while Requests verifies its own record.
         XCTAssertEqual(store.requestState(for: gap), .notifying)
         await store.toggleFollow(gap)
         XCTAssertEqual(server.follows.map(\.on), [true, false])
         XCTAssertNotNil(store.requestError)
         XCTAssertEqual(store.requestState(for: gap), .notifying)
-        XCTAssertEqual(bus.lastTitleState?.following, true)
-        XCTAssertEqual(cache.requestState(mediaType: .series, tmdbId: 42)?.following, true)
+        XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
+        XCTAssertNil(cache.requestState(mediaType: .series, tmdbId: 42)?.following)
 
         server.followAction = { _ in }
         server.answers["season-1"] = Self.requestedBy(viewer: false, 1)
@@ -1815,7 +1816,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(server.follows.map(\.on), [true, false, false])
         XCTAssertEqual(store.requestState(for: gap), .notifyMe)
         XCTAssertEqual(bus.lastTitleState?.following, false)
-        XCTAssertEqual(cache.requestState(mediaType: .series, tmdbId: 42)?.following, false)
+        XCTAssertNil(cache.requestState(mediaType: .series, tmdbId: 42)?.following)
     }
 
     func testAnUnfollowSupersedesAnOlderSeasonReadConfirmingALostFollow() async throws {
@@ -2146,7 +2147,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
             await store.retryDeferredRequests(including: "season-1")
             XCTAssertGreaterThan(server.reads.count, reads)
             XCTAssertEqual(store.requestState(for: first), wanted ? .notifying : .notifyMe)
-            XCTAssertEqual(bus.lastTitleState?.following, wanted)
+            XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
             XCTAssertEqual(server.follows.count, 1)
         }
     }
@@ -2179,7 +2180,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
             await store.retryRequestState(for: "season-1")
             XCTAssertEqual(store.requestState(for: first), .notifying)
             XCTAssertNil(store.requestError)
-            XCTAssertEqual(bus.lastTitleState?.following, true)
+            XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
             XCTAssertEqual(server.follows.count, 1)
         }
     }
@@ -2251,7 +2252,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await store.retryRequestState(for: "season-1")
         XCTAssertNil(store.requestError)
         XCTAssertEqual(store.requestState(for: first), .notifying)
-        XCTAssertEqual(bus.lastTitleState?.following, true)
+        XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
         XCTAssertEqual(server.follows.count, 1)
     }
 
@@ -2284,7 +2285,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
             await store.retryRequestState(for: "season-2")
             XCTAssertEqual(server.reads.last, "season-2")
             XCTAssertEqual(store.requestState(for: sibling), .none)
-            XCTAssertEqual(bus.lastTitleState?.following, true)
+            XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
             XCTAssertEqual(server.follows.count, 1)
         }
     }
@@ -2318,7 +2319,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         await retry.value
 
         XCTAssertEqual(store.requestState(for: tapped), .notifying)
-        XCTAssertEqual(bus.lastTitleState?.following, true)
+        XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
         XCTAssertEqual(store.requestState(for: sibling), .notifying)
         XCTAssertEqual(server.reads.filter { $0 == "season-2" }.count, 4)
         XCTAssertEqual(server.follows.count, 1)
@@ -2387,7 +2388,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         XCTAssertEqual(store.requestState(for: try gap("s1e2", in: store)), .notifying)
         XCTAssertEqual(store.requestState(for: try gap("s2e2", in: store)), .notifying)
         XCTAssertNil(store.requestError)
-        XCTAssertEqual(bus.lastTitleState?.following, true)
+        XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
     }
 
     /// A lost follow confirmed by a sibling season is not sent again: by
@@ -3072,8 +3073,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
             await store.retryRequestState(for: "season-1")
             XCTAssertEqual(store.requestState(for: card), .notifying)
             XCTAssertNil(store.requestError)
-            XCTAssertEqual(bus.lastTitleState?.following, true)
-            XCTAssertEqual(bus.lastTitleState?.followingOnly, true)
+            XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
         }
     }
 
@@ -3094,8 +3094,7 @@ final class EpisodeGapGroupingTests: XCTestCase {
         server.answers["season-1"] = Self.requestedBy(viewer: false, following: true, 1)
         await store.reloadRequestStates()
         XCTAssertEqual(store.requestState(for: card), .notifying)
-        XCTAssertEqual(bus.lastTitleState?.following, true)
-        XCTAssertEqual(bus.lastTitleState?.followingOnly, true)
+        XCTAssertTrue(RequestDetailCache.shared.needsRefresh(.init(mediaType: .series, tmdbId: 42)))
     }
 
     func testRemovalDuringRecoveredFollowOwnerCheckRefreshesOtherPages() async throws {

@@ -1100,8 +1100,7 @@ final class EpisodeGapsStore {
             // Not sent again for the title's full state: by now its open
             // request may be another one the viewer never chose to follow.
             await publishFollow(
-                follow, tmdbId: tmdbId, answered: nil, owner: read.owner, lookup: lookup,
-                confirmedRequestId: requestId == fresh.cachedRequestId ? requestId : nil
+                follow, tmdbId: tmdbId, answered: nil, owner: read.owner, lookup: lookup
             )
             return
         }
@@ -1253,9 +1252,8 @@ final class EpisodeGapsStore {
         }
     }
 
-    /// A successful DELETE clears the whole title. A later season read
-    /// only confirms a follow bit if the tap, the confirming read and
-    /// the current cache all identify the same request.
+    /// Publish direct receipts. A season read can settle the rail, but
+    /// only a title read can identify the current request for other pages.
     private func publishFollow(
         _ follow: Bool, tmdbId: Int, answered: RequestState?, owner: CapturedOrdinaryRequestAuth,
         lookup: RequestsEventBus.TitleLookup, acceptedGeneration: Int? = nil, confirmedRequestId: String? = nil
@@ -1299,6 +1297,12 @@ final class EpisodeGapsStore {
             outdateSeasonAnswers()
             return
         }
+        // A replacement on the server can leave every cached ID unchanged.
+        // The season response carries no request ID to verify against them.
+        guard accepted else {
+            refreshOtherPages(tmdbId)
+            return
+        }
         // A record change can replace the request during a follow. Even
         // a title-wide DELETE may predate a follow on a new request.
         let cached = service.titleState(tmdbId)
@@ -1308,42 +1312,32 @@ final class EpisodeGapsStore {
             && cached?.following == true && cached?.requestId != confirmedRequestId
         // Removing an old record alone doesn't replace the active request.
         // An update can, even if the cached title still names the old one.
-        let needsRefresh = accepted && !follow
+        let needsRefresh = !follow
             ? heldRecordChange == .update || replacementFollowed
             : isReloadHeldForFollow
         if needsRefresh {
-            if accepted { outdateSeasonAnswers() }
+            outdateSeasonAnswers()
             refreshOtherPages(tmdbId)
             return
         }
         // Apply the receipt and publish it under the same owner and generation.
-        if accepted {
-            if !follow {
-                // DELETE settles notifications for the title, not season coverage.
-                uncertainFollowSeasons.removeAll()
-            } else if let requestId = answered?.requestId {
-                checkSeasonCoverage(for: requestId)
-            }
-            setFollowing(follow, forTitle: tmdbId, confirmedFor: owner)
-            readGeneration += 1
-        }
         let update: RequestTitleStateUpdate
-        if accepted && !follow {
+        if !follow {
+            // DELETE settles notifications for the title, not season coverage.
+            uncertainFollowSeasons.removeAll()
             update = .unfollowed(mediaType: .series, tmdbId: tmdbId, startedAt: lookup.startedAt)
-        } else {
-            guard var state = accepted ? answered : cached,
-                  accepted || (confirmedRequestId != nil && state.requestId == confirmedRequestId) else {
-                // A season read can't identify the request on an open detail page.
-                // Ask that page to verify it instead of patching a replacement.
-                refreshOtherPages(tmdbId)
-                return
-            }
-            state.following = follow
+        } else if var state = answered {
+            if let requestId = state.requestId { checkSeasonCoverage(for: requestId) }
+            state.following = true
             update = RequestTitleStateUpdate(
-                mediaType: .series, tmdbId: tmdbId, request: state, followingOnly: !accepted,
-                startedAt: lookup.startedAt
+                mediaType: .series, tmdbId: tmdbId, request: state, startedAt: lookup.startedAt
             )
+        } else {
+            refreshOtherPages(tmdbId)
+            return
         }
+        setFollowing(follow, forTitle: tmdbId, confirmedFor: owner)
+        readGeneration += 1
         publishedTitleState = update
         bus.publishTitleState(update)
     }
@@ -1602,8 +1596,7 @@ final class EpisodeGapsStore {
         isPublishingFollowConfirmation = true
         defer { isPublishingFollowConfirmation = false }
         await publishFollow(
-            pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner,
-            lookup: lookup, confirmedRequestId: pending.requestId == answer.cachedRequestId ? pending.requestId : nil
+            pending.following, tmdbId: pending.tmdbId, answered: nil, owner: pending.owner, lookup: lookup
         )
     }
 }
